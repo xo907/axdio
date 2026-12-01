@@ -2,7 +2,7 @@
 
 A self-hosted music server with a polished player for desktop and phones. Point it at your music folder and it streams your library to every device, with lossless playback, lyrics, playlists and offline downloads.
 
-Created by [xo.st](https://xo.st).
+Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/axdio/).
 
 ## Features
 
