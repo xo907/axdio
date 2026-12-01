@@ -1,0 +1,203 @@
+package com.xo.axdio.playback
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import com.xo.axdio.AxdioApp
+import com.xo.axdio.MainActivity
+import com.xo.axdio.R
+import com.xo.axdio.data.Api
+import com.xo.axdio.data.Prefs
+import com.xo.axdio.data.Quality
+import com.xo.axdio.data.Track
+import java.util.concurrent.Executors
+
+/** A song as a playable item. The stream URL is filled in by the service (see [resolve]). */
+fun Track.toMediaItem(api: Api): MediaItem = MediaItem.Builder()
+    .setMediaId(rel)
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(displayArtist)
+            .setAlbumTitle(album)
+            .setAlbumArtist(artist)
+            .setTrackNumber(trackNo.takeIf { it > 0 })
+            .setArtworkUri(Uri.parse(api.coverUrl(rel, 384)))   // the notification and lock screen: no need for the full art
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .build()
+    )
+    .build()
+
+/** Lossless on Wi-Fi and the chosen data-saver quality on metered connections (both set in Settings). */
+fun currentQuality(context: Context, prefs: Prefs): Quality {
+    val cm = context.getSystemService(ConnectivityManager::class.java)
+    return if (cm?.isActiveNetworkMetered == true) prefs.qualityCell else prefs.qualityWifi
+}
+
+/**
+ * Plays music in the background with a media notification, lock-screen and Bluetooth controls.
+ * Streams go through a 1 GB on-disk cache, so replays and seeking back don't download again.
+ */
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+    private lateinit var player: ExoPlayer
+    private val app get() = AxdioApp.instance
+
+    override fun onCreate() {
+        super.onCreate()
+        val upstream = app.downloads.http
+        val dataSource = app.downloads.playbackDataSource()
+
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            // Start once a second of audio is in (instead of 2.5 s; 2 s instead of 5 after running dry), still reading
+            // up to 50 s ahead.
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(
+                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_000, 2_000).build())
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        // The next song's first seconds are read while this one plays, so it starts at once (and gaplessly).
+        player.preloadConfiguration = ExoPlayer.PreloadConfiguration(10_000_000L)
+        player.addListener(object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) saveQueue()
+            }
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                if (item != null && player.playWhenReady) app.repo.recordPlay(item.mediaId)   // counts in History, Rewind and charts
+                // The next songs up, when they're from a source: the next one saved by the server ahead of time (it then
+                // starts at once, seeking included), the one after that looked up.
+                val tl = player.currentTimeline
+                var i = if (player.hasNextMediaItem()) player.nextMediaItemIndex else C.INDEX_UNSET
+                var n = 0
+                while (i != C.INDEX_UNSET && n < 2) {
+                    val id = player.getMediaItemAt(i).mediaId
+                    if (id.startsWith("@")) app.repo.trackFor(id)?.let { t -> if (n == 0) app.repo.sources.preload(t) else app.repo.sources.warm(listOf(t)) }
+                    i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled); n++
+                }
+            }
+        })
+
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val bitmaps = CacheBitmapLoader(DataSourceBitmapLoader(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()), upstream))
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(open)
+            .setBitmapLoader(bitmaps)
+            .setCallback(object : MediaSession.Callback {
+                // Android asks to resume (the play button of headphones or the car, the media controls) after the app was closed.
+                override fun onPlaybackResumption(s: MediaSession, c: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val saved = savedQueue() ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
+                    return Futures.immediateFuture(saved)
+                }
+                // Items sent from the app (or Bluetooth / Android Auto) arrive without their URL; add it here.
+                override fun onAddMediaItems(s: MediaSession, c: MediaSession.ControllerInfo, items: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> =
+                    Futures.immediateFuture(items.map { resolve(it) }.toMutableList())
+            })
+            .build()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_stat_axdio) })
+        // What was playing when the app was last closed, paused where it was (it starts with the play button).
+        if (player.mediaItemCount == 0) savedQueue()?.let { q ->
+            player.setMediaItems(q.mediaItems, q.startIndex, q.startPositionMs)
+            player.shuffleModeEnabled = resume.getBoolean("shuffle", false)
+            player.repeatMode = resume.getInt("repeat", Player.REPEAT_MODE_OFF)
+        }
+        main.postDelayed(keepPosition, 15_000)
+        com.xo.axdio.widget.Widget.attach(player)   // the home screen widget
+        Connect.start(player, ::resolve)          // the account's other devices see this phone, and can control it
+    }
+
+    // --- The queue, kept for next time ---
+    private val resume by lazy { getSharedPreferences("resume", MODE_PRIVATE) }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val keepPosition = object : Runnable {
+        override fun run() {
+            if (player.isPlaying) resume.edit().putLong("pos", player.currentPosition).putInt("index", player.currentMediaItemIndex).apply()
+            main.postDelayed(this, 15_000)
+        }
+    }
+
+    private fun saveQueue() {
+        val n = player.mediaItemCount
+        if (n == 0) { resume.edit().clear().apply(); return }
+        // Up to 500 songs around the one playing.
+        val from = (player.currentMediaItemIndex - 100).coerceAtLeast(0)
+        val to = minOf(n, from + 500)
+        val items = org.json.JSONArray()
+        for (i in from until to) {
+            val m = player.getMediaItemAt(i); val md = m.mediaMetadata
+            items.put(org.json.JSONObject().put("r", m.mediaId).put("t", md.title?.toString().orEmpty()).put("a", md.artist?.toString().orEmpty())
+                .put("l", md.albumTitle?.toString().orEmpty()).put("aa", md.albumArtist?.toString().orEmpty()).put("n", md.trackNumber ?: 0))
+        }
+        resume.edit().putString("items", items.toString()).putInt("index", player.currentMediaItemIndex - from)
+            .putLong("pos", player.currentPosition.coerceAtLeast(0)).putBoolean("shuffle", player.shuffleModeEnabled).putInt("repeat", player.repeatMode).apply()
+    }
+
+    private fun savedQueue(): MediaSession.MediaItemsWithStartPosition? {
+        val arr = runCatching { org.json.JSONArray(resume.getString("items", null) ?: return null) }.getOrNull() ?: return null
+        val items = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val rel = o.optString("r").ifEmpty { return@mapNotNull null }
+            resolve(MediaItem.Builder().setMediaId(rel).setMediaMetadata(MediaMetadata.Builder()
+                .setTitle(o.optString("t")).setArtist(o.optString("a")).setAlbumTitle(o.optString("l")).setAlbumArtist(o.optString("aa"))
+                .setTrackNumber(o.optInt("n").takeIf { it > 0 }).setArtworkUri(Uri.parse(app.api.coverUrl(rel, 384)))
+                .setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build())
+        }
+        if (items.isEmpty()) return null
+        val idx = resume.getInt("index", 0).coerceIn(0, items.size - 1)
+        return MediaSession.MediaItemsWithStartPosition(items, idx, resume.getLong("pos", 0L))
+    }
+
+    // A downloaded song plays from the phone; anything else streams (through the playback cache).
+    private fun resolve(item: MediaItem): MediaItem {
+        app.downloads.offlineSource(item.mediaId)?.let { (uri, key) -> return item.buildUpon().setUri(uri).setCustomCacheKey(key).build() }
+        val q = currentQuality(this, app.prefs)
+        return item.buildUpon().setUri(app.api.streamUrl(item.mediaId, q)).setCustomCacheKey("${q.key}|${item.mediaId}").build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping the app away keeps the music going; if nothing is playing, stop the service too.
+        val p = session?.player
+        if (p != null && p.mediaItemCount > 0) saveQueue()
+        if (p == null || !p.playWhenReady || p.mediaItemCount == 0 || p.playbackState == Player.STATE_ENDED) stopSelf()
+    }
+
+    override fun onDestroy() {
+        Connect.stop()
+        com.xo.axdio.widget.Widget.detach()
+        main.removeCallbacks(keepPosition)
+        if (player.mediaItemCount > 0) saveQueue()
+        session?.run { player.release(); release() }
+        session = null
+        super.onDestroy()
+    }
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## Android 1.5.0
+
+- **A home screen widget for Android.** It shows what's playing on the phone over its artwork, softly blurred, with colours taken from it, and has play/pause, previous and next; a bigger one also has the progress and times, shuffle and repeat. Resize it from a small bar to a large player and its layout follows. Its buttons work with the app closed too (the queue continues where it was), and tapping it opens the player.
+- The Android app's source is in the repository now, under `android/`.
+
 ## 2.24.2
 
 - **Shared pages show the song that's playing.** Playing one of the similar songs (or skipping to one) puts its artwork, title, artist and album on the left, with the page's colours from its artwork, and its title links to its own page. Back on the shared song, the page shows it again.

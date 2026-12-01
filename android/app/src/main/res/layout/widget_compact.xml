@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_card" android:theme="@android:style/Theme.DeviceDefault">
+<ImageView android:id="@+id/w_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:padding="8dp" android:orientation="horizontal" android:gravity="center_vertical">
+<ImageView android:id="@+id/w_art" android:layout_width="48dp" android:layout_height="48dp"  android:scaleType="fitCenter" android:adjustViewBounds="true" android:src="@drawable/widget_no_art" android:importantForAccessibility="no" />
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:layout_marginEnd="4dp" android:orientation="vertical">
+<TextView android:id="@+id/w_title"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFFFF" android:textSize="14sp" android:fontFamily="sans-serif-medium" android:textStyle="bold" android:text="@string/widget_empty" />
+<TextView android:id="@+id/w_artist"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:ellipsize="end" android:maxLines="1" android:textColor="#C4FFFFFF" android:textSize="12sp" android:text="@string/widget_empty_hint" />
+</LinearLayout>
+<ImageButton android:id="@+id/w_prev"
+    android:layout_width="36dp" android:layout_height="36dp" android:padding="9dp" 
+    android:background="?android:attr/selectableItemBackgroundBorderless" android:scaleType="fitCenter"
+    android:src="@drawable/widget_prev" android:contentDescription="@string/widget_prev" />
+<FrameLayout android:layout_width="42dp" android:layout_height="42dp" >
+    <ImageView android:id="@+id/w_play_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/widget_circle" android:importantForAccessibility="no" />
+    <ImageButton android:id="@+id/w_play" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:padding="11dp" android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:scaleType="fitCenter" android:src="@drawable/widget_play" android:contentDescription="@string/widget_play" />
+</FrameLayout>
+<ImageButton android:id="@+id/w_next"
+    android:layout_width="36dp" android:layout_height="36dp" android:padding="9dp" 
+    android:background="?android:attr/selectableItemBackgroundBorderless" android:scaleType="fitCenter"
+    android:src="@drawable/widget_next" android:contentDescription="@string/widget_next" />
+</LinearLayout>
+</FrameLayout>

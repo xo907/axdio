@@ -1,0 +1,49 @@
+package com.xo.axdio
+
+import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import com.xo.axdio.data.Api
+import com.xo.axdio.data.Prefs
+import com.xo.axdio.data.Repository
+import com.xo.axdio.playback.Downloads
+
+class AxdioApp : Application(), SingletonImageLoader.Factory {
+    lateinit var prefs: Prefs; private set
+    lateinit var api: Api; private set
+    lateinit var repo: Repository; private set
+    lateinit var downloads: Downloads; private set
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        prefs = Prefs(this)
+        api = Api(prefs)
+        repo = Repository(this, prefs, api)
+        downloads = Downloads(this, api, prefs)
+        repo.onSignOut = {                           // downloads, and what was playing, belong to the server they came from
+            downloads.removeAll()
+            getSharedPreferences("resume", MODE_PRIVATE).edit().clear().apply()
+            com.xo.axdio.widget.Widget.clear()
+        }
+        repo.start()
+    }
+
+    // Cover art goes through the same HTTP client as everything else, so it carries the account token.
+    override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
+        .components { add(OkHttpNetworkFetcherFactory(callFactory = { api.http })) }
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("covers")).maxSizeBytes(150L * 1024 * 1024).build() }
+        .crossfade(true)
+        .build()
+
+    companion object {
+        lateinit var instance: AxdioApp; private set
+    }
+}

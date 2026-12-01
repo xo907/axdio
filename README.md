@@ -107,6 +107,12 @@ Windows media flyout, play/pause/next under the taskbar thumbnail, in the jump l
 playing in the tray when the window is closed. It updates itself. It runs the server's own player, so it works with any
 Axdio server and picks up new features when the server updates. Its source is in [`windows/`](windows/).
 
+## Android app
+
+**Axdio for Android** plays your server's music in a native app, with downloads, lyrics, lock screen controls and a home
+screen widget (from 1.5.0: hold an empty spot on the home screen, choose Widgets, then Axdio). Its source is in
+[`android/`](android); builds are on the [releases page](https://github.com/xo907/axdio/releases).
+
 ## Configuration
 
 Almost everything is set in the admin panel. The container reads these environment variables:
