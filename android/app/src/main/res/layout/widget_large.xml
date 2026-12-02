@@ -5,12 +5,21 @@
 <ImageView android:id="@+id/w_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
 <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:padding="16dp" android:orientation="vertical">
 <ImageView android:id="@+id/w_art" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:scaleType="fitCenter" android:adjustViewBounds="true" android:src="@drawable/widget_no_art" android:importantForAccessibility="no" />
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:orientation="horizontal" android:gravity="center_vertical">
+<TextView android:id="@+id/w_like_gap" android:layout_width="42dp" android:layout_height="1dp" />
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
 <TextView android:id="@+id/w_title"
     android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFFFF" android:textSize="19sp" android:fontFamily="sans-serif-medium" android:textStyle="bold" android:text="@string/widget_empty" android:layout_marginTop="12dp" android:gravity="center_horizontal" />
+    android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFFFF" android:textSize="19sp" android:fontFamily="sans-serif-medium" android:textStyle="bold" android:text="@string/widget_empty" android:gravity="center_horizontal" />
 <TextView android:id="@+id/w_artist"
     android:layout_width="match_parent" android:layout_height="wrap_content"
     android:ellipsize="end" android:maxLines="1" android:textColor="#C4FFFFFF" android:textSize="14sp" android:text="@string/widget_empty_hint" android:gravity="center_horizontal" />
+</LinearLayout>
+<ImageButton android:id="@+id/w_like"
+    android:layout_width="42dp" android:layout_height="42dp" android:padding="10dp"
+    android:background="?android:attr/selectableItemBackgroundBorderless" android:scaleType="fitCenter"
+    android:src="@drawable/widget_like" android:contentDescription="@string/widget_like" />
+</LinearLayout>
 <ProgressBar android:id="@+id/w_progress" style="@android:style/Widget.ProgressBar.Horizontal"
     android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="10dp" android:max="1000"
     android:progressDrawable="@drawable/widget_progress" />

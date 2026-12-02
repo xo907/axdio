@@ -1,5 +1,10 @@
 # Changelog
 
+## Android 1.5.1
+
+- **The widget has a like button** (♥) to add the song to Liked Songs or take it out, and it fills in when the song is liked, in the app or on another device.
+- **Shuffle and repeat on the 4×2 widget too**, with the song's times under its progress when it's a little taller. A square widget has them when it's wide enough, and the bar from 6 cells across; the heart shows in all but the smallest.
+
 ## Android 1.5.0
 
 - **A home screen widget for Android.** It shows what's playing on the phone over its artwork, softly blurred, with colours taken from it, and has play/pause, previous and next; a bigger one also has the progress and times, shuffle and repeat. Resize it from a small bar to a large player and its layout follows. Its buttons work with the app closed too (the queue continues where it was), and tapping it opens the player.

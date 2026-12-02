@@ -11,11 +11,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -64,6 +66,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
                 }
                 runCatching { if (userFile.exists()) _user.value = UserData.parse(JSONObject(userFile.readText())) }
             }
+            userRead.value = true
             refresh()
         }
     }
@@ -197,6 +200,15 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     // --- Likes & playlists ---
 
     private var pushJob: Job? = null
+
+    private val userRead = MutableStateFlow(false)
+
+    /** Waits for the likes and playlists kept on the phone (the app may have just started): changing them before
+     *  they're read would send the server a list without them. False if they aren't there in time. */
+    suspend fun awaitUser(): Boolean = withTimeoutOrNull(5_000) { userRead.first { it } } != null
+
+    /** Waits for changes to likes and playlists to reach the server (the app may be closed once they have). */
+    suspend fun awaitPush() { pushJob?.join() }
     private fun push() {
         if (prefs.guest) return
         pushJob?.cancel()

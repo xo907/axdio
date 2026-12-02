@@ -15,4 +15,6 @@
     <string name="widget_repeat_off">Repeat: off</string>
     <string name="widget_repeat_all">Repeat: all</string>
     <string name="widget_repeat_one">Repeat: this song</string>
+    <string name="widget_like">Add to Liked Songs</string>
+    <string name="widget_unlike">Remove from Liked Songs</string>
 </resources>

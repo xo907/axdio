@@ -32,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +74,13 @@ class WidgetCommands : BroadcastReceiver() {
                 }
                 Widget.NEXT -> { c.seekToNext(); if (c.playWhenReady && c.playbackState == Player.STATE_IDLE) c.prepare() }
                 Widget.PREV -> { c.seekToPrevious(); if (c.playWhenReady && c.playbackState == Player.STATE_IDLE) c.prepare() }
+                Widget.LIKE -> {
+                    val rel = c.currentMediaItem?.mediaId ?: return
+                    val repo = AxdioApp.instance.repo
+                    if (!repo.awaitUser()) return
+                    repo.toggleLike(rel)
+                    repo.awaitPush()
+                }
                 Widget.SHUFFLE -> c.shuffleModeEnabled = !c.shuffleModeEnabled
                 Widget.REPEAT -> c.repeatMode = when (c.repeatMode) {
                     Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
@@ -95,6 +103,7 @@ object Widget {
     const val PREV = "com.xo.axdio.widget.PREV"
     const val SHUFFLE = "com.xo.axdio.widget.SHUFFLE"
     const val REPEAT = "com.xo.axdio.widget.REPEAT"
+    const val LIKE = "com.xo.axdio.widget.LIKE"
 
     private val app get() = AxdioApp.instance
     private val sp by lazy { app.getSharedPreferences("widget", Context.MODE_PRIVATE) }
@@ -107,6 +116,20 @@ object Widget {
     private var artOf = ""
     private var drawing: Job? = null
     private var ticking: Job? = null
+    private var drawnLiked: Boolean? = null
+
+    private fun liked(s: WidgetState) = !s.empty && !app.prefs.guest && app.repo.isLiked(s.rel)
+
+    /** Likes change in the app, from the widget and from other devices: the heart follows. */
+    fun watchLikes() {
+        scope.launch {
+            combine(app.repo.user, app.repo.sources.likes) { _, _ -> }.collect {
+                if (ids().isEmpty()) return@collect
+                val s = current()
+                if (!s.empty && liked(s) != drawnLiked) redraw()
+            }
+        }
+    }
 
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
@@ -218,8 +241,10 @@ object Widget {
         val s = player?.let { read(it) } ?: s0
         drawnPos = s.posMs; drawnAt = SystemClock.elapsedRealtime(); drawnPlaying = player?.isPlaying == true
         val running = drawnPlaying
+        val liked = liked(s)
+        drawnLiked = liked
         for (id in ids()) {
-            val views = withContext(Dispatchers.Default) { runCatching { build(id, s, art, running) }.getOrNull() } ?: continue
+            val views = withContext(Dispatchers.Default) { runCatching { build(id, s, art, running, liked) }.getOrNull() } ?: continue
             runCatching { manager.updateAppWidget(id, views) }
         }
     }
@@ -253,7 +278,7 @@ object Widget {
         return Triple(widgetSize(w, h), w, h)
     }
 
-    private fun build(id: Int, s: WidgetState, art: WidgetArt?, running: Boolean): RemoteViews {
+    private fun build(id: Int, s: WidgetState, art: WidgetArt?, running: Boolean, liked: Boolean): RemoteViews {
         val (size, w, h) = size(id)
         val accent = art?.accent ?: accent()
         val v = RemoteViews(app.packageName, layout(size))
@@ -277,7 +302,8 @@ object Widget {
         v.setProgressBar(R.id.w_progress, 1000, permille(s), false)
         v.setChronometer(R.id.w_elapsed, SystemClock.elapsedRealtime() - s.posMs, null, running)
         v.setTextViewText(R.id.w_total, widgetTime(s.durMs))
-        v.setViewVisibility(R.id.w_times, if (s.empty) View.INVISIBLE else View.VISIBLE)
+        // The 4×2 widget has room for the times from a little taller than its smallest.
+        v.setViewVisibility(R.id.w_times, if (size == WidgetSize.WIDE && h < 160) View.GONE else if (s.empty) View.INVISIBLE else View.VISIBLE)
 
         v.setImageViewResource(R.id.w_play, if (s.playing) R.drawable.widget_pause else R.drawable.widget_play)
         v.setContentDescription(R.id.w_play, app.getString(if (s.playing) R.string.widget_pause else R.string.widget_play))
@@ -289,13 +315,25 @@ object Widget {
         v.setContentDescription(R.id.w_shuffle, app.getString(if (s.shuffle) R.string.widget_shuffle_on else R.string.widget_shuffle_off))
         v.setContentDescription(R.id.w_repeat, app.getString(when (s.repeat) {
             Player.REPEAT_MODE_ONE -> R.string.widget_repeat_one; Player.REPEAT_MODE_ALL -> R.string.widget_repeat_all; else -> R.string.widget_repeat_off }))
+        // The heart, and shuffle and repeat, wherever they fit beside the other controls.
+        val like = !s.empty && !app.prefs.guest && when (size) {
+            WidgetSize.MINI -> false; WidgetSize.COMPACT -> w >= 320; else -> true }
+        v.setViewVisibility(R.id.w_like, if (like) View.VISIBLE else View.GONE)
+        v.setViewVisibility(R.id.w_like_gap, if (like) View.VISIBLE else View.GONE)
+        v.setImageViewResource(R.id.w_like, if (liked) R.drawable.widget_liked else R.drawable.widget_like)
+        v.setInt(R.id.w_like, "setColorFilter", if (liked) accent else IDLE)
+        v.setContentDescription(R.id.w_like, app.getString(if (liked) R.string.widget_unlike else R.string.widget_like))
+        val modes = when (size) {
+            WidgetSize.MINI -> false; WidgetSize.COMPACT -> w >= 400; WidgetSize.SQUARE -> w >= 210; else -> true }
+        v.setViewVisibility(R.id.w_shuffle, if (modes) View.VISIBLE else View.GONE)
+        v.setViewVisibility(R.id.w_repeat, if (modes) View.VISIBLE else View.GONE)
         val skips = if (size == WidgetSize.MINI) View.GONE else View.VISIBLE
         v.setViewVisibility(R.id.w_prev, skips)
         v.setViewVisibility(R.id.w_next, skips)
 
         val open = open(!s.empty)
         v.setOnClickPendingIntent(android.R.id.background, open)
-        for ((view, what) in listOf(R.id.w_play to TOGGLE, R.id.w_next to NEXT, R.id.w_prev to PREV, R.id.w_shuffle to SHUFFLE, R.id.w_repeat to REPEAT))
+        for ((view, what) in listOf(R.id.w_play to TOGGLE, R.id.w_next to NEXT, R.id.w_prev to PREV, R.id.w_shuffle to SHUFFLE, R.id.w_repeat to REPEAT, R.id.w_like to LIKE))
             v.setOnClickPendingIntent(view, if (s.empty) open else command(what))
         return v
     }

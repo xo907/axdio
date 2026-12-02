@@ -33,6 +33,7 @@ class AxdioApp : Application(), SingletonImageLoader.Factory {
             com.xo.axdio.widget.Widget.clear()
         }
         repo.start()
+        com.xo.axdio.widget.Widget.watchLikes()
     }
 
     // Cover art goes through the same HTTP client as everything else, so it carries the account token.
