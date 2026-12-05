@@ -21,7 +21,7 @@ const {
   PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
@@ -187,6 +187,7 @@ function openPage(view, params) {
   if (view === 'mix') touchRecent('mix:' + params.id);
   if (view === 'liked') touchRecent('liked');
   if (view === 'radio') touchRecent('radio');
+  if (view === 'books') touchRecent('books');
   haptic(5);
   return pushPage(view, params);
 }
@@ -201,6 +202,7 @@ function openItem(k, id) {
     case 'liked': return openPage('liked');
     case 'downloads': return openPage('downloads');
     case 'radio': return openPage('radio');
+    case 'books': return openPage('books');
     case 'station': Radio.play(id); return null;
     case 'list': return openPage('list', { kind: id });
     case 'track': { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); return null; }
@@ -235,7 +237,7 @@ function paint(pg, rel) {
 function afterRender(pg) { $$('[data-dlc]', pg.el).forEach(updateDlButton); }
 
 const attrs = it => `data-act="open" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-ck="${esc(it.ck)}"` : ''}`;
-const cardHtml = it => `<div class="card${it.circle ? ' circle' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${attrs(it)}><div class="card-img">${it.cover}</div><div class="card-t ell">${esc(it.title)}</div><div class="card-s clamp2">${esc(it.sub)}</div></div>`;
+const cardHtml = it => `<div class="card${it.circle ? ' circle' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${attrs(it)}><div class="card-img">${it.cover}${it.pct != null ? `<div class="card-bar"><i style="width:${Math.max(2, Math.round(it.pct * 100))}%"></i></div>` : ''}</div><div class="card-t ell">${esc(it.title)}</div><div class="card-s clamp2">${esc(it.sub)}</div></div>`;
 const rowHtml = (it, big) => `<div class="row${big ? ' big' : ''}${it.circle ? ' circle' : ''}" ${attrs(it)}><div class="row-art">${it.cover}</div><div class="meta"><div class="t">${esc(it.title)}</div><div class="s">${it.pinned ? `<span class="pinned">${ic('pin')}</span>` : ''}<span>${esc(it.sub)}</span></div></div></div>`;
 const quickHtml = it => `<div class="qt" ${attrs(it)}><div class="qt-art">${it.cover}</div><div class="qt-t clamp2">${esc(it.title)}</div>${EQB}</div>`;
 function shelf(title, items, opts = {}) {
@@ -312,7 +314,7 @@ VIEWS.home = pg => {
   if (U.liked.length) addQ(itLiked());
   RECENTS.forEach(r => addQ(itFromKey(r.k)));
   U.history.forEach(hh => { const t = L.byRel.get(hh.rel_path); if (t) addQ(itAlbum(albumOf(t))); });
-  const bigAlbums = L.albums.filter(a => a.type === 'Album');
+  const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book);
   shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
   h += appBanner();
   h += `<div class="quick">${quick.slice(0, quick.length >= 6 ? (quick.length >= 8 ? 8 : 6) : quick.length).map(quickHtml).join('')}</div>`;
@@ -321,6 +323,7 @@ VIEWS.home = pg => {
 
   const jump = RECENTS.map(r => itFromKey(r.k)).filter(it => it && !quick.slice(0, 8).some(q => q.ck === it.ck)).slice(0, 12);
   if (jump.length >= 3) h += shelf('Jump back in', jump);
+  h += shelf('Continue listening', Book.inProgress().slice(0, 14).map(itBook), { more: 'data-act="open" data-k="books"' });
   const mixes = buildMixes();
   h += shelf(U.name ? U.name : 'Made for you', mixes.map(itMix), { kicker: U.name ? 'Made for' : '', big: true, more: 'data-act="open" data-k="list" data-id="mixes"' });
   if (Radio.on()) h += shelf('Radio', Radio.list.slice(0, 14).map(itStation), { more: 'data-act="open" data-k="radio"' });
@@ -374,6 +377,7 @@ const BROWSE = [
   ['All albums', '#af2896', 'data-act="open" data-k="list" data-id="albums"', 'album'],
   ['Downloaded', '#27856a', 'data-act="open" data-k="downloads"', 'dl-f'],
   ['Radio', '#b4521f', 'data-act="open" data-k="radio"', 'radio', () => Radio.on()],
+  ['Audiobooks', '#5a6b3a', 'data-act="open" data-k="books"', 'book', () => Book.albums().length > 0],
   ['Shuffle everything', '#e91429', 'data-act="shuffle-all"', 'shuffle'],
 ];
 VIEWS.search = pg => {
@@ -578,11 +582,13 @@ VIEWS.album = pg => {
   const ctx = pageCtx(pg, 'album', al.key, al.title, al.trackIds, 'album:' + al.key);
   const saved = U.saved.includes(al.key);
   const by = ar ? `<button class="hero-by" data-act="open" data-k="artist" data-id="${ar.id}">${img(coverUrl(ar.cover))}${esc(ar.name)}</button>` : '<div class="hero-by">Various Artists</div>';
+  const bk = al.book ? Book.state(al) : null;
   let h = topbar(al.title, ctx) + '<div class="wash"></div>'
-    + heroHtml({ cover: img(coverUrl(al.cover)), title: al.title, by, sub: albumSource(al) ? `${al.type} • Shared by ${albumSource(al)}` : `${al.type}${al.date ? ' • ' + relYear(al.date) : ''}` })
-    + `<div class="actions"><button class="ib${saved ? ' lit' : ''}" data-act="save-album" data-id="${al.id}" data-save="${al.id}" aria-label="Save to Your Library">${ic(saved ? 'check-c' : 'add')}</button>${dlBtn(ctx)}<button class="ib" data-act="more-ctx" data-k="album" data-id="${al.id}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${shuffleBtn()}${playBtn(ctx)}</div>`
+    + heroHtml({ cover: img(coverUrl(al.cover)), title: al.title, by, sub: albumSource(al) ? `${al.type} • Shared by ${albumSource(al)}` : `${al.type}${al.date ? ' • ' + relYear(al.date) : ''}${bk && bk.total ? ' • ' + fmtLong(bk.total) : ''}` })
+    + (bk && bk.started ? `<div class="book-prog">${bk.done ? '' : `<div class="book-bar"><i style="width:${Math.round(bk.pct * 100)}%"></i></div>`}<span>${esc(Book.line(al))}</span></div>` : '')
+    + `<div class="actions"><button class="ib${saved ? ' lit' : ''}" data-act="save-album" data-id="${al.id}" data-save="${al.id}" aria-label="Save to Your Library">${ic(saved ? 'check-c' : 'add')}</button>${dlBtn(ctx)}<button class="ib" data-act="more-ctx" data-k="album" data-id="${al.id}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${bk ? '' : shuffleBtn()}${playBtn(ctx)}</div>`
     + trackList(ctx, { num: al.trackIds.length > 1, noArt: false })
-    + `<div class="list-foot">${count(al.trackIds.length, 'song')}${al.comp ? ` • ${count(uniq(al.trackIds.map(id => L.tracks[id].artistId)).length, 'artist')}` : ''}</div>`;
+    + `<div class="list-foot">${count(al.trackIds.length, bk ? 'part' : 'song')}${al.comp ? ` • ${count(uniq(al.trackIds.map(id => L.tracks[id].artistId)).length, 'artist')}` : ''}</div>`;
   if (ar) {
     const more = ar.albumIds.filter(id => id !== al.id).slice(0, 12).map(id => itAlbum(L.albums[id]));
     h += shelf(`More by ${ar.name}`, more, { more: more.length >= 6 ? `data-act="discog" data-id="${ar.id}"` : '' });
@@ -712,6 +718,50 @@ async function deleteSmart(pl) {
     toast(`Deleted ${pl.name}`);
   } catch (e) { toast(e.message); }
 }
+/* Audiobooks: the books in the library, the ones in progress first. */
+VIEWS.books = pg => {
+  if (!Book.on()) { pg.el.innerHTML = topbar('Audiobooks') + `<div style="padding-top:80px">${emptyHtml('book', 'Audiobooks are turned off', 'Audiobooks are turned off on this server.')}</div>`; return; }
+  const all = Book.albums(), going = Book.inProgress();
+  const states = new Map(all.map(al => [al.id, Book.state(al)]));
+  const fresh = all.filter(al => !states.get(al.id).started).sort((a, b) => collator.compare(sortName(a.title), sortName(b.title)));
+  const done = all.filter(al => states.get(al.id).done).sort((a, b) => states.get(b.id).at - states.get(a.id).at);
+  const left = going.reduce((s, al) => s + states.get(al.id).left, 0);
+  pg.el.style.setProperty('--c', '60, 74, 42');
+  let h = topbar('Audiobooks') + '<div class="wash"></div>' + heroHtml({ cover: `<div class="cover-glyph books-art">${ic('book')}</div>`, title: 'Audiobooks', desc: 'Books play in order and pick up where you stopped, on any of your devices.', sub: `${count(all.length, 'book')}${going.length ? ` • ${fmtLong(left)} to go` : ''}` });
+  if (going.length) h += `<div class="actions"><button class="pill-btn" data-act="book-resume">${ic('play', 'sm')}Resume ${esc(going[0].title)}</button></div>`;
+  if (!all.length) h += emptyHtml('book', 'No audiobooks yet', 'Books are the files in an Audiobooks folder, or with the genre Audiobook, and every .m4b file. An admin can choose other folders and genres.');
+  const rows = (title, list) => list.length ? `<div class="sec-h"><h2>${title}</h2></div><div class="rows">${list.map(al => bookRow(al)).join('')}</div>` : '';
+  h += rows('Continue listening', going) + rows(going.length || done.length ? 'Not started' : 'Books', fresh) + rows('Finished', done);
+  pg.el.innerHTML = h;
+};
+// A book as a row: cover, title, author and how far along (a bar once started).
+function bookRow(al) {
+  const it = itBook(al);
+  return rowHtml(it, true).replace('</div></div></div>', `</div>${it.pct != null ? `<div class="book-bar row-bar"><i style="width:${Math.round(it.pct * 100)}%"></i></div>` : ''}</div></div>`);
+}
+function speedSheet() {
+  openSheet(`<div class="sheet-title">Playback speed<div class="kicker" style="margin-top:4px;font-weight:600">For audiobooks on this device</div></div><div class="sheet-body">${BOOK_SPEEDS.map(r => si('set', r === Book.speed() ? 'check' : 'blank', Book.speedLabel(r), { on: r === Book.speed() }).replace('data-sa="set"', `data-sa="set" data-v="${r}"`)).join('')}</div>`, {
+    set: (b, close) => { close(); Book.setSpeed(+b.dataset.v); },
+  });
+}
+function chaptersSheet() {
+  const t = curTrack(), ch = Book.chapters(t); if (!ch.length) return;
+  const cur = Book.chapterAt(t, curTime());
+  openSheet(`<div class="sheet-title">Chapters</div><div class="sheet-body">${ch.map((c, i) => si('go', i === cur ? 'check' : 'blank', `${i + 1}. ${c.title}`, { on: i === cur, note: fmt(c.start) }).replace('data-sa="go"', `data-sa="go" data-s="${c.start}"`)).join('')}</div>`, {
+    go: (b, close) => { close(); seek(+b.dataset.s); },
+  });
+  setTimeout(() => { const on = document.querySelector('#layers .si.on'); if (on) on.scrollIntoView({ block: 'center' }); }, 50);
+}
+// The chapter, the speed or the chapters changed: the player follows.
+function onBook() {
+  const t = curTrack(), book = Book.is(t) && !Remote.on;
+  document.body.classList.toggle('book', book);
+  $$('[data-speed]').forEach(e => { e.textContent = Book.speedLabel(); });
+  $$('.speed-btn').forEach(b => b.classList.toggle('on', Book.speed() !== 1));
+  const cb = byId('fp-chapters'); if (cb) cb.classList.toggle('none', !(book && Book.chapters(t).length));
+  if (book && overlay.player) renderCards();
+}
+
 /* Internet radio: the server's stations and the listener's own. Tap to play; hold for more. */
 VIEWS.radio = pg => {
   if (!Radio.on()) { pg.el.innerHTML = topbar('Radio') + `<div style="padding-top:80px">${emptyHtml('radio', 'Radio is turned off', 'Internet radio is turned off on this server.')}</div>`; return; }
@@ -1656,6 +1706,11 @@ function ctxSheet(k, id) {
     const saved = U.saved.includes(al.key);
     items = si('save', saved ? 'check-c' : 'add', saved ? 'Remove from Your Library' : 'Add to Your Library', { on: saved })
       + (al.artistId >= 0 ? si('artist', 'person', 'View artist') : '');
+    if (al.book) {
+      const st = Book.state(al);
+      if (st.started) { items += si('over', 'history', 'Start over'); h.over = (b, close) => { close(); Book.mark(al, false); }; }
+      if (!st.done) { items += si('fin', 'check-c', 'Mark as finished'); h.fin = (b, close) => { close(); Book.mark(al, true); }; }
+    }
     h.save = (b, close) => { close(); toggleSaveAlbum(al); };
     h.artist = thenNav(() => openPage('artist', { id: al.artistId }));
     h.share = (b, close) => { close(); share(al.title, `${al.title} by ${albumArtist(al)}`, albumLink(al)); };
@@ -1801,9 +1856,10 @@ function qualitySheet(cell) {
   });
 }
 function sleepSheet() {
-  const opts = [[5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], ['eot', 'End of song']];
-  openSheet(`<div class="sheet-title">Sleep timer${SL.end || SL.eot ? `<div class="kicker" style="margin-top:4px;font-weight:600;color:var(--accent)">${esc(sleepLabel())}</div>` : ''}</div><div class="sheet-body">${opts.map(([v, l]) => `<button class="si" data-sa="set" data-v="${v}">${ic('moon')}<span>${l}</span></button>`).join('')}${SL.end || SL.eot ? si('off', 'close', 'Turn off timer', { danger: true }) : ''}</div>`, {
-    set: (b, close) => { close(); setSleep(b.dataset.v === 'eot' ? 'eot' : +b.dataset.v); },
+  const opts = [[5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], Book.is(curTrack()) ? ['eoc', 'End of chapter'] : ['eot', 'End of song']];
+  const on = SL.end || SL.eot || SL.eoc;
+  openSheet(`<div class="sheet-title">Sleep timer${on ? `<div class="kicker" style="margin-top:4px;font-weight:600;color:var(--accent)">${esc(sleepLabel())}</div>` : ''}</div><div class="sheet-body">${opts.map(([v, l]) => `<button class="si" data-sa="set" data-v="${v}">${ic('moon')}<span>${l}</span></button>`).join('')}${on ? si('off', 'close', 'Turn off timer', { danger: true }) : ''}</div>`, {
+    set: (b, close) => { close(); setSleep(b.dataset.v === 'eot' || b.dataset.v === 'eoc' ? b.dataset.v : +b.dataset.v); },
     off: (b, close) => { close(); setSleep(0); },
   });
 }
@@ -2128,6 +2184,13 @@ function renderCards() {
     el.fpCards.innerHTML = `<div class="fp-card rs-card"><div class="fp-card-h"><span>About the station</span>${st.editable ? '<button data-act="radio-edit-cur">Edit</button>' : ''}</div><div class="rs-about"><b>${esc(st.name)}</b><div class="muted">${t.song ? 'Playing now: ' + esc(t.song) : "This station doesn't say what's on"}</div>${rows.map(([k, v]) => `<div class="rs-kv"><span class="muted">${k}</span><span>${v}</span></div>`).join('')}</div></div>`;
     return;
   }
+  if (Book.is(t)) {
+    const al = albumOf(t), st = Book.state(al), ch = Book.chapters(t), cur = Book.chapterAt(t, curTime());
+    const chap = ch.length ? `<div class="fp-card"><div class="fp-card-h"><span>Chapters</span><button data-act="book-chapters">${ic('list', 'sm')}All ${ch.length}</button></div><div class="book-now"><b>${cur >= 0 ? esc(ch[cur].title) : ''}</b><div class="muted">Chapter ${cur + 1} of ${ch.length}</div></div></div>` : '';
+    el.fpCards.innerHTML = chap + `<div class="fp-card"><div class="fp-card-h"><span>${esc(al.title)}</span><button data-act="open" data-k="album" data-id="${al.id}">Open</button></div><div class="book-prog">${st.done ? '' : `<div class="book-bar"><i style="width:${Math.round(st.pct * 100)}%"></i></div>`}<span>${esc(Book.line(al))}</span></div>`
+      + `<div class="book-acts"><button class="pill-btn" data-act="book-speed">Speed ${esc(Book.speedLabel())}</button><button class="pill-btn" data-act="sleep">Sleep timer</button></div></div>`;
+    return;
+  }
   const ar = artistOf(t);
   const up = (P.queue.length ? P.queue.slice(0, 3) : upcoming(3).map(u => u.id)).map(id => L.tracks[id]).filter(Boolean);
   el.fpCards.innerHTML = `<div class="fp-card lyr-card" data-act="open-lyrics"><div class="fp-card-h"><span>Lyrics</span><button data-act="open-lyrics">${ic('mic', 'sm')}Show lyrics</button></div><div class="lyr-peek"><div class="lyr-lines" id="lyr-peek"></div></div></div>`
@@ -2256,6 +2319,7 @@ const ACT = {
     else if (k === 'liked') afterLayers(() => openPage('liked'));
     else if (k === 'downloads') afterLayers(() => openPage('downloads'));
     else if (k === 'radio' || k.startsWith('radio:')) afterLayers(() => openPage('radio'));
+    else if (k === 'books') afterLayers(() => openPage('books'));
   },
   devices: devicesSheet,
   sleep: sleepSheet,
@@ -2280,6 +2344,11 @@ const ACT = {
   },
   'spl-edit': () => smartSheet(curPage().params.id),
   'radio-add': () => radioSheet(),
+  'book-back': () => Book.skip(-15),
+  'book-fwd': () => Book.skip(30),
+  'book-speed': speedSheet,
+  'book-chapters': chaptersSheet,
+  'book-resume': () => { const ctx = itemCtx('books', ''); if (ctx) playCtx(ctx, -1); },
   'radio-edit-cur': () => { const t = curTrack(); if (t && t.radio) radioSheet(t.radio.id); },
   'lib-filter': b => { const pg = curPage(); pg.state.f = pg.state.f === b.dataset.f ? '' : b.dataset.f; renderPage(pg); },
   'lib-sort': () => sortSheet(S.libSort, Object.entries(SORTS), k => { S.libSort = k; saveS(); markDirty(['library'], true); }),
@@ -2604,7 +2673,7 @@ function handleDeepLink() {
 Object.assign(UI, {
   party(v) { document.querySelectorAll('[data-act="party"]').forEach(b => b.classList.toggle('on', !!v)); },
   openParty() { if (!(curPage() && curPage().view === 'party')) afterLayers(() => openPage('party')); },
-  track: onTrackChange, queue: refreshQueue, progress: updateProgress, lyrics: renderLyrics, lyricLine,
+  book: onBook, track: onTrackChange, queue: refreshQueue, progress: updateProgress, lyrics: renderLyrics, lyricLine,
   remote: showRemote, volume: showVolume, appOffer: onAppOffer, dirty: markDirty, refresh: refreshAll, toast, confirm: confirmDlg, pickPlaylist: playlistPicker, social: onSocial,
 });
 Object.assign(window.AX, { H, T, openPage, toast });   // debug handles

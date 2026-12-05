@@ -61,14 +61,18 @@
       <div class="pb-center">
         <div class="pb-ctrl">
           <button class="icon-btn" data-shuf data-act="shuffle" data-tip="Shuffle" aria-label="Shuffle"><svg class="i"><use href="#i-shuffle"/></svg></button>
+          <button class="icon-btn book-only" data-act="book-back" data-tip="Back 15 seconds" aria-label="Back 15 seconds"><svg class="i"><use href="#i-back15"/></svg></button>
           <button class="icon-btn skip" data-act="prev" data-tip="Previous" aria-label="Previous"><svg class="i"><use href="#i-prev"/></svg></button>
           <button class="pb-play" id="pb-play" data-act="toggle" data-tip="Play" aria-label="Play"><span class="spin"></span><svg class="i" data-pp><use href="#i-play"/></svg></button>
           <button class="icon-btn skip" data-act="next" data-tip="Next" aria-label="Next"><svg class="i"><use href="#i-next"/></svg></button>
           <button class="icon-btn" data-rep data-act="repeat" data-tip="Repeat" aria-label="Repeat"><svg class="i"><use href="#i-repeat"/></svg><span class="rep1">1</span></button>
+          <button class="icon-btn book-only" data-act="book-fwd" data-tip="Forward 30 seconds" aria-label="Forward 30 seconds"><svg class="i"><use href="#i-fwd30"/></svg></button>
         </div>
         <div class="pb-prog"><span id="pb-cur">0:00</span><div class="seek" id="pb-seek"><div class="wv"></div><input type="range" class="range" id="pb-range" min="0" max="1000" value="0" aria-label="Seek"></div><span id="pb-dur">0:00</span></div>
       </div>
       <div class="pb-right">
+        <button class="icon-btn book-only speed-btn" id="btn-speed" data-act="book-speed" data-tip="Playback speed" aria-label="Playback speed"><span data-speed>1×</span></button>
+        <button class="icon-btn book-only" id="btn-chapters" data-act="book-chapters" data-tip="Chapters" aria-label="Chapters"><svg class="i"><use href="#i-list"/></svg></button>
         <button class="icon-btn" id="btn-np" data-act="toggle-np" data-tip="Now playing view" aria-label="Now playing view"><svg class="i"><use href="#i-npv"/></svg></button>
         <button class="icon-btn" id="btn-karaoke" data-act="karaoke" data-tip="Sing along" aria-label="Sing along"><svg class="i"><use href="#i-karaoke"/></svg></button>
         <button class="icon-btn" id="btn-lyrics" data-act="lyrics" data-tip="Lyrics" aria-label="Lyrics"><svg class="i"><use href="#i-mic"/></svg></button>
@@ -100,10 +104,12 @@
       <div class="pb-prog"><span id="fs-cur">0:00</span><div class="seek" id="fs-seek"><div class="wv"></div><input type="range" class="range" id="fs-range" min="0" max="1000" value="0" aria-label="Seek"></div><span id="fs-dur">0:00</span></div>
       <div class="fs-ctrl">
         <button class="icon-btn" data-shuf data-act="shuffle" aria-label="Shuffle"><svg class="i"><use href="#i-shuffle"/></svg></button>
+        <button class="icon-btn book-only" data-act="book-back" aria-label="Back 15 seconds"><svg class="i"><use href="#i-back15"/></svg></button>
         <button class="icon-btn" data-act="prev" aria-label="Previous"><svg class="i"><use href="#i-prev"/></svg></button>
         <button class="pb-play" data-act="toggle" aria-label="Play"><span class="spin"></span><svg class="i" data-pp><use href="#i-play"/></svg></button>
         <button class="icon-btn" data-act="next" aria-label="Next"><svg class="i"><use href="#i-next"/></svg></button>
         <button class="icon-btn" data-rep data-act="repeat" aria-label="Repeat"><svg class="i"><use href="#i-repeat"/></svg><span class="rep1">1</span></button>
+        <button class="icon-btn book-only" data-act="book-fwd" aria-label="Forward 30 seconds"><svg class="i"><use href="#i-fwd30"/></svg></button>
         <div class="fs-side"><button class="icon-btn pb-like" data-act="like-cur" aria-label="Add to Liked Songs"><svg class="i"><use href="#i-heart"/></svg></button><div class="vol fs-vol" id="fs-vol-wrap"><button class="icon-btn" id="fs-mute" data-act="mute" aria-label="Mute"><svg class="i"><use href="#i-volume"/></svg></button><input type="range" class="range" id="fs-vol" min="0" max="100" value="100" aria-label="Volume"><span class="fs-vol-pct" id="fs-vol-pct">100</span></div></div>
       </div>
     </div>

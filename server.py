@@ -224,6 +224,7 @@ def rebuild_in_memory_tree():
     # Music other servers share with this one joins the index (see LIBRARY SHARING BETWEEN SERVERS). The first
     # build runs while the module loads, before that section exists; startup builds again once it does.
     shared = fed_library_entries() if "fed_library_entries" in globals() else []
+    books = book_rules() if "book_rules" in globals() else None      # see AUDIOBOOKS (not there yet on the first build)
     with library_cache_lock:
         cached_prebuilt_count = len(library_cache_data)
         for rel_path, item in list(library_cache_data.items()) + shared:
@@ -245,6 +246,7 @@ def rebuild_in_memory_tree():
                 "rel_path": rel_path,
                 "share_token": item.get("share_token", encode_rel_path(rel_path))
             })
+            if books and is_book(rel_path, item, books): track_entry["book"] = True
             artists[main_art][alb].append(track_entry)
 
     tree = []
@@ -308,7 +310,7 @@ def duration_flusher():
             _durations_pending[0] = 0
             persist_library_cache()
 
-AUDIO_TYPES = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+AUDIO_TYPES = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac",
                ".ogg": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav"}
 
 def _save_cover(rel_path, data):
@@ -540,6 +542,7 @@ def require_admin_for_admin_api():
 @app.route("/friends")
 @app.route("/user")
 @app.route("/radio")
+@app.route("/books")
 def spa_router():
     nxt = request.args.get("next", "")
     if nxt and _SHARE_OPEN.fullmatch(nxt) and get_current_user(): return redirect(nxt)
@@ -1957,7 +1960,7 @@ def write_track_tags(path, meta, cover=None, only_missing=False, replace_cover=T
         if cover and (replace_cover or not tags.getall("APIC")):
             tags.setall("APIC", [APIC(encoding=3, mime=_image_mime(cover), type=3, desc="Front Cover", data=cover)])
         tags.save(str(path))
-    elif ext in (".m4a", ".mp4"):
+    elif ext in (".m4a", ".m4b", ".mp4"):
         f = MP4(str(path))
         if f.tags is None: f.add_tags()
         keys = {"title": "\xa9nam", "artists": "\xa9ART", "album": "\xa9alb", "albumartist": "aART", "date": "\xa9day",
@@ -4356,6 +4359,12 @@ ADMIN_SCHEMA = [
          "help": "Listeners can play internet radio stations in the player, with the song that's on when the station sends it. Admins add stations for everyone under Radio in the player. Streams go through this server, so http stations play on an HTTPS server and listeners' addresses stay private (each listener uses the station's bandwidth on your server's connection)."},
         {"key": "radio_user_stations", "type": "bool", "label": "Listeners can add their own stations", "default": True,
          "help": "Each listener's own stations are only theirs. They can only point at stations on the internet, not at addresses on your own network; stations admins add can."},
+        {"key": "feature_books", "type": "bool", "label": "Audiobooks", "default": True,
+         "help": "Songs in the folders or with the genres below (and every .m4b file) are books: they play in order, start where each listener stopped (on any of their devices), can play faster or slower, show their chapters and never crossfade. They're on an Audiobooks page in the player."},
+        {"key": "book_folders", "type": "text", "label": "Audiobook folders", "default": "Audiobooks, Audiobook, Audio books", "max": 400,
+         "help": "Folder names, separated by commas. Everything in a folder with one of these names (at any depth in the music folder) is a book."},
+        {"key": "book_genres", "type": "text", "label": "Audiobook genres", "default": "Audiobook, Audiobooks, Audio book", "max": 400,
+         "help": "Genres, separated by commas. Add Podcast, Spoken Word or Lecture here to treat those long recordings like books too."},
         {"key": "feature_subsonic", "type": "bool", "label": "Subsonic apps", "default": True,
          "help": "Lets listeners use Subsonic-compatible apps (Symfonium, Feishin, DSub, Substreamer…) with an app password from their Settings. The API lives at /rest."},
         {"key": "feature_scrobbling", "type": "bool", "label": "Scrobbling", "default": True,
@@ -4996,7 +5005,7 @@ def get_public_settings():
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
-                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
+                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
@@ -5061,7 +5070,7 @@ def download_app(kind):
 # --- Request gates: maintenance, private server, feature switches ---
 _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
                   "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/")
-_PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio",
+_PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books",
                "/mobile", "/mobile.html"}
 
 def _maintenance_page(c):
@@ -5107,6 +5116,8 @@ def admin_v2_gates():
         return jsonify({"error": "Smart playlists are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/waveform") and not c.get("feature_waveform", True):
         return jsonify({"error": "The waveform seek bar is turned off on this server.", "disabled": True, "off": True}), 403
+    if p.startswith("/api/books") and not c.get("feature_books", True):
+        return jsonify({"error": "Audiobooks are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/radio") and not c.get("feature_radio", True):
         return jsonify({"error": "Internet radio is turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/party") and not c.get("feature_party", True):
@@ -5533,6 +5544,7 @@ def av2_config():
         cfg_save(updates)
         if changed:
             activity("settings", "Changed " + ", ".join(SCHEMA_FIELDS[k]["label"] for k in changed), admin_name())
+        if set(changed) & {"feature_books", "book_folders", "book_genres"}: rebuild_in_memory_tree()   # which songs are books
         return jsonify({"ok": True, "changed": changed, "values": {k: cfg().get(k) for k in SCHEMA_FIELDS}})
     c = cfg()
     return jsonify({"schema": ADMIN_SCHEMA, "values": {k: c.get(k) for k in SCHEMA_FIELDS}})
@@ -6127,7 +6139,8 @@ def ss_user_ctx(username):
         return {"username": username, "liked": set(rec.get("liked_songs", [])),
                 "plays": {h.get("rel_path"): h.get("count", 1) for h in rec.get("history", [])},
                 "albums": set(star.get("albums", [])), "artists": set(star.get("artists", [])),
-                "admin": bool(rec.get("is_admin"))}
+                "admin": bool(rec.get("is_admin")),
+                "marks": {r: e.get("pos", 0) for r, e in (rec.get("book_progress") or {}).items() if e.get("pos") and not e.get("done")}}
 
 def ss_song(sid, lib, ctx):
     e = lib["songs"][sid]; t = e["t"]; al = lib["albums"][e["albumId"]]
@@ -6145,6 +6158,8 @@ def ss_song(sid, lib, ctx):
     if _ss_year(t): out["year"] = _ss_year(t)
     if rel in ctx["liked"]: out["starred"] = _iso(t.get("mtime") or time.time())
     if ctx["plays"].get(rel): out["playCount"] = ctx["plays"][rel]
+    if t.get("book"): out["type"] = "audiobook"
+    if ctx.get("marks", {}).get(rel): out["bookmarkPosition"] = int(ctx["marks"][rel] * 1000)
     return out
 
 def ss_album(alid, lib, ctx, songs=False):
@@ -6741,11 +6756,38 @@ def ss_scrobble(user):
 @ss("getPlayQueue")
 def ss_play_queue(user): return ss_response({"playQueue": {}})
 
-@ss("savePlayQueue", "createBookmark", "deleteBookmark")
+@ss("savePlayQueue")
 def ss_noop(user): return ss_response()
 
+# Bookmarks are where the listener is in a book (or any song), the same positions the web player resumes from.
+def _ss_song_rel(sid):
+    e = ss_library()["songs"].get(sid or "")
+    if not e: raise SSError(70, "Song not found")
+    return e["t"]["rel_path"]
+
 @ss("getBookmarks")
-def ss_bookmarks(user): return ss_response({"bookmarks": {"bookmark": []}})
+def ss_bookmarks(user):
+    lib, ctx = ss_library(), ss_user_ctx(user)
+    out = []
+    for rel, e in sorted(book_progress(user).items(), key=lambda x: -x[1].get("at", 0)):
+        sid = lib["by_rel"].get(rel)
+        if not sid or e.get("done") or not e.get("pos"): continue
+        out.append({"position": int(e["pos"] * 1000), "username": user, "comment": "", "created": _iso(e.get("at")),
+                    "changed": _iso(e.get("at")), "entry": ss_song(sid, lib, ctx)})
+    return ss_response({"bookmarks": {"bookmark": out}})
+
+@ss("createBookmark")
+def ss_create_bookmark(user):
+    rel = _ss_song_rel(_need("id"))
+    try: pos = int(_need("position")) / 1000
+    except ValueError: raise SSError(0, "The position must be a number of milliseconds")
+    book_set(user, rel, pos, done=False)
+    return ss_response()
+
+@ss("deleteBookmark")
+def ss_delete_bookmark(user):
+    book_set(user, _ss_song_rel(_need("id")), clear=True)
+    return ss_response()
 
 @ss("getInternetRadioStations")
 def ss_radio(user):
@@ -14191,6 +14233,208 @@ def radio_now_api(sid):
     if not song: artist, song = "", title
     return jsonify({"title": title, "artist": artist.strip(), "song": song.strip(), "since": n.get("at") if title else None},
                    ), 200, {"Cache-Control": "no-store"}
+
+
+
+# --- AUDIOBOOKS ---
+# Songs in an audiobook folder or with an audiobook genre (Features → Audiobooks), and every .m4b file, are books. The
+# library index marks them ("book": true) and the players treat them differently: they play in order, never crossfade,
+# can play faster or slower, start where the listener stopped and show their chapters. Where each listener is in each
+# book is kept in their account (book_progress: rel → position), so it carries over between their devices; Subsonic
+# apps see the same positions as bookmarks. Chapters are read when a book is opened: from the file's own chapters
+# (m4b/MP4, MP3 CHAP frames, Vorbis CHAPTERxxx comments) or from a .cue sheet next to it.
+BOOK_PROGRESS_MAX = 500
+BOOK_CHAPTERS_MAX = 1000
+
+def books_on(): return bool(cfg().get("feature_books", True))
+
+def book_rules():
+    """What makes a song a book, from the settings (None when audiobooks are off)."""
+    c = cfg()
+    if not c.get("feature_books", True): return None
+    split = lambda v: {x.strip().lower() for x in re.split(r"[,;\n]", str(v or "")) if x.strip()}
+    return {"folders": split(c.get("book_folders")), "genres": split(c.get("book_genres"))}
+
+def is_book(rel, item, rules):
+    if not rules: return False
+    if str(rel).lower().endswith(".m4b"): return True
+    if rules["folders"] and any(p.strip().lower() in rules["folders"] for p in str(rel).replace("\\", "/").split("/")[:-1]):
+        return True
+    g = str((item or {}).get("genre") or "")
+    return bool(g and rules["genres"] and any(x.strip().lower() in rules["genres"] for x in re.split(r"[;,/]", g)))
+
+def _ch_time(v):
+    """"01:02:03.5", "62:03" or seconds as seconds (None when it isn't a time)."""
+    v = str(v or "").strip()
+    try:
+        if ":" not in v: return float(v)
+        parts = [float(x) for x in v.split(":")]
+        if len(parts) > 3: return None
+        sec = 0.0
+        for x in parts: sec = sec * 60 + x
+        return sec
+    except ValueError: return None
+
+def _chapters_ffprobe(path):
+    if not shutil.which("ffprobe"): return None
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_chapters", str(path)],
+                             capture_output=True, text=True, timeout=30).stdout
+        chs = json.loads(out or "{}").get("chapters") or []
+    except (OSError, subprocess.SubprocessError, ValueError): return None
+    return [(_ch_time(c.get("start_time")), str((c.get("tags") or {}).get("title") or "")) for c in chs]
+
+def _chapters_tags(path):
+    """Chapters from the tags with mutagen (where ffprobe isn't installed)."""
+    if not HAS_MUTAGEN: return []
+    ext = path.suffix.lower()
+    try:
+        if ext == ".mp3":
+            from mutagen.id3 import ID3
+            out = []
+            for f in ID3(str(path)).getall("CHAP"):
+                t = f.sub_frames.get("TIT2") if hasattr(f, "sub_frames") else None
+                out.append((f.start_time / 1000, str(t.text[0]) if t and t.text else ""))
+            return out
+        if ext in (".m4a", ".m4b", ".mp4"):
+            return [(c.start, c.title or "") for c in (MP4(str(path)).chapters or [])]
+        import mutagen
+        audio = mutagen.File(str(path))
+        tags = (audio.tags if audio is not None else None) or {}
+        out = []
+        for k in list(tags.keys()):
+            m = re.fullmatch(r"chapter(\d{1,4})", str(k), re.I)
+            if m: out.append((_ch_time(_first(tags, k)), _first(tags, k + "NAME", k + "name", k.lower() + "name") or ""))
+        return out
+    except Exception: return []
+
+def _cue_for(path):
+    """The cue sheet that describes this file: <name>.cue, or another .cue in its folder that names it."""
+    cands = [path.with_suffix(".cue"), path.parent / (path.name + ".cue")]
+    try: cands += sorted(p for p in path.parent.iterdir() if p.suffix.lower() == ".cue" and p not in cands)
+    except OSError: pass
+    for c in cands:
+        try:
+            if not c.is_file() or c.stat().st_size > 1_000_000: continue
+            raw = c.read_bytes()
+        except OSError: continue
+        try: text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError: text = raw.decode("latin-1")
+        if c.stem.lower() in (path.stem.lower(), path.name.lower()) or path.name.lower() in text.lower(): return text
+    return None
+
+def _chapters_cue(path):
+    text = _cue_for(path)
+    if not text: return []
+    files = re.findall(r'(?im)^\s*FILE\s+"?(.+?)"?\s+\w+\s*$', text)
+    mine = len(files) <= 1
+    out, title, in_track = [], "", False
+    for line in text.splitlines():
+        line = line.strip()
+        m = re.match(r'FILE\s+"?(.+?)"?\s+\w+$', line, re.I)
+        if m: mine = len(files) <= 1 or Path(m.group(1).replace("\\", "/")).name.lower() == path.name.lower(); continue
+        if not mine: continue
+        if re.match(r"TRACK\s+\d+", line, re.I): in_track, title = True, ""; continue
+        m = re.match(r'TITLE\s+"?(.*?)"?$', line, re.I)
+        if m and in_track: title = m.group(1); continue
+        m = re.match(r"INDEX\s+01\s+(\d+):(\d{1,2}):(\d{1,2})$", line, re.I)
+        if m and in_track: out.append((int(m.group(1)) * 60 + int(m.group(2)) + int(m.group(3)) / 75, title))
+    return out
+
+def _tidy_chapters(raw, duration=None):
+    pts = sorted((s, t) for s, t in (raw or []) if s is not None and s >= 0 and (not duration or s < duration))
+    out = []
+    for s, t in pts:
+        if out and s - out[-1]["start"] < 1: continue                      # the same point twice
+        out.append({"start": round(s, 3), "title": re.sub(r"\s+", " ", str(t or "")).strip()[:200]})
+    if len(out) < 2: return []                                              # one "chapter" is just the file
+    if out[0]["start"] > 1: out.insert(0, {"start": 0, "title": ""})
+    for i, c in enumerate(out[:BOOK_CHAPTERS_MAX]):
+        if not c["title"]: c["title"] = f"Chapter {i + 1}"
+    return out[:BOOK_CHAPTERS_MAX]
+
+def read_chapters(path, duration=None):
+    raw = _chapters_ffprobe(path)
+    if raw is None: raw = _chapters_tags(path)
+    return _tidy_chapters(raw, duration) or _tidy_chapters(_chapters_cue(path), duration)
+
+_book_chapters = collections.OrderedDict()   # (rel, mtime) -> chapters
+_book_lock = threading.Lock()
+
+def book_chapters(rel):
+    if not rel or is_source_path(rel) or rel.startswith("@"): return []
+    path = resolve_safe_music_file(rel)
+    if not path or path.suffix.lower() not in AUDIO_TYPES: return []
+    key = (rel, path.stat().st_mtime)
+    with _book_lock:
+        if key in _book_chapters:
+            _book_chapters.move_to_end(key); return _book_chapters[key]
+    with library_cache_lock: dur = (library_cache_data.get(rel) or {}).get("duration")
+    ch = read_chapters(path, dur)
+    with _book_lock:
+        _book_chapters[key] = ch
+        while len(_book_chapters) > 500: _book_chapters.popitem(last=False)
+    return ch
+
+def book_progress(u):
+    with users_lock: return dict((users_data.get(u) or {}).get("book_progress") or {})
+
+def book_set(u, rel, pos=None, dur=None, done=None, clear=False):
+    """Where a listener is in a book's file (pos in seconds); done when they reached its end. Returns the entry."""
+    with users_lock:
+        rec = users_data.get(u)
+        if rec is None: return None
+        prog = rec.setdefault("book_progress", {})
+        if clear:
+            prog.pop(rel, None); save_users(u); return None
+        old = prog.get(rel) or {}
+        e = {"pos": round(max(0.0, min(float(pos if pos is not None else old.get("pos", 0)), 172800.0)), 1), "at": int(time.time())}
+        d = float(dur) if dur else old.get("dur")
+        if d and 0 < d <= 172800: e["dur"] = round(d, 1)
+        if done is None: done = bool(e.get("dur") and e["pos"] >= e["dur"] - min(15, e["dur"] * .05))   # the last 15 s (or 5%)
+        if done: e["done"] = True
+        prog[rel] = e
+        if len(prog) > BOOK_PROGRESS_MAX:
+            for k in sorted(prog, key=lambda r: prog[r].get("at", 0))[:len(prog) - BOOK_PROGRESS_MAX]: prog.pop(k, None)
+        save_users(u)
+        return e
+
+def _book_rel_ok(rel):
+    if not isinstance(rel, str) or not rel or len(rel) > 1000 or is_source_path(rel): return False
+    return rel in ss_library()["by_rel"]                  # the library index, with music other servers share
+
+@app.route("/api/books")
+def books_api():
+    """Where the signed-in listener is in each book they've started (signed out, the players keep it themselves)."""
+    u = get_current_user()
+    return jsonify({"signed_in": bool(u), "progress": book_progress(u) if u else {}}), 200, {"Cache-Control": "no-store"}
+
+@app.route("/api/books/progress", methods=["POST"])
+def books_progress_api():
+    u = get_current_user()
+    if not u: return jsonify({"error": "Sign in to keep your place in books on every device.", "login_required": True}), 401
+    d = request.get_json(silent=True) or {}
+    items = d.get("items") if isinstance(d.get("items"), list) else [d]
+    out = {}
+    for it in items[:50]:
+        if not isinstance(it, dict): continue
+        rel = it.get("rel")
+        if not _book_rel_ok(rel): continue
+        try:
+            pos = None if it.get("pos") is None else float(it["pos"])
+            dur = None if it.get("dur") is None else float(it["dur"])
+        except (TypeError, ValueError): return jsonify({"error": "That position doesn't look right."}), 400
+        if (pos is not None and pos != pos) or (dur is not None and dur != dur): return jsonify({"error": "That position doesn't look right."}), 400
+        out[rel] = book_set(u, rel, pos, dur, it.get("done") if isinstance(it.get("done"), bool) else None, clear=bool(it.get("clear")))
+    if not out and items: return jsonify({"error": "That isn't a song in the library."}), 400
+    return jsonify({"ok": True, "progress": out})
+
+@app.route("/api/books/chapters")
+def books_chapters_api():
+    rel = request.args.get("rel") or ""
+    if is_source_path(rel) or rel.startswith("@"): return jsonify({"chapters": []})
+    if not resolve_safe_music_file(rel): return jsonify({"error": "That file isn't in the library."}), 404
+    return jsonify({"chapters": book_chapters(rel)}), 200, {"Cache-Control": "private, max-age=3600"}
 
 
 # --- Startup ---

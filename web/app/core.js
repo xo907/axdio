@@ -14,7 +14,7 @@
 /* Hooks a UI overrides. Defaults are no-ops so the engine never depends on a view. */
 const UI = {
   track() {}, playState() {}, modes() {}, queue() {}, like() {}, progress() {}, sleep() {}, volume() {},
-  lyrics() {}, lyricLine() {}, remote() {}, online() {}, appOffer() {},
+  lyrics() {}, lyricLine() {}, remote() {}, online() {}, appOffer() {}, book() {},
   dirty() {}, refresh() {},
   toast() {}, confirm: async () => true, pickPlaylist() {},
 };
@@ -156,6 +156,9 @@ const ICONS = {
   copy: '<path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>',
   logout: '<path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>',
   collapse: '<path d="M3 5v14h2V5H3zm10.59 1.41L12.17 5 5.17 12l7 7 1.42-1.41L9 13h12v-2H9l4.59-4.59z"/>',
+  book: '<path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/>',
+  back15: '<path d="M12 5.6a7.6 7.6 0 1 1-7.6 7.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M12.4 2.2v6.8L8 5.6z"/><text x="12.2" y="16.3" font-size="8.6" font-weight="800" letter-spacing="-.4" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif">15</text>',
+  fwd30: '<path d="M12 5.6a7.6 7.6 0 1 0 7.6 7.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M11.6 2.2v6.8L16 5.6z"/><text x="11.8" y="16.3" font-size="8.6" font-weight="800" letter-spacing="-.4" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif">30</text>',
   blank: '',
 };
 (function injectIcons() {
@@ -184,7 +187,7 @@ const K = {
 const S = Object.assign({
   autoplay: true, dynColor: true, boost: 1, eqOn: false, eqPreset: 'flat', eq: [0, 0, 0, 0, 0, 0], normalize: false,
   libView: 'list', libSort: 'recent', deviceName: '', shuffle: false, repeat: 0,
-  volume: 1, muted: false, crossfade: 0, gapless: true, quality: 'original', cellQuality: '', smart: true, matchVol: false, wave: true,
+  volume: 1, muted: false, crossfade: 0, gapless: true, quality: 'original', cellQuality: '', smart: true, matchVol: false, wave: true, bookSpeed: 1,
 }, LS.get(K.settings, {}));
 const FRESH_DEVICE = LS.raw(K.settings) == null;
 const saveS = () => LS.set(K.settings, S);
@@ -401,6 +404,7 @@ function buildLibrary(raw) {
           artist: String(t.display_artist || ar.name), artistId: ar.id, albumId: al.id,
           no: trackNo(t), mtime: +t.mtime || 0, hc: t.has_cover !== false, st: '', sa: '', s: '', src: t.src || '', date: String(t.date || ''),
         };
+        if (t.book) { tr.book = true; tr.dur = +t.duration || 0; }      // an audiobook (see Book)
         if (t.src) sources[t.src] = t.src_name || 'another server';
         tracks.push(tr); byRel.set(tr.rel, tr); al.trackIds.push(tr.id); ar.trackIds.push(tr.id); al.seen.set(dupKey, tr.id);
         if (tr.mtime > al.mtime) al.mtime = tr.mtime;
@@ -413,6 +417,7 @@ function buildLibrary(raw) {
     al.trackIds.sort((a, b) => (tracks[a].no || 1e4) - (tracks[b].no || 1e4));
     const m = SUFFIX.exec(al.name), n = al.trackIds.length;
     al.type = al.comp ? 'Compilation' : m ? (m[1].toLowerCase() === 'ep' ? 'EP' : 'Single') : n <= 3 ? 'Single' : n <= 6 ? 'EP' : 'Album';
+    if (al.trackIds.every(id => tracks[id].book)) { al.book = true; al.type = 'Audiobook'; }
     const withArt = al.trackIds.find(id => tracks[id].hc);
     al.hc = withArt != null;
     al.cover = tracks[withArt != null ? withArt : al.trackIds[0]].rel;
@@ -506,7 +511,7 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
   relatedArtists(ar, 10).forEach(r => take(r.trackIds, 5));
   if (pool.length < n) topArtists(8).forEach(r => take(r.trackIds, 3));
   while (pool.length < n * 1.5 && L.tracks.length > n * 2) pool.push(Math.floor(rand() * L.tracks.length));
-  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio);
+  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].book);
   return [seedId, ...out].slice(0, n);
 }
 
@@ -557,7 +562,8 @@ function buildMixes() {
     const ids = uniq(seedIds.flatMap(id => radioIds(id, 12))).filter(id => !U.likedSet.has(L.tracks[id].rel));
     list.push({ id: 'liked-mix', name: 'Liked Songs Mix', desc: 'Songs that sound like the ones you love.', ids: shuffled(ids, rand).slice(0, 40), cover: { type: 'typo', m1: '#4a2fbd', m2: '#8ea8e6' } });
   }
-  MIX.key = key; MIX.list = list; MIX.byId = new Map(list.map(m => [m.id, m]));
+  list.forEach(m => { m.ids = m.ids.filter(id => !L.tracks[id].book); });   // books aren't for mixes
+  MIX.key = key; MIX.list = list.filter(m => m.ids.length); MIX.byId = new Map(MIX.list.map(m => [m.id, m]));
   return list;
 }
 function getMix(id) {
@@ -1075,6 +1081,7 @@ async function syncUser() {
     if (!d.authenticated) { UI.toast('Your session expired. Please log in again.'); signOut(true); return false; }
     applyUser(d); cacheUser();
     Smart.refresh();
+    Book.load();
     return true;
   } catch (e) { return false; }
 }
@@ -1867,6 +1874,14 @@ function warmLocal(ids) {
 }
 const curTrack = () => (P.cur != null ? L.tracks[P.cur] : null);
 const curTime = () => (P.pending ? P.pending.t : audio.currentTime || 0);
+// Audiobooks play at their own speed (S.bookSpeed); everything else at normal speed. Each deck follows its own song.
+function applyRate() {
+  D.els.forEach((el, i) => {
+    const r = Book.is(D.rel[i] && L.byRel.get(D.rel[i])) ? Book.speed() : 1;
+    el.defaultPlaybackRate = r;
+    if (el.playbackRate !== r) el.playbackRate = r;
+  });
+}
 const ctxPlaying = ctx => !!(ctx && P.ctx && P.ctx.key === ctx.key);
 const isPlaying = () => (Remote.on ? Remote.playing() : !audio.paused && !P.pending);
 
@@ -1877,9 +1892,9 @@ function applyVolume() {
 function setVolume(v) { if (Remote.on) { Remote.setVolume(v); return; } S.volume = clamp(v, 0, 1); if (S.volume > 0) S.muted = false; applyVolume(); saveSSoon(); UI.volume(); }
 function toggleMute() { if (Remote.on) { Remote.cmd('mute', { on: !mutedNow() }); return; } S.muted = !S.muted; if (!S.muted && S.volume < .02) S.volume = .5; applyVolume(); saveSSoon(); UI.volume(); }
 
-function buildOrder(len, start) {
+function buildOrder(len, start, inOrder) {
   const idx = Array.from({ length: len }, (_, i) => i);
-  if (!P.shuffle) return { order: idx, pos: clamp(start, 0, len - 1) };
+  if (!P.shuffle || inOrder) return { order: idx, pos: clamp(start, 0, len - 1) };
   const first = start >= 0 ? start : Math.floor(Math.random() * len);
   return { order: [first, ...shuffled(idx.filter(i => i !== first))], pos: 0 };
 }
@@ -1887,9 +1902,12 @@ function playCtx(ctx, start = -1, opts = {}) {
   if (!ctx || !ctx.ids.length) { UI.toast('Nothing to play here yet'); return; }
   if (PartyHook.h && PartyHook.h.playCtx(ctx, start)) return;
   if (Remote.on && Remote.playCtx(ctx, start, opts)) return;
-  if (opts.shuffle != null && opts.shuffle !== P.shuffle) setShuffle(opts.shuffle, true);
-  P.ctx = { type: ctx.type, ref: ctx.ref, name: ctx.name, ids: ctx.ids.slice(), key: ctx.key, recent: ctx.recent };
-  const o = buildOrder(ctx.ids.length, start < 0 && !P.shuffle ? 0 : start);
+  const book = Book.ctxIs(ctx.ids);
+  if (opts.shuffle != null && opts.shuffle !== P.shuffle && !book) setShuffle(opts.shuffle, true);
+  P.ctx = { type: ctx.type, ref: ctx.ref, name: ctx.name, ids: ctx.ids.slice(), key: ctx.key, recent: ctx.recent, book };
+  // A book plays in order, from where the listener is in it (unless they picked a file).
+  if (book && start < 0) start = Book.startIndex(ctx.ids);
+  const o = buildOrder(ctx.ids.length, start < 0 && !P.shuffle ? 0 : start, book);
   P.order = o.order; P.pos = o.pos; P.fromQueue = false;
   load(P.ctx.ids[P.order[P.pos]], true);
   if (ctx.recent) touchRecent(ctx.recent);
@@ -1925,6 +1943,8 @@ function setDeckSrc(i, r) {
 async function load(id, autoplay, seek = 0) {
   const t = L.tracks[id]; if (!t) return;
   if (t.radio) seek = 0;                           // live: always now
+  { const old = curTrack(); if (old && old !== t && !P.pending && !Remote.on) Book.note(old, audio.currentTime, audio.duration, true); }
+  if (!seek && Book.is(t)) seek = Book.resumeAt(t);   // a book starts where the listener stopped
   Remote.leave();                                  // playing here: no longer showing another device
   if (autoplay) Remote.hold = Date.now() + 5000;
   const seq = ++P.seq;
@@ -1938,7 +1958,7 @@ async function load(id, autoplay, seek = 0) {
     const old = D.i;
     D.ready = null; D.i = prepared;
     if (!D.xf) { D.els[old].pause(); setDeckSrc(old, null); D.fade[D.i] = 1; }
-    applyVolume();
+    applyVolume(); applyRate();
     trackChanged();
     P.dur = D.a.duration || 0; P.lastT = D.a.currentTime || 0;
     if (autoplay && D.a.paused) play(); else syncPlayState();
@@ -1956,7 +1976,7 @@ async function load(id, autoplay, seek = 0) {
     return;
   }
   setDeckSrc(D.i, r);
-  D.rel[D.i] = t.rel; D.level[D.i] = SM.level(t.rel); applyVolume();
+  D.rel[D.i] = t.rel; D.level[D.i] = SM.level(t.rel); applyVolume(); applyRate();
   if (autoplay) play(); else D.a.load();
   saveState();
   // The first play of an External song takes a few seconds while its source gets it ready: say so, if it does.
@@ -1978,21 +1998,22 @@ function pause() { if (Remote.on) { if (Remote.playing()) Remote.cmd('pause'); r
 function togglePlay() { haptic(); if (PartyHook.h && PartyHook.h.toggle()) return; if (Remote.on) { Remote.cmd(Remote.playing() ? 'pause' : 'play'); return; } if (audio.paused || P.pending) play(); else pause(); }
 function shuffleAll() {
   if (!L.tracks.length) return;
-  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext && !t.radio).map(t => t.id)), -1, { shuffle: true });
+  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext && !t.radio && !t.book).map(t => t.id)), -1, { shuffle: true });
   UI.toast('Shuffling your whole library');
 }
 function next(auto = false, fromError = false) {
   if (PartyHook.h) { PartyHook.h.next(auto, fromError); return; }
   if (Remote.on) { if (!auto) Remote.cmd('next'); return; }
   if (auto && !fromError && P.repeat === 2) { audio.currentTime = SM.startAt((curTrack() || {}).rel); play(); return; }
+  if (!auto && Book.nextChapter()) return;
   if (P.queue.length) { P.fromQueue = true; load(P.queue.shift(), true); UI.queue(); return; }
   if (!P.ctx) return;
   let np = P.pos + (P.fromQueue ? 0 : 1);
   if (P.fromQueue) { P.fromQueue = false; np = P.pos + 1; }
   if (np >= P.order.length) {
     if (P.repeat === 1 || P.ctx.type === 'radio') { if (P.shuffle) P.order = shuffled(P.order); np = 0; }
-    else if (S.autoplay && P.cur != null) { startAutoplay(); return; }
-    else { pause(); audio.currentTime = 0; UI.toast(`End of ${P.ctx.name}`); return; }
+    else if (S.autoplay && P.cur != null && !P.ctx.book && !Book.is(curTrack())) { startAutoplay(); return; }
+    else { pause(); if (!Book.is(curTrack())) audio.currentTime = 0; UI.toast(`End of ${P.ctx.name}`); return; }
   }
   P.pos = np;
   load(P.ctx.ids[P.order[np]], true);
@@ -2002,6 +2023,7 @@ function prev() {
   haptic();
   if (PartyHook.h) { PartyHook.h.prev(); return; }
   if (Remote.on) { Remote.cmd('prev'); return; }
+  if (Book.prevChapter()) return;
   if (audio.currentTime > 3 || !P.ctx) { audio.currentTime = 0; return; }
   if (P.fromQueue) { P.fromQueue = false; load(P.ctx.ids[P.order[P.pos]], true); UI.queue(); return; }
   if (P.pos > 0) P.pos--;
@@ -2023,6 +2045,7 @@ function startAutoplay() {
 }
 function setShuffle(on, silent) {
   if (Remote.on) { const v = !Remote.st.shuffle; Remote.cmd('shuffle', { on: v }); if (!silent) UI.toast(v ? 'Shuffle on' : 'Shuffle off'); return; }
+  if (P.ctx && P.ctx.book) { if (!silent) UI.toast('Books play in order'); updateModes(); return; }
   P.shuffle = on; S.shuffle = on; saveS();
   if (P.ctx) {
     const cur = P.order[P.pos], idx = P.ctx.ids.map((_, i) => i);
@@ -2102,7 +2125,7 @@ async function prepareNext() {
   D.preparing = null;
   const bi = 1 - D.i;
   setDeckSrc(bi, r);
-  D.rel[bi] = t.rel; D.level[bi] = SM.level(t.rel);
+  D.rel[bi] = t.rel; D.level[bi] = SM.level(t.rel); applyRate();
   SM.want([t.rel]);
   D.els[bi].preload = 'auto';
   D.els[bi].load();
@@ -2143,11 +2166,11 @@ function endCrossfade(abort) {
 // crossfade over a song's own fade-out, keeps albums that flow into the next track gapless, and can even out volume.
 const SM = {
   data: new Map(), asked: new Map(), cut: 0,
-  on: () => S.smart !== false && feat('smart') && !PartyHook.h,
+  on: rel => S.smart !== false && feat('smart') && !PartyHook.h && !(rel && Book.is(L.byRel.get(rel))),   // books play as they are
   get(rel) { return (rel && this.data.get(rel)) || null; },
   want(rels, nowRel) {
     const t = now();
-    rels = uniq(rels.filter(r => r && r[0] !== '@' && !this.data.has(r) && t - (this.asked.get(r) || 0) > 15000));
+    rels = uniq(rels.filter(r => r && r[0] !== '@' && !this.data.has(r) && t - (this.asked.get(r) || 0) > 15000 && !Book.is(L.byRel.get(r))));
     if (!rels.length || !feat('smart')) return;
     rels.forEach(r => this.asked.set(r, t));
     const q = rels.map(r => 'rel=' + encodeURIComponent(r)).join('&') + (nowRel ? '&now=' + encodeURIComponent(nowRel) : '');
@@ -2161,11 +2184,11 @@ const SM = {
   // Quieter than about -14 LUFS stays as it is; louder masters come down to match (element volume can't go above 1).
   level(rel) { const a = this.get(rel); return !a || !S.matchVol || IOS ? 1 : clamp(Math.pow(10, (-14 - a.lufs) / 20), .25, 1); },
   refresh() { D.els.forEach((el, i) => { D.level[i] = this.level(D.rel[i]); }); applyVolume(); },
-  startAt(rel) { const a = this.on() && this.get(rel); return a && a.start > .3 && a.start < (a.dur || 0) - 8 ? a.start : 0; },
-  endAt(rel, dur) { const a = this.on() && this.get(rel); return a && dur - a.end > .5 && a.end > 8 && a.end <= dur ? a.end : dur; },
+  startAt(rel) { const a = this.on(rel) && this.get(rel); return a && a.start > .3 && a.start < (a.dur || 0) - 8 ? a.start : 0; },
+  endAt(rel, dur) { const a = this.on(rel) && this.get(rel); return a && dur - a.end > .5 && a.end > 8 && a.end <= dur ? a.end : dur; },
   // A crossfade lasts as long as the setting, or longer to ride out a song's own fade-out (up to 12 s).
   fadeLen(rel, end) {
-    const a = this.on() && this.get(rel);
+    const a = this.on(rel) && this.get(rel);
     if (!a) return S.crossfade;
     const fade = end - a.outro;
     return fade > S.crossfade + 1 ? Math.min(fade, 12, Math.max(S.crossfade * 2, 6)) : S.crossfade;
@@ -2192,7 +2215,7 @@ const WV = {
   },
   show(t) {
     clearTimeout(this.timer);
-    const rel = t && this.on() && !t.ext && t.rel && t.rel[0] !== '@' ? t.rel : '';
+    const rel = t && this.on() && !t.ext && !t.book && t.rel && t.rel[0] !== '@' ? t.rel : '';
     this.rel = rel; this.tries = 0;
     this.els.forEach(el => this.paint(el));
     if (rel && !this.data.has(rel)) this.fetch(rel);
@@ -2355,11 +2378,188 @@ const Radio = {
 
 SIGNOUT.push(() => { Radio.canAdd = Radio.canShare = false; Radio.load(); });
 
+/* Audiobooks: songs the server marks as books ("book": true: in an audiobook folder, with an audiobook genre, or an
+   .m4b file). They play in order and as they are (no crossfade, no smart transitions, no waveform or lyrics), at
+   their own speed, and start where the listener stopped: each file's position is kept here and, signed in, in the
+   account (/api/books), so it carries over to their other devices and Subsonic apps. A file's chapters (from its tags
+   or a cue sheet) come from /api/books/chapters: next and previous move between them, and the sleep timer can stop
+   at the end of one. */
+const BOOK_SPEEDS = [.75, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const Book = {
+  prog: {}, ch: new Map(), idx: -1, sent: 0, saved: 0, dirty: new Set(),
+  on: () => feat('books'),
+  is(t) { return !!(t && t.book && feat('books')); },
+  key: () => (U.token ? 'axdio_books_u' : 'axdio_books'),
+  speed: () => clamp(+S.bookSpeed || 1, .5, 3),
+  setSpeed(r) {
+    S.bookSpeed = clamp(+r || 1, .5, 3); saveS(); applyRate(); setPositionState();
+    UI.toast(`Books play at ${this.speedLabel()}`); UI.book();
+  },
+  speedLabel: (r = Book.speed()) => `${String(+r.toFixed(2))}×`,
+  loadCached() { this.prog = LS.get(this.key(), {}) || {}; },
+  store() { LS.set(this.key(), this.prog); },
+  // The account's positions; places kept on this device while signed out (or offline) are sent up when newer.
+  async load() {
+    this.loadCached();
+    if (!U.token || !this.on()) { UI.book(); return; }
+    try {
+      const d = await api('/api/books');
+      const theirs = d.progress || {}, local = LS.get('axdio_books', {}) || {};
+      const up = [];
+      for (const src of [this.prog, local]) for (const [rel, e] of Object.entries(src)) {
+        if (!theirs[rel] || (e.at || 0) > (theirs[rel].at || 0)) { theirs[rel] = e; up.push({ rel, pos: e.pos, dur: e.dur, done: !!e.done }); }
+      }
+      this.prog = theirs; this.store(); LS.del('axdio_books');
+      if (up.length) api('/api/books/progress', { items: up.slice(0, 50) }).catch(() => {});
+    } catch (e) { /* offline: what this device knows */ }
+    UI.book(); UI.dirty(['books', 'home', 'album'], true);
+  },
+  get(t) { return (t && this.prog[t.rel]) || null; },
+  // Where a file starts: a little before where the listener stopped, so they hear the end of the sentence again.
+  resumeAt(t) { const e = this.get(t); return e && !e.done && e.pos > 5 ? Math.max(0, e.pos - 3) : 0; },
+  // Remember where the listener is in a file: on this device at once, on the server every 30 s and when it matters.
+  note(t, pos, dur, now_) {
+    if (!this.is(t) || t.ext || !(dur > 0) || !isFinite(dur) || !(pos >= 0)) return;
+    const e = { pos: Math.round(pos * 10) / 10, dur: Math.round(dur * 10) / 10, at: Math.floor(now() / 1000) };
+    if (pos >= dur - Math.min(15, dur * .05)) e.done = true;   // the last 15 seconds (or 5% of a short file)
+    const old = this.prog[t.rel];
+    if (old && !now_ && Math.abs(old.pos - e.pos) < 1) return;
+    this.prog[t.rel] = e; this.dirty.add(t.rel);
+    if (now_ || now() - this.saved > 5000) { this.saved = now(); this.store(); }
+    if (now_ || now() - this.sent > 30000) this.send();
+    if (!old || !!old.done !== !!e.done) UI.dirty(['books', 'home']);
+  },
+  send(keepalive) {
+    if (!this.dirty.size) return;
+    const items = [...this.dirty].slice(0, 50).map(rel => { const e = this.prog[rel] || {}; return { rel, pos: e.pos, dur: e.dur, done: !!e.done }; });
+    this.dirty.clear(); this.sent = now();
+    if (!U.token) return;
+    const headers = { 'Content-Type': 'application/json', 'X-Auth-Token': U.token };
+    fetch('/api/books/progress', { method: 'POST', headers, body: JSON.stringify({ items }), keepalive: !!keepalive }).catch(() => {});
+  },
+  tick(t, el) {
+    this.note(t, el.currentTime, el.duration);
+    const i = this.chapterAt(t, el.currentTime);
+    if (i !== this.idx) { this.idx = i; UI.book(); }
+    if (SL.eoc && SL.at && el.currentTime >= SL.at - .25 && !el.paused) {
+      setSleep(0); pause(); UI.toast('Sleep timer ended — sweet dreams');
+    }
+  },
+  seeked() { if (SL.eoc && SL.at) { SL.at = this.chapterEnd(); updateSleepUi(); } },
+  changed(t) {
+    this.idx = -1;
+    if (!this.is(t)) { UI.book(); return; }
+    applyRate();
+    this.chapters(t);
+    if (SL.eoc) { SL.at = this.chapterEnd(); if (!SL.at) SL.eot = true; }
+    UI.book();
+  },
+  // A file's chapters ([] while they load, or when it has none).
+  chapters(t) {
+    if (!this.is(t) || t.ext || t.rel[0] === '@') return [];
+    const have = this.ch.get(t.rel);
+    if (Array.isArray(have)) return have;
+    if (!have) {
+      this.ch.set(t.rel, 'loading');
+      api('/api/books/chapters?rel=' + encodeURIComponent(t.rel)).then(d => {
+        this.ch.set(t.rel, d.chapters || []);
+        if (curTrack() === t) { this.idx = -1; if (SL.eoc) SL.at = this.chapterEnd(); UI.book(); }
+      }).catch(() => this.ch.delete(t.rel));
+    }
+    return [];
+  },
+  chapterAt(t, time) {
+    const ch = this.chapters(t);
+    let i = -1;
+    for (let k = 0; k < ch.length && ch[k].start <= time + .25; k++) i = k;
+    return i;
+  },
+  // Where the chapter playing now ends (0 when there are no chapters).
+  chapterEnd() {
+    const t = curTrack(), ch = this.chapters(t);
+    if (!ch.length) return 0;
+    const i = this.chapterAt(t, curTime());
+    return i + 1 < ch.length ? ch[i + 1].start : (audio.duration || P.dur || 0);
+  },
+  nextChapter() {
+    const t = curTrack(), ch = this.chapters(t);
+    if (!ch.length || Remote.on) return false;
+    const i = this.chapterAt(t, curTime());
+    if (i + 1 >= ch.length) return false;
+    seek(ch[i + 1].start); return true;
+  },
+  prevChapter() {
+    const t = curTrack(), ch = this.chapters(t);
+    if (!ch.length || Remote.on) return false;
+    const i = this.chapterAt(t, curTime());
+    if (i < 0) return false;
+    if (curTime() - ch[i].start > 3) { seek(ch[i].start); return true; }   // back to this chapter's start
+    if (i > 0) { seek(ch[i - 1].start); return true; }
+    return false;                                                          // the first chapter: the file before
+  },
+  skip(sec) { const t = curTrack(); if (!t) return; seek(Math.max(0, curTime() + sec)); },
+  // Books: albums whose files are all books.
+  ctxIs(ids) { return this.on() && ids.length > 0 && ids.every(id => (L.tracks[id] || {}).book); },
+  albums() { return this.on() ? L.albums.filter(al => al.book && al.trackIds.length) : []; },
+  // The file of a book to play now: the last one listened to, or the one after it if that one is finished.
+  startIndex(ids) {
+    let best = -1, at = -1;
+    ids.forEach((id, i) => { const e = this.get(L.tracks[id]); if (e && e.at > at) { at = e.at; best = i; } });
+    if (best < 0) return 0;
+    if (this.get(L.tracks[ids[best]]).done) return best + 1 < ids.length ? best + 1 : 0;
+    return best;
+  },
+  // How far the listener is in a book: {started, done, pct, left (seconds), at, cur (the file to play)}.
+  state(al) {
+    const ids = al.trackIds;
+    let total = 0, heard = 0, at = 0, started = false, done = ids.length > 0;
+    for (const id of ids) {
+      const t = L.tracks[id], e = this.get(t), d = (e && e.dur) || t.dur || 0;
+      total += d;
+      if (e) { started = true; at = Math.max(at, e.at || 0); heard += e.done ? d : Math.min(e.pos || 0, d); }
+      if (!e || !e.done) done = false;
+    }
+    return { started, done, at, total, heard, pct: total ? clamp(heard / total, 0, 1) : 0, left: Math.max(0, total - heard), cur: ids[this.startIndex(ids)] };
+  },
+  // Books the listener is in the middle of, the most recent first.
+  inProgress() {
+    return this.albums().map(al => [al, this.state(al)]).filter(([, st]) => st.started && !st.done).sort((a, b) => b[1].at - a[1].at).map(x => x[0]);
+  },
+  // "2 hr 5 min left", "Finished", "4 hr 10 min".
+  line(al) {
+    const st = this.state(al);
+    if (st.done) return 'Finished';
+    if (st.started) return st.left > 30 ? `${fmtLong(st.left)} left` : 'Almost finished';
+    return st.total ? fmtLong(st.total) : count(al.trackIds.length, 'part');
+  },
+  // Start over, or mark finished: every file of the book.
+  mark(al, finished) {
+    const items = al.trackIds.map(id => {
+      const t = L.tracks[id], d = (this.get(t) || {}).dur || t.dur || 0;
+      if (finished) this.prog[t.rel] = { pos: d, dur: d, at: Math.floor(now() / 1000), done: true }; else delete this.prog[t.rel];
+      return finished ? { rel: t.rel, pos: d, dur: d || undefined, done: true } : { rel: t.rel, clear: true };
+    });
+    this.store();
+    if (U.token) api('/api/books/progress', { items: items.slice(0, 50) }).catch(() => UI.toast("Couldn't save that — try again"));
+    UI.toast(finished ? `Marked ${al.title} as finished` : `${al.title} starts from the beginning`);
+    UI.dirty(['books', 'home', 'album'], true); UI.book();
+  },
+};
+SIGNOUT.push(() => { Book.send(true); LS.del('axdio_books_u'); setTimeout(() => { Book.loadCached(); UI.book(); }, 0); });
+window.addEventListener('pagehide', () => { const t = curTrack(); if (t && t.book && !P.pending) Book.note(t, audio.currentTime, audio.duration, false); Book.send(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) Book.send(true); });
+
 /* Sleep timer */
-const SL = { end: 0, eot: false, iv: 0, fade: 1 };
+const SL = { end: 0, eot: false, eoc: false, at: 0, iv: 0, fade: 1 };
 function setSleep(min) {
-  clearInterval(SL.iv); SL.end = 0; SL.eot = false; SL.fade = 1; applyVolume();
+  clearInterval(SL.iv); SL.end = 0; SL.eot = false; SL.eoc = false; SL.at = 0; SL.fade = 1; applyVolume();
   if (min === 'eot') { SL.eot = true; UI.toast('Sleep timer: stops at the end of this song'); }
+  else if (min === 'eoc') {
+    // The end of the chapter playing now (a book without chapters: the end of this file).
+    SL.eoc = true; SL.at = Book.chapterEnd();
+    if (!SL.at) SL.eot = true;
+    UI.toast('Sleep timer: stops at the end of this chapter');
+  }
   else if (min > 0) {
     SL.end = now() + min * 60000;
     SL.iv = setInterval(sleepTick, 1000);
@@ -2373,9 +2573,9 @@ function sleepTick() {
   if (left < 12000) { SL.fade = clamp(left / 12000, 0.05, 1); applyVolume(); }   // gentle fade (ignored on iOS)
   updateSleepUi();
 }
-const sleepLabel = () => SL.eot ? 'End of song' : SL.end ? fmt((SL.end - now()) / 1000) + ' left' : 'Off';
+const sleepLabel = () => SL.eoc ? 'End of chapter' : SL.eot ? 'End of song' : SL.end ? fmt((SL.end - now()) / 1000) + ' left' : 'Off';
 function updateSleepUi() {
-  $$('[data-sleep-btn]').forEach(b => b.classList.toggle('lit', !!(SL.end || SL.eot)));
+  $$('[data-sleep-btn]').forEach(b => b.classList.toggle('lit', !!(SL.end || SL.eot || SL.eoc)));
   $$('[data-sleep-val]').forEach(e => { e.textContent = sleepLabel(); });
   UI.sleep();
 }
@@ -2402,7 +2602,7 @@ function restoreState() {
   if (st.ctx) {
     let ids = null;
     if (st.ctx.rels) ids = st.ctx.rels.map(r => L.byRel.get(r)).filter(Boolean).map(x => x.id);
-    else if (st.ctx.type === 'library') ids = L.tracks.filter(x => !x.radio).map(x => x.id);
+    else if (st.ctx.type === 'library') ids = L.tracks.filter(x => !x.radio && !x.book).map(x => x.id);
     if (ids && ids.length) {
       P.ctx = makeCtx(st.ctx.type, st.ctx.ref, st.ctx.name, ids, st.ctx.recent);
       const ok = Array.isArray(st.order) && st.order.length === ids.length;
@@ -2440,7 +2640,7 @@ function trackChanged() {
     const c = P.ctx;
     $$('[data-ck]').forEach(n => n.classList.toggle('ctx-playing', !!(c && n.dataset.ck === c.recent)));
     updateMediaSession(t);
-    if (!t.radio) loadLyricsSoon(t); else { clearTimeout(LY.timer); LY.rel = t.rel; LY.lines = []; LY.idx = -1; LY.synced = false; LY.state = 'none'; UI.lyrics(); }
+    if (!t.radio && !Book.is(t)) loadLyricsSoon(t); else { clearTimeout(LY.timer); LY.rel = t.rel; LY.lines = []; LY.idx = -1; LY.synced = false; LY.state = 'none'; UI.lyrics(); }
     const [n1, n2] = P.queue.slice(0, 2).concat(upcoming(2).map(u => u.id)).slice(0, 2).map(id => L.tracks[id]);
     if (n1 && n1.ext) Src.preload(n1.item);                  // the next song up, from a source: all of it ready to play
     if (n2 && n2.ext) Src.warm([n2.item]);                   // and the one after that, ready to start
@@ -2449,6 +2649,7 @@ function trackChanged() {
   updatePlayButtons(); updateModes();
   WV.show(t);
   Radio.changed(t);
+  Book.changed(t);
   UI.track(t);
 }
 // Liked: in Liked Songs, or (a source's song not in the library yet) liked to go in there once it is.
@@ -2576,7 +2777,7 @@ function syncMediaSession() {
 D.els.forEach((el, i) => {
   const active = () => D.els[D.i] === el;
   el.addEventListener('play', () => { if (!active()) return; updatePlayButtons(); if (!progRaf) progLoop(); syncMediaSession(); nowPlaying('STREAMING'); });
-  el.addEventListener('pause', () => { if (!active()) return; updatePlayButtons(); saveState(); syncMediaSession(); nowPlaying('PAUSED'); });
+  el.addEventListener('pause', () => { if (!active()) return; updatePlayButtons(); saveState(); Book.note(curTrack(), el.currentTime, el.duration, true); syncMediaSession(); nowPlaying('PAUSED'); });
   el.addEventListener('seeked', () => { if (active() && !el.paused) { npLast = 0; nowPlaying('STREAMING'); } });
   el.addEventListener('playing', () => { if (!active()) return; document.body.classList.remove('buffering'); P.errors = 0; P.everPlayed = true; syncMediaSession(); });
   el.addEventListener('waiting', () => { if (active()) document.body.classList.add('buffering'); });
@@ -2588,7 +2789,7 @@ D.els.forEach((el, i) => {
     else if (el.currentTime < .2) { const s0 = SM.startAt((curTrack() || {}).rel); if (s0) el.currentTime = s0; }
     UI.progress(true); setPositionState();
   });
-  el.addEventListener('seeked', () => { if (active()) setPositionState(); });
+  el.addEventListener('seeked', () => { if (active()) { setPositionState(); Book.seeked(); } });
   el.addEventListener('timeupdate', () => {
     if (!active()) return;
     const t = el.currentTime, d = t - P.lastT;
@@ -2597,12 +2798,13 @@ D.els.forEach((el, i) => {
     const cur = curTrack();
     if (cur && !P.counted && P.listened >= Math.min(30, (el.duration || 60) * .5)) { P.counted = true; recordPlay(cur); }
     // Scrobbling services count a listen after half the song or 4 minutes (songs over 30 s only).
-    if (cur && !cur.radio && !P.scrobbled && U.token && el.duration > 30 && P.listened >= Math.min(240, el.duration * .5)) {
+    if (cur && !cur.radio && !cur.book && !P.scrobbled && U.token && el.duration > 30 && P.listened >= Math.min(240, el.duration * .5)) {
       P.scrobbled = true;
       if (feat('scrobbling')) api('/api/user/scrobble', { rel_path: cur.rel, started_at: P.startedAt }).catch(() => {});
     }
     if (document.hidden) syncLyrics();
     saveState(false);
+    if (cur && cur.book) Book.tick(cur, el);
     // Where the song's sound really ends (Smart transitions), or the end of the file.
     const dur = el.duration || 0, end = cur ? SM.endAt(cur.rel, dur) : dur, left = end - t;
     if (cur && left < 40) { const n = peekNext(); SM.want([cur.rel, n != null && L.tracks[n] ? L.tracks[n].rel : '']); }
@@ -2618,7 +2820,7 @@ D.els.forEach((el, i) => {
       if (D.ready && D.ready.id !== peekNext() && !D.xf) dropPrepared();
       const xf = S.crossfade > 0 && cur ? SM.fadeLen(cur.rel, end) : 0;
       if ((S.gapless || S.crossfade > 0) && left < Math.max(20, xf + 12)) prepareNext();
-      if (xf > 0 && !PartyHook.h && !D.xf && D.ready && D.ready.id === peekNext() && left <= xf && left > .4
+      if (xf > 0 && !PartyHook.h && !D.xf && D.ready && D.ready.id === peekNext() && left <= xf && left > .4 && !cur.book && !(L.tracks[D.ready.id] || {}).book
         && end > xf * 3 && !SL.eot && !el.paused && !SM.flows(cur, D.ready.id)) startCrossfade(xf);
     }
   });
@@ -2638,7 +2840,8 @@ D.els.forEach((el, i) => {
 function finishTrack(el) {
   nowPlaying('IDLE');
   { const t = curTrack(); if (t && t.radio) { Radio.lost(t, false); return; } }
-  if (SL.eot) { SL.eot = false; updateSleepUi(); UI.toast('Sleep timer ended — sweet dreams'); el.pause(); el.currentTime = 0; return; }
+  { const t = curTrack(); if (t && t.book) Book.note(t, el.duration, el.duration, true); }
+  if (SL.eot) { SL.eot = false; SL.eoc = false; updateSleepUi(); UI.toast('Sleep timer ended — sweet dreams'); el.pause(); el.currentTime = 0; return; }
   if (PartyHook.h) { PartyHook.h.ended(); return; }
   next(true);
 }
@@ -2986,6 +3189,9 @@ function itLiked() { return { k: 'liked', id: '', title: 'Liked Songs', sub: `Pl
 function itDownloads() { return { k: 'downloads', id: '', title: 'Downloads', sub: `${count(Off.set.size, 'song')} on this device`, cover: `<div class="cover-glyph dl-art">${ic('dl-f')}</div>`, ck: 'downloads', pinned: true }; }
 function itRadio() { return { k: 'radio', id: '', title: 'Radio', sub: count(Radio.list.length, 'station'), cover: `<div class="cover-glyph radio-art">${ic('radio')}</div>`, ck: 'radio', pinned: true }; }
 function itStation(st) { return { k: 'station', id: st.id, title: st.name, sub: st.genre || (st.shared ? 'Radio station' : 'Your station'), cover: img(Radio.art(st.id)), ck: 'radio:' + st.id }; }
+function itBooks() { const n = Book.albums().length; return { k: 'books', id: '', title: 'Audiobooks', sub: count(n, 'book'), cover: `<div class="cover-glyph books-art">${ic('book')}</div>`, ck: 'books', pinned: true }; }
+// A book's card: who wrote it and how far the listener is ("2 hr 5 min left"), with a progress bar once started.
+function itBook(al) { const st = Book.state(al); return { ...itAlbum(al), sub: `${albumArtist(al)} • ${Book.line(al)}`, pct: st.started && !st.done ? st.pct : null }; }
 function itMix(m) { return { k: 'mix', id: m.id, title: m.name, sub: m.desc, cover: mixCover(m), ck: 'mix:' + m.id }; }
 function itFromKey(k) {
   const i = k.indexOf(':'), kind = i < 0 ? k : k.slice(0, i), ref = i < 0 ? '' : k.slice(i + 1);
@@ -2997,6 +3203,7 @@ function itFromKey(k) {
   if (kind === 'mix') { const m = getMix(ref); return m ? itMix(m) : null; }
   if (kind === 'liked') return U.liked.length ? itLiked() : null;
   if (kind === 'downloads') return Off.set.size ? itDownloads() : null;
+  if (kind === 'books') return Book.albums().length ? itBooks() : null;
   if (kind === 'radio') { if (!Radio.on()) return null; if (!ref) return Radio.list.length ? itRadio() : null; const st = Radio.get(ref); return st ? itStation(st) : null; }
   return null;
 }
@@ -3016,6 +3223,7 @@ function itemIds(k, id) {
   if (k === 'downloads') return [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'track') return L.tracks[+id] ? [+id] : [];
   if (k === 'radio') return Radio.ids();
+  if (k === 'books') { const al = Book.inProgress()[0]; return al ? al.trackIds.slice() : []; }   // the book they're in
   if (k === 'station') { const t = Radio.track(id); return t ? [t.id] : []; }
   return [];
 }
@@ -3031,6 +3239,7 @@ function itemCtx(k, id) {
   if (k === 'liked') return makeCtx('liked', '', 'Liked Songs', ids, 'liked');
   if (k === 'downloads') return makeCtx('list', 'downloads', 'Downloads', ids, 'downloads');
   if (k === 'radio' || k === 'station') return Radio.ctx(k === 'station' ? id : '');
+  if (k === 'books') { const al = Book.inProgress()[0]; return makeCtx('album', al.key, al.title, ids, 'album:' + al.key); }
   return null;
 }
 function plCover(rels) {
@@ -3061,6 +3270,7 @@ function libItems(filter, q, sort = 'recent') {
     add(itLiked());
     if (Off.set.size) add(itDownloads());
     if (Radio.on() && Radio.list.length) add(itRadio());
+    if (Book.albums().length) add(itBooks());
     Object.keys(U.playlists).forEach(n => add(itPlaylist(n)));
     Collab.list.forEach(p => add(itCollab(p)));
     Smart.list.forEach(p => add(itSmart(p)));
@@ -3329,6 +3539,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   bindMediaSession();
 
   Radio.loadCached();
+  Book.loadCached();
   takeInviteFromUrl();
   await takeLoginFromUrl();
   const site = await fetchSite();
@@ -3385,14 +3596,14 @@ window.AX = {
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
-  Smart, Radio, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
+  Smart, Radio, Book, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
-  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   boot,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release

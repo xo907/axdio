@@ -17,7 +17,7 @@ const {
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
@@ -58,13 +58,13 @@ const ROUTES = {
   settings: () => '/settings', profile: () => '/profile', lyrics: () => '/?view=lyrics',
   messages: p => '/messages' + (p.c ? '?c=' + encodeURIComponent(p.c) : ''), friends: p => '/friends' + (p.tab ? '?tab=' + p.tab : ''),
   user: p => '/user?u=' + encodeURIComponent(p.u), cpl: p => '/playlist?c=' + encodeURIComponent(p.id),
-  spl: p => '/playlist?s=' + encodeURIComponent(p.id), radio: () => '/radio',
+  spl: p => '/playlist?s=' + encodeURIComponent(p.id), radio: () => '/radio', books: () => '/books',
   plugin: p => `/x/${encodeURIComponent(p.plugin)}/${encodeURIComponent(p.page || 'main')}` + (p.query && Object.keys(p.query).length ? '?' + new URLSearchParams(p.query) : ''),
 };
 function parseRoute() {
   const path = location.pathname, q = new URLSearchParams(location.search);
   if (path.startsWith('/x/')) { const seg = path.split('/'); return { view: 'plugin', params: { plugin: decodeURIComponent(seg[2] || ''), page: decodeURIComponent(seg[3] || 'main'), query: Object.fromEntries(q) } }; }
-  const simple = { '/liked': 'liked', '/offline': 'downloads', '/history': 'recent', '/settings': 'settings', '/profile': 'profile', '/radio': 'radio' };
+  const simple = { '/liked': 'liked', '/offline': 'downloads', '/history': 'recent', '/settings': 'settings', '/profile': 'profile', '/radio': 'radio', '/books': 'books' };
   if (simple[path]) return { view: simple[path], params: {} };
   if (path === '/artists' || path === '/albums') return { view: 'list', params: { kind: path.slice(1) } };
   if (path === '/playlist' && q.get('c')) return { view: 'cpl', params: { id: q.get('c') } };
@@ -110,6 +110,7 @@ function openItem(k, id) {
   else if (k === 'liked') go('liked');
   else if (k === 'downloads') go('downloads');
   else if (k === 'radio') go('radio');
+  else if (k === 'books') go('books');
   else if (k === 'station') Radio.play(id);
   else if (k === 'list') go('list', { kind: id });
   else if (k === 'track') { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); }
@@ -146,7 +147,7 @@ function render(scroll = 0) {
 }
 // Re-render what changed. The visible view only refreshes immediately when asked (e.g. after a like).
 function markDirty(views, nowVisible) {
-  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home', 'spl', 'radio'].includes(v))) renderSideSoon();
+  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home', 'spl', 'radio', 'books'].includes(v))) renderSideSoon();
   const v = V.route && V.route.view;
   if (v && views.includes(v) && nowVisible) render(view.scrollTop);
   if (views.includes('settings') && v === 'settings') render(view.scrollTop);
@@ -178,7 +179,7 @@ const dlBtn = ctx => `<button class="act-btn" data-act="dl-ctx" data-dlc="${ctx.
 const moreBtn = (k, id) => `<button class="act-btn" data-act="item-more" data-k="${k}" data-id="${esc(id)}" data-tip="More options">${ic('more-h')}</button>`;
 const hoverPlay = it => `<button class="hover-play" data-act="item-play" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-hp="${esc(it.ck)}"` : ''} aria-label="Play">${playIcon(P.ctx && it.ck === P.ctx.recent && isPlaying())}</button>`;
 const openAttrs = it => `data-act="open" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-ck="${esc(it.ck)}"` : ''}`;
-const cardHtml = it => `<div class="card${it.circle ? ' circle' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${openAttrs(it)} draggable="true"><div class="card-img">${it.cover}${it.k !== 'list' && !it.ext ? hoverPlay(it) : ''}</div><div class="card-t">${esc(it.title)}</div><div class="card-s clamp2">${esc(it.sub)}</div></div>`;
+const cardHtml = it => `<div class="card${it.circle ? ' circle' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${openAttrs(it)} draggable="true"><div class="card-img">${it.cover}${it.pct != null ? `<div class="card-bar"><i style="width:${Math.max(2, Math.round(it.pct * 100))}%"></i></div>` : ''}${it.k !== 'list' && !it.ext ? hoverPlay(it) : ''}</div><div class="card-t">${esc(it.title)}</div><div class="card-s clamp2">${esc(it.sub)}</div></div>`;
 const quickHtml = it => `<div class="qt${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${openAttrs(it)} draggable="true"><div class="qt-art">${it.cover}</div><div class="qt-t clamp2">${esc(it.title)}</div>${EQB}${hoverPlay(it)}</div>`;
 function shelf(title, items, o = {}) {
   if (!items.length) return '';
@@ -211,7 +212,7 @@ VIEWS.home = el => {
   if (U.liked.length) addQ(itLiked());
   RECENTS.forEach(r => addQ(itFromKey(r.k)));
   U.history.forEach(h => { const t = L.byRel.get(h.rel_path); if (t) addQ(itAlbum(albumOf(t))); });
-  const bigAlbums = L.albums.filter(a => a.type === 'Album');
+  const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book);
   shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
   const chips = [['all', 'All'], ['mixes', 'Made for you'], ['albums', 'Albums'], ['artists', 'Artists']]
     .map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" data-act="home-filter" data-f="${k}">${l}</button>`).join('');
@@ -220,6 +221,7 @@ VIEWS.home = el => {
   const tops = topArtists(12);
   const jump = RECENTS.map(r => itFromKey(r.k)).filter(it => it && !quick.some(q => q.ck === it.ck)).slice(0, 12);
   if (f === 'all' && jump.length >= 3) h += shelf('Jump back in', jump);
+  if (f === 'all') h += shelf('Continue listening', Book.inProgress().slice(0, 14).map(itBook), { moreAttr: 'data-act="go" data-view="books"' });
   if (f === 'all' || f === 'mixes') h += shelf(U.name || 'Made for you', buildMixes().map(itMix), { kicker: U.name ? 'Made for' : '', more: 'mixes' });
   if (f === 'all' && Radio.on()) h += shelf('Radio', Radio.list.slice(0, 14).map(itStation), { moreAttr: 'data-act="go" data-view="radio"' });
   if (f === 'all' || f === 'albums') h += shelf('Recently added', L.newestAlbums.slice(0, 14).map(id => itAlbum(L.albums[id])), { more: 'recent-albums' });
@@ -237,8 +239,8 @@ VIEWS.home = el => {
   if (followed.length && (f === 'all' || f === 'albums')) h += shelf('New from artists you follow', uniq(followed.flatMap(a => a.albumIds.slice(0, 2))).sort((a, b) => L.albums[b].mtime - L.albums[a].mtime).slice(0, 12).map(id => itAlbum(L.albums[id])));
   if (f === 'all' || f === 'albums') {
     const played = new Set(U.history.map(x => { const t = L.byRel.get(x.rel_path); return t ? t.albumId : -1; }));
-    const unplayed = L.albums.filter(a => a.trackIds.length >= 5 && !played.has(a.id));
-    h += shelf('Something different', Src.blend(shuffled(unplayed.length > 12 ? unplayed : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).map(itAlbum), Src.recFor(Src.seedDifferent())), { kicker: 'Picked for today' });
+    const unplayed = L.albums.filter(a => a.trackIds.length >= 5 && !played.has(a.id) && !a.book);
+    h += shelf('Something different', Src.blend(shuffled(unplayed.length > 12 ? unplayed : L.albums.filter(a => a.trackIds.length && !a.book), rand).slice(0, 12).map(itAlbum), Src.recFor(Src.seedDifferent())), { kicker: 'Picked for today' });
     h += shelf('Fresh singles', L.newestAlbums.map(id => L.albums[id]).filter(a => a.type === 'Single' || a.type === 'EP').slice(0, 14).map(itAlbum), { more: 'singles' });
   }
   if (f === 'artists') h += shelf('All artists', L.azArtists.slice(0, 14).map(id => itArtist(L.artists[id])), { more: 'artists' });
@@ -397,7 +399,7 @@ function srcArtistView(el, p) {
 }
 
 function heroHtml({ kind, cover, circle, title, desc, line, editable }) {
-  return `<div class="hero"><div class="hero-cover${circle ? ' circle' : ''}">${cover}</div><div class="hero-meta"><div class="hero-kind">${esc(kind)}</div><h1 class="hero-title ${titleSize(title)}${editable ? ' editable' : ''}"${editable ? ` data-act="${editable}" data-tip="Rename"` : ''}>${esc(title)}</h1>${desc ? `<div class="hero-desc">${esc(desc)}</div>` : ''}<div class="hero-line">${line || ''}</div></div></div>`;
+  return `<div class="hero"><div class="hero-cover${circle ? ' circle' : ''}">${cover}</div><div class="hero-meta"><div class="hero-kind">${esc(kind)}</div><h1 class="hero-title ${titleSize(title)}${editable ? ' editable' : ''}" style="--w:${Math.max(4, ...String(title).split(/\s+/).map(w => w.length))}"${editable ? ` data-act="${editable}" data-tip="Rename"` : ''}>${esc(title)}</h1>${desc ? `<div class="hero-desc">${esc(desc)}</div>` : ''}<div class="hero-line">${line || ''}</div></div></div>`;
 }
 VIEWS.album = (el, p) => {
   if (!L.ready) { el.innerHTML = loading(); return; }
@@ -407,11 +409,13 @@ VIEWS.album = (el, p) => {
   const ar = al.artistId >= 0 ? L.artists[al.artistId] : null;
   const ctx = vctx('album', al.key, al.title, al.trackIds, 'album:' + al.key);
   const saved = U.saved.includes(al.key);
+  const bk = al.book ? Book.state(al) : null;
   const line = (ar ? `<img class="av" src="${esc(coverUrl(ar.cover))}" alt=""><b><a class="lnk" data-act="go" data-view="artist" data-id="${ar.id}">${esc(ar.name)}</a></b>` : '<b>Various Artists</b>')
     + (al.date ? `<span class="dot"></span><span class="muted">${esc(relYear(al.date))}</span>` : '')
-    + `<span class="dot"></span><span class="muted">${count(al.trackIds.length, 'song')}</span>`;
+    + `<span class="dot"></span><span class="muted">${bk ? (al.trackIds.length > 1 ? count(al.trackIds.length, 'part') + (bk.total ? ', ' + fmtLong(bk.total) : '') : fmtLong(bk.total)) : count(al.trackIds.length, 'song')}</span>`;
   let h = '<div class="vbg"></div>' + vhead(al.title, ctx) + heroHtml({ kind: al.type + (albumSource(al) ? ` · Shared by ${albumSource(al)}` : ''), cover: img(coverUrl(al.cover)), title: al.title, line })
-    + `<div class="actions">${playBtn(ctx)}${shufBtn()}<button class="act-btn${saved ? ' lit' : ''}" data-act="save-album" data-id="${al.id}" data-save="${al.id}" data-tip="${saved ? 'Remove from' : 'Save to'} Your Library">${ic(saved ? 'check-c' : 'add')}</button>${dlBtn(ctx)}${moreBtn('album', al.id)}</div>`
+    + (bk && bk.started ? `<div class="content" style="padding-bottom:0"><div class="book-prog">${bk.done ? '' : `<div class="book-bar"><i style="width:${Math.round(bk.pct * 100)}%"></i></div>`}<span>${esc(Book.line(al))}</span></div></div>` : '')
+    + `<div class="actions">${playBtn(ctx)}${bk ? '' : shufBtn()}<button class="act-btn${saved ? ' lit' : ''}" data-act="save-album" data-id="${al.id}" data-save="${al.id}" data-tip="${saved ? 'Remove from' : 'Save to'} Your Library">${ic(saved ? 'check-c' : 'add')}</button>${dlBtn(ctx)}${moreBtn('album', al.id)}</div>`
     + `<div class="content">${tableShell(ctx, { noAlbum: !al.comp, noArt: !al.comp, trackNo: !al.comp && realTrackNos(al) })}`
     + `<p class="list-foot">${al.date ? esc(relDate(al.date)) + '<br>' : ''}${count(al.trackIds.length, 'song')}${al.comp ? ` • ${count(uniq(al.trackIds.map(id => L.tracks[id].artistId)).length, 'artist')}` : ''} • ${esc(fileExt(al.cover))}</p>`;
   if (ar) h += shelf(`More by ${ar.name}`, ar.albumIds.filter(id => id !== al.id).slice(0, 12).map(id => itAlbum(L.albums[id])), { moreAttr: ar.albumIds.length > 6 ? `data-act="go" data-view="discog" data-id="${ar.id}"` : '' });
@@ -607,6 +611,29 @@ VIEWS.radio = el => {
     if (shared.length) h += `<section class="sec"><div class="sec-h"><div><h2>${own.length ? 'On this server' : 'Stations'}</h2></div></div><div class="grid">${shared.map(card).join('')}</div></section>`;
     if (own.length) h += `<section class="sec"><div class="sec-h"><div><h2>Your stations</h2></div></div><div class="grid">${own.map(card).join('')}</div></section>`;
     h += '<p class="list-foot">Right-click a station to change or remove it. Song titles show when the station sends them.</p>';
+  }
+  el.innerHTML = h + '</div>';
+};
+/* Audiobooks: the books in the library, the ones in progress first. Opening one shows it as an album; playing one
+   carries on where the listener stopped. */
+VIEWS.books = el => {
+  if (!L.ready) { el.innerHTML = loading(); return; }
+  if (!Book.on()) { el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('book', 'Audiobooks are turned off', 'Audiobooks are turned off on this server.')}</div>`; return; }
+  touchRecent('books');
+  const all = Book.albums(), going = Book.inProgress();
+  const states = new Map(all.map(al => [al.id, Book.state(al)]));
+  const fresh = all.filter(al => !states.get(al.id).started).sort((a, b) => collator.compare(sortName(a.title), sortName(b.title)));
+  const done = all.filter(al => states.get(al.id).done).sort((a, b) => states.get(b.id).at - states.get(a.id).at);
+  view.style.setProperty('--c', '60, 74, 42');
+  const left = going.reduce((s, al) => s + states.get(al.id).left, 0);
+  const line = `<span class="muted">${count(all.length, 'book')}${going.length ? ` • ${going.length} in progress, ${fmtLong(left)} to go` : ''}</span>`;
+  const ctx = going.length ? itemCtx('books', '') : null;
+  let h = '<div class="vbg"></div>' + vhead('Audiobooks') + heroHtml({ kind: 'Collection', cover: `<div class="cover-glyph books-art">${ic('book')}</div>`, title: 'Audiobooks', desc: 'Books play in order and pick up where you stopped, on any of your devices.', line })
+    + `<div class="actions">${ctx ? `<button class="pill-btn with-ic" data-act="item-play" data-k="books" data-id="">${ic('play', 'sm')}Resume ${esc(going[0].title)}</button>` : ''}</div><div class="content">`;
+  if (!all.length) h += emptyHtml('book', 'No audiobooks yet', 'Books are the files in an Audiobooks folder, or with the genre Audiobook, and every .m4b file. An admin can choose other folders and genres under Features.');
+  else {
+    const grid = (title, list) => list.length ? `<section class="sec"><div class="sec-h"><div><h2>${title}</h2></div></div><div class="grid">${list.map(al => cardHtml(itBook(al))).join('')}</div></section>` : '';
+    h += grid('Continue listening', going) + grid(going.length || done.length ? 'Not started' : 'Books', fresh) + grid('Finished', done);
   }
   el.innerHTML = h + '</div>';
 };
@@ -1112,6 +1139,7 @@ function renderNP(rp) {
   const head = `<div class="rp-h"><b>${ctxLabel()}</b>${t ? `<button class="icon-btn" data-act="more-cur" data-tip="More options">${ic('more-h', 'md')}</button>` : ''}<button class="icon-btn" data-act="close-panel" data-tip="Close">${ic('close', 'md')}</button></div>`;
   if (!t) { rp.innerHTML = head + `<div class="rp-body">${emptyHtml('note', 'Nothing playing', 'Pick something to play and it shows up here.')}</div>`; return; }
   if (t.radio) { renderRadioNP(rp, t, head); return; }
+  if (Book.is(t)) { renderBookNP(rp, t, head); return; }
   const al = albumOf(t), ar = artistOf(t), liked = isLiked(t), following = U.follows.includes(ar.key);
   const upId = P.queue.length ? P.queue[0] : (upcoming(1)[0] || {}).id;
   const up = upId != null ? L.tracks[upId] : null;
@@ -1135,6 +1163,55 @@ function renderRadioNP(rp, t, head) {
     + `<div class="np-meta"><div class="flex1"><div class="np-t"><a class="lnk" data-act="go" data-view="radio">${esc(t.song ? m.title : st.name)}</a></div><div class="np-a">${esc(t.song ? m.artist : Radio.LIVE)}</div></div></div>`
     + `<div class="np-card"><div class="np-card-h"><span>About the station</span>${st.editable ? '<button data-act="radio-edit-cur">Edit</button>' : ''}</div><div class="credits"><div><b>${esc(st.name)}</b><div class="muted">${t.song ? 'Playing now' : "This station doesn't say what's on"}</div></div>${about}</div></div>`
     + '</div>';
+}
+// A book in Now Playing: its chapters (or its parts), and how far the listener is.
+function renderBookNP(rp, t, head) {
+  const al = albumOf(t), ar = artistOf(t), st = Book.state(al), ch = Book.chapters(t);
+  let list = '';
+  if (ch.length) {
+    const cur = Book.chapterAt(t, curTime()), dur = audio.duration || P.dur || t.dur || 0;
+    list = `<div class="np-card"><div class="np-card-h"><span>Chapters</span><span class="muted" style="font-size:13px;font-weight:400">${ch.length}</span></div><div class="chapters" id="np-chapters">${ch.map((c, i) => {
+      const len = (i + 1 < ch.length ? ch[i + 1].start : dur) - c.start;
+      return `<button class="chap${i === cur ? ' on' : ''}" data-act="book-ch" data-s="${c.start}"><span class="n">${i + 1}</span><span class="t">${esc(c.title)}</span><span class="d">${len > 0 ? fmt(len) : ''}</span></button>`;
+    }).join('')}</div></div>`;
+  } else if (al.trackIds.length > 1) {
+    list = `<div class="np-card"><div class="np-card-h"><span>Parts</span><span class="muted" style="font-size:13px;font-weight:400">${al.trackIds.length}</span></div><div class="chapters" id="np-chapters">${al.trackIds.map((id, i) => {
+      const x = L.tracks[id], e = Book.get(x);
+      return `<button class="chap${id === t.id ? ' on' : ''}" data-act="book-part" data-id="${al.id}" data-i="${i}"><span class="n">${i + 1}</span><span class="t">${esc(x.title)}</span><span class="d">${e && e.done ? 'Done' : x.dur ? fmt(x.dur) : ''}</span></button>`;
+    }).join('')}</div></div>`;
+  }
+  rp.innerHTML = head + `<div class="rp-body">`
+    + `<div class="np-art">${img(coverUrl(t.rel))}<button class="expand" data-act="fullscreen" data-tip="Full screen">${ic('expand', 'sm')}</button></div>`
+    + `<div class="np-meta"><div class="flex1"><div class="np-t"><a class="lnk" data-act="go" data-view="album" data-id="${al.id}">${esc(al.trackIds.length > 1 || !ch.length ? t.title : al.title)}</a></div><div class="np-a"><a class="lnk" data-act="go" data-view="artist" data-id="${ar.id}">${esc(ar.name)}</a></div></div></div>`
+    + list
+    + `<div class="np-card"><div class="np-card-h"><span>${esc(al.title)}</span></div><div class="book-prog">${st.done ? '' : `<div class="book-bar"><i style="width:${Math.round(st.pct * 100)}%"></i></div>`}<span>${esc(Book.line(al))}</span></div>`
+    + `<div class="book-acts"><button class="pill-btn" data-act="book-speed">Speed ${esc(Book.speedLabel())}</button><button class="pill-btn" data-act="sleep-menu">Sleep timer${SL.end || SL.eot || SL.eoc ? ': ' + esc(sleepLabel()) : ''}</button><button class="pill-btn" data-act="go" data-view="books">All books</button></div></div>`
+    + '</div>';
+  const on = rp.querySelector('.chap.on');
+  if (on) on.scrollIntoView({ block: 'nearest' });
+}
+// The chapter playing changed, the speed or the chapters arrived: the player bar and the panel follow.
+function onBook() {
+  const t = curTrack(), book = Book.is(t) && !Remote.on;
+  document.body.classList.toggle('book', book);
+  $$('[data-speed]').forEach(e => { e.textContent = Book.speedLabel(); });
+  const sb = byId('btn-speed'); if (sb) sb.classList.toggle('on', Book.speed() !== 1);
+  const cb = byId('btn-chapters'); if (cb) cb.classList.toggle('none', !(book && Book.chapters(t).length));
+  if (book && RP.mode === 'np') {
+    const box = byId('np-chapters'), cur = Book.chapterAt(t, curTime());
+    if (box && Book.chapters(t).length && box.querySelector('.chap[data-act="book-ch"]')) {
+      $$('.chap', box).forEach((b, i) => b.classList.toggle('on', i === cur));
+    } else renderPanel();
+  }
+}
+function chapterMenu() {
+  const t = curTrack(), ch = Book.chapters(t), cur = Book.chapterAt(t, curTime());
+  return ch.map((c, i) => ({ label: `${i + 1}. ${c.title}`, icon: i === cur ? 'check' : 'blank', note: fmt(c.start), act: () => seek(c.start) }));
+}
+function bookMenu(al) {
+  if (!al.book) return [];
+  const st = Book.state(al);
+  return [st.started ? { label: 'Start over', icon: 'history', act: () => Book.mark(al, false) } : null, !st.done ? { label: 'Mark as finished', icon: 'check-c', act: () => Book.mark(al, true) } : null];
 }
 function renderPartyPanel(rp) {
   if (!rp.querySelector('#party-mount')) rp.innerHTML = `<div class="rp-h"><b>Listening party</b><button class="icon-btn" data-act="close-panel" data-tip="Close">${ic('close', 'md')}</button></div><div class="rp-body"><div id="party-mount" style="padding:4px 16px 16px"></div></div>`;
@@ -1527,7 +1604,7 @@ function itemMenu(k, id) {
   if (k === 'album') {
     const al = L.albums[+id]; if (!al) return [];
     const saved = U.saved.includes(al.key);
-    return [...head, { label: saved ? 'Remove from Your Library' : 'Add to Your Library', icon: saved ? 'check-c' : 'add', on: saved, act: () => toggleSaveAlbum(al) }, dlItem(ids, al.title), { sep: true },
+    return [...head, { label: saved ? 'Remove from Your Library' : 'Add to Your Library', icon: saved ? 'check-c' : 'add', on: saved, act: () => toggleSaveAlbum(al) }, dlItem(ids, al.title), ...bookMenu(al), { sep: true },
       al.artistId >= 0 ? { label: 'Go to artist', icon: 'person', act: () => goArtist(al.artistId) } : null,
       { feat: 'sharing', label: 'Copy album link', icon: 'copy', act: () => share(al.title, `${al.title} by ${albumArtist(al)}`, albumLink(al)) },
       chatOn() ? { label: 'Send to a friend', icon: 'send', act: () => sendToDialog(attachAlbum(al)) } : null];
@@ -1547,6 +1624,7 @@ function itemMenu(k, id) {
   if (k === 'track') return trackMenu([+id]);
   if (k === 'station') return radioMenu(id);
   if (k === 'radio') return [...head, (Radio.canAdd || Radio.canShare) ? { label: 'Add a station', icon: 'plus', act: () => radioDialog() } : null];
+  if (k === 'books') return [ctx ? { label: 'Resume', icon: 'play', act: () => playCtx(ctx, -1) } : null, { label: 'Go to Audiobooks', icon: 'book', act: () => go('books') }];
   return head;
 }
 
@@ -2591,9 +2669,16 @@ const ACT = {
     else if (k === 'liked') go('liked');
     else if (k === 'downloads') go('downloads');
     else if (k === 'radio' || k.startsWith('radio:')) go('radio');
+    else if (k === 'books') go('books');
   },
   'pb-album': () => { const t = curTrack(); if (t && t.radio) go('radio'); else if (t) goAlbum(t.albumId); },
   'radio-add': () => radioDialog(),
+  'book-back': () => Book.skip(-15),
+  'book-fwd': () => Book.skip(30),
+  'book-speed': b => menuAt(b, BOOK_SPEEDS.map(r => ({ label: Book.speedLabel(r), icon: r === Book.speed() ? 'check' : 'blank', act: () => Book.setSpeed(r) }))),
+  'book-chapters': b => { const m = chapterMenu(); if (m.length) menuAt(b, m); },
+  'book-ch': b => seek(+b.dataset.s),
+  'book-part': b => { const al = L.albums[+b.dataset.id]; if (al) playCtx(makeCtx('album', al.key, al.title, al.trackIds, 'album:' + al.key), +b.dataset.i); },
   'radio-edit-cur': () => { const t = curTrack(); if (t && t.radio) radioDialog(t.radio.id); },
   'dl-remove-all': async () => { if (Off.set.size && await confirmDlg({ title: 'Remove all downloads?', text: `${count(Off.set.size, 'song')} will be removed from this browser.`, ok: 'Remove', danger: true })) { await Off.removeAll(); toast('All downloads removed'); } },
   'dl-cancel-all': () => { Off.cancel([...Off.queue, ...Off.active.keys()]); toast('Downloads cancelled'); render(view.scrollTop); },
@@ -2618,8 +2703,8 @@ const ACT = {
   'rename-device': async () => { const n = await promptDlg({ title: 'Device name', value: Connect.name, ok: 'Save', label: 'Shown to your other devices in Connect' }); if (n) { Connect.rename(n); render(view.scrollTop); } },
   'clear-cache': async () => { if (!(await confirmDlg({ title: 'Clear cached data?', text: 'The library index will be downloaded again. Your downloads, likes and playlists are kept.', ok: 'Clear' }))) return; try { await caches.delete(META_CACHE); } catch (e) { /* ignore */ } location.reload(); },
   shortcuts: shortcutsDialog,
-  'sleep-menu': b => menuAt(b, [[5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], ['eot', 'End of song']].map(([v, l]) => ({ label: l, icon: 'moon', act: () => setSleep(v) }))
-    .concat(SL.end || SL.eot ? [{ sep: true }, { label: 'Turn off timer', icon: 'close', danger: true, act: () => setSleep(0) }] : [])),
+  'sleep-menu': b => menuAt(b, [[5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '1 hour'], Book.is(curTrack()) ? ['eoc', 'End of chapter'] : ['eot', 'End of song']].map(([v, l]) => ({ label: l, icon: 'moon', act: () => setSleep(v) }))
+    .concat(SL.end || SL.eot || SL.eoc ? [{ sep: true }, { label: 'Turn off timer', icon: 'close', danger: true, act: () => setSleep(0) }] : [])),
   logout: async () => { if (await confirmDlg({ title: 'Log out?', text: 'Your downloads stay in this browser.', ok: 'Log out' })) { Social.stop(); signOut(); renderMe(); renderSocialButtons(); } },
   'edit-profile': editProfileDialog,
   'change-pw': changePasswordDialog,
@@ -2805,7 +2890,7 @@ function attachPlugins() {
 Object.assign(UI, {
   party(v) { const b = byId('btn-party'); if (b) b.classList.toggle('on', !!v); if (RP.mode === 'party') layout(); },
   openParty() { if (RP.mode !== 'party') setPanel('party'); },
-  track: onTrack, playState: onPlayState, queue: onQueue, progress: onProgress, volume: onVolume, lyrics: onLyrics, lyricLine: onLyricLine,
+  book: onBook, track: onTrack, playState: onPlayState, queue: onQueue, progress: onProgress, volume: onVolume, lyrics: onLyrics, lyricLine: onLyricLine,
   remote: onRemote, appOffer: onAppOffer, dirty: markDirty, refresh: refreshAll, toast, confirm: confirmDlg, online: () => { if (V.route) render(view.scrollTop); }, social: onSocial,
   pickPlaylist: ids => openMenu(innerWidth / 2 - 120, innerHeight - 380, playlistSub(ids)),
 });

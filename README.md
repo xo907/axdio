@@ -12,6 +12,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - A waveform seek bar: the song's shape, its loud and quiet parts, drawn in the seek bar with the played part filled in
 - Liked songs, playlists and history that sync across devices; downloads for offline listening
 - Smart playlists: rules such as genre, decade, recently added, most played or not played in a while, and the playlist keeps itself up to date
+- Audiobooks: books play in order and pick up where you stopped on any device, with chapters (from the file or a cue sheet), back 15 and forward 30 seconds, playback speed and a sleep timer that stops at the end of the chapter; Subsonic apps share the same bookmarks
 - Internet radio: stations for everyone and your own, played through your server, with the song that's on when the station sends it (also in Subsonic apps)
 - Share links for songs, albums and artists that show the title, artist and artwork in Discord, iMessage, Slack and other apps, and open a page where anyone can listen (after signing in, on a private server)
 - Profile photos
@@ -48,7 +49,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
   - scheduled backups and restore;
   - library sharing with other Axdio servers, one-way or both ways;
   - plugins: install other people's additions from a link, a file or a folder, turn them off, update them automatically or remove them.
-- A library scanner for FLAC, MP3, M4A/AAC, OGG/Opus and WAV, with cover art extraction
+- A library scanner for FLAC, MP3, M4A/M4B/AAC, OGG/Opus and WAV, with cover art extraction
 - Tools: a library audit that fingerprints songs against their tags and rewrites wrong ones, a fixer for titles and tags ("NERO - 2808" by NERO becomes "2808") that works on a folder, a song or chosen artists, a duplicate finder that keeps the best copy and moves it into its album, and fixers for metadata and lyrics. Whatever deletes or replaces files says so and asks first: Axdio keeps no copies, so its disk doesn't fill up
 - One small container: gunicorn, SQLite for accounts, a health check, and a non-root user
 - Optional Prometheus metrics at `/metrics` (set a token under **Security**)

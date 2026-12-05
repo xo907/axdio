@@ -1062,3 +1062,34 @@ body.live #pb-range, body.live #fs-range { pointer-events: none; }
 body.live .seek .wv { opacity: 0; }
 body.live #pb-range::-webkit-slider-thumb, body.live #fs-range::-webkit-slider-thumb { opacity: 0; }
 body.live #pb-range::-moz-range-thumb, body.live #fs-range::-moz-range-thumb { opacity: 0; }
+
+/* Audiobooks */
+.books-art { background: linear-gradient(135deg, #3b4a2a, #8a9a5b); color: #fff; }
+.book-only { display: none; }
+body.book .book-only { display: inline-flex; }
+body.book [data-shuf], body.book [data-rep], body.book #btn-karaoke, body.book #btn-lyrics, body.book #fs-lyr-btn { display: none; }
+body.book .seek .wv { opacity: 0; }
+#btn-chapters.none { display: none; }
+.speed-btn { width: auto; min-width: 32px; padding: 0 6px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.speed-btn:hover { color: #fff; }
+.speed-btn.on { color: var(--accent); }
+.card-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 4px; border-radius: 2px; background: rgba(0,0,0,.55); overflow: hidden; }
+.card-bar i, .book-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.book-prog { display: flex; align-items: center; gap: 12px; max-width: 420px; margin: 0 0 4px; font-size: 13px; color: var(--text-2); }
+.book-bar { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.15); overflow: hidden; }
+.np-card .book-prog { padding: 4px 16px 0; max-width: none; }
+.chapters { padding: 0 8px 8px; max-height: 360px; overflow-y: auto; }
+.chap { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 8px; border-radius: 4px; text-align: left; font-size: 14px; color: var(--text-1, #fff); }
+.chap:hover { background: rgba(255,255,255,.08); }
+.chap .n { width: 22px; flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; }
+.chap .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chap .d { flex: none; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.chap.on .t, .chap.on .n { color: var(--accent); font-weight: 700; }
+.book-acts { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px 16px; }
+
+/* A hero title never breaks inside a word: it shrinks until its longest word (--w letters) fits its column. */
+.hero-meta { container-type: inline-size; }
+.hero-title { --fit: calc(100cqi / (var(--w, 1) * .62)); font-size: min(72px, var(--fit)); }
+.hero-title.l { font-size: min(56px, var(--fit)); } .hero-title.m { font-size: min(44px, var(--fit)); } .hero-title.s { font-size: min(34px, var(--fit)); }
+@media (max-width: 1100px) { .hero-title { font-size: min(48px, var(--fit)); } .hero-title.l { font-size: min(40px, var(--fit)); } }
+.pb-ctrl .book-only .i, .fs-ctrl .book-only .i { width: 22px; height: 22px; }

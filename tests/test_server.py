@@ -3698,3 +3698,162 @@ class TestRadio(Social):
         finally:
             self.settings(feature_radio=True, require_login=False, radio_user_stations=True)
         self.assertTrue(self.c.get("/api/branding").get_json()["settings"]["features"]["radio"])
+
+
+class TestAudiobooks(Social):
+    """Books: which songs are books, their chapters, where each listener is in them, and Subsonic bookmarks."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("bookworm")
+        self.one, self.two = self.rel("Opening"), self.rel("Second Song")
+        self.saved = {r: dict(server.library_cache_data[r]) for r in (self.one, self.two)}
+
+    def tearDown(self):
+        for r, e in self.saved.items(): server.library_cache_data[r] = e
+        self.settings(feature_books=True, book_folders=server.SCHEMA_DEFAULTS["book_folders"], book_genres=server.SCHEMA_DEFAULTS["book_genres"], require_login=False)
+        server.rebuild_in_memory_tree()
+
+    def tree_track(self, rel):
+        return next(t for a in server.cached_prebuilt_tree for al in a["albums"] for t in al["tracks"] if t["rel_path"] == rel)
+
+    def test_what_makes_a_book(self):
+        rules = {"folders": {"audiobooks", "hörbücher"}, "genres": {"audiobook", "podcast"}}
+        self.assertTrue(server.is_book("Some/Thing.M4B", {}, rules))
+        self.assertTrue(server.is_book("Music/AudioBooks/Author/Book/01.mp3", {}, rules))                  # any depth, any case
+        self.assertTrue(server.is_book("Hörbücher/x.mp3", {}, rules))
+        self.assertTrue(server.is_book("x/y.mp3", {"genre": "Fiction; Audiobook"}, rules))
+        self.assertFalse(server.is_book("x/Audiobooks.mp3", {"genre": "Rock"}, rules))                       # a file's own name isn't a folder
+        self.assertFalse(server.is_book("x/y.mp3", {"genre": "Audiobooks of the 80s"}, rules))
+        self.assertFalse(server.is_book("Audiobooks/y.mp3", {}, None))
+        self.assertIn(".m4b", server.AUDIO_TYPES)
+        # The admin's genres: changing them re-marks the library at once, and the apps get the new index.
+        server.library_cache_data[self.one]["genre"] = "Spoken Word"
+        server.rebuild_in_memory_tree()
+        self.assertNotIn("book", self.tree_track(self.one))
+        admin = self.admin()
+        v0 = server.library_version
+        r = admin.post("/api/admin/v2/config", json={"values": {"book_genres": "Audiobook, Spoken word"}})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertTrue(self.tree_track(self.one)["book"])
+        self.assertNotIn("book", self.tree_track(self.two))
+        self.assertNotEqual(server.library_version, v0)
+        lib = self.c.get("/api/library/cache").get_json()
+        self.assertTrue(any(t.get("book") for a in lib["library"] for al in a["albums"] for t in al["tracks"]))
+        self.assertTrue(lib["settings"]["features"]["books"])
+        # Turned off: no books, and the API says so.
+        admin.post("/api/admin/v2/config", json={"values": {"feature_books": False}})
+        self.assertNotIn("book", self.tree_track(self.one))
+        self.assertFalse(self.c.get("/api/library/cache").get_json()["settings"]["features"]["books"])
+        for path in ("/api/books", "/api/books/chapters?rel=x"):
+            self.assertEqual(self.c.get(path, headers=self.h).status_code, 403)
+        self.assertEqual(self.c.post("/api/books/progress", json={"rel": self.one, "pos": 5}, headers=self.h).status_code, 403)
+
+    def make(self, name, *args, meta=None):
+        d = TMP / "books"; d.mkdir(exist_ok=True)
+        f = d / name
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=30"]
+        if meta:
+            (d / "meta.txt").write_text(meta)
+            cmd += ["-i", str(d / "meta.txt"), "-map_metadata", "1", "-map_chapters", "1"]
+        subprocess.run(cmd + list(args) + [str(f)], check=True)
+        return f
+
+    def test_chapters(self):
+        meta = ";FFMETADATA1\n" + "".join(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={s}\nEND={e}\ntitle={t}\n" for s, e, t in
+                                          ((0, 8000, "Opening"), (8000, 20000, "The Middle"), (20000, 30000, "")))
+        m4b = self.make("book.m4b", "-c:a", "aac", meta=meta)
+        self.assertEqual(server.read_chapters(m4b), [{"start": 0.0, "title": "Opening"}, {"start": 8.0, "title": "The Middle"}, {"start": 20.0, "title": "Chapter 3"}])
+        # MP3 chapter frames and Vorbis CHAPTERxxx comments, also without ffprobe (read with mutagen then).
+        from mutagen.id3 import ID3, CHAP, TIT2, CTOC, CTOCFlags
+        mp3 = self.make("book.mp3")
+        tags = ID3(str(mp3))
+        tags.add(CTOC(element_id="toc", flags=CTOCFlags.TOP_LEVEL | CTOCFlags.ORDERED, child_element_ids=["c1", "c2"], sub_frames=[]))
+        tags.add(CHAP(element_id="c1", start_time=0, end_time=12000, sub_frames=[TIT2(text=["Part One"])]))
+        tags.add(CHAP(element_id="c2", start_time=12000, end_time=30000, sub_frames=[TIT2(text=["Part Two"])]))
+        tags.save()
+        flac = self.make("book.flac", "-metadata", "CHAPTER001=00:00:02.000", "-metadata", "CHAPTER001NAME=Late start",
+                         "-metadata", "CHAPTER002=00:00:15.500", "-metadata", "CHAPTER002NAME=Second")
+        want_mp3 = [{"start": 0.0, "title": "Part One"}, {"start": 12.0, "title": "Part Two"}]
+        want_flac = [{"start": 0, "title": "Chapter 1"}, {"start": 2.0, "title": "Late start"}, {"start": 15.5, "title": "Second"}]   # a start is added
+        self.assertEqual(server.read_chapters(mp3), want_mp3)
+        with unittest.mock.patch.object(server.shutil, "which", lambda name: None):
+            self.assertEqual(server.read_chapters(mp3), want_mp3)
+            self.assertEqual(server.read_chapters(flac), want_flac)
+        # A cue sheet next to the file (one that lists several files: only this file's tracks count).
+        wav = self.make("talk.wav")
+        (wav.parent / "talks.cue").write_text('TITLE "Talks"\nFILE "other.wav" WAVE\n  TRACK 01 AUDIO\n    TITLE "Not this"\n    INDEX 01 00:00:00\n'
+                                              'FILE "talk.wav" WAVE\n  TRACK 02 AUDIO\n    TITLE "Hello"\n    INDEX 01 00:00:00\n'
+                                              '  TRACK 03 AUDIO\n    TITLE "Questions"\n    INDEX 01 00:21:37\n', encoding="utf-8")
+        self.assertEqual(server.read_chapters(wav), [{"start": 0.0, "title": "Hello"}, {"start": 21.493, "title": "Questions"}])
+        self.assertEqual(server._tidy_chapters([(0, "Only one")]), [])                        # one chapter is just the file
+        self.assertEqual(server._tidy_chapters([(0, "a"), (0.4, "b"), (50, "c"), (99, "past the end")], duration=60),
+                         [{"start": 0, "title": "a"}, {"start": 50, "title": "c"}])
+        # Through the API: a song without chapters, and paths that aren't songs here.
+        self.assertEqual(self.c.get("/api/books/chapters", query_string={"rel": self.one}, headers=self.h).get_json(), {"chapters": []})
+        self.assertEqual(self.c.get("/api/books/chapters", query_string={"rel": "../config/settings.json"}, headers=self.h).status_code, 404)
+        self.assertEqual(self.c.get("/api/books/chapters", query_string={"rel": "@ytm/abc"}, headers=self.h).get_json(), {"chapters": []})
+
+    def test_where_each_listener_is(self):
+        post = lambda d, h=self.h: self.c.post("/api/books/progress", json=d, headers=h)
+        r = post({"rel": self.one, "pos": 4.25, "dur": 12})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        e = r.get_json()["progress"][self.one]
+        self.assertEqual((e["pos"], e["dur"], e.get("done")), (4.2, 12.0, None))
+        # Several at once; near the end counts as finished; a later position keeps the length.
+        r = post({"items": [{"rel": self.one, "pos": 11.5}, {"rel": self.two, "pos": 3, "dur": 9.5, "done": False}]}).get_json()["progress"]
+        self.assertTrue(r[self.one]["done"])
+        self.assertEqual(r[self.one]["dur"], 12.0)
+        got = self.c.get("/api/books", headers=self.h).get_json()
+        self.assertTrue(got["signed_in"])
+        self.assertEqual(set(got["progress"]), {self.one, self.two})
+        # Each listener's own; start over clears it; it's in their data export.
+        other = self.user("otherreader")
+        self.assertEqual(self.c.get("/api/books", headers=other).get_json()["progress"], {})
+        post({"rel": self.two, "clear": True})
+        self.assertNotIn(self.two, self.c.get("/api/books", headers=self.h).get_json()["progress"])
+        export = json.loads(self.c.get("/api/user/export", headers=self.h).data)["account"]
+        self.assertEqual(export["book_progress"][self.one]["pos"], 11.5)
+        # Only songs in the library, and real numbers.
+        for bad in ({"rel": "nope.mp3", "pos": 1}, {"rel": "../x", "pos": 1}, {"rel": "@ytm/abc", "pos": 1}):
+            self.assertEqual(post(bad).status_code, 400, bad)
+        self.assertEqual(self.c.post("/api/books/progress", data='{"rel": "%s", "pos": NaN}' % self.one, content_type="application/json", headers=self.h).status_code, 400)
+        self.assertEqual(post({"rel": self.one, "pos": "soon"}).status_code, 400)
+        # Signed out: kept on the device (the API needs an account); a private server keeps it all behind sign-in.
+        anon = server.app.test_client()
+        self.assertEqual(anon.post("/api/books/progress", json={"rel": self.one, "pos": 1}).status_code, 401)
+        self.assertEqual(anon.get("/api/books").get_json(), {"signed_in": False, "progress": {}})
+        self.settings(require_login=True)
+        self.assertEqual(anon.get("/api/books").status_code, 401)
+        self.assertEqual(anon.get("/api/books/chapters", query_string={"rel": self.one}).status_code, 401)
+        self.settings(require_login=False)
+        # The oldest go once there are too many.
+        with unittest.mock.patch.object(server, "BOOK_PROGRESS_MAX", 1):
+            post({"rel": self.two, "pos": 2})
+        self.assertEqual(list(self.c.get("/api/books", headers=self.h).get_json()["progress"]), [self.two])
+
+    def test_subsonic_bookmarks(self):
+        self.settings(book_folders="Test Artist")
+        server.rebuild_in_memory_tree()
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.h).get_json()["password"]
+        call = lambda m, **p: self.c.get(f"/rest/{m}", query_string={"u": "bookworm", "p": pw, "v": "1.16.1", "c": "t", "f": "json", **p}).get_json()["subsonic-response"]
+        lib = server.ss_library()
+        sid = lib["by_rel"][self.one]
+        self.assertEqual(call("getBookmarks")["bookmarks"]["bookmark"], [])
+        self.assertEqual(call("createBookmark", id=sid, position=5500)["status"], "ok")
+        marks = call("getBookmarks")["bookmarks"]["bookmark"]
+        self.assertEqual((len(marks), marks[0]["position"], marks[0]["entry"]["id"]), (1, 5500, sid))
+        song = call("getSong", id=sid)["song"]
+        self.assertEqual((song["type"], song["bookmarkPosition"]), ("audiobook", 5500))
+        self.assertEqual(call("getSong", id=lib["by_rel"][self.rel("Something Else")])["song"]["type"], "music")
+        # The web player sees the same place.
+        self.assertEqual(self.c.get("/api/books", headers=self.h).get_json()["progress"][self.one]["pos"], 5.5)
+        self.assertEqual(call("deleteBookmark", id=sid)["status"], "ok")
+        self.assertEqual(call("getBookmarks")["bookmarks"]["bookmark"], [])
+        self.assertEqual(call("createBookmark", id="tr-nope", position=1)["error"]["code"], 70)
+        self.assertEqual(call("createBookmark", id=sid)["error"]["code"], 10)
+        self.assertEqual(call("createBookmark", id=sid, position="x")["error"]["code"], 0)
+
+    def test_books_page(self):
+        r = self.c.get("/books")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"<html", r.data.lower())

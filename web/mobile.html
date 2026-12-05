@@ -67,14 +67,16 @@
         </div>
         <div class="fp-ctrl">
           <button class="ib side" id="fp-shuf" data-shuf data-act="shuffle" aria-label="Shuffle"><svg class="i"><use href="#i-shuffle"/></svg></button>
+          <button class="ib side book-only" data-act="book-back" aria-label="Back 15 seconds"><svg class="i"><use href="#i-back15"/></svg></button>
           <button class="ib skip" data-act="prev" aria-label="Previous"><svg class="i"><use href="#i-prev"/></svg></button>
           <button class="fp-play" data-act="toggle" aria-label="Play"><span class="spin"></span><svg class="i" id="fp-pp" data-pp><use href="#i-play"/></svg></button>
           <button class="ib skip" data-act="next" aria-label="Next"><svg class="i"><use href="#i-next"/></svg></button>
           <button class="ib side" id="fp-rep" data-rep data-act="repeat" aria-label="Repeat"><svg class="i"><use href="#i-repeat"/></svg><span class="rep1">1</span></button>
+          <button class="ib side book-only" data-act="book-fwd" aria-label="Forward 30 seconds"><svg class="i"><use href="#i-fwd30"/></svg></button>
         </div>
         <div class="fp-rvol" id="fp-rvol"><svg class="i"><use href="#i-vol-1"/></svg><input type="range" class="range" id="fp-rvol-r" min="0" max="100" value="100" aria-label="Volume on the device that's playing"><svg class="i"><use href="#i-volume"/></svg></div>
         <div class="fp-bottom">
-          <div class="grp"><button class="ib" data-act="devices" aria-label="Connect to a device"><svg class="i"><use href="#i-devices"/></svg></button><button class="ib" data-act="party" aria-label="Listening party"><svg class="i"><use href="#i-party"/></svg></button><button class="ib" data-act="karaoke" aria-label="Sing along"><svg class="i"><use href="#i-karaoke"/></svg></button><span class="fp-dev" id="fp-dev"></span></div>
+          <div class="grp"><button class="ib" data-act="devices" aria-label="Connect to a device"><svg class="i"><use href="#i-devices"/></svg></button><button class="ib" data-act="party" aria-label="Listening party"><svg class="i"><use href="#i-party"/></svg></button><button class="ib" data-act="karaoke" aria-label="Sing along"><svg class="i"><use href="#i-karaoke"/></svg></button><button class="ib book-only speed-btn" data-act="book-speed" aria-label="Playback speed"><span data-speed>1×</span></button><button class="ib book-only" id="fp-chapters" data-act="book-chapters" aria-label="Chapters"><svg class="i"><use href="#i-list"/></svg></button><span class="fp-dev" id="fp-dev"></span></div>
           <div class="grp">
             <button class="ib" id="fp-sleep" data-sleep-btn data-act="sleep" aria-label="Sleep timer"><svg class="i"><use href="#i-moon"/></svg></button>
             <button class="ib" data-act="share-cur" aria-label="Share"><svg class="i"><use href="#i-share"/></svg></button>
@@ -111,10 +113,12 @@
     <div class="q-body" id="q-body"></div>
     <div class="q-foot">
       <button class="ib" id="q-shuf" data-shuf data-act="shuffle" aria-label="Shuffle"><svg class="i"><use href="#i-shuffle"/></svg></button>
+      <button class="ib book-only" data-act="book-back" aria-label="Back 15 seconds"><svg class="i"><use href="#i-back15"/></svg></button>
       <button class="ib" data-act="prev" aria-label="Previous"><svg class="i lg"><use href="#i-prev"/></svg></button>
       <button class="ib" data-act="toggle" aria-label="Play" style="color:#fff"><svg class="i lg" id="q-pp" data-pp><use href="#i-play"/></svg></button>
       <button class="ib" data-act="next" aria-label="Next"><svg class="i lg"><use href="#i-next"/></svg></button>
       <button class="ib" id="q-rep" data-rep data-act="repeat" aria-label="Repeat"><svg class="i"><use href="#i-repeat"/></svg><span class="rep1">1</span></button>
+      <button class="ib book-only" data-act="book-fwd" aria-label="Forward 30 seconds"><svg class="i"><use href="#i-fwd30"/></svg></button>
     </div>
   </section>
 
