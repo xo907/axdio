@@ -25,7 +25,7 @@ const {
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
-  P, CTX, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder,
+  P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder,
   playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next,
   prev, setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove,
   queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack, SL,
@@ -839,7 +839,8 @@ VIEWS.settings = pg => {
     + setRow({ act: 'set-boost', title: 'Volume boost', sub: 'Louder output for quiet tracks or weak speakers', val: Math.round(S.boost * 100) + '%' })
     + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', tog: S.normalize });
   h += `<div class="set-sec">Appearance</div><div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>`
-    + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages and the player with album artwork colours', tog: S.dynColor });
+    + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages and the player with album artwork colours', tog: S.dynColor })
+    + (feat('waveform') ? setRow({ act: 'set-wave', title: 'Waveform seek bar', sub: 'Show the shape of the song in the seek bar', tog: S.wave !== false }) : '');
   h += `<div class="set-sec">Storage</div>`
     + setRow({ act: 'nav', attrs: 'data-view="downloads"', title: 'Downloads', sub: `${count(Off.set.size, 'song')} saved for offline listening`, chev: true })
     + setRow({ act: 'dl-remove-all', title: 'Remove all downloads', danger: true })
@@ -1996,7 +1997,7 @@ function updateProgress(force) {
   const f = dur ? clamp(cur / dur, 0, 1) : 0;
   el.miniProg.style.transform = `scaleX(${f})`;
   if (!scrubbing && (overlay.player || overlay.lyrics || force)) {
-    [el.fpRange, el.lyRange].forEach(r => { r.value = Math.round(f * 1000); r.style.setProperty('--pct', f * 100 + '%'); });
+    [el.fpRange, el.lyRange].forEach(r => { r.value = Math.round(f * 1000); r.style.setProperty('--pct', f * 100 + '%'); r.parentElement.style.setProperty('--pct', f * 100 + '%'); });
   }
   const sec = Math.floor(cur);
   if (sec !== lastSec || force) {
@@ -2009,7 +2010,7 @@ function bindRange(r) {
   r.addEventListener('input', () => {
     scrubbing = true;
     const dur = (P.pending ? P.dur : audio.duration) || 0, v = r.value / 1000;
-    r.style.setProperty('--pct', v * 100 + '%');
+    r.style.setProperty('--pct', v * 100 + '%'); r.parentElement.style.setProperty('--pct', v * 100 + '%');
     el.fpCur.textContent = el.lyCur.textContent = fmt(v * dur);
   });
   r.addEventListener('change', () => {
@@ -2020,6 +2021,7 @@ function bindRange(r) {
   });
 }
 bindRange(el.fpRange); bindRange(el.lyRange);
+WV.attach(byId('fp-seek'), byId('ly-seek'));
 
 function renderCards() {
   const t = curTrack(); if (!t) { el.fpCards.innerHTML = ''; return; }
@@ -2191,6 +2193,7 @@ const ACT = {
   'set-smart': () => { S.smart = S.smart === false; saveS(); window.AX.SM.refresh(); markDirty(['settings'], true); },
   'set-matchvol': () => { S.matchVol = !S.matchVol; saveS(); window.AX.SM.refresh(); markDirty(['settings'], true); },
   'set-normalize': toggleNormalize,
+  'set-wave': () => { S.wave = S.wave === false; saveS(); WV.show(curTrack()); refreshAll(); },
   'set-dyncolor': () => { S.dynColor = !S.dynColor; saveS(); if (!S.dynColor) $$('.page').forEach(p => p.style.removeProperty('--c')); themePlayer(); refreshAll(); },
   'set-boost': boostSheet,
   boost: b => setBoost(+b.dataset.v),

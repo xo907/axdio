@@ -66,7 +66,7 @@
           <button class="icon-btn skip" data-act="next" data-tip="Next" aria-label="Next"><svg class="i"><use href="#i-next"/></svg></button>
           <button class="icon-btn" data-rep data-act="repeat" data-tip="Repeat" aria-label="Repeat"><svg class="i"><use href="#i-repeat"/></svg><span class="rep1">1</span></button>
         </div>
-        <div class="pb-prog"><span id="pb-cur">0:00</span><input type="range" class="range" id="pb-range" min="0" max="1000" value="0" aria-label="Seek"><span id="pb-dur">0:00</span></div>
+        <div class="pb-prog"><span id="pb-cur">0:00</span><div class="seek" id="pb-seek"><div class="wv"></div><input type="range" class="range" id="pb-range" min="0" max="1000" value="0" aria-label="Seek"></div><span id="pb-dur">0:00</span></div>
       </div>
       <div class="pb-right">
         <button class="icon-btn" id="btn-np" data-act="toggle-np" data-tip="Now playing view" aria-label="Now playing view"><svg class="i"><use href="#i-npv"/></svg></button>
@@ -97,7 +97,7 @@
     <div class="fs-main"><img class="fs-art" id="fs-art" alt=""><div class="flex1"><div class="fs-title" id="fs-title"></div><div class="fs-artist" id="fs-artist"></div></div></div>
     <div class="fs-lyrics" id="fs-lyrics" hidden><div class="fl" id="fs-lines"></div></div>
     <div class="fs-bottom">
-      <div class="pb-prog"><span id="fs-cur">0:00</span><input type="range" class="range" id="fs-range" min="0" max="1000" value="0" aria-label="Seek"><span id="fs-dur">0:00</span></div>
+      <div class="pb-prog"><span id="fs-cur">0:00</span><div class="seek" id="fs-seek"><div class="wv"></div><input type="range" class="range" id="fs-range" min="0" max="1000" value="0" aria-label="Seek"></div><span id="fs-dur">0:00</span></div>
       <div class="fs-ctrl">
         <button class="icon-btn" data-shuf data-act="shuffle" aria-label="Shuffle"><svg class="i"><use href="#i-shuffle"/></svg></button>
         <button class="icon-btn" data-act="prev" aria-label="Previous"><svg class="i"><use href="#i-prev"/></svg></button>

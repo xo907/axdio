@@ -1461,7 +1461,7 @@ def clean_filename(text, fallback="Unknown"):
 # matches that song's catalog preview (Deezer / iTunes 30 s clips). Measured on
 # this library: same recording ~0.05 bit-error rate, different songs 0.42-0.48.
 # ============================================================
-import struct, tempfile, unicodedata, uuid
+import struct, tempfile, unicodedata, uuid, array
 try:
     from rapidfuzz import fuzz as _fuzz
     def _ratio(a, b): return _fuzz.ratio(a, b)
@@ -4349,6 +4349,8 @@ ADMIN_SCHEMA = [
          "help": "Each listener gets their month and year in music: minutes, top artists and songs, listening habits and a card to share. Only they can see their numbers."},
         {"key": "feature_smart", "type": "bool", "label": "Smart transitions", "default": True,
          "help": "Trims silence between songs, times crossfades to where each song really ends and can even out volume. Each song is measured once with ffmpeg the first time it's played or queued (a few seconds of CPU at low priority)."},
+        {"key": "feature_waveform", "type": "bool", "label": "Waveform seek bar", "default": True,
+         "help": "The seek bar in the player shows the shape of the song (its loud and quiet parts). Each song's outline is made once with ffmpeg in the background the first time it plays (a second or two of CPU at low priority) and kept, about 1 KB per song."},
         {"key": "feature_subsonic", "type": "bool", "label": "Subsonic apps", "default": True,
          "help": "Lets listeners use Subsonic-compatible apps (Symfonium, Feishin, DSub, Substreamer…) with an app password from their Settings. The API lives at /rest."},
         {"key": "feature_scrobbling", "type": "bool", "label": "Scrobbling", "default": True,
@@ -4647,6 +4649,8 @@ def db():
                          "n INTEGER NOT NULL DEFAULT 1, b INTEGER NOT NULL DEFAULT 0)")
         _db_conn.execute("CREATE INDEX IF NOT EXISTS plays_user_ts ON plays (user, ts)")
         _db_conn.execute("CREATE TABLE IF NOT EXISTS analysis (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
+        # The waveform seek bar's outline of each song.
+        _db_conn.execute("CREATE TABLE IF NOT EXISTS waveform (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
         _db_conn.execute("CREATE TABLE IF NOT EXISTS events (user TEXT NOT NULL, ts REAL NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '')")
         _db_conn.execute("CREATE INDEX IF NOT EXISTS events_user_kind ON events (user, kind)")
         _db_conn.execute("CREATE TABLE IF NOT EXISTS daily (user TEXT NOT NULL, day TEXT NOT NULL, tries TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, "
@@ -4987,7 +4991,7 @@ def get_public_settings():
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
-                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
+                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
@@ -5096,6 +5100,8 @@ def admin_v2_gates():
             return jsonify({"error": "Collaborative playlists are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/smart-playlists") and not c.get("feature_smartpl", True):
         return jsonify({"error": "Smart playlists are turned off on this server.", "disabled": True}), 403
+    if p.startswith("/api/waveform") and not c.get("feature_waveform", True):
+        return jsonify({"error": "The waveform seek bar is turned off on this server.", "disabled": True, "off": True}), 403
     if p.startswith("/api/party") and not c.get("feature_party", True):
         return jsonify({"error": "Listening parties are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/timecapsule") and not c.get("feature_capsule", True):
@@ -13143,6 +13149,123 @@ def api_analysis():
     return jsonify({"analysis": out})
 
 # ============================================================
+# WAVEFORM SEEK BAR: the shape of each song
+# ============================================================
+# The players draw the seek bar as the song's outline: WAVE_BARS bars, each the average of the loudest sample in every
+# 50 ms of its slice of the song, scaled so the song's loudest bar is 100. The song is decoded once by ffmpeg (mono,
+# 8 kHz is plenty for an outline) in the background at low priority, one song at a time, and the bars are kept in
+# axdio.db until the file changes (about 1 KB a song).
+WAVE_VERSION = 1
+WAVE_BARS = 200
+WAVE_RATE = 8000
+_wv_queue = collections.deque()
+_wv_waiting = set()
+_wv_lock = threading.Lock()
+_wv_wake = threading.Event()
+
+def waveform_on(): return bool(cfg().get("feature_waveform", True))
+
+def waveform_from_pcm(chunks, bars=WAVE_BARS, rate=WAVE_RATE):
+    """Bars (0-100) from 16-bit mono PCM given as an iterable of byte strings."""
+    win = max(1, rate // 20)                   # 50 ms
+    peaks, carry = [], b""
+    for chunk in chunks:
+        buf = carry + chunk
+        usable = len(buf) - len(buf) % (win * 2)
+        carry = buf[usable:]
+        if not usable: continue
+        a = array.array("h"); a.frombytes(buf[:usable])
+        if sys.byteorder != "little": a.byteswap()
+        for i in range(0, len(a), win):
+            w = a[i:i + win]
+            peaks.append(max(max(w), -min(w)))
+    if len(carry) >= 2:
+        a = array.array("h"); a.frombytes(carry[:len(carry) - len(carry) % 2])
+        if sys.byteorder != "little": a.byteswap()
+        peaks.append(max(max(a), -min(a)))
+    if not peaks: return None
+    n = len(peaks)
+    out = []
+    for b in range(bars):
+        lo, hi = n * b // bars, max(n * b // bars + 1, n * (b + 1) // bars)
+        part = peaks[lo:min(hi, n)] or peaks[-1:]
+        out.append(sum(part) / len(part))
+    top = max(out)
+    if top <= 0: return [0] * bars
+    return [int(round(100 * v / top)) for v in out]
+
+def waveform_song(path):
+    cmd = ["nice", "-n", "15", "ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0",
+           "-ac", "1", "-ar", str(WAVE_RATE), "-f", "s16le", "-acodec", "pcm_s16le", "-"]
+    if shutil.which("ionice"): cmd = ["ionice", "-c", "3"] + cmd
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    started = time.time()
+    def read():
+        while True:
+            if time.time() - started > 600: raise TimeoutError("waveform took too long")
+            chunk = p.stdout.read(1 << 16)
+            if not chunk: return
+            yield chunk
+    try: peaks = waveform_from_pcm(read())
+    finally:
+        try: p.kill()
+        except Exception: pass
+        p.wait(); p.stdout.close()
+    return peaks
+
+def waveform_cached(rel):
+    path = resolve_safe_music_file(rel)
+    if not path or not path.is_file(): return None, None
+    mtime = path.stat().st_mtime
+    with _db_lock: row = db().execute("SELECT mtime, data FROM waveform WHERE rel = ?", (rel,)).fetchone()
+    if row and abs(row[0] - mtime) < 1:
+        d = json.loads(row[1])
+        if d.get("v") == WAVE_VERSION: return d, path
+    return None, path
+
+def waveform_worker():
+    while True:
+        _wv_wake.wait()
+        with _wv_lock:
+            if not _wv_queue: _wv_wake.clear(); continue
+            rel = _wv_queue.popleft()
+        try:
+            data, path = waveform_cached(rel)
+            if path and not data:
+                # Like Smart transitions: let a song that just started get a few seconds' head start on the disk.
+                for _ in range(20):
+                    wait = 3 - (time.time() - _last_stream[0])
+                    if wait <= 0: break
+                    time.sleep(min(wait, 1))
+                mtime = path.stat().st_mtime
+                peaks = waveform_song(path)
+                data = {"v": WAVE_VERSION, "peaks": peaks} if peaks else {"v": WAVE_VERSION, "failed": True}
+                with _db_lock:
+                    db().execute("INSERT OR REPLACE INTO waveform (rel, mtime, data) VALUES (?, ?, ?)", (rel, mtime, json.dumps(data, separators=(",", ":"))))
+        except Exception as ex:
+            print(f"[WARN] Couldn't draw the waveform of {rel}: {ex}")
+        finally:
+            with _wv_lock: _wv_waiting.discard(rel)
+
+@app.route("/api/waveform")
+def api_waveform():
+    """A song's outline for the seek bar: {"peaks": [0-100 x WAVE_BARS]}. Not made yet: {"peaks": null, "pending": true}
+    (it's queued ahead of the rest, or behind them with next=1; ask again in a few seconds). Songs that aren't files here get {"peaks": null}."""
+    rel = request.args.get("rel") or ""
+    if not rel or FED_REMOTE_RE.match(rel): return jsonify({"peaks": None})
+    data, path = waveform_cached(rel)
+    if data: return jsonify({"peaks": data.get("peaks")}), 200, {"Cache-Control": "private, max-age=86400"}
+    if not path: return jsonify({"peaks": None})
+    soon = request.args.get("next") == "1"          # the song after this one: behind the ones playing now
+    with _wv_lock:
+        if rel in _wv_waiting:
+            if not soon and rel in _wv_queue: _wv_queue.remove(rel); _wv_queue.appendleft(rel)
+        elif len(_wv_queue) < 40:
+            _wv_waiting.add(rel); (_wv_queue.append if soon else _wv_queue.appendleft)(rel); _wv_wake.set()
+        else: return jsonify({"peaks": None, "busy": True})
+    return jsonify({"peaks": None, "pending": True})
+
+# ============================================================
 # AXDIO DAILY: name today's song
 # ============================================================
 # One song a day for everyone on the server (by UTC date), picked from what's popular here. Listeners hear 1 second
@@ -13611,6 +13734,7 @@ threading.Thread(target=duration_flusher, daemon=True, name="duration-flusher").
 threading.Thread(target=social_janitor, daemon=True, name="social-janitor").start()
 threading.Thread(target=chat_expiry, daemon=True, name="chat-expiry").start()
 threading.Thread(target=analysis_worker, daemon=True, name="song-analysis").start()
+threading.Thread(target=waveform_worker, daemon=True, name="waveforms").start()
 threading.Thread(target=start_cache_worker, daemon=True, name="start-cache").start()
 threading.Thread(target=rewind_backfill, daemon=True, name="rewind-backfill").start()
 threading.Thread(target=daily_loop, daemon=True, name="daily").start()

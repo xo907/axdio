@@ -4,7 +4,7 @@ Run inside the app image (it has Flask, mutagen and ffmpeg):
     docker build -t axdio .
     docker run --rm -v "$PWD":/src -w /src --entrypoint python axdio -m unittest discover -s tests -v
 """
-import gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
+import array, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -2074,6 +2074,57 @@ class TestSmartTransitions(Base):
         finally:
             self.settings(feature_smart=True)
 
+
+class TestWaveform(Base):
+    """The waveform seek bar's outline of each song."""
+    def test_outline_of_a_song(self):
+        f = TMP / "wave.flac"
+        # A quiet first half (0.1) and a loud second half (0.8).
+        expr = "if(lt(t,4),0.1,0.8)*sin(2*PI*440*t)"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=" + expr.replace(",", "\\,") + ":s=44100:d=8", str(f)], check=True)
+        p = server.waveform_song(f)
+        self.assertEqual(len(p), server.WAVE_BARS)
+        self.assertTrue(all(0 <= v <= 100 for v in p))
+        self.assertEqual(max(p), 100)
+        self.assertLess(max(p[5:90]), 20)        # the quiet half: about an eighth of the loud one
+        self.assertGreater(min(p[110:195]), 90)
+        # Silence, and PCM that doesn't split evenly into 50 ms windows.
+        self.assertEqual(server.waveform_from_pcm([b"\0\0" * 1000], bars=4), [0, 0, 0, 0])
+        self.assertIsNone(server.waveform_from_pcm([]))
+        one = server.waveform_from_pcm([array.array("h", [100] * 401 + [-200] * 399).tobytes()], bars=2)
+        self.assertEqual(one, [50, 100])
+
+    def test_made_in_the_background_and_kept(self):
+        rel = self.rel("Something Else")
+        with server._db_lock: server.db().execute("DELETE FROM waveform WHERE rel = ?", (rel,))
+        first = self.c.get("/api/waveform", query_string={"rel": rel}).get_json()
+        self.assertTrue(first.get("pending") or first.get("peaks"), first)
+        for _ in range(60):
+            got = self.c.get("/api/waveform", query_string={"rel": rel}).get_json()
+            if got["peaks"]: break
+            time.sleep(.5)
+        self.assertEqual(len(got["peaks"]), server.WAVE_BARS)
+        with server._db_lock: row = server.db().execute("SELECT data FROM waveform WHERE rel = ?", (rel,)).fetchone()
+        self.assertLess(len(row[0]), 1200)
+        # Songs from elsewhere, and ones that aren't here, have none (and aren't queued).
+        self.assertEqual(self.c.get("/api/waveform", query_string={"rel": "@rabcdef/x.flac"}).get_json(), {"peaks": None})
+        self.assertEqual(self.c.get("/api/waveform", query_string={"rel": "nope/missing.flac"}).get_json(), {"peaks": None})
+        self.assertEqual(self.c.get("/api/waveform", query_string={"rel": "../../etc/passwd"}).get_json(), {"peaks": None})
+        try:
+            self.settings(feature_waveform=False)
+            r = self.c.get("/api/waveform", query_string={"rel": rel})
+            self.assertEqual(r.status_code, 403)
+            self.assertFalse(self.c.get("/api/branding").get_json()["settings"]["features"]["waveform"])
+        finally:
+            self.settings(feature_waveform=True)
+        self.assertTrue(self.c.get("/api/branding").get_json()["settings"]["features"]["waveform"])
+
+    def test_private_server(self):
+        try:
+            self.settings(require_login=True)
+            self.assertEqual(self.c.get("/api/waveform", query_string={"rel": self.rel("Opening")}).status_code, 401)
+        finally:
+            self.settings(require_login=False)
 
 class TestDaily(Social):
     def test_a_day_of_guessing(self):

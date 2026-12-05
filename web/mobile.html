@@ -62,7 +62,7 @@
           <button class="ib fp-like" id="fp-like" data-act="like-cur" aria-label="Add to Liked Songs"><svg class="i"><use href="#i-heart"/></svg></button>
         </div>
         <div class="scrub">
-          <input type="range" class="range" id="fp-range" min="0" max="1000" value="0" aria-label="Seek">
+          <div class="seek" id="fp-seek"><div class="wv"></div><input type="range" class="range" id="fp-range" min="0" max="1000" value="0" aria-label="Seek"></div>
           <div class="scrub-times"><span id="fp-cur">0:00</span><span id="fp-dur">0:00</span></div>
         </div>
         <div class="fp-ctrl">
@@ -95,7 +95,7 @@
     </div>
     <div class="lyr-body" id="ly-body"></div>
     <div class="lyr-foot">
-      <input type="range" class="range" id="ly-range" min="0" max="1000" value="0" aria-label="Seek">
+      <div class="seek" id="ly-seek"><div class="wv"></div><input type="range" class="range" id="ly-range" min="0" max="1000" value="0" aria-label="Seek"></div>
       <div class="scrub-times"><span id="ly-cur">0:00</span><span id="ly-dur">0:00</span></div>
       <div class="row-c"><button class="fp-play" data-act="toggle" aria-label="Play"><span class="spin"></span><svg class="i" id="ly-pp" data-pp><use href="#i-play"/></svg></button></div>
     </div>

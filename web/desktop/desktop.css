@@ -517,6 +517,15 @@ body.buffering .spin { display: block; }
 .range::-moz-range-progress { height: 4px; border-radius: 2px; background: #fff; }
 .range:hover::-moz-range-progress { background: var(--accent); }
 .range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+/* Waveform seek bar: the song's outline (a mask set by WV in core.js) over the played/unplayed colours. */
+.seek { position: relative; flex: 1; min-width: 0; height: 24px; display: flex; align-items: center; --pct: 0%; }
+.seek .range { position: relative; z-index: 1; }
+.seek .wv { position: absolute; inset: 0; display: none; pointer-events: none; background: linear-gradient(to right, #fff var(--pct), rgba(255,255,255,.3) var(--pct)); -webkit-mask: no-repeat 0 0 / 100% 100%; mask: no-repeat 0 0 / 100% 100%; }
+.seek.has-wave .wv { display: block; }
+.seek.has-wave:hover .wv { background: linear-gradient(to right, var(--accent) var(--pct), rgba(255,255,255,.3) var(--pct)); }
+.seek.has-wave .range::-webkit-slider-runnable-track, .seek.has-wave .range:hover::-webkit-slider-runnable-track { background: transparent; }
+.seek.has-wave .range::-moz-range-track, .seek.has-wave .range::-moz-range-progress { background: transparent; }
+.fs-bottom .seek { height: 36px; }
 .pb-right { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .pb-right .icon-btn .i { width: 18px; height: 18px; }
 .vol { display: flex; align-items: center; gap: 2px; width: 130px; }

@@ -9,6 +9,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 **Listening**
 - Desktop and mobile web apps you can install to the home screen, with gapless playback, crossfade, EQ, volume boost and normalization
 - Synced lyrics, a queue, a sleep timer, radio and mixes built from your library, and search
+- A waveform seek bar: the song's shape, its loud and quiet parts, drawn in the seek bar with the played part filled in
 - Liked songs, playlists and history that sync across devices; downloads for offline listening
 - Smart playlists: rules such as genre, decade, recently added, most played or not played in a while, and the playlist keeps itself up to date
 - Share links for songs, albums and artists that show the title, artist and artwork in Discord, iMessage, Slack and other apps, and open a page where anyone can listen (after signing in, on a private server)

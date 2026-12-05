@@ -184,7 +184,7 @@ const K = {
 const S = Object.assign({
   autoplay: true, dynColor: true, boost: 1, eqOn: false, eqPreset: 'flat', eq: [0, 0, 0, 0, 0, 0], normalize: false,
   libView: 'list', libSort: 'recent', deviceName: '', shuffle: false, repeat: 0,
-  volume: 1, muted: false, crossfade: 0, gapless: true, quality: 'original', cellQuality: '', smart: true, matchVol: false,
+  volume: 1, muted: false, crossfade: 0, gapless: true, quality: 'original', cellQuality: '', smart: true, matchVol: false, wave: true,
 }, LS.get(K.settings, {}));
 const FRESH_DEVICE = LS.raw(K.settings) == null;
 const saveS = () => LS.set(K.settings, S);
@@ -2169,6 +2169,55 @@ const SM = {
   },
 };
 
+/* Waveform seek bar */
+// Each song's outline (GET /api/waveform: 200 bars, 0-100), made once on the server. A seek bar wrapped in
+// <div class="seek"><div class="wv"></div><input type="range"></div> draws it as a mask over the played/unplayed
+// colours (the wrapper's --pct), and falls back to the plain bar while there's none.
+const WV = {
+  data: new Map(), els: [], rel: '', timer: 0, tries: 0,
+  on: () => S.wave !== false && feat('waveform'),
+  attach(...els) {
+    els.filter(Boolean).forEach(el => {
+      this.els.push(el);
+      if (window.ResizeObserver) new ResizeObserver(() => this.paint(el)).observe(el);
+    });
+  },
+  show(t) {
+    clearTimeout(this.timer);
+    const rel = t && this.on() && !t.ext && t.rel && t.rel[0] !== '@' ? t.rel : '';
+    this.rel = rel; this.tries = 0;
+    this.els.forEach(el => this.paint(el));
+    if (rel && !this.data.has(rel)) this.fetch(rel);
+  },
+  fetch(rel, soon) {
+    api('/api/waveform?rel=' + encodeURIComponent(rel) + (soon ? '&next=1' : '')).then(d => {
+      if (Array.isArray(d.peaks)) { this.data.set(rel, d.peaks); if (rel === this.rel) this.els.forEach(el => this.paint(el)); }
+      else if (d.peaks === null && !d.pending && !d.busy) this.data.set(rel, null);
+      else if (d.pending && rel === this.rel && !soon && ++this.tries < 10) this.timer = setTimeout(() => this.fetch(rel), 1500 + this.tries * 700);
+    }).catch(() => {});
+  },
+  // The next song's outline, made while this one plays.
+  prefetch(t) { if (t && this.on() && !t.ext && t.rel && t.rel[0] !== '@' && !this.data.has(t.rel)) this.fetch(t.rel, true); },
+  paint(el) {
+    const peaks = this.rel && this.data.get(this.rel), w = el.clientWidth, h = el.clientHeight;
+    if (!peaks || !w || !h) { if (!peaks) el.classList.remove('has-wave'); return; }
+    if (el._wv === this.rel + ':' + w + 'x' + h) { el.classList.add('has-wave'); return; }
+    el._wv = this.rel + ':' + w + 'x' + h;
+    const n = clamp(Math.round(w / 4), 16, peaks.length), step = w / n, bw = Math.max(1.5, step * .62);
+    let rects = '';
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor(i * peaks.length / n), b = Math.max(a + 1, Math.floor((i + 1) * peaks.length / n));
+      let sum = 0; for (let k = a; k < b; k++) sum += peaks[k];
+      const bh = Math.max(2, h * Math.min(1, sum / (b - a) / 100));
+      rects += `<rect x="${(i * step + (step - bw) / 2).toFixed(1)}" y="${((h - bh) / 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="${Math.min(1, bw / 2)}"/>`;
+    }
+    const url = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${rects}</svg>`)}")`;
+    const wv = el.querySelector('.wv');
+    wv.style.webkitMaskImage = wv.style.maskImage = url;
+    el.classList.add('has-wave');
+  },
+};
+
 /* Sleep timer */
 const SL = { end: 0, eot: false, iv: 0, fade: 1 };
 function setSleep(min) {
@@ -2258,8 +2307,10 @@ function trackChanged() {
     const [n1, n2] = P.queue.slice(0, 2).concat(upcoming(2).map(u => u.id)).slice(0, 2).map(id => L.tracks[id]);
     if (n1 && n1.ext) Src.preload(n1.item);                  // the next song up, from a source: all of it ready to play
     if (n2 && n2.ext) Src.warm([n2.item]);                   // and the one after that, ready to start
+    if (n1 && !n1.ext) setTimeout(() => { if (curTrack() === t) WV.prefetch(n1); }, 15000);   // its waveform, ready when it starts
   } else document.title = SITE.site_title || 'Axdio';
   updatePlayButtons(); updateModes();
+  WV.show(t);
   UI.track(t);
 }
 // Liked: in Liked Songs, or (a source's song not in the library yet) liked to go in there once it is.
@@ -3184,7 +3235,7 @@ window.AX = {
   Smart, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
-  SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
+  SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,

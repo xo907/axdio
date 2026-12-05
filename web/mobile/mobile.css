@@ -427,6 +427,14 @@ body:not(.is-playing) .fp-art { transform: scale(.92); }
 .range::-moz-range-progress { height: 4px; border-radius: 2px; background: #fff; }
 .range::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: #fff; }
 .range.accent::-webkit-slider-runnable-track { background: linear-gradient(to right, var(--accent) var(--pct), rgba(255,255,255,.2) var(--pct)); }
+/* Waveform seek bar: the song's outline (a mask set by WV in core.js) over the played/unplayed colours. */
+.seek { position: relative; height: 34px; display: flex; align-items: center; --pct: 0%; }
+.seek .range { position: relative; z-index: 1; }
+.seek .wv { position: absolute; inset: 0; display: none; pointer-events: none; background: linear-gradient(to right, #fff var(--pct), rgba(255,255,255,.28) var(--pct)); -webkit-mask: no-repeat 0 0 / 100% 100%; mask: no-repeat 0 0 / 100% 100%; }
+.seek.has-wave .wv { display: block; }
+.seek.has-wave .range::-webkit-slider-runnable-track { background: transparent; }
+.seek.has-wave .range::-moz-range-track, .seek.has-wave .range::-moz-range-progress { background: transparent; }
+.lyr-foot .seek { height: 26px; }
 .fp-ctrl { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; margin: 6px -6px 0; }
 .fp-ctrl .ib { color: #fff; width: 48px; height: 48px; }
 .fp-ctrl .ib.on { color: var(--accent); }

@@ -20,7 +20,7 @@ const {
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
-  audio, D, P, CTX, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
+  audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, stageTrack,
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
   avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
@@ -709,6 +709,7 @@ VIEWS.settings = el => {
   h += `<div class="set-sec">Display</div>`
     + setRow({ title: 'Accent colour', sub: 'Used for buttons, progress and highlights', ctl: `<div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" id="set-color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>` })
     + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages with album artwork colours', ctl: tog(S.dynColor) })
+    + (feat('waveform') ? setRow({ act: 'set-wave', title: 'Waveform seek bar', sub: 'Show the shape of the song, its loud and quiet parts, in the seek bar', ctl: tog(S.wave !== false) }) : '')
     + setRow({ act: 'set-notify', title: 'Desktop notifications', sub: 'Show the new song when a track changes while this tab is in the background', ctl: tog(S.notify) });
   h += `<div class="set-sec">Devices & storage</div>`
     + setRow({ act: 'rename-device', title: 'Device name', sub: 'How this computer appears in Connect', ctl: `<span class="val">${esc(Connect.name)}</span>` })
@@ -1076,7 +1077,7 @@ function onPlayState(playing) {
 }
 function onProgress(force) {
   const dur = (P.pending ? P.dur : audio.duration) || P.dur || 0, cur = P.pending ? P.pending.t : audio.currentTime || 0, f = dur ? clamp(cur / dur, 0, 1) : 0;
-  if (!scrubbing) [pb.range, byId('fs-range')].forEach(r => { r.value = Math.round(f * 1000); r.style.setProperty('--pct', f * 100 + '%'); });
+  if (!scrubbing) [pb.range, byId('fs-range')].forEach(r => { r.value = Math.round(f * 1000); r.style.setProperty('--pct', f * 100 + '%'); r.parentElement.style.setProperty('--pct', f * 100 + '%'); });
   const sec = Math.floor(cur);
   if (sec !== lastSec || force) {
     lastSec = sec;
@@ -1089,12 +1090,13 @@ function bindRange(r) {
   r.addEventListener('input', () => {
     scrubbing = true;
     const dur = (P.pending ? P.dur : audio.duration) || 0, v = r.value / 1000;
-    r.style.setProperty('--pct', v * 100 + '%');
+    r.style.setProperty('--pct', v * 100 + '%'); r.parentElement.style.setProperty('--pct', v * 100 + '%');
     pb.cur.textContent = byId('fs-cur').textContent = fmt(v * dur);
   });
   r.addEventListener('change', () => { const dur = (P.pending ? P.dur : audio.duration) || 0; seek(r.value / 1000 * dur); scrubbing = false; onProgress(true); });
 }
 bindRange(pb.range); bindRange(byId('fs-range'));
+WV.attach(byId('pb-seek'), byId('fs-seek'));
 // The player bar and the full-screen view each have a volume rocker; both mirror S.volume.
 const vols = [[pb.vol, pb.mute, byId('vol-wrap')], [byId('fs-vol'), byId('fs-mute'), byId('fs-vol-wrap')]];
 function onVolume() {
@@ -2483,6 +2485,7 @@ const ACT = {
   'set-matchvol': () => { S.matchVol = !S.matchVol; saveS(); window.AX.SM.refresh(); render(view.scrollTop); },
   'set-normalize': toggleNormalize,
   'set-dyncolor': () => { S.dynColor = !S.dynColor; saveS(); refreshAll(); },
+  'set-wave': () => { S.wave = S.wave === false; saveS(); WV.show(curTrack()); render(view.scrollTop); },
   'set-notify': async () => {
     if (S.notify) { S.notify = false; saveS(); render(view.scrollTop); return; }
     if (!('Notification' in window)) { toast("This browser can't show notifications"); return; }
