@@ -94,7 +94,7 @@ function makeApi(id) {
       AX.playCtx(AX.makeCtx('plugin', id + ':' + Date.now(), api.name, ids), Math.max(0, Math.min(start, ids.length - 1)));
     },
     queue(songs, next = false) { AX.addToQueue(idsOf(songs), next); },
-    songs() { return L.tracks.map(songInfo); },
+    songs() { return L.tracks.filter(t => !t.radio).map(songInfo); },
     song(rel) { return songInfo(L.byRel.get(rel)); },
     user() { return U.token ? { username: U.username, name: U.name || U.username, avatar: U.avatar || '' } : null; },
 

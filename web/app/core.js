@@ -253,6 +253,7 @@ const coverUrl = (rel, size) => {
   rel = rel || '';
   if (rel.startsWith('/api/sources/')) return size ? rel + '&px=' + size : rel;
   if (rel.startsWith('https://')) return rel;
+  if (rel.startsWith('@radio:')) return Radio.art(rel.slice(7));
   if (size && rel[0] === '@') { const t = L.byRel.get(rel); if (t && t.ext && t.item && t.item.cover) return coverUrl(t.item.cover, size); }
   return '/api/cover?path=' + encodeURIComponent(rel) + (size ? '&s=' + size : '');
 };
@@ -466,6 +467,7 @@ const artistOf = t => L.artists[t.artistId];
 // Split a display credit ("A, B & C") into text parts, linking the ones that are artists in the library.
 function creditParts(t) {
   if (t.ext) return [{ text: t.artist, artist: artistOf(t) }];
+  if (t.radio) return [{ text: t.artist }];
   const out = [], re = new RegExp(SPLIT.source, 'gi');
   let last = 0, m;
   const push = s => { const name = s.trim(); if (!name) return; const ar = L.artistByKey.get(name.toLowerCase()); out.push({ text: s, artist: ar && ar.trackIds.length ? ar : null }); };
@@ -504,7 +506,7 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
   relatedArtists(ar, 10).forEach(r => take(r.trackIds, 5));
   if (pool.length < n) topArtists(8).forEach(r => take(r.trackIds, 3));
   while (pool.length < n * 1.5 && L.tracks.length > n * 2) pool.push(Math.floor(rand() * L.tracks.length));
-  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext);
+  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio);
   return [seedId, ...out].slice(0, n);
 }
 
@@ -1110,6 +1112,7 @@ async function finishSignIn(d, fallbackName) {
   if (U.liked.length !== before) pushLibrary();
   if (extraFollows.length || extraSaved.length) pushPrefs();
   Src.addLikes(local.ext);                     // External songs liked while signed out, too
+  Radio.load();                               // their own stations
   LS.set(K.local, { history: [] });
   Connect.beat();
   Src.load();
@@ -1247,7 +1250,7 @@ async function deleteAccount(password) {
   signOut(true);
 }
 function recordPlay(t) {
-  if (t.ext) return;
+  if (t.ext || t.radio) return;
   const iso = new Date().toISOString();
   const i = U.history.findIndex(h => h.rel_path === t.rel);
   const h = i >= 0 ? U.history.splice(i, 1)[0] : { rel_path: t.rel, count: 0 };
@@ -1260,6 +1263,7 @@ function recordPlay(t) {
 const notYet = t => { UI.toast(`“${t.title}” isn't in the library yet${Src.canGet(t.ext) ? '. Get it first' : ''}`); };
 function toggleLike(t, btn) {
   if (!t) return;
+  if (t.radio) { UI.toast("Radio stations can't be added to Liked Songs"); return; }
   if (t.ext) { if (!Src.like(t, btn)) notYet(t); return; }
   haptic();
   if (U.likedSet.has(t.rel)) {
@@ -1277,7 +1281,7 @@ function toggleLike(t, btn) {
 }
 // Like/unlike many songs at once (desktop multi-select).
 function setLikedMany(ids, on) {
-  ids = ids.filter(id => !L.tracks[id].ext);
+  ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio);
   if (!ids.length) return;
   const rels = ids.map(id => L.tracks[id].rel);
   if (on) rels.forEach(r => { if (!U.likedSet.has(r)) { U.likedSet.add(r); U.liked.push(r); } });
@@ -1304,7 +1308,7 @@ function toggleSaveAlbum(al) {
   UI.dirty(['library']);
 }
 function addToPlaylist(name, ids) {
-  ids = ids.filter(id => !L.tracks[id].ext);
+  ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio);
   const list = U.playlists[name] || (U.playlists[name] = []);
   const rels = ids.map(id => L.tracks[id].rel).filter(r => !list.includes(r));
   list.push(...rels);
@@ -1644,7 +1648,7 @@ const Off = {
     return { done, busy, total: ids.length, pct: ids.length ? pct / ids.length : 0 };
   },
   enqueue(rels) {
-    rels = rels.filter(r => { const t = L.byRel.get(r); return !(t && t.ext); });
+    rels = rels.filter(r => { const t = L.byRel.get(r); return !(t && (t.ext || t.radio)); });
     if (!feat('offline')) { UI.toast('Downloads are turned off on this server'); return 0; }
     if (!('caches' in window)) { UI.toast('Downloads are not supported in this browser'); return 0; }
     const add = rels.filter(r => !this.set.has(r) && !this.active.has(r) && !this.queue.includes(r));
@@ -1893,11 +1897,13 @@ function playCtx(ctx, start = -1, opts = {}) {
 }
 function playTrackAlone(id) {
   const t = L.tracks[id]; if (!t) return;
+  if (t.radio) { Radio.play(t.radio.id); return; }
   const al = albumOf(t);
   playCtx(makeCtx('album', al.key, al.title, al.trackIds, 'album:' + al.key), al.trackIds.indexOf(id));
 }
 // Work out the audio source for a track: the offline copy when there is one, otherwise the stream.
 async function resolveSrc(t, forPlayNow) {
+  if (t.radio) return navigator.onLine ? { src: Radio.src(t), blob: false } : null;
   const url = streamUrl(t.rel);
   const cached = Off.set.has(t.rel);
   // iOS only unlocks <audio> for play() inside the tap itself, so the very first play skips the async cache read when online.
@@ -1918,6 +1924,7 @@ function setDeckSrc(i, r) {
 }
 async function load(id, autoplay, seek = 0) {
   const t = L.tracks[id]; if (!t) return;
+  if (t.radio) seek = 0;                           // live: always now
   Remote.leave();                                  // playing here: no longer showing another device
   if (autoplay) Remote.hold = Date.now() + 5000;
   const seq = ++P.seq;
@@ -1971,7 +1978,7 @@ function pause() { if (Remote.on) { if (Remote.playing()) Remote.cmd('pause'); r
 function togglePlay() { haptic(); if (PartyHook.h && PartyHook.h.toggle()) return; if (Remote.on) { Remote.cmd(Remote.playing() ? 'pause' : 'play'); return; } if (audio.paused || P.pending) play(); else pause(); }
 function shuffleAll() {
   if (!L.tracks.length) return;
-  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext).map(t => t.id)), -1, { shuffle: true });
+  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext && !t.radio).map(t => t.id)), -1, { shuffle: true });
   UI.toast('Shuffling your whole library');
 }
 function next(auto = false, fromError = false) {
@@ -1983,7 +1990,7 @@ function next(auto = false, fromError = false) {
   let np = P.pos + (P.fromQueue ? 0 : 1);
   if (P.fromQueue) { P.fromQueue = false; np = P.pos + 1; }
   if (np >= P.order.length) {
-    if (P.repeat === 1) { if (P.shuffle) P.order = shuffled(P.order); np = 0; }
+    if (P.repeat === 1 || P.ctx.type === 'radio') { if (P.shuffle) P.order = shuffled(P.order); np = 0; }
     else if (S.autoplay && P.cur != null) { startAutoplay(); return; }
     else { pause(); audio.currentTime = 0; UI.toast(`End of ${P.ctx.name}`); return; }
   }
@@ -2058,6 +2065,7 @@ function queueRemove(i) { P.queue.splice(i, 1); UI.queue(); saveState(); }
 function queueMove(from, to) { const [m] = P.queue.splice(from, 1); P.queue.splice(to, 0, m); UI.queue(); saveState(); }
 function queueClear() { P.queue = []; UI.queue(); saveState(); UI.toast('Queue cleared'); }
 function seek(sec) {
+  if (!Remote.on && (curTrack() || {}).radio) return;
   if (PartyHook.h && PartyHook.h.seek(sec)) return;
   if (Remote.on) { Remote.cmd('seek', { pos: Math.max(0, +sec || 0) }); return; }
   if (P.pending) { P.pending.t = sec; UI.progress(true); return; }
@@ -2085,7 +2093,7 @@ async function prepareNext() {
   if (!D.b || D.xf) return;
   const id = peekNext();
   // Reading a downloaded song from Cache Storage can outlast several timeupdates: don't restart it.
-  if (id == null || (D.ready && D.ready.id === id) || D.preparing === id) return;
+  if (id == null || (D.ready && D.ready.id === id) || D.preparing === id || (L.tracks[id] || {}).radio) return;
   dropPrepared();
   D.preparing = id;
   const seq = D.prepSeq, t = L.tracks[id];
@@ -2218,6 +2226,135 @@ const WV = {
   },
 };
 
+/* Internet radio: stations everyone on the server can play (admins add them) and each listener's own. They play
+   through the server (/api/radio/<id>/stream), which also reads out the song a station says is on. In the player a
+   station is a track of its own (rel "@radio:<id>", t.radio): live, so no seeking or length, and nothing goes into
+   history, Liked Songs, playlists or downloads. */
+const Radio = {
+  list: [], canAdd: false, canShare: false, loaded: false, cur: '', timer: 0, retries: 0, arts: new Map(),
+  on: () => feat('radio'),
+  LIVE: 'Live radio',
+  loadCached() { this.list = LS.get('axdio_radio', []) || []; },
+  async load() {
+    if (!this.on()) { this.set([]); this.loaded = true; return this.list; }
+    try {
+      const d = await api('/api/radio');
+      this.canAdd = !!d.can_add; this.canShare = !!d.can_share;
+      this.set(d.stations || []);
+      LS.set('axdio_radio', this.list.map(({ url, ...st }) => st));   // addresses stay on the server
+    } catch (e) { /* offline, or signed out of a private server */ }
+    this.loaded = true;
+    return this.list;
+  },
+  set(list) {
+    const same = JSON.stringify(list) === JSON.stringify(this.list);
+    this.list = list; this.register();
+    if (!same) UI.dirty(['radio', 'home', 'library'], true);
+  },
+  get(id) { return this.list.find(s => s.id === id) || null; },
+  // The stations as tracks of the player (again after every library refresh, which starts L afresh).
+  register() {
+    if (!L.tracks) return;
+    let ar = L.artistByKey.get('@radio-artist'), al = L.albumByKey.get('@radio-album');
+    if (!ar) {
+      ar = { id: L.artists.length, key: '@radio-artist', name: 'Radio', albumIds: [], trackIds: [], featIds: [], compIds: new Set(), rel: new Map(), cover: '', s: '', mtime: 0, radio: true };
+      L.artists.push(ar); L.artistByKey.set(ar.key, ar);
+    }
+    if (!al) {
+      al = { id: L.albums.length, key: '@radio-album', name: 'Radio', title: 'Radio', artistId: ar.id, trackIds: [], mtime: 0, type: 'Radio', comp: false, cover: '', s: '', seen: new Map(), hc: false, radio: true };
+      ar.albumIds.push(al.id); L.albums.push(al); L.albumByKey.set(al.key, al);
+    }
+    for (const st of this.list) {
+      const rel = '@radio:' + st.id;
+      let t = L.byRel.get(rel);
+      if (!t) {
+        t = { id: L.tracks.length, rel, title: st.name, artist: st.genre || this.LIVE, artistId: ar.id, albumId: al.id, no: 0, mtime: 0, hc: false, st: '', sa: '', s: '', src: '', radio: st };
+        L.tracks.push(t); L.byRel.set(rel, t);
+      } else { t.radio = st; t.title = st.name; if (!t.song) t.artist = st.genre || this.LIVE; }
+    }
+  },
+  track(id) { return L.byRel.get('@radio:' + id) || null; },
+  ids() { return this.list.map(s => this.track(s.id)).filter(Boolean).map(t => t.id); },
+  src: t => `/api/radio/${encodeURIComponent(t.radio.id)}/stream`,
+  playing(id) { const t = curTrack(); return !!(t && t.radio && t.radio.id === id); },
+  // Play a station (the others follow with next and previous); the one that's on pauses and resumes.
+  play(id) {
+    const t = this.track(id); if (!t) return;
+    if (PartyHook.h) { UI.toast("Radio can't play in a listening party"); return; }
+    if (curTrack() === t && !P.pending) { togglePlay(); return; }
+    const ctx = this.ctx(id);
+    if (ctx) playCtx(ctx, ctx.ids.indexOf(t.id));
+  },
+  // All stations as one context (next and previous move between them), starting at one of them.
+  ctx(id) {
+    const ids = this.ids(); if (!ids.length) return null;
+    const t = id ? this.track(id) : null;
+    return makeCtx('radio', 'stations', 'Radio', ids, 'radio:' + (t ? t.radio.id : this.list[0].id));
+  },
+  // A station's tile: its initials on a colour of its own (stations have no artwork here).
+  art(id) {
+    const st = this.get(id) || { name: 'Radio' };
+    const key = id + ':' + st.name;
+    if (this.arts.has(key)) return this.arts.get(key);
+    const words = st.name.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+    const ini = (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || 'R').slice(0, 2)).toUpperCase();
+    const bg = PALETTE[hashStr(st.name) % PALETTE.length];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="${bg}"/>`
+      + `<text x="60" y="61" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="${ini.length > 1 ? 44 : 52}" font-weight="700" fill="#fff">${esc(ini)}</text></svg>`;
+    const url = 'data:image/svg+xml,' + encodeURIComponent(svg);
+    this.arts.set(key, url);
+    return url;
+  },
+  meta(t) {
+    if (t.song) { const [a, s] = t.song.includes(' - ') ? [t.song.split(' - ')[0], t.song.slice(t.song.indexOf(' - ') + 3)] : [t.title, t.song]; return { title: s, artist: a, album: t.title }; }
+    return { title: t.title, artist: this.LIVE, album: 'Radio' };
+  },
+  // The song a station says is on, asked for every 15 seconds while it plays here.
+  changed(t) {
+    clearTimeout(this.timer);
+    if (!t || !t.radio) { this.cur = ''; return; }
+    if (P.ctx && P.ctx.type === 'radio') P.ctx.recent = 'radio:' + t.radio.id;
+    if (this.cur !== t.rel) { this.cur = t.rel; this.retries = 0; }
+    this.timer = setTimeout(() => this.poll(), 3000);
+  },
+  async poll() {
+    clearTimeout(this.timer);
+    const t = curTrack(); if (!t || !t.radio) return;
+    if (isPlaying() && !Remote.on) {
+      try { const d = await api(`/api/radio/${encodeURIComponent(t.radio.id)}/now`); if (curTrack() === t) this.setNow(t, d.title || ''); } catch (e) { /* try again later */ }
+    }
+    this.timer = setTimeout(() => this.poll(), 15000);
+  },
+  setNow(t, title) {
+    if ((t.song || '') === title) return;
+    t.song = title; t.artist = title || t.radio.genre || this.LIVE;
+    UI.track(t); updateMediaSession(t); UI.dirty(['radio'], true);
+  },
+  // The stream broke off or never started: try again twice, then say so.
+  lost(t, error) {
+    document.body.classList.remove('buffering');
+    if (this.retries++ < 2 && navigator.onLine) { setTimeout(() => { if (curTrack() === t) load(t.id, true); }, 1500 * this.retries); return; }
+    pause();
+    UI.toast(error ? `Couldn't reach ${t.title}. The station may be offline` : `${t.title} stopped sending sound`);
+  },
+  // Adding, changing and removing (the server checks the address can be played first).
+  check: (url, shared) => api('/api/radio/check', { url, shared: !!shared }),
+  async save(st, id) {
+    const d = await api(id ? `/api/radio/${encodeURIComponent(id)}` : '/api/radio', st);
+    await this.load();
+    return d;
+  },
+  async remove(id) {
+    await api(`/api/radio/${encodeURIComponent(id)}`, null, 'DELETE');
+    const t = this.track(id);
+    if (t && curTrack() === t) pause();
+    this.list = this.list.filter(s => s.id !== id);
+    await this.load();
+  },
+};
+
+SIGNOUT.push(() => { Radio.canAdd = Radio.canShare = false; Radio.load(); });
+
 /* Sleep timer */
 const SL = { end: 0, eot: false, iv: 0, fade: 1 };
 function setSleep(min) {
@@ -2265,7 +2402,7 @@ function restoreState() {
   if (st.ctx) {
     let ids = null;
     if (st.ctx.rels) ids = st.ctx.rels.map(r => L.byRel.get(r)).filter(Boolean).map(x => x.id);
-    else if (st.ctx.type === 'library') ids = L.tracks.map(x => x.id);
+    else if (st.ctx.type === 'library') ids = L.tracks.filter(x => !x.radio).map(x => x.id);
     if (ids && ids.length) {
       P.ctx = makeCtx(st.ctx.type, st.ctx.ref, st.ctx.name, ids, st.ctx.recent);
       const ok = Array.isArray(st.order) && st.order.length === ids.length;
@@ -2303,7 +2440,7 @@ function trackChanged() {
     const c = P.ctx;
     $$('[data-ck]').forEach(n => n.classList.toggle('ctx-playing', !!(c && n.dataset.ck === c.recent)));
     updateMediaSession(t);
-    loadLyricsSoon(t);
+    if (!t.radio) loadLyricsSoon(t); else { clearTimeout(LY.timer); LY.rel = t.rel; LY.lines = []; LY.idx = -1; LY.synced = false; LY.state = 'none'; UI.lyrics(); }
     const [n1, n2] = P.queue.slice(0, 2).concat(upcoming(2).map(u => u.id)).slice(0, 2).map(id => L.tracks[id]);
     if (n1 && n1.ext) Src.preload(n1.item);                  // the next song up, from a source: all of it ready to play
     if (n2 && n2.ext) Src.warm([n2.item]);                   // and the one after that, ready to start
@@ -2311,6 +2448,7 @@ function trackChanged() {
   } else document.title = SITE.site_title || 'Axdio';
   updatePlayButtons(); updateModes();
   WV.show(t);
+  Radio.changed(t);
   UI.track(t);
 }
 // Liked: in Liked Songs, or (a source's song not in the library yet) liked to go in there once it is.
@@ -2403,7 +2541,8 @@ function updateMediaSession(t) {
     const artwork = rel
       ? [[96, 96], [192, 192], [384, 384], [512, 0]].map(([s, px]) => ({ src: abs(coverUrl(rel, px || undefined)), sizes: `${s}x${s}`, type: 'image/jpeg' }))
       : [{ src: location.origin + '/api/app-icon', sizes: '512x512', type: 'image/png' }];
-    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: al.title, artwork });
+    const m = t.radio ? Radio.meta(t) : { title: t.title, artist: t.artist, album: al.title };
+    navigator.mediaSession.metadata = new MediaMetadata({ ...m, artwork });
   } catch (e) { /* unsupported */ }
 }
 function setPositionState() {
@@ -2458,7 +2597,7 @@ D.els.forEach((el, i) => {
     const cur = curTrack();
     if (cur && !P.counted && P.listened >= Math.min(30, (el.duration || 60) * .5)) { P.counted = true; recordPlay(cur); }
     // Scrobbling services count a listen after half the song or 4 minutes (songs over 30 s only).
-    if (cur && !P.scrobbled && U.token && el.duration > 30 && P.listened >= Math.min(240, el.duration * .5)) {
+    if (cur && !cur.radio && !P.scrobbled && U.token && el.duration > 30 && P.listened >= Math.min(240, el.duration * .5)) {
       P.scrobbled = true;
       if (feat('scrobbling')) api('/api/user/scrobble', { rel_path: cur.rel, started_at: P.startedAt }).catch(() => {});
     }
@@ -2489,6 +2628,7 @@ D.els.forEach((el, i) => {
     if (!el.getAttribute('src')) return;
     document.body.classList.remove('buffering');
     const t = curTrack();
+    if (t && t.radio) { Radio.lost(t, true); return; }
     if (++P.errors >= 4) { UI.toast('Playback stopped — several songs failed to load'); return; }
     UI.toast(`Couldn't play ${t ? `"${t.title}"` : 'this song'} — skipping`);
     setTimeout(() => next(true, true), 900);
@@ -2497,6 +2637,7 @@ D.els.forEach((el, i) => {
 // A song is over: at the end of the file, or where its sound stops (Smart transitions).
 function finishTrack(el) {
   nowPlaying('IDLE');
+  { const t = curTrack(); if (t && t.radio) { Radio.lost(t, false); return; } }
   if (SL.eot) { SL.eot = false; updateSleepUi(); UI.toast('Sleep timer ended — sweet dreams'); el.pause(); el.currentTime = 0; return; }
   if (PartyHook.h) { PartyHook.h.ended(); return; }
   next(true);
@@ -2507,7 +2648,7 @@ function nowPlaying(status) {
   const t = curTrack(); if (!t) return;
   if (status === 'STREAMING' && now() - npLast < 4000) return;
   npLast = now();
-  fetch('/api/player/now_playing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: t.rel.split('/').pop(), src: streamUrl(t.rel), status, pos: audio.currentTime || 0 }) }).catch(() => {});
+  fetch('/api/player/now_playing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t.radio ? { title: 'Radio: ' + t.title, src: Radio.src(t), status } : { title: t.rel.split('/').pop(), src: streamUrl(t.rel), status, pos: audio.currentTime || 0 }) }).catch(() => {});
 }
 setInterval(() => { if (!audio.paused) nowPlaying('STREAMING'); }, 15000);
 
@@ -2843,6 +2984,8 @@ function itSearchPl(x) {
 }
 function itLiked() { return { k: 'liked', id: '', title: 'Liked Songs', sub: `Playlist • ${count(U.liked.length, 'song')}`, cover: `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, ck: 'liked', pinned: true }; }
 function itDownloads() { return { k: 'downloads', id: '', title: 'Downloads', sub: `${count(Off.set.size, 'song')} on this device`, cover: `<div class="cover-glyph dl-art">${ic('dl-f')}</div>`, ck: 'downloads', pinned: true }; }
+function itRadio() { return { k: 'radio', id: '', title: 'Radio', sub: count(Radio.list.length, 'station'), cover: `<div class="cover-glyph radio-art">${ic('radio')}</div>`, ck: 'radio', pinned: true }; }
+function itStation(st) { return { k: 'station', id: st.id, title: st.name, sub: st.genre || (st.shared ? 'Radio station' : 'Your station'), cover: img(Radio.art(st.id)), ck: 'radio:' + st.id }; }
 function itMix(m) { return { k: 'mix', id: m.id, title: m.name, sub: m.desc, cover: mixCover(m), ck: 'mix:' + m.id }; }
 function itFromKey(k) {
   const i = k.indexOf(':'), kind = i < 0 ? k : k.slice(0, i), ref = i < 0 ? '' : k.slice(i + 1);
@@ -2854,6 +2997,7 @@ function itFromKey(k) {
   if (kind === 'mix') { const m = getMix(ref); return m ? itMix(m) : null; }
   if (kind === 'liked') return U.liked.length ? itLiked() : null;
   if (kind === 'downloads') return Off.set.size ? itDownloads() : null;
+  if (kind === 'radio') { if (!Radio.on()) return null; if (!ref) return Radio.list.length ? itRadio() : null; const st = Radio.get(ref); return st ? itStation(st) : null; }
   return null;
 }
 function searchItem(s) {
@@ -2871,6 +3015,8 @@ function itemIds(k, id) {
   if (k === 'liked') return U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'downloads') return [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'track') return L.tracks[+id] ? [+id] : [];
+  if (k === 'radio') return Radio.ids();
+  if (k === 'station') { const t = Radio.track(id); return t ? [t.id] : []; }
   return [];
 }
 // A playable context for an item (so "play" on a card behaves like opening it and pressing play).
@@ -2884,6 +3030,7 @@ function itemCtx(k, id) {
   if (k === 'mix') { const m = getMix(id); return makeCtx('mix', m.id, m.name, ids, 'mix:' + m.id); }
   if (k === 'liked') return makeCtx('liked', '', 'Liked Songs', ids, 'liked');
   if (k === 'downloads') return makeCtx('list', 'downloads', 'Downloads', ids, 'downloads');
+  if (k === 'radio' || k === 'station') return Radio.ctx(k === 'station' ? id : '');
   return null;
 }
 function plCover(rels) {
@@ -2913,6 +3060,7 @@ function libItems(filter, q, sort = 'recent') {
   if (!filter || filter === 'playlists') {
     add(itLiked());
     if (Off.set.size) add(itDownloads());
+    if (Radio.on() && Radio.list.length) add(itRadio());
     Object.keys(U.playlists).forEach(n => add(itPlaylist(n)));
     Collab.list.forEach(p => add(itCollab(p)));
     Smart.list.forEach(p => add(itSmart(p)));
@@ -3143,7 +3291,9 @@ function useLibrary(data, source, log) {
   L.version = data.version;
   if (!siteLive) applySite(data.settings);
   log('OK', `Indexed ${nf(L.tracks.length)} tracks · ${nf(L.azArtists.length)} artists · ${nf(L.albums.length)} releases in ${ms} ms (${source})`);
-  if (oldTracks.length) { Src.carry(oldTracks); remapPlayer(oldTracks); }
+  if (oldTracks.length) Src.carry(oldTracks);
+  Radio.register();
+  if (oldTracks.length) remapPlayer(oldTracks);
 }
 // After a library refresh, numeric track ids change: carry the player over by file path.
 function remapPlayer(old) {
@@ -3178,6 +3328,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   applyVolume();
   bindMediaSession();
 
+  Radio.loadCached();
   takeInviteFromUrl();
   await takeLoginFromUrl();
   const site = await fetchSite();
@@ -3215,12 +3366,14 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
     if (await syncUser()) log('OK', `Session restored for ${U.name || U.username}`);
     else log('WARN', 'Could not reach account service — using saved data');
   }
+  Radio.register();
   restoreState();
   // Downloads interrupted by closing the app resume now.
   const pendingDl = LS.get(K.dlQueue, []).filter(r => L.byRel.has(r));
   if (pendingDl.length && navigator.onLine) Off.enqueue(pendingDl);
   Connect.init(platform);
   Src.load();
+  Radio.load();
   loadApps();
 }
 
@@ -3232,14 +3385,14 @@ window.AX = {
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
-  Smart, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
+  Smart, Radio, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
-  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   boot,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release

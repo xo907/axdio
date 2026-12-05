@@ -6,7 +6,7 @@
    page they're all there offline. Everything else (the API, streams, covers) goes to the network as before. */
 const SHELL = 'axdio-shell-v1';
 const PAGES = new Set(['/', '/offline', '/history', '/artists', '/albums', '/liked', '/playlist', '/profile', '/settings',
-  '/messages', '/friends', '/user', '/mobile', '/mobile.html']);
+  '/messages', '/friends', '/user', '/radio', '/mobile', '/mobile.html']);
 const WAIT_MS = 1500;   // a slow network: show the kept page after this long
 
 self.addEventListener('install', () => self.skipWaiting());

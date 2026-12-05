@@ -539,6 +539,7 @@ def require_admin_for_admin_api():
 @app.route("/messages")
 @app.route("/friends")
 @app.route("/user")
+@app.route("/radio")
 def spa_router():
     nxt = request.args.get("next", "")
     if nxt and _SHARE_OPEN.fullmatch(nxt) and get_current_user(): return redirect(nxt)
@@ -4351,6 +4352,10 @@ ADMIN_SCHEMA = [
          "help": "Trims silence between songs, times crossfades to where each song really ends and can even out volume. Each song is measured once with ffmpeg the first time it's played or queued (a few seconds of CPU at low priority)."},
         {"key": "feature_waveform", "type": "bool", "label": "Waveform seek bar", "default": True,
          "help": "The seek bar in the player shows the shape of the song (its loud and quiet parts). Each song's outline is made once with ffmpeg in the background the first time it plays (a second or two of CPU at low priority) and kept, about 1 KB per song."},
+        {"key": "feature_radio", "type": "bool", "label": "Internet radio", "default": True,
+         "help": "Listeners can play internet radio stations in the player, with the song that's on when the station sends it. Admins add stations for everyone under Radio in the player. Streams go through this server, so http stations play on an HTTPS server and listeners' addresses stay private (each listener uses the station's bandwidth on your server's connection)."},
+        {"key": "radio_user_stations", "type": "bool", "label": "Listeners can add their own stations", "default": True,
+         "help": "Each listener's own stations are only theirs. They can only point at stations on the internet, not at addresses on your own network; stations admins add can."},
         {"key": "feature_subsonic", "type": "bool", "label": "Subsonic apps", "default": True,
          "help": "Lets listeners use Subsonic-compatible apps (Symfonium, Feishin, DSub, Substreamer…) with an app password from their Settings. The API lives at /rest."},
         {"key": "feature_scrobbling", "type": "bool", "label": "Scrobbling", "default": True,
@@ -4991,7 +4996,7 @@ def get_public_settings():
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
-                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
+                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
@@ -5056,7 +5061,7 @@ def download_app(kind):
 # --- Request gates: maintenance, private server, feature switches ---
 _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
                   "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/")
-_PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user",
+_PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio",
                "/mobile", "/mobile.html"}
 
 def _maintenance_page(c):
@@ -5102,6 +5107,8 @@ def admin_v2_gates():
         return jsonify({"error": "Smart playlists are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/waveform") and not c.get("feature_waveform", True):
         return jsonify({"error": "The waveform seek bar is turned off on this server.", "disabled": True, "off": True}), 403
+    if p.startswith("/api/radio") and not c.get("feature_radio", True):
+        return jsonify({"error": "Internet radio is turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/party") and not c.get("feature_party", True):
         return jsonify({"error": "Listening parties are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/timecapsule") and not c.get("feature_capsule", True):
@@ -5940,7 +5947,8 @@ BACKUP_NAME_RE = re.compile(r"^axdio-backup-\d{8}-\d{6}(-manual)?\.json\.gz$")
 def backup_payload():
     with users_lock: users = json.loads(json.dumps(users_data))
     return {"format": "axdio-backup", "version": 2, "app_version": AXDIO_VERSION, "exported_at": datetime.now().isoformat(),
-            "settings": dict(_cfg_state["raw"] or cfg()), "users": users, "invites": load_invites(), "shared_playlists": _pl_rows()}
+            "settings": dict(_cfg_state["raw"] or cfg()), "users": users, "invites": load_invites(), "shared_playlists": _pl_rows(),
+            "radio_stations": radio_shared()}
 
 def write_backup(manual=False):
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
@@ -6015,6 +6023,9 @@ def restore_backup(d, parts, source):
     done = []
     if "settings" in parts and isinstance(d.get("settings"), dict):
         cfg_save(d["settings"]); done.append("settings")
+        if isinstance(d.get("radio_stations"), list):
+            radio_save_shared([s for s in d["radio_stations"] if isinstance(s, dict) and RADIO_ID_RE.match(str(s.get("id") or "")) and s.get("url")])
+            done.append(f"{len(d['radio_stations'])} radio stations")
     if "users" in parts and isinstance(d.get("users"), dict):
         with users_lock:
             users_data.clear(); users_data.update({u: _normalize_user(u, r) for u, r in d["users"].items() if isinstance(r, dict)})
@@ -6737,7 +6748,84 @@ def ss_noop(user): return ss_response()
 def ss_bookmarks(user): return ss_response({"bookmarks": {"bookmark": []}})
 
 @ss("getInternetRadioStations")
-def ss_radio(user): return ss_response({"internetRadioStations": {"internetRadioStation": []}})
+def ss_radio(user):
+    # Stations the app's user may change come with their own address (so editing them in the app works); the
+    # server's other stations play through its relay, like in the web player, so their addresses stay private.
+    out = []
+    if radio_on():
+        auth = {k: request.values[k] for k in ("u", "t", "s", "p", "v", "c") if request.values.get(k) is not None}
+        relay = lambda sid: f"{base_url()}/rest/axdioRadioStream?" + urllib.parse.urlencode({"id": sid, **auth})
+        for shared, sts in ((True, radio_shared()), (False, radio_own(user))):
+            for s in sts:
+                url = s["url"] if (not shared or _radio_admin(user)) else relay(s["id"])
+                out.append({"id": s["id"], "name": s["name"], "streamUrl": url, **({"homePageUrl": s["homepage"]} if s.get("homepage") else {})})
+    return ss_response({"internetRadioStations": {"internetRadioStation": out}})
+
+@ss("axdioRadioStream")
+def ss_radio_stream(user):
+    if not radio_on(): raise SSError(50, "Internet radio is turned off on this server.")
+    st, shared = radio_find(request.values.get("id") or "", user)
+    if not st: raise SSError(70, "Station not found.")
+    r = radio_stream_response(st, shared, user)
+    if isinstance(r, RadioError): raise SSError(0, str(r))
+    return r
+
+def _ss_radio_station(user, old=None):
+    """A station from a Subsonic app's create/update call (admins add for everyone, others for themselves)."""
+    if not radio_on(): raise SSError(50, "Internet radio is turned off on this server.")
+    v = request.values
+    d = {k: v.get(p) for k, p in (("url", "streamUrl"), ("name", "name"), ("homepage", "homepageUrl")) if v.get(p) is not None}
+    if "homepage" not in d and v.get("homePageUrl") is not None: d["homepage"] = v.get("homePageUrl")
+    try: return radio_clean(d, old)
+    except RadioError as ex: raise SSError(10, str(ex))
+
+@ss("createInternetRadioStation")
+def ss_radio_create(user):
+    st = _ss_radio_station(user)
+    if _radio_admin(user):
+        st["id"] = "s" + secrets.token_hex(5)
+        with _radio_lock:
+            have = radio_shared()
+            if len(have) >= RADIO_SHARED_MAX: raise SSError(0, "There are too many stations.")
+            radio_save_shared(have + [st])
+        activity("radio", f"Added the radio station {st['name']} for everyone", user)
+    else:
+        if not radio_own_on(): raise SSError(50, "Adding stations is turned off on this server.")
+        st["id"] = "u" + secrets.token_hex(5)
+        with users_lock:
+            mine = users_data[user].setdefault("radio_stations", [])
+            if len(mine) >= RADIO_OWN_MAX: raise SSError(0, "You have too many stations.")
+            mine.append(st); save_users(user)
+    return ss_response()
+
+def _ss_radio_mine(user):
+    st, shared = radio_find(request.values.get("id") or "", user)
+    if not st: raise SSError(70, "Station not found.")
+    if shared and not _radio_admin(user): raise SSError(50, "Only admins can change stations for everyone.")
+    return st, shared
+
+@ss("updateInternetRadioStation")
+def ss_radio_update(user):
+    st, shared = _ss_radio_mine(user)
+    new = _ss_radio_station(user, st)
+    if shared:
+        with _radio_lock: radio_save_shared([new if s["id"] == st["id"] else s for s in radio_shared()])
+    else:
+        with users_lock:
+            users_data[user]["radio_stations"] = [new if s.get("id") == st["id"] else s for s in users_data[user].get("radio_stations") or []]
+            save_users(user)
+    return ss_response()
+
+@ss("deleteInternetRadioStation")
+def ss_radio_delete(user):
+    st, shared = _ss_radio_mine(user)
+    if shared:
+        with _radio_lock: radio_save_shared([s for s in radio_shared() if s["id"] != st["id"]])
+    else:
+        with users_lock:
+            users_data[user]["radio_stations"] = [s for s in users_data[user].get("radio_stations") or [] if s.get("id") != st["id"]]
+            save_users(user)
+    return ss_response()
 
 @ss("getPodcasts")
 def ss_podcasts(user): return ss_response({"podcasts": {"channel": []}})
@@ -13720,6 +13808,390 @@ def api_timecapsule():
            "rediscover": [_song(r, plays=totals[r]) for r in keep(totals) if totals[r] >= 4 and time.time() - last[r] > 45 * 86400][:40]}
     out["years"] = [y for y in out["years"] if y["songs"]]
     return jsonify(out)
+
+# ============================================================
+# INTERNET RADIO
+# ============================================================
+# Stations everyone on the server can play (added by admins, kept in axdio.db) and each listener's own (in their
+# account, if the server allows them). The player never connects to a station itself: the server relays the stream,
+# so http-only stations play on an HTTPS server, listeners' addresses stay private, and the song titles a station
+# sends inside its stream (ICY metadata) are read out and offered at /api/radio/<id>/now. Stations listeners add may
+# only point at public internet addresses (checked on the address actually connected to, every time, so a name that
+# later resolves to the local network gets nowhere); stations admins add may also be on the home network.
+import ipaddress, socket, html as _html
+RADIO_SHARED_MAX, RADIO_OWN_MAX = 300, 100
+RADIO_STREAMS_MAX, RADIO_STREAMS_EACH = 16, 3
+RADIO_ID_RE = re.compile(r"^[su][0-9a-f]{10}$")
+RADIO_PLAYLIST_TYPES = ("audio/x-scpls", "audio/scpls", "application/pls+xml", "audio/x-mpegurl", "audio/mpegurl",
+                        "application/x-mpegurl", "application/vnd.apple.mpegurl", "application/xspf+xml", "text/plain")
+_radio_lock = threading.Lock()
+_radio_now = {}          # station id -> {"title", "at"}: the song a station said is on
+_radio_streams = {}      # station id -> relays open now
+_radio_by = Counter()    # listener (account or address) -> relays open now
+_radio_checks = {}       # listener -> times of recent address checks
+
+class RadioError(Exception):
+    """Why a station can't be played, in words for the listener."""
+
+def radio_on(): return bool(cfg().get("feature_radio", True))
+def radio_own_on(): return bool(cfg().get("radio_user_stations", True))
+def _radio_admin(u): return bool(u and (users_data.get(u) or {}).get("is_admin"))
+
+def radio_shared():
+    try: v = json.loads(_kv_get("radio_stations") or "[]")
+    except ValueError: v = []
+    return [s for s in v if isinstance(s, dict) and RADIO_ID_RE.match(str(s.get("id") or ""))]
+
+def radio_save_shared(stations): _kv_set("radio_stations", json.dumps(stations))
+
+def radio_own(u):
+    if not u: return []
+    with users_lock: return list((users_data.get(u) or {}).get("radio_stations") or [])
+
+def radio_find(sid, u):
+    """(station, shared) for a station this listener can play, or (None, False)."""
+    if not RADIO_ID_RE.match(sid or ""): return None, False
+    if sid[0] == "s": return next((s for s in radio_shared() if s["id"] == sid), None), True
+    return next((s for s in radio_own(u) if s.get("id") == sid), None), False
+
+def _radio_url(v, field="stream address"):
+    v = str(v or "").strip()
+    if not v: return ""
+    if len(v) > 1000 or re.search(r"\s", v): raise RadioError(f"That {field} doesn't look right.")
+    p = urllib.parse.urlsplit(v)
+    if p.scheme not in ("http", "https") or not p.hostname: raise RadioError(f"The {field} must start with http:// or https://.")
+    try: p.port
+    except ValueError: raise RadioError(f"That {field} doesn't look right.")
+    return v
+
+def radio_clean(d, old=None):
+    """A station from the apps, checked and tidied (raises RadioError)."""
+    if not isinstance(d, dict): raise RadioError("That isn't a station.")
+    old = old or {}
+    name = re.sub(r"\s+", " ", str(d.get("name", old.get("name")) or "")).strip()[:80]
+    url = _radio_url(d.get("url", old.get("url")))
+    if not url: raise RadioError("Add the station's stream address.")
+    if not name: raise RadioError("Give the station a name.")
+    st = {"id": old.get("id") or "", "name": name, "url": url,
+          "homepage": _radio_url(d.get("homepage", old.get("homepage")), "website address"),
+          "genre": re.sub(r"\s+", " ", str(d.get("genre", old.get("genre")) or "")).strip()[:60],
+          "added": old.get("added") or time.time()}
+    return st
+
+def radio_view(st, shared, u):
+    mine = (_radio_admin(u) if shared else True)
+    out = {"id": st["id"], "name": st["name"], "homepage": st.get("homepage") or "", "genre": st.get("genre") or "",
+           "shared": shared, "editable": bool(u) and mine}
+    if u and mine: out["url"] = st["url"]
+    return out
+
+def _radio_addr_ok(ip, allow_private):
+    ip = ipaddress.ip_address(ip.split("%")[0])
+    if ip.version == 6 and ip.ipv4_mapped: ip = ip.ipv4_mapped
+    if ip.is_unspecified or ip.is_multicast: return False
+    return allow_private or ip.is_global
+
+class _RadioReader:
+    """The body of a station's answer, also when it comes in chunks."""
+    def __init__(self, f, chunked): self.f, self.chunked, self.left = f, chunked, 0
+    def read1(self, n):
+        if not self.chunked: return self.f.read1(n)
+        if self.left == 0:
+            try: self.left = int(self.f.readline(100).split(b";")[0].strip() or b"0", 16)
+            except ValueError: return b""
+            if self.left <= 0: return b""
+        b = self.f.read1(min(n, self.left))
+        self.left -= len(b)
+        if self.left == 0: self.f.readline(10)
+        return b
+    def read(self, n):
+        out = b""
+        while len(out) < n:
+            b = self.read1(n - len(out))
+            if not b: break
+            out += b
+        return out
+
+class RadioConn:
+    def __init__(self, sock, f, headers, url):
+        self.sock, self.headers, self.url = sock, headers, url
+        self.body = _RadioReader(f, "chunked" in headers.get("transfer-encoding", "").lower())
+        self._f = f
+    def close(self):
+        for x in (self._f, self.sock):
+            try: x.close()
+            except Exception: pass
+
+def _radio_open(url, allow_private, timeout=8):
+    """One request to a station (no redirects or playlists followed): a RadioConn, a redirect target, or RadioError."""
+    p = urllib.parse.urlsplit(url)
+    tls = p.scheme == "https"
+    port = p.port or (443 if tls else 80)
+    try: infos = socket.getaddrinfo(p.hostname, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError): raise RadioError("Couldn't find that station's server. Check the address.")
+    infos = [i for i in infos if _radio_addr_ok(i[4][0], allow_private)]
+    if not infos: raise RadioError("That address is on a private network. Only an admin can add stations there.")
+    sock, last = None, None
+    for fam, kind, proto, _, addr in infos[:3]:
+        try:
+            sock = socket.socket(fam, kind, proto); sock.settimeout(timeout); sock.connect(addr)
+            # Checked again on the address really connected to.
+            if not _radio_addr_ok(sock.getpeername()[0], allow_private): raise OSError("not allowed")
+            break
+        except OSError as ex:
+            last = ex
+            if sock: sock.close()
+            sock = None
+    if not sock: raise RadioError("Couldn't reach the station." if str(last) != "not allowed" else "That address is on a private network.")
+    try:
+        if tls: sock = ssl.create_default_context().wrap_socket(sock, server_hostname=p.hostname)
+        path = urllib.parse.quote(p.path or "/", safe="/%:@!$&'()*+,;=-._~")
+        if p.query: path += "?" + urllib.parse.quote(p.query, safe="/%:@!$&'()*+,;=-._~?")
+        host = f"[{p.hostname}]" if ":" in p.hostname else p.hostname
+        if p.port: host += f":{p.port}"
+        lines = [f"GET {path} HTTP/1.0", f"Host: {host}", f"User-Agent: Axdio/{AXDIO_VERSION}", "Accept: */*", "Icy-MetaData: 1", "Connection: close"]
+        if p.username:
+            cred = urllib.parse.unquote(p.username) + ":" + urllib.parse.unquote(p.password or "")
+            lines.append("Authorization: Basic " + base64.b64encode(cred.encode()).decode())
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        f = sock.makefile("rb")
+        status = f.readline(1024).decode("latin-1").split(None, 2)
+        if len(status) < 2 or not status[0].upper().startswith(("HTTP/", "ICY")) or not status[1].isdigit():
+            raise RadioError("That address doesn't answer like a radio station.")
+        code, headers = int(status[1]), {}
+        for _ in range(100):
+            line = f.readline(8192).decode("latin-1")
+            if line in ("\r\n", "\n", ""): break
+            k, _, v = line.partition(":")
+            headers[k.strip().lower()] = v.strip()
+        if code in (301, 302, 303, 307, 308) and headers.get("location"):
+            f.close(); sock.close()
+            return urllib.parse.urljoin(url, headers["location"])
+        if code != 200:
+            f.close(); sock.close()
+            raise RadioError({401: "The station wants a password.", 403: "The station refused to play here.",
+                              404: "There's no stream at that address."}.get(code, f"The station answered with an error ({code})."))
+        return RadioConn(sock, f, headers, url)
+    except (OSError, ssl.SSLError, UnicodeError) as ex:
+        try: sock.close()
+        except Exception: pass
+        raise RadioError("The station's secure connection failed." if isinstance(ex, ssl.SSLError) else "Couldn't reach the station.")
+
+def _radio_playlist(text):
+    """Stream addresses in a .pls, .m3u or .xspf playlist."""
+    if "#EXT-X-" in text: raise RadioError("This is an HLS stream (.m3u8), which Axdio can't relay yet. Use the station's MP3 or AAC stream.")
+    urls = re.findall(r"(?im)^\s*File\d+\s*=\s*(https?://\S+)", text) or re.findall(r"(?im)^\s*(https?://\S+)", text) \
+        or re.findall(r"<location>\s*(https?://[^<\s]+)\s*</location>", text)
+    return [_html.unescape(u) for u in urls[:5]]
+
+def radio_connect(url, allow_private, depth=0):
+    """Open a station's stream: redirects and playlists (.pls/.m3u) followed. A RadioConn whose body is audio."""
+    for _ in range(6):
+        r = _radio_open(url, allow_private)
+        if isinstance(r, str):
+            _radio_url(r); url = r; continue
+        ct = r.headers.get("content-type", "").split(";")[0].strip().lower()
+        if ct in RADIO_PLAYLIST_TYPES or (not ct.startswith("audio/mpeg") and re.search(r"\.(pls|m3u8?|xspf)$", urllib.parse.urlsplit(url).path, re.I)):
+            text = r.body.read(64 * 1024).decode("utf-8", "replace"); r.close()
+            urls = _radio_playlist(text)
+            if not urls or depth >= 2: raise RadioError("That playlist has no stream in it.")
+            err = None
+            for u2 in urls[:3]:
+                try: return radio_connect(_radio_url(u2), allow_private, depth + 1)
+                except RadioError as ex: err = ex
+            raise err
+        if ct.startswith(("text/", "application/json", "application/xml", "application/xhtml")):
+            r.close()
+            raise RadioError("That address is a web page, not a stream. Look for the station's stream link (it often ends in .mp3, .aac, .pls or .m3u).")
+        return r
+    raise RadioError("The station sends the player round in circles (too many redirects).")
+
+def radio_type(conn):
+    ct = conn.headers.get("content-type", "").split(";")[0].strip().lower()
+    if ct in ("audio/aacp", "audio/x-aac", "audio/aac"): return "audio/aac"
+    if ct.startswith("audio/") or ct == "application/ogg": return ct
+    return "audio/mpeg"
+
+def radio_meta(sid, raw):
+    """Read the song title out of a station's ICY metadata block."""
+    text = raw.rstrip(b"\0")
+    try: text = text.decode("utf-8")
+    except UnicodeDecodeError: text = text.decode("latin-1")
+    m = re.search(r"StreamTitle='(.*?)';", text, re.S)
+    if not m: return
+    title = re.sub(r"\s+", " ", m.group(1)).strip()[:200]
+    with _radio_lock:
+        if (_radio_now.get(sid) or {}).get("title") != title: _radio_now[sid] = {"title": title, "at": time.time()}
+
+def radio_relay(conn, sid, who):
+    """The station's audio, with the metadata blocks taken out (and read)."""
+    try:
+        try: metaint = int(conn.headers.get("icy-metaint") or 0)
+        except ValueError: metaint = 0
+        if not 0 < metaint <= 1 << 20: metaint = 0
+        left = metaint
+        while True:
+            chunk = conn.body.read1(min(left, 16384) if metaint else 16384)
+            if not chunk: break
+            yield chunk
+            if metaint:
+                left -= len(chunk)
+                if left == 0:
+                    n = conn.body.read(1)
+                    if not n: break
+                    if n[0]: radio_meta(sid, conn.body.read(n[0] * 16))
+                    left = metaint
+    except (OSError, ssl.SSLError):
+        pass
+    finally:
+        conn.close()
+        with _radio_lock:
+            _radio_streams[sid] = max(0, _radio_streams.get(sid, 1) - 1)
+            _radio_by[who] -= 1
+            if _radio_by[who] <= 0: del _radio_by[who]
+
+def _radio_who(u): return u or "ip:" + client_ip()
+
+def _radio_may_add(u, shared):
+    if not u: raise RadioError("Sign in to add stations.")
+    if shared and not _radio_admin(u): raise RadioError("Only admins can add stations for everyone.")
+    if not shared and not radio_own_on(): raise RadioError("Adding your own stations is turned off on this server.")
+
+def radio_check(url, allow_private):
+    """Try a stream address: what the station says about itself."""
+    conn = radio_connect(url, allow_private)
+    try:
+        h = conn.headers
+        if not conn.body.read1(2048): raise RadioError("The station didn't send any sound.")
+        out = {"ok": True, "type": radio_type(conn), "titles": bool(h.get("icy-metaint"))}
+        for k, hk in (("name", "icy-name"), ("genre", "icy-genre"), ("homepage", "icy-url"), ("bitrate", "icy-br")):
+            v = re.sub(r"\s+", " ", h.get(hk) or "").strip()
+            if v and not (k == "homepage" and not re.match(r"https?://", v)): out[k] = v[:200]
+        return out
+    finally:
+        conn.close()
+
+def _radio_rate(who):
+    with _radio_lock:
+        t = [x for x in _radio_checks.get(who, []) if x > time.time() - 600]
+        if len(t) >= 30: raise RadioError("That's a lot of stations at once. Try again in a few minutes.")
+        _radio_checks[who] = t + [time.time()]
+
+def _radio_err(ex, code=400): return jsonify({"error": str(ex)}), code
+
+@app.route("/api/radio", methods=["GET", "POST"])
+def radio_api():
+    u = get_current_user()
+    if request.method == "GET":
+        out = [radio_view(s, True, u) for s in radio_shared()] + [radio_view(s, False, u) for s in radio_own(u)]
+        return jsonify({"stations": out, "can_add": bool(u) and radio_own_on(), "can_share": _radio_admin(u)})
+    d = request.get_json(silent=True) or {}
+    shared = bool(d.get("shared"))
+    try:
+        _radio_may_add(u, shared)
+        st = radio_clean(d)
+        _radio_rate(_radio_who(u))
+        if not d.get("skip_check"): radio_check(st["url"], shared or _radio_admin(u))
+    except RadioError as ex: return _radio_err(ex)
+    st["id"] = ("s" if shared else "u") + secrets.token_hex(5)
+    if shared:
+        with _radio_lock:
+            have = radio_shared()
+            if len(have) >= RADIO_SHARED_MAX: return _radio_err(f"There can be up to {RADIO_SHARED_MAX} stations for everyone.")
+            radio_save_shared(have + [st])
+        activity("radio", f"Added the radio station {st['name']} for everyone", u)
+    else:
+        with users_lock:
+            mine = users_data[u].setdefault("radio_stations", [])
+            if len(mine) >= RADIO_OWN_MAX: return _radio_err(f"You can have up to {RADIO_OWN_MAX} stations of your own.")
+            mine.append(st); save_users(u)
+    return jsonify(radio_view(st, shared, u))
+
+@app.route("/api/radio/check", methods=["POST"])
+def radio_check_api():
+    u = get_current_user()
+    d = request.get_json(silent=True) or {}
+    shared = bool(d.get("shared"))
+    try:
+        _radio_may_add(u, shared)
+        url = _radio_url(d.get("url"))
+        if not url: raise RadioError("Add the station's stream address.")
+        _radio_rate(_radio_who(u))
+        return jsonify(radio_check(url, shared or _radio_admin(u)))
+    except RadioError as ex: return _radio_err(ex)
+
+@app.route("/api/radio/<sid>", methods=["GET", "POST", "DELETE"])
+def radio_station_api(sid):
+    u = get_current_user()
+    st, shared = radio_find(sid, u)
+    if not st: return _radio_err("That station isn't here anymore.", 404)
+    if request.method == "GET": return jsonify(radio_view(st, shared, u))
+    if not u or (shared and not _radio_admin(u)): return _radio_err("Only admins can change stations for everyone.", 403)
+    if request.method == "DELETE":
+        if shared:
+            with _radio_lock: radio_save_shared([s for s in radio_shared() if s["id"] != sid])
+            activity("radio", f"Removed the radio station {st['name']}", u)
+        else:
+            with users_lock:
+                users_data[u]["radio_stations"] = [s for s in users_data[u].get("radio_stations") or [] if s.get("id") != sid]
+                save_users(u)
+        return jsonify({"deleted": True, "id": sid})
+    d = request.get_json(silent=True) or {}
+    try:
+        new = radio_clean(d, st)
+        if new["url"] != st["url"]:
+            _radio_rate(_radio_who(u))
+            radio_check(new["url"], shared or _radio_admin(u))
+    except RadioError as ex: return _radio_err(ex)
+    if shared:
+        with _radio_lock: radio_save_shared([new if s["id"] == sid else s for s in radio_shared()])
+    else:
+        with users_lock:
+            users_data[u]["radio_stations"] = [new if s.get("id") == sid else s for s in users_data[u].get("radio_stations") or []]
+            save_users(u)
+    return jsonify(radio_view(new, shared, u))
+
+def radio_stream_response(st, shared, u):
+    """The relayed stream of a station, or a RadioError (with .code) saying why not."""
+    sid, who = st["id"], _radio_who(u)
+    def err(msg, code):
+        ex = RadioError(msg); ex.code = code; return ex
+    with _radio_lock:
+        if sum(_radio_streams.values()) >= RADIO_STREAMS_MAX: return err("Too many stations are playing on this server right now.", 503)
+        if _radio_by[who] >= RADIO_STREAMS_EACH: return err("You're already playing radio on several devices.", 429)
+        _radio_streams[sid] = _radio_streams.get(sid, 0) + 1; _radio_by[who] += 1
+    try:
+        conn = radio_connect(st["url"], shared or _radio_admin(u))
+    except RadioError as ex:
+        with _radio_lock:
+            _radio_streams[sid] -= 1; _radio_by[who] -= 1
+            if _radio_by[who] <= 0: del _radio_by[who]
+        ex.code = 502
+        return ex
+    return Response(radio_relay(conn, sid, who), mimetype=radio_type(conn), direct_passthrough=True,
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+@app.route("/api/radio/<sid>/stream")
+def radio_stream_api(sid):
+    u = get_current_user()
+    st, shared = radio_find(sid, u)
+    if not st: return _radio_err("That station isn't here anymore.", 404)
+    r = radio_stream_response(st, shared, u)
+    return _radio_err(r, r.code) if isinstance(r, RadioError) else r
+
+@app.route("/api/radio/<sid>/now")
+def radio_now_api(sid):
+    st, _ = radio_find(sid, get_current_user())
+    if not st: return _radio_err("That station isn't here anymore.", 404)
+    with _radio_lock:
+        n = dict(_radio_now.get(sid) or {})
+        live = _radio_streams.get(sid, 0) > 0
+    title = n.get("title", "") if live else ""
+    artist, _, song = title.partition(" - ")
+    if not song: artist, song = "", title
+    return jsonify({"title": title, "artist": artist.strip(), "song": song.strip(), "since": n.get("at") if title else None},
+                   ), 200, {"Cache-Control": "no-store"}
+
 
 # --- Startup ---
 load_users()

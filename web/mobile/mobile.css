@@ -162,6 +162,7 @@ a { color: inherit; }
 .cover-glyph .i { width: 38%; height: 38%; }
 .liked-art { background: linear-gradient(135deg, #4a2fbd, #8ea8e6); color: #fff; }
 .dl-art { background: linear-gradient(135deg, #0d6b3b, #1ed760); color: #fff; }
+.radio-art { background: linear-gradient(135deg, #7a2e12, #e0773a); color: #fff; }
 
 /* ---------- Home ---------- */
 .home-h { padding-top: calc(var(--sat) + 14px); }
@@ -881,3 +882,21 @@ body.in-chat #nav, body.in-chat #mini { display: none !important; }
 .smart-form .form-err { text-align: left; }
 .smart-foot { gap: 12px; border-top: 1px solid rgba(255,255,255,.08); }
 .smart-foot .btn { flex: 1; }
+
+/* Internet radio */
+.rs-form .field { margin: 0; text-align: left; font-size: 16px; font-weight: 500; padding: 10px 12px; border: 1px solid transparent; border-radius: 6px; background: var(--elev-3); color: #fff; }
+.rs-form .field:focus { border-color: #fff; }
+.rs-form .form-err { text-align: left; }
+.rs-found { min-height: 18px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.rs-chk { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-weight: 600; }
+.rs-chk input { width: 20px; height: 20px; accent-color: var(--accent); }
+.rs-about { padding: 0 16px 16px; }
+.rs-about > .muted { font-size: 13px; margin: 4px 0 8px; }
+.rs-kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08); font-size: 14px; }
+.rs-kv > span:last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.row.on-air .t { color: var(--accent); }
+body.live #mini-like, body.live #fp-like { visibility: hidden; }
+body.live #fp-range, body.live #ly-range { pointer-events: none; }
+body.live .seek .wv { opacity: 0; }
+body.live #fp-range::-webkit-slider-thumb, body.live #ly-range::-webkit-slider-thumb { opacity: 0; }
+body.live #fp-range::-moz-range-thumb, body.live #ly-range::-moz-range-thumb { opacity: 0; }

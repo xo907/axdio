@@ -21,7 +21,7 @@ const {
   PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
@@ -186,6 +186,7 @@ function openPage(view, params) {
   if (view === 'spl') touchRecent('spl:' + params.id);
   if (view === 'mix') touchRecent('mix:' + params.id);
   if (view === 'liked') touchRecent('liked');
+  if (view === 'radio') touchRecent('radio');
   haptic(5);
   return pushPage(view, params);
 }
@@ -199,6 +200,8 @@ function openItem(k, id) {
     case 'mix': return openPage('mix', { id });
     case 'liked': return openPage('liked');
     case 'downloads': return openPage('downloads');
+    case 'radio': return openPage('radio');
+    case 'station': Radio.play(id); return null;
     case 'list': return openPage('list', { kind: id });
     case 'track': { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); return null; }
     default: return null;
@@ -310,7 +313,7 @@ VIEWS.home = pg => {
   RECENTS.forEach(r => addQ(itFromKey(r.k)));
   U.history.forEach(hh => { const t = L.byRel.get(hh.rel_path); if (t) addQ(itAlbum(albumOf(t))); });
   const bigAlbums = L.albums.filter(a => a.type === 'Album');
-  shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums, rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
+  shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
   h += appBanner();
   h += `<div class="quick">${quick.slice(0, quick.length >= 6 ? (quick.length >= 8 ? 8 : 6) : quick.length).map(quickHtml).join('')}</div>`;
   if (window.AX.homeCards) h += `<div class="hc-wrap">${window.AX.homeCards()}</div>`;
@@ -320,6 +323,7 @@ VIEWS.home = pg => {
   if (jump.length >= 3) h += shelf('Jump back in', jump);
   const mixes = buildMixes();
   h += shelf(U.name ? U.name : 'Made for you', mixes.map(itMix), { kicker: U.name ? 'Made for' : '', big: true, more: 'data-act="open" data-k="list" data-id="mixes"' });
+  if (Radio.on()) h += shelf('Radio', Radio.list.slice(0, 14).map(itStation), { more: 'data-act="open" data-k="radio"' });
   h += shelf('Recently added', L.newestAlbums.slice(0, 14).map(id => itAlbum(L.albums[id])), { more: 'data-act="open" data-k="list" data-id="recent-albums"' });
   const tops = topArtists(12);
   if (tops.length >= 3) h += shelf('Your top artists', tops.map(itArtist));
@@ -335,7 +339,7 @@ VIEWS.home = pg => {
   if (followed.length) h += shelf('New from artists you follow', uniq(followed.flatMap(a => a.albumIds.slice(0, 2))).sort((a, b) => L.albums[b].mtime - L.albums[a].mtime).slice(0, 12).map(id => itAlbum(L.albums[id])));
   const playedAlbums = new Set(U.history.map(x => { const t = L.byRel.get(x.rel_path); return t ? t.albumId : -1; }));
   const unplayed = L.albums.filter(a => a.trackIds.length >= 5 && !playedAlbums.has(a.id));
-  h += shelf('Something different', Src.blend(shuffled(unplayed.length > 12 ? unplayed : L.albums, rand).slice(0, 12).map(itAlbum), Src.recFor(Src.seedDifferent())), { kicker: 'Picked for today' });
+  h += shelf('Something different', Src.blend(shuffled(unplayed.length > 12 ? unplayed : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).map(itAlbum), Src.recFor(Src.seedDifferent())), { kicker: 'Picked for today' });
   h += shelf('Fresh singles', L.newestAlbums.map(id => L.albums[id]).filter(a => a.type === 'Single' || a.type === 'EP').slice(0, 14).map(itAlbum), { more: 'data-act="open" data-k="list" data-id="singles"' });
   h += `<div class="stats-foot"><div class="flex1"><b>Your library</b><div class="muted">${count(L.tracks.length, 'song')} • ${count(L.azArtists.length, 'artist')} • ${count(L.albums.length, 'release')}</div></div><button class="btn primary" data-act="shuffle-all">${ic('shuffle', 'md')}Shuffle</button></div>`;
   pg.el.innerHTML = h;
@@ -369,6 +373,7 @@ const BROWSE = [
   ['All artists', '#509bf5', 'data-act="open" data-k="list" data-id="artists"', 'person'],
   ['All albums', '#af2896', 'data-act="open" data-k="list" data-id="albums"', 'album'],
   ['Downloaded', '#27856a', 'data-act="open" data-k="downloads"', 'dl-f'],
+  ['Radio', '#b4521f', 'data-act="open" data-k="radio"', 'radio', () => Radio.on()],
   ['Shuffle everything', '#e91429', 'data-act="shuffle-all"', 'shuffle'],
 ];
 VIEWS.search = pg => {
@@ -379,7 +384,7 @@ VIEWS.search = pg => {
   const rand = rng(dayKey());
   const tops = topArtists(8);
   const arts = (tops.length >= 4 ? tops : shuffled(L.artists.filter(a => a.trackIds.length >= 8), rand)).slice(0, 8);
-  h += `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.slice(4).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div>`;
+  h += `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.slice(4).filter(b => !b[4] || b[4]()).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div>`;
   pg.el.innerHTML = h;
 };
 
@@ -706,6 +711,88 @@ async function deleteSmart(pl) {
     if (pg && pg.view === 'spl' && pg.params.id === pl.id) goBack();
     toast(`Deleted ${pl.name}`);
   } catch (e) { toast(e.message); }
+}
+/* Internet radio: the server's stations and the listener's own. Tap to play; hold for more. */
+VIEWS.radio = pg => {
+  if (!Radio.on()) { pg.el.innerHTML = topbar('Radio') + `<div style="padding-top:80px">${emptyHtml('radio', 'Radio is turned off', 'Internet radio is turned off on this server.')}</div>`; return; }
+  const sts = Radio.list, ids = Radio.ids(), ctx = ids.length ? pageCtx(pg, 'radio', 'stations', 'Radio', ids, 'radio') : null;
+  const canAdd = Radio.canAdd || Radio.canShare;
+  pg.el.style.setProperty('--c', '120, 52, 22');
+  let h = topbar('Radio', ctx) + '<div class="wash"></div>' + heroHtml({ cover: `<div class="cover-glyph radio-art">${ic('radio')}</div>`, title: 'Radio', desc: 'Stations from around the world, played through this server.', sub: count(sts.length, 'station') });
+  h += `<div class="actions">${canAdd ? `<button class="ib" data-act="radio-add" aria-label="Add a station">${ic('plus')}</button>` : ''}<span class="flex1"></span>${ctx ? playBtn(ctx) : ''}</div>`;
+  if (!sts.length) h += emptyHtml('radio', 'No stations yet', canAdd ? 'Add a station with its stream address. Most stations list it on their website.' : 'An admin of this server can add stations for everyone.', canAdd ? '<button class="btn light" data-act="radio-add">Add a station</button>' : '');
+  else {
+    const t = curTrack(), on = t && t.radio ? t.radio.id : '';
+    const row = st => { const it = itStation(st); if (st.id === on && t.song) it.sub = t.song; return rowHtml(it, true).replace('class="row', `class="row${st.id === on ? ' on-air' : ''}`); };
+    const shared = sts.filter(x => x.shared), own = sts.filter(x => !x.shared);
+    if (shared.length) h += (own.length ? '<div class="sec-h"><h2>On this server</h2></div>' : '') + `<div class="rows">${shared.map(row).join('')}</div>`;
+    if (own.length) h += `<div class="sec-h"><h2>Your stations</h2></div><div class="rows">${own.map(row).join('')}</div>`;
+    h += '<p class="list-foot">Hold a station to change or remove it. Song titles show when the station sends them.</p>';
+  }
+  pg.el.innerHTML = h;
+};
+function stationSheet(id) {
+  const st = Radio.get(id); if (!st) return;
+  const t = Radio.track(id), on = Radio.playing(id) && isPlaying();
+  const items = si('play', on ? 'pause' : 'play', on ? 'Pause' : 'Play') + (t ? si('queue', 'queue', 'Add to queue') : '')
+    + (st.homepage ? si('web', 'external', "Station's website") : '') + si('all', 'radio', 'Go to Radio')
+    + (st.editable ? si('edit', 'edit', 'Edit station') + si('remove', 'trash', 'Remove station', { danger: true }) : '');
+  openSheet(sheetHead(img(Radio.art(id)), st.name, (t && t.song) || st.genre || (st.shared ? 'Radio station' : 'Your station')) + `<div class="sheet-body">${items}</div>`, {
+    play: (b, close) => { close(); Radio.play(id); },
+    queue: (b, close) => { close(); addToQueue([t.id]); },
+    web: (b, close) => { close(); window.open(st.homepage, '_blank', 'noopener'); },
+    all: thenNav(() => openPage('radio')),
+    edit: (b, close) => close().then(() => radioSheet(id)),
+    remove: (b, close) => close().then(async () => {
+      if (!(await confirmDlg({ title: `Remove ${st.name}?`, text: st.shared ? 'It will be removed for everyone on this server.' : 'It will be removed from your stations.', ok: 'Remove', danger: true }))) return;
+      try { await Radio.remove(id); toast(`Removed ${st.name}`); } catch (e) { toast(e.message); }
+    }),
+  });
+}
+// Add or change a station. The server tries the address first, which also fills in the name and genre.
+function radioSheet(id) {
+  const st = id ? Radio.get(id) : null;
+  if (id && !st) return;
+  const share = !st && Radio.canShare, own = !st && Radio.canAdd, v = st || {};
+  let busy = false, checked = '';
+  const body = `<div class="rs-form"><label class="lbl" for="rs-url">Stream address</label><input class="field" id="rs-url" type="url" inputmode="url" maxlength="1000" placeholder="https://…" value="${esc(v.url || '')}" autocomplete="off" autocapitalize="off" spellcheck="false">`
+    + `<div class="rs-found" id="rs-found">${st ? '' : 'The address of the stream itself, or of its .pls or .m3u playlist.'}</div>`
+    + `<label class="lbl" for="rs-name">Name</label><input class="field" id="rs-name" maxlength="80" value="${esc(v.name || '')}">`
+    + `<label class="lbl" for="rs-genre">Genre <span class="muted">(optional)</span></label><input class="field" id="rs-genre" maxlength="60" value="${esc(v.genre || '')}">`
+    + `<label class="lbl" for="rs-home">Website <span class="muted">(optional)</span></label><input class="field" id="rs-home" type="url" inputmode="url" maxlength="1000" value="${esc(v.homepage || '')}" autocapitalize="off" spellcheck="false">`
+    + (share && own ? '<label class="rs-chk"><input type="checkbox" id="rs-shared" checked> For everyone on this server</label>' : '')
+    + (share && !own ? '<p class="rs-found">Stations you add here are for everyone on this server.</p>' : '')
+    + '<div class="form-err" id="rs-err" role="alert"></div></div>';
+  const sh = openSheet(`<div class="sheet-title">${st ? 'Edit station' : 'Add a radio station'}</div><div class="sheet-body smart-body">${body}</div><div class="sheet-foot smart-foot"><button class="btn ghost" data-sa="cancel">Cancel</button><button class="btn light" data-sa="save">${st ? 'Save' : 'Add'}</button></div>`, {
+    cancel: (b, close) => close(),
+    save: async (b, close) => {
+      if (busy) return;
+      busy = true; b.disabled = true; err.textContent = '';
+      const data = { url: url.value.trim(), name: q('#rs-name').value.trim(), genre: q('#rs-genre').value.trim(), homepage: q('#rs-home').value.trim() };
+      if (!st) data.shared = isShared();
+      if (checked && checked === data.url) data.skip_check = true;
+      try {
+        const saved = await Radio.save(data, st && st.id);
+        await close();
+        toast(st ? 'Saved' : `Added ${saved.name}`);
+        if (!st && curPage().view !== 'radio') afterLayers(() => openPage('radio'));
+      } catch (e) { err.textContent = e.message; } finally { busy = false; b.disabled = false; }
+    },
+  }, { tall: true });
+  const q = s2 => sh.el.querySelector(s2), url = q('#rs-url'), err = q('#rs-err'), found = q('#rs-found');
+  const isShared = () => (st ? st.shared : share && (!own || (q('#rs-shared') || {}).checked));
+  const tryUrl = async () => {
+    const u = url.value.trim(); if (!u || u === checked || (st && u === st.url)) return;
+    checked = u; found.textContent = 'Trying the station…'; err.textContent = '';
+    try {
+      const d = await Radio.check(u, isShared());
+      if (url.value.trim() !== u) return;
+      found.textContent = ['Found it', d.name, d.bitrate ? d.bitrate + ' kbps' : '', d.titles ? 'sends song titles' : ''].filter(Boolean).join(' • ');
+      [['#rs-name', d.name], ['#rs-genre', d.genre], ['#rs-home', d.homepage]].forEach(([k, val]) => { const f = q(k); if (val && !f.value.trim()) f.value = val; });
+    } catch (e) { if (url.value.trim() === u) { found.textContent = ''; err.textContent = e.message; checked = ''; } }
+  };
+  url.addEventListener('change', tryUrl);
+  url.addEventListener('paste', () => setTimeout(tryUrl, 0));
 }
 VIEWS.liked = pg => {
   const st = pg.state || (pg.state = { q: '', sort: 'recent' });
@@ -1496,6 +1583,7 @@ const sheetHead = (cover, title, sub) => `<div class="sheet-head"><div class="ro
 const thenNav = fn => () => afterLayers(fn);
 
 function trackSheet(t, o = {}) {
+  if (t.radio) { stationSheet(t.radio.id); return; }
   if (t.ext) { srcTrackSheet(t, o); return; }
   const liked = U.likedSet.has(t.rel), dl = Off.state(t.rel);
   const acts = (window.AX.Plugins ? window.AX.Plugins.trackActions([t.id]) : []).map(a => Object.assign(a, { icon: /^[a-z0-9-]+$/.test(a.icon) ? a.icon : 'spark' }));
@@ -1964,12 +2052,13 @@ function onTrackChange(t) {
   el.mini.classList.toggle('hide', !t);
   if (!t) return;
   const al = albumOf(t), src = coverUrl(t.rel);
+  document.body.classList.toggle('live', !!t.radio);
   el.miniArt.src = src; el.miniT.textContent = t.title; el.miniS.textContent = t.artist; el.miniS.classList.remove('remote');
   el.fpArt.src = src; el.fpTitle.firstElementChild.textContent = t.title; el.fpArtist.textContent = t.artist;
   if (fpScene && fpScene.running) fpScene.setTrack(src);
   el.lyT.textContent = t.title; el.lyS.textContent = t.artist;
   const c = P.ctx;
-  const kind = { album: 'Playing from album', artist: 'Playing from artist', playlist: 'Playing from playlist', liked: 'Playing from playlist', mix: 'Playing from mix', search: 'Playing from search', library: 'Playing from', list: 'Playing from' }[c && c.type] || 'Now playing';
+  const kind = { radio: 'Playing from', album: 'Playing from album', artist: 'Playing from artist', playlist: 'Playing from playlist', liked: 'Playing from playlist', mix: 'Playing from mix', search: 'Playing from search', library: 'Playing from', list: 'Playing from' }[c && c.type] || 'Now playing';
   el.fpFromK.textContent = P.fromQueue ? 'Playing from queue' : kind;
   el.fpFromN.textContent = c ? c.name : al.title;
   themePlayer();
@@ -1992,6 +2081,14 @@ function showVolume() {
 byId('fp-rvol-r').addEventListener('input', e => { const v = e.target.value / 100; e.target.style.setProperty('--pct', v * 100 + '%'); setVolume(v); });
 let lastSec = -1, scrubbing = false;
 function updateProgress(force) {
+  const lt = curTrack();
+  if (lt && lt.radio && !Remote.on) {
+    el.miniProg.style.transform = 'scaleX(0)';
+    [el.fpRange, el.lyRange].forEach(r => { r.value = 0; r.style.setProperty('--pct', '0%'); r.parentElement.style.setProperty('--pct', '0%'); });
+    el.fpCur.textContent = el.lyCur.textContent = fmt(audio.currentTime || 0);
+    el.fpDur.textContent = el.lyDur.textContent = 'Live';
+    return;
+  }
   const dur = (P.pending ? P.dur : audio.duration) || P.dur || 0;
   const cur = P.pending ? P.pending.t : audio.currentTime || 0;
   const f = dur ? clamp(cur / dur, 0, 1) : 0;
@@ -2025,6 +2122,12 @@ WV.attach(byId('fp-seek'), byId('ly-seek'));
 
 function renderCards() {
   const t = curTrack(); if (!t) { el.fpCards.innerHTML = ''; return; }
+  if (t.radio) {
+    const st = t.radio;
+    const rows = [st.genre ? ['Genre', esc(st.genre)] : null, ['Station', st.shared ? 'On this server' : 'Yours'], st.homepage ? ['Website', `<a class="lnk" href="${esc(st.homepage)}" target="_blank" rel="noopener">${esc(st.homepage.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>`] : null].filter(Boolean);
+    el.fpCards.innerHTML = `<div class="fp-card rs-card"><div class="fp-card-h"><span>About the station</span>${st.editable ? '<button data-act="radio-edit-cur">Edit</button>' : ''}</div><div class="rs-about"><b>${esc(st.name)}</b><div class="muted">${t.song ? 'Playing now: ' + esc(t.song) : "This station doesn't say what's on"}</div>${rows.map(([k, v]) => `<div class="rs-kv"><span class="muted">${k}</span><span>${v}</span></div>`).join('')}</div></div>`;
+    return;
+  }
   const ar = artistOf(t);
   const up = (P.queue.length ? P.queue.slice(0, 3) : upcoming(3).map(u => u.id)).map(id => L.tracks[id]).filter(Boolean);
   el.fpCards.innerHTML = `<div class="fp-card lyr-card" data-act="open-lyrics"><div class="fp-card-h"><span>Lyrics</span><button data-act="open-lyrics">${ic('mic', 'sm')}Show lyrics</button></div><div class="lyr-peek"><div class="lyr-lines" id="lyr-peek"></div></div></div>`
@@ -2142,7 +2245,7 @@ const ACT = {
   'party': () => afterLayers(() => openPage('party')),
   'party-join': b => window.AX.Party && window.AX.Party.join('', b.dataset.id),
   'close-queue': () => closeOverlay('queue'),
-  'open-cur-artist': () => { const t = curTrack(); if (t) afterLayers(() => openPage('artist', { id: t.artistId })); },
+  'open-cur-artist': () => { const t = curTrack(); if (t && t.radio) afterLayers(() => openPage('radio')); else if (t) afterLayers(() => openPage('artist', { id: t.artistId })); },
   'open-ctx': () => {
     const c = P.ctx; if (!c) return;
     const k = c.recent || '';
@@ -2152,6 +2255,7 @@ const ACT = {
     else if (k.startsWith('mix:')) afterLayers(() => openPage('mix', { id: k.slice(4) }));
     else if (k === 'liked') afterLayers(() => openPage('liked'));
     else if (k === 'downloads') afterLayers(() => openPage('downloads'));
+    else if (k === 'radio' || k.startsWith('radio:')) afterLayers(() => openPage('radio'));
   },
   devices: devicesSheet,
   sleep: sleepSheet,
@@ -2168,12 +2272,15 @@ const ACT = {
   'src-look': () => { const pg = curPage(); if (pg && pg.lookFurther) pg.lookFurther(); },
   'new-playlist': () => {
     const collab = collabOn() && Social.friends().length;
-    if (!collab && !Smart.on()) { createPlaylist([]); return; }
-    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${Smart.on() ? si('spl', 'tune', 'Smart playlist', { note: 'Fills itself' }) : ''}${collab ? si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' }) : ''}</div>`, {
-      pl: (b, close) => close().then(() => createPlaylist([])), cpl: (b, close) => close().then(newCollab), spl: (b, close) => close().then(() => smartSheet()),
+    const radio = Radio.on() && (Radio.canAdd || Radio.canShare);
+    if (!collab && !Smart.on() && !radio) { createPlaylist([]); return; }
+    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${Smart.on() ? si('spl', 'tune', 'Smart playlist', { note: 'Fills itself' }) : ''}${collab ? si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' }) : ''}${radio ? si('rs', 'radio', 'Radio station', { note: 'From the internet' }) : ''}</div>`, {
+      pl: (b, close) => close().then(() => createPlaylist([])), cpl: (b, close) => close().then(newCollab), spl: (b, close) => close().then(() => smartSheet()), rs: (b, close) => close().then(() => radioSheet()),
     });
   },
   'spl-edit': () => smartSheet(curPage().params.id),
+  'radio-add': () => radioSheet(),
+  'radio-edit-cur': () => { const t = curTrack(); if (t && t.radio) radioSheet(t.radio.id); },
   'lib-filter': b => { const pg = curPage(); pg.state.f = pg.state.f === b.dataset.f ? '' : b.dataset.f; renderPage(pg); },
   'lib-sort': () => sortSheet(S.libSort, Object.entries(SORTS), k => { S.libSort = k; saveS(); markDirty(['library'], true); }),
   'lib-view': () => { S.libView = S.libView === 'grid' ? 'list' : 'grid'; saveS(); markDirty(['library'], true); },
@@ -2259,6 +2366,7 @@ function longPress(target) {
   if (t && !target.dataset.q) { const list = target.closest('[data-ctx]'), ctx = list && CTX.get(list.dataset.ctx); trackSheet(t, { plName: ctx && ctx.plName, cplId: ctx && ctx.cplId }); return; }
   const k = target.dataset.k;
   if (k === 'album' || k === 'artist' || k === 'playlist' || k === 'mix' || k === 'liked') ctxSheet(k, target.dataset.id);
+  else if (k === 'station') stationSheet(target.dataset.id);
   else if (k === 'track') trackSheet(L.tracks[+target.dataset.id]);
 }
 const PRESSABLE = '.trk[data-t], .row[data-k], .card[data-k], .qt[data-k], .top-res[data-k]';

@@ -12,6 +12,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - A waveform seek bar: the song's shape, its loud and quiet parts, drawn in the seek bar with the played part filled in
 - Liked songs, playlists and history that sync across devices; downloads for offline listening
 - Smart playlists: rules such as genre, decade, recently added, most played or not played in a while, and the playlist keeps itself up to date
+- Internet radio: stations for everyone and your own, played through your server, with the song that's on when the station sends it (also in Subsonic apps)
 - Share links for songs, albums and artists that show the title, artist and artwork in Discord, iMessage, Slack and other apps, and open a page where anyone can listen (after signing in, on a private server)
 - Profile photos
 - Friends: add people on your server, see what they're playing in Friend Activity, and visit their profiles (everyone can hide their listening or stay out of search)

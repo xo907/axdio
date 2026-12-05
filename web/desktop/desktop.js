@@ -17,7 +17,7 @@ const {
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
@@ -58,13 +58,13 @@ const ROUTES = {
   settings: () => '/settings', profile: () => '/profile', lyrics: () => '/?view=lyrics',
   messages: p => '/messages' + (p.c ? '?c=' + encodeURIComponent(p.c) : ''), friends: p => '/friends' + (p.tab ? '?tab=' + p.tab : ''),
   user: p => '/user?u=' + encodeURIComponent(p.u), cpl: p => '/playlist?c=' + encodeURIComponent(p.id),
-  spl: p => '/playlist?s=' + encodeURIComponent(p.id),
+  spl: p => '/playlist?s=' + encodeURIComponent(p.id), radio: () => '/radio',
   plugin: p => `/x/${encodeURIComponent(p.plugin)}/${encodeURIComponent(p.page || 'main')}` + (p.query && Object.keys(p.query).length ? '?' + new URLSearchParams(p.query) : ''),
 };
 function parseRoute() {
   const path = location.pathname, q = new URLSearchParams(location.search);
   if (path.startsWith('/x/')) { const seg = path.split('/'); return { view: 'plugin', params: { plugin: decodeURIComponent(seg[2] || ''), page: decodeURIComponent(seg[3] || 'main'), query: Object.fromEntries(q) } }; }
-  const simple = { '/liked': 'liked', '/offline': 'downloads', '/history': 'recent', '/settings': 'settings', '/profile': 'profile' };
+  const simple = { '/liked': 'liked', '/offline': 'downloads', '/history': 'recent', '/settings': 'settings', '/profile': 'profile', '/radio': 'radio' };
   if (simple[path]) return { view: simple[path], params: {} };
   if (path === '/artists' || path === '/albums') return { view: 'list', params: { kind: path.slice(1) } };
   if (path === '/playlist' && q.get('c')) return { view: 'cpl', params: { id: q.get('c') } };
@@ -91,6 +91,7 @@ function go(viewName, params = {}, opts = {}) {
   if (viewName === 'mix') touchRecent('mix:' + params.id);
   if (viewName === 'spl') touchRecent('spl:' + params.id);
   if (viewName === 'liked') touchRecent('liked');
+  if (viewName === 'radio') touchRecent('radio');
   if (url === location.pathname + location.search && !opts.force) { view.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   try { history.replaceState(Object.assign({}, history.state, { scroll: view.scrollTop }), ''); } catch (e) { /* ignore */ }
   if (opts.replace) history.replaceState({ idx: NAV.idx, scroll: 0 }, '', url);
@@ -108,6 +109,8 @@ function openItem(k, id) {
   else if (k === 'mix') go('mix', { id });
   else if (k === 'liked') go('liked');
   else if (k === 'downloads') go('downloads');
+  else if (k === 'radio') go('radio');
+  else if (k === 'station') Radio.play(id);
   else if (k === 'list') go('list', { kind: id });
   else if (k === 'track') { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); }
 }
@@ -143,7 +146,7 @@ function render(scroll = 0) {
 }
 // Re-render what changed. The visible view only refreshes immediately when asked (e.g. after a like).
 function markDirty(views, nowVisible) {
-  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home', 'spl'].includes(v))) renderSideSoon();
+  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home', 'spl', 'radio'].includes(v))) renderSideSoon();
   const v = V.route && V.route.view;
   if (v && views.includes(v) && nowVisible) render(view.scrollTop);
   if (views.includes('settings') && v === 'settings') render(view.scrollTop);
@@ -209,7 +212,7 @@ VIEWS.home = el => {
   RECENTS.forEach(r => addQ(itFromKey(r.k)));
   U.history.forEach(h => { const t = L.byRel.get(h.rel_path); if (t) addQ(itAlbum(albumOf(t))); });
   const bigAlbums = L.albums.filter(a => a.type === 'Album');
-  shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums, rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
+  shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
   const chips = [['all', 'All'], ['mixes', 'Made for you'], ['albums', 'Albums'], ['artists', 'Artists']]
     .map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" data-act="home-filter" data-f="${k}">${l}</button>`).join('');
   let h = `<div class="vbg soft" id="home-bg"></div><div class="content home-top"><div class="chips">${chips}</div>`;
@@ -218,6 +221,7 @@ VIEWS.home = el => {
   const jump = RECENTS.map(r => itFromKey(r.k)).filter(it => it && !quick.some(q => q.ck === it.ck)).slice(0, 12);
   if (f === 'all' && jump.length >= 3) h += shelf('Jump back in', jump);
   if (f === 'all' || f === 'mixes') h += shelf(U.name || 'Made for you', buildMixes().map(itMix), { kicker: U.name ? 'Made for' : '', more: 'mixes' });
+  if (f === 'all' && Radio.on()) h += shelf('Radio', Radio.list.slice(0, 14).map(itStation), { moreAttr: 'data-act="go" data-view="radio"' });
   if (f === 'all' || f === 'albums') h += shelf('Recently added', L.newestAlbums.slice(0, 14).map(id => itAlbum(L.albums[id])), { more: 'recent-albums' });
   if (f === 'all' || f === 'artists') {
     if (tops.length >= 3) h += shelf('Your top artists', tops.map(itArtist));
@@ -234,7 +238,7 @@ VIEWS.home = el => {
   if (f === 'all' || f === 'albums') {
     const played = new Set(U.history.map(x => { const t = L.byRel.get(x.rel_path); return t ? t.albumId : -1; }));
     const unplayed = L.albums.filter(a => a.trackIds.length >= 5 && !played.has(a.id));
-    h += shelf('Something different', Src.blend(shuffled(unplayed.length > 12 ? unplayed : L.albums, rand).slice(0, 12).map(itAlbum), Src.recFor(Src.seedDifferent())), { kicker: 'Picked for today' });
+    h += shelf('Something different', Src.blend(shuffled(unplayed.length > 12 ? unplayed : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).map(itAlbum), Src.recFor(Src.seedDifferent())), { kicker: 'Picked for today' });
     h += shelf('Fresh singles', L.newestAlbums.map(id => L.albums[id]).filter(a => a.type === 'Single' || a.type === 'EP').slice(0, 14).map(itAlbum), { more: 'singles' });
   }
   if (f === 'artists') h += shelf('All artists', L.azArtists.slice(0, 14).map(id => itArtist(L.artists[id])), { more: 'artists' });
@@ -583,6 +587,90 @@ async function deleteSmartDlg(pl) {
   if (!(await confirmDlg({ title: 'Delete from Your Library?', text: `This will delete ${pl.name} from Your Library on all your devices. The songs stay in the library.`, ok: 'Delete', danger: true }))) return;
   const here = V.route.view === 'spl' && V.route.params.id === pl.id;
   try { await Smart.remove(pl.id); toast(`Removed ${pl.name} from Your Library`); if (here) go('home', {}, { replace: true }); } catch (e) { toast(e.message); }
+}
+/* Internet radio: the server's stations and the listener's own. A station plays from its card; the song a station
+   says is on shows under its name while it plays. */
+VIEWS.radio = el => {
+  if (!Radio.on()) { el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('radio', 'Radio is turned off', 'Internet radio is turned off on this server.')}</div>`; return; }
+  const sts = Radio.list, ctx = sts.length ? vctx('radio', 'stations', 'Radio', Radio.ids(), 'radio') : null;
+  const canAdd = Radio.canAdd || Radio.canShare;
+  view.style.setProperty('--c', '120, 52, 22');
+  const mine = sts.filter(s => !s.shared).length;
+  const line = `<span class="muted">${count(sts.length, 'station')}${mine && mine < sts.length ? ` • ${mine} of them yours` : ''}</span>`;
+  let h = '<div class="vbg"></div>' + (ctx ? vhead('Radio', ctx) : '') + heroHtml({ kind: 'Internet radio', cover: `<div class="cover-glyph radio-art">${ic('radio')}</div>`, title: 'Radio', desc: 'Stations from around the world, played through this server.', line })
+    + `<div class="actions">${ctx ? playBtn(ctx) : ''}${canAdd ? `<button class="pill-btn with-ic" data-act="radio-add">${ic('plus', 'sm')}Add a station</button>` : ''}</div><div class="content">`;
+  if (!sts.length) h += emptyHtml('radio', 'No stations yet', canAdd ? 'Add a station with its stream address. Most stations list it on their website (it often ends in .mp3, .aac, .pls or .m3u).' : 'An admin of this server can add stations for everyone.', canAdd ? '<button class="btn light" data-act="radio-add">Add a station</button>' : '');
+  else {
+    const t = curTrack(), on = t && t.radio ? t.radio.id : '';
+    const card = st => { const it = itStation(st); if (st.id === on && t.song) it.sub = t.song; return cardHtml(it); };
+    const shared = sts.filter(s => s.shared), own = sts.filter(s => !s.shared);
+    if (shared.length) h += `<section class="sec"><div class="sec-h"><div><h2>${own.length ? 'On this server' : 'Stations'}</h2></div></div><div class="grid">${shared.map(card).join('')}</div></section>`;
+    if (own.length) h += `<section class="sec"><div class="sec-h"><div><h2>Your stations</h2></div></div><div class="grid">${own.map(card).join('')}</div></section>`;
+    h += '<p class="list-foot">Right-click a station to change or remove it. Song titles show when the station sends them.</p>';
+  }
+  el.innerHTML = h + '</div>';
+};
+function radioMenu(id) {
+  const st = Radio.get(id); if (!st) return [];
+  const t = Radio.track(id);
+  return [{ label: Radio.playing(id) && isPlaying() ? 'Pause' : 'Play', icon: Radio.playing(id) && isPlaying() ? 'pause' : 'play', act: () => Radio.play(id) },
+    t ? { label: 'Add to queue', icon: 'queue', act: () => addToQueue([t.id]) } : null,
+    st.homepage ? { label: "Station's website", icon: 'external', act: () => window.open(st.homepage, '_blank', 'noopener') } : null,
+    { label: 'Go to Radio', icon: 'radio', act: () => go('radio') },
+    st.editable ? { sep: true } : null,
+    st.editable ? { label: 'Edit station', icon: 'edit', act: () => radioDialog(id) } : null,
+    st.editable ? { label: 'Remove station', icon: 'trash', danger: true, act: () => removeRadioDlg(st) } : null];
+}
+// Add or change a station. The address is tried first (by the server), which also fills in the name and genre.
+async function radioDialog(id) {
+  const st = id ? Radio.get(id) : null;
+  if (id && !st) return;
+  const share = !st && Radio.canShare, own = !st && Radio.canAdd;
+  const v = st || {};
+  const body = `<label class="lbl" for="rs-url">Stream address</label><input class="field" id="rs-url" type="url" maxlength="1000" placeholder="https://…" value="${esc(v.url || '')}" autocomplete="off" spellcheck="false">`
+    + `<div class="muted rs-found" id="rs-found">${st ? '' : 'The address of the stream itself, or of its .pls or .m3u playlist.'}</div>`
+    + `<label class="lbl" for="rs-name">Name</label><input class="field" id="rs-name" maxlength="80" value="${esc(v.name || '')}">`
+    + `<div class="rs-row"><div><label class="lbl" for="rs-genre">Genre <span class="muted">(optional)</span></label><input class="field" id="rs-genre" maxlength="60" value="${esc(v.genre || '')}"></div>`
+    + `<div><label class="lbl" for="rs-home">Website <span class="muted">(optional)</span></label><input class="field" id="rs-home" type="url" maxlength="1000" value="${esc(v.homepage || '')}" spellcheck="false"></div></div>`
+    + (share && own ? '<label class="chk"><input type="checkbox" id="rs-shared" checked> For everyone on this server</label>' : '')
+    + (share && !own ? '<p class="muted" style="font-size:13px;margin-top:14px">Stations you add here are for everyone on this server.</p>' : '')
+    + '<div class="form-err" id="rs-err" role="alert"></div>';
+  let busy = false, checked = '';
+  const saved = await modal({ title: st ? 'Edit station' : 'Add a radio station', ok: st ? 'Save' : 'Add station', body,
+    init: (w, done) => {
+      const q = sel => w.querySelector(sel), err = q('#rs-err'), found = q('#rs-found'), url = q('#rs-url');
+      const isShared = () => (st ? st.shared : share && (!own || (q('#rs-shared') || {}).checked));
+      // Try the address once it's typed in: says what the station is, and fills in what's still empty.
+      const tryUrl = async () => {
+        const u = url.value.trim(); if (!u || u === checked || (st && u === st.url)) return;
+        checked = u; found.textContent = 'Trying the station…'; err.textContent = '';
+        try {
+          const d = await Radio.check(u, isShared());
+          if (url.value.trim() !== u) return;
+          found.textContent = ['Found it', d.name, d.bitrate ? d.bitrate + ' kbps' : '', d.titles ? 'sends song titles' : ''].filter(Boolean).join(' • ');
+          [['#rs-name', d.name], ['#rs-genre', d.genre], ['#rs-home', d.homepage]].forEach(([k, val]) => { const f = q(k); if (val && !f.value.trim()) f.value = val; });
+        } catch (e) { if (url.value.trim() === u) { found.textContent = ''; err.textContent = e.message; checked = ''; } }
+      };
+      url.addEventListener('change', tryUrl);
+      url.addEventListener('paste', () => setTimeout(tryUrl, 0));
+      w._save = async () => {
+        if (busy) return; busy = true; err.textContent = '';
+        const data = { url: url.value.trim(), name: q('#rs-name').value.trim(), genre: q('#rs-genre').value.trim(), homepage: q('#rs-home').value.trim() };
+        if (!st) data.shared = isShared();
+        if (checked && checked === data.url) data.skip_check = true;
+        const okBtn = w.querySelector('[data-m="ok"]'); okBtn.disabled = true;
+        try { done(await Radio.save(data, st && st.id)); } catch (e) { err.textContent = e.message; } finally { busy = false; okBtn.disabled = false; }
+      };
+      (st ? q('#rs-name') : url).focus();
+    },
+    value: w => { w._save(); return undefined; } });
+  if (!saved) return;
+  toast(st ? 'Saved' : `Added ${saved.name}`);
+  if (!st && V.route.view !== 'radio') go('radio');
+}
+async function removeRadioDlg(st) {
+  if (!(await confirmDlg({ title: 'Remove this station?', text: st.shared ? `${st.name} will be removed for everyone on this server.` : `${st.name} will be removed from your stations.`, ok: 'Remove', danger: true }))) return;
+  try { await Radio.remove(st.id); toast(`Removed ${st.name}`); } catch (e) { toast(e.message); }
 }
 VIEWS.downloads = el => {
   const ts = [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).sort((a, b) => collator.compare(a.artist, b.artist) || a.albumId - b.albumId || a.no - b.no);
@@ -975,7 +1063,7 @@ const renderSideSoon = debounce(drawSideList, 60);
 function routeKey() {
   const r = V.route; if (!r) return '';
   const p = r.params || {};
-  return { album: 'album:' + p.key, artist: 'artist:' + p.key, playlist: 'playlist:' + p.name, cpl: 'cpl:' + p.id, spl: 'spl:' + p.id, mix: 'mix:' + p.id, liked: 'liked', downloads: 'downloads' }[r.view] || '';
+  return { album: 'album:' + p.key, artist: 'artist:' + p.key, playlist: 'playlist:' + p.name, cpl: 'cpl:' + p.id, spl: 'spl:' + p.id, mix: 'mix:' + p.id, liked: 'liked', downloads: 'downloads', radio: 'radio' }[r.view] || '';
 }
 function markSideActive() { const k = routeKey(); $$('#side .li').forEach(li => li.classList.toggle('active', !!k && li.dataset.ck === k)); }
 function layout() {
@@ -1023,6 +1111,7 @@ function renderNP(rp) {
   const t = curTrack();
   const head = `<div class="rp-h"><b>${ctxLabel()}</b>${t ? `<button class="icon-btn" data-act="more-cur" data-tip="More options">${ic('more-h', 'md')}</button>` : ''}<button class="icon-btn" data-act="close-panel" data-tip="Close">${ic('close', 'md')}</button></div>`;
   if (!t) { rp.innerHTML = head + `<div class="rp-body">${emptyHtml('note', 'Nothing playing', 'Pick something to play and it shows up here.')}</div>`; return; }
+  if (t.radio) { renderRadioNP(rp, t, head); return; }
   const al = albumOf(t), ar = artistOf(t), liked = isLiked(t), following = U.follows.includes(ar.key);
   const upId = P.queue.length ? P.queue[0] : (upcoming(1)[0] || {}).id;
   const up = upId != null ? L.tracks[upId] : null;
@@ -1035,6 +1124,17 @@ function renderNP(rp) {
     + (up ? `<div class="np-card"><div class="np-card-h"><span>Next in queue</span><button data-act="toggle-queue">Open queue</button></div><div style="padding:0 8px 8px">${qrow(up, P.queue.length ? 'user' : 'ctx', P.queue.length ? 0 : (upcoming(1)[0] || {}).pos)}</div></div>` : '')
     + '</div>';
   syncLyrics(true);
+}
+// A station in Now Playing: what's on (when it says), and about the station.
+function renderRadioNP(rp, t, head) {
+  const st = t.radio, m = Radio.meta(t);
+  const about = [st.genre ? `<div>${esc(st.genre)}<div class="muted">Genre</div></div>` : '', `<div>${st.shared ? 'On this server' : 'Your station'}<div class="muted">Added by ${st.shared ? 'an admin' : 'you'}</div></div>`,
+    st.homepage ? `<div><a class="lnk" href="${esc(st.homepage)}" target="_blank" rel="noopener">${esc(st.homepage.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a><div class="muted">Website</div></div>` : ''].join('');
+  rp.innerHTML = head + `<div class="rp-body">`
+    + `<div class="np-art">${img(coverUrl(t.rel))}<button class="expand" data-act="fullscreen" data-tip="Full screen">${ic('expand', 'sm')}</button></div>`
+    + `<div class="np-meta"><div class="flex1"><div class="np-t"><a class="lnk" data-act="go" data-view="radio">${esc(t.song ? m.title : st.name)}</a></div><div class="np-a">${esc(t.song ? m.artist : Radio.LIVE)}</div></div></div>`
+    + `<div class="np-card"><div class="np-card-h"><span>About the station</span>${st.editable ? '<button data-act="radio-edit-cur">Edit</button>' : ''}</div><div class="credits"><div><b>${esc(st.name)}</b><div class="muted">${t.song ? 'Playing now' : "This station doesn't say what's on"}</div></div>${about}</div></div>`
+    + '</div>';
 }
 function renderPartyPanel(rp) {
   if (!rp.querySelector('#party-mount')) rp.innerHTML = `<div class="rp-h"><b>Listening party</b><button class="icon-btn" data-act="close-panel" data-tip="Close">${ic('close', 'md')}</button></div><div class="rp-body"><div id="party-mount" style="padding:4px 16px 16px"></div></div>`;
@@ -1063,6 +1163,7 @@ function onTrack(t) {
   byId('bar').classList.toggle('idle', !t);
   if (!t) { pb.img.removeAttribute('src'); pb.t.textContent = ''; pb.a.innerHTML = ''; renderPanel(); return; }
   pb.img.src = coverUrl(t.rel);
+  document.body.classList.toggle('live', !!t.radio);
   pb.t.textContent = t.title; pb.t.dataset.id = t.albumId;
   pb.a.innerHTML = credits(t); pb.a.classList.remove('remote');
   if (S.dynColor) dominant(coverUrl(t.rel)).then(c => { if (c && curTrack() === t) { document.documentElement.style.setProperty('--lc', tone(c, .4, .45, .75)); if (V.route && V.route.view === 'lyrics') view.style.setProperty('--lc', tone(c, .4, .45, .75)); } });
@@ -1076,6 +1177,13 @@ function onPlayState(playing) {
   renderPip();
 }
 function onProgress(force) {
+  const lt = curTrack();
+  if (lt && lt.radio && !Remote.on) {
+    [pb.range, byId('fs-range')].forEach(r => { r.value = 0; r.style.setProperty('--pct', '0%'); r.parentElement.style.setProperty('--pct', '0%'); });
+    pb.cur.textContent = byId('fs-cur').textContent = fmt(audio.currentTime || 0);
+    pb.dur.textContent = byId('fs-dur').textContent = 'Live';
+    return;
+  }
   const dur = (P.pending ? P.dur : audio.duration) || P.dur || 0, cur = P.pending ? P.pending.t : audio.currentTime || 0, f = dur ? clamp(cur / dur, 0, 1) : 0;
   if (!scrubbing) [pb.range, byId('fs-range')].forEach(r => { r.value = Math.round(f * 1000); r.style.setProperty('--pct', f * 100 + '%'); r.parentElement.style.setProperty('--pct', f * 100 + '%'); });
   const sec = Math.floor(cur);
@@ -1359,6 +1467,9 @@ function dlItem(ids, name) {
 function trackMenu(ids, o = {}) {
   ids = ids.filter(id => L.tracks[id]);
   if (!ids.length) return [];
+  if (ids.length === 1 && L.tracks[ids[0]].radio) return radioMenu(L.tracks[ids[0]].radio.id);
+  ids = ids.filter(id => !L.tracks[id].radio);
+  if (!ids.length) return [];
   if (ids.some(id => L.tracks[id].ext)) return srcTrackMenu(ids, o);
   const t = ids.length === 1 ? L.tracks[ids[0]] : null;
   const allLiked = ids.every(id => U.likedSet.has(L.tracks[id].rel));
@@ -1434,6 +1545,8 @@ function itemMenu(k, id) {
   if (k === 'mix') { const m = getMix(id); return m ? [...head, { label: 'Save as playlist', icon: 'add', act: () => createPlaylistDlg(ids, m.name) }, dlItem(ids, m.name)] : []; }
   if (k === 'liked' || k === 'downloads') return [...head, k === 'liked' ? dlItem(ids, 'Liked Songs') : null];
   if (k === 'track') return trackMenu([+id]);
+  if (k === 'station') return radioMenu(id);
+  if (k === 'radio') return [...head, (Radio.canAdd || Radio.canShare) ? { label: 'Add a station', icon: 'plus', act: () => radioDialog() } : null];
   return head;
 }
 
@@ -2335,6 +2448,7 @@ const ACT = {
   'item-play': b => {
     const k = b.dataset.k, id = b.dataset.id;
     if (k === 'track') { playTrackAlone(+id); return; }
+    if (k === 'station') { Radio.play(id); return; }
     const ctx = itemCtx(k, id); if (!ctx) return;
     if (P.ctx && P.ctx.key === ctx.key) togglePlay(); else playCtx(ctx, -1);
   },
@@ -2376,10 +2490,11 @@ const ACT = {
     { sep: true }, { head: 'View as' }, ...[['compact', 'Compact', 'compact'], ['list', 'List', 'list'], ['grid', 'Grid', 'grid']].map(([k, l, i]) => ({ label: l, icon: i, on: S.sideView === k, act: () => { S.sideView = k; saveS(); renderSide(); } }))]),
   'create-menu': b => menuAt(b, [{ label: 'Playlist', icon: 'note', note: 'Create a playlist with songs', act: () => createPlaylistDlg() },
     Smart.on() ? { label: 'Smart playlist', icon: 'tune', note: 'Fills itself from rules you choose', act: () => smartDialog() } : null,
+    Radio.on() && (Radio.canAdd || Radio.canShare) ? { label: 'Radio station', icon: 'radio', note: 'Add an internet radio station', act: () => radioDialog() } : null,
     collabOn() ? { label: 'Collaborative playlist', icon: 'people', act: () => newCollabDialog() } : null,
     (P.cur != null) ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(uniq([P.cur, ...P.queue, ...upcoming(100).map(u => u.id)]), 'My queue') } : null]),
   'me-menu': b => menuAt(b, U.token
-    ? [{ head: U.name || U.username }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
+    ? [{ head: U.name || U.username }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
     : [{ label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, { label: 'Settings', icon: 'gear', act: () => go('settings') }, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }]),
   'toggle-np': () => setPanel('np'),
   'toggle-friends': () => setPanel('friends'),
@@ -2475,8 +2590,11 @@ const ACT = {
     else if (k.startsWith('mix:')) go('mix', { id: k.slice(4) });
     else if (k === 'liked') go('liked');
     else if (k === 'downloads') go('downloads');
+    else if (k === 'radio' || k.startsWith('radio:')) go('radio');
   },
-  'pb-album': () => { const t = curTrack(); if (t) goAlbum(t.albumId); },
+  'pb-album': () => { const t = curTrack(); if (t && t.radio) go('radio'); else if (t) goAlbum(t.albumId); },
+  'radio-add': () => radioDialog(),
+  'radio-edit-cur': () => { const t = curTrack(); if (t && t.radio) radioDialog(t.radio.id); },
   'dl-remove-all': async () => { if (Off.set.size && await confirmDlg({ title: 'Remove all downloads?', text: `${count(Off.set.size, 'song')} will be removed from this browser.`, ok: 'Remove', danger: true })) { await Off.removeAll(); toast('All downloads removed'); } },
   'dl-cancel-all': () => { Off.cancel([...Off.queue, ...Off.active.keys()]); toast('Downloads cancelled'); render(view.scrollTop); },
   'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); render(view.scrollTop); },

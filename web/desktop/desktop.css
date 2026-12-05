@@ -257,6 +257,7 @@ body.is-playing .li.ctx-playing .spk { display: block; }
 .cover-glyph .i { width: 38%; height: 38%; }
 .liked-art { background: linear-gradient(135deg, #4a2fbd, #8ea8e6); color: #fff; }
 .dl-art { background: linear-gradient(135deg, #0d6b3b, #1ed760); color: #fff; }
+.radio-art { background: linear-gradient(135deg, #7a2e12, #e0773a); color: #fff; }
 
 /* Home */
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1050,3 +1051,14 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .smart-row2 { display: grid; grid-template-columns: 1fr 160px; gap: 12px; margin-top: 6px; }
 .smart-count { margin-top: 16px; font-size: 13px; color: var(--text-2); min-height: 18px; }
 .smart-form .form-err { margin-top: 4px; }
+
+/* Internet radio */
+.rs-found { min-height: 18px; margin-top: 6px; font-size: 13px; }
+.rs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pill-btn.with-ic { display: inline-flex; align-items: center; gap: 6px; }
+.pill-btn.with-ic .i { width: 16px; height: 16px; }
+body.live .pb-like { visibility: hidden; }
+body.live #pb-range, body.live #fs-range { pointer-events: none; }
+body.live .seek .wv { opacity: 0; }
+body.live #pb-range::-webkit-slider-thumb, body.live #fs-range::-webkit-slider-thumb { opacity: 0; }
+body.live #pb-range::-moz-range-thumb, body.live #fs-range::-moz-range-thumb { opacity: 0; }

@@ -3528,3 +3528,173 @@ class TestSmartPlaylists(Social):
         self.assertEqual({a["name"] for a in call("getAlbumList2", type="byGenre", genre="Jazz")["albumList2"]["album"]}, {"First Album", "Other Album"})
         self.settings(feature_smartpl=False)
         self.assertFalse(any(p["name"] == "Nineties" for p in call("getPlaylists")["playlists"]["playlist"]))
+
+
+class FakeStation:
+    """A tiny radio station on 127.0.0.1: an ICY stream with song titles, a playlist, a redirect, a web page and HLS."""
+    def __init__(self):
+        import http.server
+        outer = self
+        self.hold = threading.Event()
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def send(self, code, ctype, body=b"", extra=()):
+                self.send_response(code); self.send_header("Content-Type", ctype)
+                for k, v in extra: self.send_header(k, v)
+                self.end_headers(); self.wfile.write(body)
+            def do_GET(self):
+                if self.path == "/live":
+                    self.send_response(200); self.send_header("Content-Type", "audio/mpeg"); self.send_header("icy-metaint", "16")
+                    self.send_header("icy-name", "Fake FM"); self.send_header("icy-genre", "Jazz"); self.end_headers()
+                    meta = b"StreamTitle='Band - Tune';"
+                    meta += b"\0" * (-len(meta) % 16)
+                    self.wfile.write(b"A" * 16 + bytes([len(meta) // 16]) + meta + b"B" * 16 + b"\0"); self.wfile.flush()
+                    outer.hold.wait(5)
+                    self.wfile.write(b"C" * 16)
+                elif self.path == "/list.pls": self.send(200, "audio/x-scpls", f"[playlist]\nFile1=http://127.0.0.1:{outer.port}/live\n".encode())
+                elif self.path == "/moved": self.send(302, "text/html", extra=[("Location", "/live")])
+                elif self.path == "/page": self.send(200, "text/html", b"<html></html>")
+                elif self.path == "/hls.m3u8": self.send(200, "application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-VERSION:3\n")
+                else: self.send(404, "text/plain")
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+    def url(self, path): return f"http://127.0.0.1:{self.port}{path}"
+    def stop(self): self.hold.set(); self.srv.shutdown(); self.srv.server_close()
+
+
+class TestRadio(Social):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.st = FakeStation()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.st.stop()
+
+    def setUp(self):
+        super().setUp()
+        self.st.hold.clear()
+        self.ha = self.user("radmin")
+        with server.users_lock: server.users_data["radmin"]["is_admin"] = True
+        self.hl = self.user("listener")
+
+    def tearDown(self):
+        self.st.hold.set()
+
+    def test_stations_for_everyone_and_song_titles(self):
+        r = self.c.post("/api/radio/check", json={"url": self.st.url("/list.pls"), "shared": True}, headers=self.ha).get_json()
+        self.assertEqual((r["name"], r["genre"], r["type"], r["titles"]), ("Fake FM", "Jazz", "audio/mpeg", True))
+        st = self.c.post("/api/radio", json={"name": "Fake FM", "url": self.st.url("/list.pls"), "shared": True}, headers=self.ha).get_json()
+        self.assertTrue(st["id"].startswith("s") and st["shared"] and st["editable"], st)
+        # Listeners see it (without its address) and can't change it.
+        got = self.c.get("/api/radio", headers=self.hl).get_json()
+        mine = next(s for s in got["stations"] if s["id"] == st["id"])
+        self.assertNotIn("url", mine)
+        self.assertFalse(mine["editable"] or got["can_share"])
+        self.assertTrue(got["can_add"])
+        self.assertEqual(self.c.post(f"/api/radio/{st['id']}", json={"name": "Mine now"}, headers=self.hl).status_code, 403)
+        self.assertEqual(self.c.delete(f"/api/radio/{st['id']}", headers=self.hl).status_code, 403)
+        self.assertEqual(self.c.post("/api/radio", json={"name": "X", "url": self.st.url("/live"), "shared": True}, headers=self.hl).status_code, 400)
+        # The relay: audio without the title blocks, and the title read out while it plays.
+        r = self.c.get(f"/api/radio/{st['id']}/stream", headers=self.hl)
+        self.assertEqual((r.status_code, r.mimetype, r.headers["Cache-Control"]), (200, "audio/mpeg", "no-store"))
+        it = iter(r.response)
+        head = b""
+        while len(head) < 32: head += next(it)
+        self.assertEqual(head, b"A" * 16 + b"B" * 16)
+        now = self.c.get(f"/api/radio/{st['id']}/now", headers=self.hl).get_json()
+        self.assertEqual((now["title"], now["artist"], now["song"]), ("Band - Tune", "Band", "Tune"))
+        self.st.hold.set()
+        self.assertEqual(b"".join(it), b"C" * 16)
+        r.close()
+        self.assertEqual(self.c.get(f"/api/radio/{st['id']}/now", headers=self.hl).get_json()["title"], "")   # nobody's listening: unknown
+        # Redirects are followed; editing; signed out on an open server it still plays.
+        self.assertEqual(self.c.post(f"/api/radio/{st['id']}", json={"url": self.st.url("/moved"), "name": "Moved FM"}, headers=self.ha).get_json()["name"], "Moved FM")
+        anon = server.app.test_client()
+        self.assertEqual(anon.get(f"/api/radio/{st['id']}/stream").get_data()[:16], b"A" * 16)
+        # Subsonic apps get the server's relay for it, not the station's own address (admins get the address to edit).
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.hl).get_json()["password"]
+        q = {"u": "listener", "p": pw, "v": "1.16.1", "c": "t", "f": "json"}
+        got = self.c.get("/rest/getInternetRadioStations", query_string=q).get_json()["subsonic-response"]["internetRadioStations"]["internetRadioStation"]
+        relay = next(s["streamUrl"] for s in got if s["id"] == st["id"])
+        self.assertNotIn(self.st.url(""), relay)
+        self.assertIn("/rest/axdioRadioStream?id=" + st["id"], relay)
+        self.assertEqual(self.c.get("/" + relay.split("/", 3)[3]).get_data()[:16], b"A" * 16)
+        bad = self.c.get("/rest/axdioRadioStream", query_string={**q, "p": "wrong", "id": st["id"]}).get_json()["subsonic-response"]
+        self.assertEqual(bad["error"]["code"], 40)
+        self.assertEqual(self.c.get("/rest/axdioRadioStream", query_string={**q, "id": "s0000000000"}).get_json()["subsonic-response"]["error"]["code"], 70)
+        # In backups, and restored with the settings.
+        payload = server.backup_payload()
+        self.assertEqual([s["id"] for s in payload["radio_stations"]], [s["id"] for s in server.radio_shared()])
+        self.assertTrue(self.c.delete(f"/api/radio/{st['id']}", headers=self.ha).get_json()["deleted"])
+        self.assertEqual(self.c.get(f"/api/radio/{st['id']}/stream", headers=self.hl).status_code, 404)
+        with server.app.test_request_context(): server.restore_backup(payload, ["settings"], "a test")
+        self.assertIn(st["id"], [s["id"] for s in server.radio_shared()])
+        self.c.delete(f"/api/radio/{st['id']}", headers=self.ha)
+
+    def test_listeners_own_stations_stay_on_the_internet(self):
+        # A listener's station can't point into the server's own network…
+        for path in ("/api/radio/check", "/api/radio"):
+            r = self.c.post(path, json={"name": "Sneaky", "url": self.st.url("/live")}, headers=self.hl)
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("private network", r.get_json()["error"])
+        for url in ("ftp://example.com/x", "javascript:alert(1)", "http://", "http://exa mple.com/"):
+            self.assertEqual(self.c.post("/api/radio", json={"name": "Bad", "url": url}, headers=self.hl).status_code, 400, url)
+        self.assertFalse(server._radio_addr_ok("10.0.0.2", False) or server._radio_addr_ok("::ffff:127.0.0.1", False) or server._radio_addr_ok("169.254.169.254", False))
+        self.assertTrue(server._radio_addr_ok("1.1.1.1", False) and server._radio_addr_ok("10.0.0.2", True))
+        # …but on the internet it works (the fake station stands in for one here).
+        with unittest.mock.patch.object(server, "_radio_addr_ok", lambda ip, allow: True):
+            for path, msg in (("/page", "web page"), ("/hls.m3u8", "HLS"), ("/nothing", "no stream")):
+                r = self.c.post("/api/radio", json={"name": "X", "url": self.st.url(path)}, headers=self.hl)
+                self.assertIn(msg, r.get_json()["error"], path)
+            st = self.c.post("/api/radio", json={"name": "Own FM", "url": self.st.url("/live"), "homepage": "https://example.com"}, headers=self.hl).get_json()
+            self.assertTrue(st["id"].startswith("u") and st["editable"] and not st["shared"])
+            self.assertEqual(st["url"], self.st.url("/live"))
+            self.st.hold.set()
+            self.assertEqual(self.c.get(f"/api/radio/{st['id']}/stream", headers=self.hl).get_data(), b"A" * 16 + b"B" * 16 + b"C" * 16)
+            # Only theirs: others don't see it or play it.
+            other = self.user("stranger")
+            self.assertNotIn(st["id"], [s["id"] for s in self.c.get("/api/radio", headers=other).get_json()["stations"]])
+            self.assertEqual(self.c.get(f"/api/radio/{st['id']}/stream", headers=other).status_code, 404)
+            self.assertEqual(self.c.get(f"/api/radio/{st['id']}/now", headers=other).status_code, 404)
+            # A few devices at once at most.
+            with server._radio_lock: server._radio_by["listener"] += 3
+            try: self.assertEqual(self.c.get(f"/api/radio/{st['id']}/stream", headers=self.hl).status_code, 429)
+            finally:
+                with server._radio_lock: server._radio_by["listener"] -= 3
+        # In the account's data export.
+        exp = json.loads(self.c.get("/api/user/export", headers=self.hl).data)
+        self.assertEqual([s["name"] for s in exp["account"]["radio_stations"]], ["Own FM"])
+        # Subsonic apps: list, add, change and remove.
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.hl).get_json()["password"]
+        call = lambda m, **p: self.c.get(f"/rest/{m}", query_string={"u": "listener", "p": pw, "v": "1.16.1", "c": "t", "f": "json", **p}).get_json()["subsonic-response"]
+        got = call("getInternetRadioStations")["internetRadioStations"]["internetRadioStation"]
+        self.assertEqual([(s["name"], s["streamUrl"], s["homePageUrl"]) for s in got if s["id"] == st["id"]], [("Own FM", self.st.url("/live"), "https://example.com")])
+        self.assertEqual(call("createInternetRadioStation", streamUrl="https://radio.example.com/live.mp3", name="App FM")["status"], "ok")
+        app_fm = next(s for s in call("getInternetRadioStations")["internetRadioStations"]["internetRadioStation"] if s["name"] == "App FM")
+        self.assertTrue(app_fm["id"].startswith("u"))
+        call("updateInternetRadioStation", id=app_fm["id"], streamUrl="https://radio.example.com/hi.mp3", name="App FM HQ")
+        self.assertIn(("App FM HQ", "https://radio.example.com/hi.mp3"), [(s["name"], s["streamUrl"]) for s in call("getInternetRadioStations")["internetRadioStations"]["internetRadioStation"]])
+        self.assertEqual(call("createInternetRadioStation", streamUrl="nope", name="x")["status"], "failed")
+        call("deleteInternetRadioStation", id=app_fm["id"])
+        self.assertNotIn(app_fm["id"], [s["id"] for s in call("getInternetRadioStations")["internetRadioStations"]["internetRadioStation"]])
+        self.assertTrue(self.c.delete(f"/api/radio/{st['id']}", headers=self.hl).get_json()["deleted"])
+
+    def test_switches_and_private_server(self):
+        self.assertEqual(self.c.get("/radio").status_code, 200)   # the player's Radio page
+        try:
+            self.settings(radio_user_stations=False)
+            self.assertFalse(self.c.get("/api/radio", headers=self.hl).get_json()["can_add"])
+            r = self.c.post("/api/radio", json={"name": "X", "url": "https://radio.example.com/a.mp3"}, headers=self.hl)
+            self.assertIn("turned off", r.get_json()["error"])
+            self.assertEqual(self.c.post("/api/radio", json={"name": "X", "url": "https://radio.example.com/a.mp3"}).status_code, 400)   # signed out
+            self.settings(radio_user_stations=True, feature_radio=False)
+            self.assertEqual(self.c.get("/api/radio", headers=self.hl).status_code, 403)
+            self.assertFalse(self.c.get("/api/branding").get_json()["settings"]["features"]["radio"])
+            self.settings(feature_radio=True, require_login=True)
+            self.assertEqual(server.app.test_client().get("/api/radio").status_code, 401)
+        finally:
+            self.settings(feature_radio=True, require_login=False, radio_user_stations=True)
+        self.assertTrue(self.c.get("/api/branding").get_json()["settings"]["features"]["radio"])
