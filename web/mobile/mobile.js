@@ -21,6 +21,7 @@ const {
   PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
@@ -182,6 +183,7 @@ function openPage(view, params) {
   }
   if (view === 'playlist') touchRecent('playlist:' + params.name);
   if (view === 'cpl') touchRecent('cpl:' + params.id);
+  if (view === 'spl') touchRecent('spl:' + params.id);
   if (view === 'mix') touchRecent('mix:' + params.id);
   if (view === 'liked') touchRecent('liked');
   haptic(5);
@@ -193,6 +195,7 @@ function openItem(k, id) {
     case 'artist': return openPage('artist', { id: +id });
     case 'playlist': return openPage('playlist', { name: id });
     case 'cpl': return openPage('cpl', { id });
+    case 'spl': return openPage('spl', { id });
     case 'mix': return openPage('mix', { id });
     case 'liked': return openPage('liked');
     case 'downloads': return openPage('downloads');
@@ -659,6 +662,51 @@ VIEWS.playlist = pg => {
   const sortable = pg.el.querySelector('[data-sortable]');
   if (sortable) dragSort(sortable, '.trk', '.page', (from, to) => { reorderPlaylist(name, ids, from, to); renderPage(pg, true); });
 };
+/* Smart playlists: the songs their rules pick right now; the rules open in a sheet. */
+VIEWS.spl = pg => {
+  const pl = Smart.get(pg.params.id);
+  if (!pl) { pg.el.innerHTML = topbar('') + emptyHtml('tune', "This smart playlist isn't here anymore", 'It may have been deleted on another device.'); afterRender(pg); return; }
+  Smart.catchUp();
+  const ids = Smart.ids(pl.id);
+  const ctx = pageCtx(pg, 'playlist', 'spl:' + pl.id, pl.name, ids, 'spl:' + pl.id);
+  const by = `<div class="hero-by">${avatarHtml()}${esc(U.name || 'You')}</div>`;
+  let h = topbar(pl.name, ctx) + '<div class="wash"></div>' + heroHtml({ cover: plCover(pl.rels), title: pl.name, desc: smartSummary(pl), by, sub: `Smart playlist • ${count(ids.length, 'song')}${pl.duration ? ' • ' + fmtLong(pl.duration) : ''}` });
+  h += `<div class="actions">${dlBtn(ctx)}<button class="ib" data-act="spl-edit" aria-label="Edit rules">${ic('tune')}</button><button class="ib" data-act="more-ctx" data-k="spl" data-id="${esc(pl.id)}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${ids.length ? shuffleBtn() + playBtn(ctx) : ''}</div>`;
+  h += ids.length ? `<div class="rows" data-ctx="${ctx.rid}"></div>` : emptyHtml('tune', 'No songs match yet', 'Songs show up here by themselves once they match the rules.', '<button class="btn light" data-act="spl-edit">Edit rules</button>');
+  pg.el.innerHTML = h;
+  if (ids.length) chunked(pg, pg.el.querySelector('.rows'), ids.length, i => trackRow(L.tracks[ids[i]], i));
+  afterRender(pg);
+  if (ids.length) paint(pg, L.tracks[ids[0]].rel);
+};
+function smartSheet(id) {
+  const pl = id ? Smart.get(id) : null;
+  if (id && !pl) return;
+  if (!Smart.genres.length) Smart.refresh();
+  let form = null, busy = false;
+  const sh = openSheet(`<div class="sheet-title">${pl ? 'Edit smart playlist' : 'New smart playlist'}</div><div class="sheet-body smart-body">${smartForm(pl)}</div><div class="sheet-foot smart-foot"><button class="btn ghost" data-sa="cancel">Cancel</button><button class="btn light" data-sa="save">${pl ? 'Save' : 'Create'}</button></div>`, {
+    cancel: (b, close) => close(),
+    save: async (b, close) => {
+      if (busy) return;
+      busy = true; b.disabled = true;
+      const p = await form.save();
+      busy = false; b.disabled = false;
+      if (!p) return;
+      await close();
+      toast(pl ? 'Saved' : `Created ${p.name}`);
+      if (!pl) afterLayers(() => openPage('spl', { id: p.id }));
+    },
+  }, { tall: true });
+  form = smartFormInit(sh.el, id);
+}
+async function deleteSmart(pl) {
+  if (!(await confirmDlg({ title: `Delete ${pl.name}?`, text: 'This removes the smart playlist from Your Library on all your devices. The songs stay in the library.', ok: 'Delete', danger: true }))) return;
+  try {
+    await Smart.remove(pl.id);
+    const pg = curPage();
+    if (pg && pg.view === 'spl' && pg.params.id === pl.id) goBack();
+    toast(`Deleted ${pl.name}`);
+  } catch (e) { toast(e.message); }
+}
 VIEWS.liked = pg => {
   const st = pg.state || (pg.state = { q: '', sort: 'recent' });
   const all = Src.likedTracks().concat(U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean));
@@ -1553,6 +1601,13 @@ function ctxSheet(k, id) {
     h.send = (b, close) => close().then(() => sendTo({ k: 'cpl', id, title: pl.name }));
     h.delete = async (b, close) => { await close(); if (await confirmDlg({ title: `Delete ${pl.name}?`, text: 'It disappears for everyone on it.', ok: 'Delete', danger: true })) { await Collab.op(id, { op: 'delete' }).catch(() => {}); const pg = curPage(); if (pg && pg.view === 'cpl') goBack(); } };
     h.leave = async (b, close) => { await close(); if (await confirmDlg({ title: `Leave ${pl.name}?`, text: "It won't be in your library anymore.", ok: 'Leave', danger: true })) { await Collab.op(id, { op: 'leave' }).catch(() => {}); const pg = curPage(); if (pg && pg.view === 'cpl') goBack(); } };
+  } else if (k === 'spl') {
+    const pl = Smart.get(id); if (!pl) return;
+    cover = plCover(pl.rels); title = pl.name; sub = `Smart playlist • ${count(pl.rels.length, 'song')}`; ids = Smart.ids(id);
+    items = si('edit', 'tune', 'Edit rules') + (ids.length ? si('copy', 'add', 'Save a copy as a playlist') : '') + si('delete', 'trash', 'Delete smart playlist', { danger: true });
+    h.edit = (b, close) => close().then(() => smartSheet(id));
+    h.copy = (b, close) => close().then(() => createPlaylist(ids.slice(), pl.name));
+    h.delete = (b, close) => close().then(() => deleteSmart(pl));
   } else if (k === 'mix') {
     const m = getMix(id); if (!m) return;
     cover = mixCover(m); title = m.name; sub = m.desc; ids = m.ids;
@@ -2110,11 +2165,13 @@ const ACT = {
   'clear-searches': () => { clearSearches(); curPage().rerunSearch(); },
   'src-look': () => { const pg = curPage(); if (pg && pg.lookFurther) pg.lookFurther(); },
   'new-playlist': () => {
-    if (!collabOn() || !Social.friends().length) { createPlaylist([]); return; }
-    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' })}</div>`, {
-      pl: (b, close) => close().then(() => createPlaylist([])), cpl: (b, close) => close().then(newCollab),
+    const collab = collabOn() && Social.friends().length;
+    if (!collab && !Smart.on()) { createPlaylist([]); return; }
+    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${Smart.on() ? si('spl', 'tune', 'Smart playlist', { note: 'Fills itself' }) : ''}${collab ? si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' }) : ''}</div>`, {
+      pl: (b, close) => close().then(() => createPlaylist([])), cpl: (b, close) => close().then(newCollab), spl: (b, close) => close().then(() => smartSheet()),
     });
   },
+  'spl-edit': () => smartSheet(curPage().params.id),
   'lib-filter': b => { const pg = curPage(); pg.state.f = pg.state.f === b.dataset.f ? '' : b.dataset.f; renderPage(pg); },
   'lib-sort': () => sortSheet(S.libSort, Object.entries(SORTS), k => { S.libSort = k; saveS(); markDirty(['library'], true); }),
   'lib-view': () => { S.libView = S.libView === 'grid' ? 'list' : 'grid'; saveS(); markDirty(['library'], true); },

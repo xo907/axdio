@@ -847,3 +847,29 @@ body.in-chat #nav, body.in-chat #mini { display: none !important; }
 .src-hint:hover { background: rgba(255,255,255,.09); border-color: rgba(255,255,255,.3); }
 .src-hint b { color: #fff; }
 .src-hint-ic { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.08); flex-shrink: 0; }
+
+/* Smart playlists: the rule editor (a tall sheet) */
+.smart-body { padding: 0 16px 16px; }
+.smart-presets { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 4px; padding: 2px 16px 8px; align-items: center; font-size: 13px; }
+.smart-presets::-webkit-scrollbar { display: none; }
+.smart-presets .muted { flex-shrink: 0; color: var(--text-2); }
+.smart-form .field { margin: 0; text-align: left; font-size: 16px; font-weight: 500; padding: 10px 12px; border: 1px solid transparent; border-radius: 6px; background: var(--elev-3); color: #fff; min-width: 0; }
+.smart-form .field:focus { border-color: #fff; }
+.smart-form select.field { font-family: inherit; -webkit-appearance: none; appearance: none; padding-right: 28px; background-image: linear-gradient(45deg, transparent 50%, #b3b3b3 50%), linear-gradient(135deg, #b3b3b3 50%, transparent 50%); background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+.smart-match { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 20px 0 10px; font-size: 14px; color: var(--text-2); }
+.smart-match .field { width: auto; padding-top: 6px; padding-bottom: 6px; }
+.smart-rules { display: flex; flex-direction: column; gap: 10px; }
+.smart-rule { display: grid; grid-template-columns: 1fr 1fr 36px; gap: 8px; align-items: center; padding: 10px; border-radius: 8px; background: rgba(255,255,255,.05); }
+.smart-val { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.smart-val:empty { display: none; }
+.smart-val > .field { flex: 1; }
+.smart-unit { display: flex; align-items: center; gap: 8px; flex: 1; color: var(--text-2); }
+.smart-unit .field { flex: 1; }
+.smart-and { color: var(--text-2); }
+.smart-x { grid-column: 3; grid-row: 1; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--text-2); }
+.smart-add { margin-top: 12px; }
+.smart-row2 { display: grid; grid-template-columns: 1fr 120px; gap: 10px; margin-top: 4px; }
+.smart-count { margin-top: 14px; font-size: 13px; color: var(--text-2); min-height: 18px; }
+.smart-form .form-err { text-align: left; }
+.smart-foot { gap: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.smart-foot .btn { flex: 1; }

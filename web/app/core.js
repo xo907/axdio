@@ -179,7 +179,7 @@ const K = {
   settings: 'axdio_m_settings', local: 'axdio_m_local', userCache: 'axdio_m_user', playback: 'axdio_m_playback',
   recents: 'axdio_m_recents', searches: 'axdio_m_searches', dlQueue: 'axdio_m_dlqueue',
   accent: 'spotdl_mobile_accent', playlists: 'spotdl_playlists', device: 'spotdl_device_id', token: 'auth_token',
-  collab: 'axdio_collab', social: 'axdio_social', chats: 'axdio_chats',
+  collab: 'axdio_collab', smart: 'axdio_smart', social: 'axdio_social', chats: 'axdio_chats',
 };
 const S = Object.assign({
   autoplay: true, dynColor: true, boost: 1, eqOn: false, eqPreset: 'flat', eq: [0, 0, 0, 0, 0, 0], normalize: false,
@@ -605,6 +605,7 @@ function searchAll(q) {
   }
   for (const name of Object.keys(U.playlists)) if (has(norm(name))) playlists.push({ k: 'playlist', name });
   for (const p of Collab.list) if (has(norm(p.name))) playlists.push({ k: 'cpl', id: p.id });
+  for (const p of Smart.list) if (has(norm(p.name))) playlists.push({ k: 'spl', id: p.id });
   for (const m of buildMixes()) if (has(norm(m.name + ' ' + m.desc))) playlists.push({ k: 'mix', id: m.id });
   const by = (a, b) => b[0] - a[0];
   songs.sort(by); artists.sort(by); albums.sort(by);
@@ -1032,7 +1033,7 @@ function loadLocalUser() {
   U.follows = loc.follows || []; U.saved = loc.saved || [];
   U.playlists = LS.get(K.playlists, {}) || {};
   U.username = ''; U.name = ''; U.avatar = ''; U.prefs = {};
-  Collab.set([], true);
+  Collab.set([], true); Smart.set([], true);
 }
 function saveLocalUser() {
   LS.set(K.local, { liked: U.liked, follows: U.follows, saved: U.saved, history: U.history.slice(0, 300) });
@@ -1071,6 +1072,7 @@ async function syncUser() {
     const d = await api('/api/user/sync');
     if (!d.authenticated) { UI.toast('Your session expired. Please log in again.'); signOut(true); return false; }
     applyUser(d); cacheUser();
+    Smart.refresh();
     return true;
   } catch (e) { return false; }
 }
@@ -1421,6 +1423,186 @@ const Collab = {
     return p;
   },
 };
+
+/* Smart playlists: rules ("genre is Jazz", "added in the last 30 days") the server fills with songs whenever it's asked,
+   so they keep up with the library and your listening. Each comes with its songs (rels) as they were last fetched. */
+const SMART_FIELDS = [
+  ['genre', 'Genre', 'text'], ['artist', 'Artist', 'text'], ['album', 'Album', 'text'], ['title', 'Title', 'text'],
+  ['year', 'Year', 'number'], ['decade', 'Decade', 'decade'], ['added', 'Added', 'date'], ['plays', 'Your plays', 'number'],
+  ['played', 'Last played', 'date'], ['liked', 'Liked', 'bool'], ['duration', 'Length in minutes', 'number'], ['format', 'Format', 'format'],
+];
+const SMART_OPS = {
+  text: [['is', 'is'], ['not', 'is not'], ['has', 'contains'], ['hasnot', "doesn't contain"]],
+  number: [['is', 'is'], ['not', 'is not'], ['gt', 'more than'], ['lt', 'less than'], ['range', 'between']],
+  year: [['is', 'is'], ['not', 'is not'], ['gt', 'after'], ['lt', 'before'], ['range', 'between']],
+  decade: [['is', 'is'], ['not', 'is not'], ['gt', 'after'], ['lt', 'before']],
+  date: [['last', 'in the last'], ['notlast', 'not in the last']],
+  played: [['last', 'in the last'], ['notlast', 'not in the last'], ['never', 'never']],
+  bool: [['is', 'is']], format: [['is', 'is'], ['not', 'is not']],
+};
+const SMART_SORTS = [['added', 'Recently added'], ['random', 'Shuffled daily'], ['plays', 'Most played'], ['played', 'Recently played'],
+  ['year_new', 'Newest releases'], ['year_old', 'Oldest releases'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['longest', 'Longest'], ['shortest', 'Shortest']];
+const SMART_FORMATS = ['FLAC', 'MP3', 'M4A', 'AAC', 'OGG', 'OPUS', 'WAV'];
+// Ready-made starting points for a new smart playlist.
+const SMART_PRESETS = [
+  { name: 'Recently added', rules: [{ f: 'added', op: 'last', v: 30 }], sort: 'added' },
+  { name: 'On repeat', rules: [{ f: 'played', op: 'last', v: 30 }, { f: 'plays', op: 'gt', v: 4 }], sort: 'plays', limit: 50 },
+  { name: 'Forgotten favourites', rules: [{ f: 'liked', op: 'is', v: true }, { f: 'played', op: 'notlast', v: 90 }], sort: 'random', limit: 100 },
+  { name: 'Never played', rules: [{ f: 'played', op: 'never' }], sort: 'random', limit: 100 },
+];
+const smartKind = f => (SMART_FIELDS.find(x => x[0] === f) || [])[2] || 'text';
+const smartOps = f => SMART_OPS[f === 'year' || f === 'played' ? f : smartKind(f)] || SMART_OPS.text;
+// A rule in words: "genre is Jazz", "added in the last 30 days", "never played".
+function smartRuleText(r) {
+  const f = SMART_FIELDS.find(x => x[0] === r.f); if (!f) return '';
+  const op = (smartOps(r.f).find(o => o[0] === r.op) || [, r.op])[1];
+  if (r.f === 'played' && r.op === 'never') return 'never played';
+  if (r.f === 'liked') return r.v ? 'liked' : 'not liked';
+  const label = r.f === 'duration' ? 'length' : r.f === 'plays' ? 'plays' : f[1].toLowerCase();
+  let v = r.f === 'decade' ? `the ${Math.floor(r.v / 10) * 10}s` : r.f === 'duration' ? `${r.v} min` : String(r.v);
+  if (r.op === 'range') v = `${r.v} and ${r.v2}${r.f === 'duration' ? ' min' : ''}`;
+  if (smartKind(r.f) === 'date') v = count(+r.v, 'day');
+  return `${label} ${op} ${v}`;
+}
+function smartSummary(p) {
+  const rules = (p.rules || []).map(smartRuleText).filter(Boolean);
+  let s = rules.length ? rules.join(p.match === 'any' ? ' or ' : ', ') : 'every song';
+  s = s.charAt(0).toUpperCase() + s.slice(1);
+  if (p.limit) s += ` • up to ${count(p.limit, 'song')}`;
+  return s;
+}
+const Smart = {
+  list: [], byId: new Map(), genres: [],
+  set(arr, quiet) {
+    this.list = Array.isArray(arr) ? arr : [];
+    this.byId = new Map(this.list.map(p => [p.id, p]));
+    if (U.token) LS.set(K.smart, { list: this.list, genres: this.genres });
+    if (!quiet) UI.dirty(['library', 'spl', 'home', 'profile'], true);
+  },
+  loadCached() { const c = U.token ? LS.get(K.smart, {}) : {}; this.genres = c.genres || []; this.set(c.list || [], true); },
+  on() { return !!U.token && feat('smartpl'); },
+  at: 0,
+  // Plays and likes move smart playlists: opening one catches up when the last look is more than a few seconds old.
+  catchUp() { if (now() - this.at > 15000) this.refresh(); },
+  async refresh() {
+    if (!this.on()) { if (this.list.length) this.set([]); return; }
+    this.at = now();
+    try {
+      const d = await api('/api/smart-playlists');
+      this.genres = d.genres || [];
+      const before = JSON.stringify(this.list), after = d.playlists || [];
+      if (JSON.stringify(after) !== before) this.set(after);
+    } catch (e) { /* offline: keep the cached copy */ }
+  },
+  get(id) { return this.byId.get(id) || null; },
+  rels(id) { const p = this.byId.get(id); return p ? p.rels : []; },
+  ids(id) { return this.rels(id).map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id); },
+  async save(def, id) {
+    const p = id ? await api(`/api/smart-playlists/${encodeURIComponent(id)}`, def) : await api('/api/smart-playlists', def);
+    this.set(id ? this.list.map(x => x.id === id ? p : x) : [...this.list, p]);
+    return p;
+  },
+  async remove(id) {
+    await api(`/api/smart-playlists/${encodeURIComponent(id)}`, undefined, 'DELETE');
+    RECENTS.splice(0, RECENTS.length, ...RECENTS.filter(r => r.k !== 'spl:' + id)); LS.set(K.recents, RECENTS);
+    this.set(this.list.filter(x => x.id !== id));
+  },
+  preview: def => api('/api/smart-playlists/preview', def),
+};
+// The rule editor, the same on phones and computers: smartForm() is its HTML, smartFormInit() wires it up and
+// returns { value() } (the playlist as typed, or a string saying what's missing).
+function smartForm(p) {
+  const d = p || { name: `My Smart Playlist #${Smart.list.length + 1}`, match: 'all', rules: [{ f: 'genre', op: 'is', v: '' }], sort: 'added', limit: 0 };
+  const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  return `<div class="smart-form">${p ? '' : `<div class="smart-presets"><span class="muted">Start from</span>${SMART_PRESETS.map((x, i) => `<button type="button" class="chip" data-sp-preset="${i}">${esc(x.name)}</button>`).join('')}</div>`}
+    <label class="lbl" for="sp-name">Name</label><input class="field" id="sp-name" maxlength="100" value="${esc(d.name)}" placeholder="My smart playlist">
+    <div class="smart-match">Songs that match <select class="field sm" id="sp-match" aria-label="Match">${opt([['all', 'all'], ['any', 'any']], d.match)}</select> of these rules</div>
+    <div class="smart-rules" id="sp-rules">${(d.rules || []).map(smartRuleRow).join('')}</div>
+    <button type="button" class="btn ghost sm smart-add" data-sp="add">${ic('plus', 'sm')}Add rule</button>
+    <div class="smart-row2"><label><span class="lbl">Order</span><select class="field" id="sp-sort">${opt(SMART_SORTS, d.sort)}</select></label>
+    <label><span class="lbl">Most songs</span><input class="field" id="sp-limit" type="number" min="0" max="5000" inputmode="numeric" value="${d.limit || ''}" placeholder="No limit"></label></div>
+    <datalist id="sp-genres">${Smart.genres.slice(0, 300).map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+    <div class="smart-count" id="sp-count" aria-live="polite"></div><div class="form-err" id="sp-err" role="alert"></div></div>`;
+}
+function smartRuleRow(r) {
+  const kind = smartKind(r.f), opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  let val = '';
+  if (kind === 'bool') val = `<select class="field" data-k="v" aria-label="Value">${opt([['1', 'yes'], ['0', 'no']], r.v === false ? '0' : '1')}</select>`;
+  else if (kind === 'decade') { const now = new Date().getFullYear(), ds = []; for (let y = Math.floor(now / 10) * 10; y >= 1920; y -= 10) ds.push([y, `${y}s`]); val = `<select class="field" data-k="v" aria-label="Decade">${opt(ds, r.v != null ? Math.floor(r.v / 10) * 10 : 1990)}</select>`; }
+  else if (kind === 'format') val = `<select class="field" data-k="v" aria-label="Format">${opt(SMART_FORMATS.map(x => [x.toLowerCase(), x]), String(r.v || 'flac').toLowerCase())}</select>`;
+  else if (kind === 'date') val = r.op === 'never' ? '' : `<span class="smart-unit"><input class="field" data-k="v" type="number" min="1" max="36500" inputmode="numeric" value="${esc(r.v ?? 30)}" aria-label="Days"><span>days</span></span>`;
+  else if (kind === 'number') val = `<input class="field" data-k="v" type="number" step="any" inputmode="decimal" value="${esc(r.v ?? '')}" aria-label="Value">${r.op === 'range' ? `<span class="smart-and">and</span><input class="field" data-k="v2" type="number" step="any" inputmode="decimal" value="${esc(r.v2 ?? '')}" aria-label="Up to">` : ''}`;
+  else val = `<input class="field" data-k="v" value="${esc(r.v ?? '')}" maxlength="200" aria-label="Value"${r.f === 'genre' ? ' list="sp-genres"' : ''} autocomplete="off">`;
+  return `<div class="smart-rule"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button></div>`;
+}
+function smartRuleOf(row) {
+  const g = k => { const e = row.querySelector(`[data-k="${k}"]`); return e ? e.value : ''; };
+  const r = { f: g('f'), op: g('op') }, kind = smartKind(r.f);
+  if (r.op === 'never') return r;
+  if (kind === 'bool') r.v = g('v') === '1';
+  else if (kind === 'text' || kind === 'format') r.v = g('v').trim();
+  else { r.v = g('v') === '' ? NaN : +g('v'); if (r.op === 'range') r.v2 = g('v2') === '' ? NaN : +g('v2'); }
+  return r;
+}
+function smartFormInit(root, id) {
+  const q = s => root.querySelector(s), rules = q('#sp-rules'), out = q('#sp-count'), err = q('#sp-err');
+  const read = () => ({ name: q('#sp-name').value.trim(), match: q('#sp-match').value, sort: q('#sp-sort').value,
+    limit: Math.max(0, Math.min(5000, parseInt(q('#sp-limit').value, 10) || 0)), rules: [...rules.querySelectorAll('.smart-rule')].map(smartRuleOf) });
+  const problem = d => {
+    for (const r of d.rules) {
+      if ((smartKind(r.f) === 'text') && !r.v) return 'Fill in every rule, or take out the empty ones.';
+      if (Number.isNaN(r.v) || Number.isNaN(r.v2)) return 'Use a number in every number rule.';
+    }
+    return '';
+  };
+  let seq = 0;
+  const preview = debounce(async () => {
+    const d = read(), bad = problem(d), mine = ++seq;
+    if (bad) { out.textContent = ''; return; }
+    try {
+      const r = await Smart.preview(d);
+      if (mine === seq) out.textContent = r.count ? `${count(r.count, 'song')} match right now${r.duration ? ` • ${fmtLong(r.duration)}` : ''}` : 'No songs match right now';
+    } catch (e) { if (mine === seq) out.textContent = ''; }
+  }, 350);
+  const redraw = (row, keep) => {
+    const r = smartRuleOf(row), ops = smartOps(r.f).map(o => o[0]);
+    if (!keep || !ops.includes(r.op)) r.op = ops[0];
+    if (!keep) { delete r.v; delete r.v2; }
+    row.outerHTML = smartRuleRow(r);
+  };
+  root.addEventListener('change', e => {
+    const k = e.target.dataset && e.target.dataset.k, row = e.target.closest('.smart-rule');
+    if (row && k === 'f') redraw(row, false);
+    else if (row && k === 'op') redraw(row, true);
+    err.textContent = ''; preview();
+  });
+  root.addEventListener('input', () => { err.textContent = ''; preview(); });
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-sp], [data-sp-preset]'); if (!b) return;
+    if (b.dataset.spPreset != null) {
+      const p = SMART_PRESETS[+b.dataset.spPreset];
+      q('#sp-name').value = p.name; q('#sp-match').value = 'all'; q('#sp-sort').value = p.sort; q('#sp-limit').value = p.limit || '';
+      rules.innerHTML = p.rules.map(smartRuleRow).join('');
+    } else if (b.dataset.sp === 'add') {
+      rules.insertAdjacentHTML('beforeend', smartRuleRow({ f: 'genre', op: 'is', v: '' }));
+      const last = rules.lastElementChild.querySelector('[data-k="v"]'); if (last) last.focus();
+    } else if (b.dataset.sp === 'rm') b.closest('.smart-rule').remove();
+    preview();
+  });
+  preview();
+  return {
+    value() {
+      const d = read(), bad = !d.name ? 'Give the playlist a name.' : problem(d);
+      if (bad) { err.textContent = bad; return bad; }
+      return d;
+    },
+    async save() {
+      const d = this.value(); if (typeof d === 'string') return null;
+      try { return await Smart.save(d, id); } catch (e) { err.textContent = e.message; return null; }
+    },
+  };
+}
+const fmtLong = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} hr ${m} min` : `${m} min`; };
 
 /* Recently opened / played contexts, and recent searches (both mutated in place). */
 const RECENTS = LS.get(K.recents, []);
@@ -2598,10 +2780,14 @@ function itCollab(p) {
   return { k: 'cpl', id: p.id, title: p.name, sub: `Playlist • ${others ? `You + ${count(others, 'other')}` : 'Collaborative'} • ${count(rels.length, 'song')}`,
     cover: plCover(rels), ck: 'cpl:' + p.id, ts: 0, collab: true };
 }
+function itSmart(p) {
+  return { k: 'spl', id: p.id, title: p.name, sub: `Smart playlist • ${count(p.rels.length, 'song')}`, cover: plCover(p.rels), ck: 'spl:' + p.id, ts: (p.created || 0), smart: true };
+}
 // Search results list playlists as { k, name } / { k, id }.
 function itSearchPl(x) {
   if (x.k === 'playlist') return itPlaylist(x.name);
   if (x.k === 'cpl') { const p = Collab.get(x.id); return p ? itCollab(p) : null; }
+  if (x.k === 'spl') { const p = Smart.get(x.id); return p ? itSmart(p) : null; }
   const m = getMix(x.id); return m ? itMix(m) : null;
 }
 function itLiked() { return { k: 'liked', id: '', title: 'Liked Songs', sub: `Playlist • ${count(U.liked.length, 'song')}`, cover: `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, ck: 'liked', pinned: true }; }
@@ -2613,6 +2799,7 @@ function itFromKey(k) {
   if (kind === 'artist') { const ar = L.artistByKey.get(ref); return ar && ar.trackIds.length ? itArtist(ar) : null; }
   if (kind === 'playlist') return U.playlists[ref] ? itPlaylist(ref) : null;
   if (kind === 'cpl') { const p = Collab.get(ref); return p ? itCollab(p) : null; }
+  if (kind === 'spl') { const p = Smart.get(ref); return p ? itSmart(p) : null; }
   if (kind === 'mix') { const m = getMix(ref); return m ? itMix(m) : null; }
   if (kind === 'liked') return U.liked.length ? itLiked() : null;
   if (kind === 'downloads') return Off.set.size ? itDownloads() : null;
@@ -2628,6 +2815,7 @@ function itemIds(k, id) {
   if (k === 'artist') { const ar = L.artists[+id]; return ar ? uniq(popular(ar, 10).concat(ar.albumIds.flatMap(a => L.albums[a].trackIds))) : []; }
   if (k === 'playlist') return (U.playlists[id] || []).map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'cpl') return Collab.ids(id);
+  if (k === 'spl') return Smart.ids(id);
   if (k === 'mix') { const m = getMix(id); return m ? m.ids.filter(x => L.tracks[x]) : []; }
   if (k === 'liked') return U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'downloads') return [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
@@ -2641,6 +2829,7 @@ function itemCtx(k, id) {
   if (k === 'artist') { const ar = L.artists[+id]; return makeCtx('artist', ar.key, ar.name, ids, 'artist:' + ar.key); }
   if (k === 'playlist') return makeCtx('playlist', id, id, ids, 'playlist:' + id);
   if (k === 'cpl') { const p = Collab.get(id); return makeCtx('playlist', 'cpl:' + id, p ? p.name : 'Playlist', ids, 'cpl:' + id); }
+  if (k === 'spl') { const p = Smart.get(id); return makeCtx('playlist', 'spl:' + id, p ? p.name : 'Smart playlist', ids, 'spl:' + id); }
   if (k === 'mix') { const m = getMix(id); return makeCtx('mix', m.id, m.name, ids, 'mix:' + m.id); }
   if (k === 'liked') return makeCtx('liked', '', 'Liked Songs', ids, 'liked');
   if (k === 'downloads') return makeCtx('list', 'downloads', 'Downloads', ids, 'downloads');
@@ -2675,6 +2864,7 @@ function libItems(filter, q, sort = 'recent') {
     if (Off.set.size) add(itDownloads());
     Object.keys(U.playlists).forEach(n => add(itPlaylist(n)));
     Collab.list.forEach(p => add(itCollab(p)));
+    Smart.list.forEach(p => add(itSmart(p)));
   }
   if (filter === 'playlists') RECENTS.filter(r => r.k.startsWith('mix:')).forEach(r => add(itFromKey(r.k)));
   if (!filter) {
@@ -2691,6 +2881,7 @@ function libItems(filter, q, sort = 'recent') {
     Object.keys(U.playlists).forEach(n => { if (U.playlists[n].some(r => Off.set.has(r))) pls.add(n); });
     pls.forEach(n => add(itPlaylist(n)));
     Collab.list.filter(p => p.tracks.some(t => Off.set.has(t.r))).forEach(p => add(itCollab(p)));
+    Smart.list.filter(p => p.rels.some(r => Off.set.has(r))).forEach(p => add(itSmart(p)));
     albums.forEach(id => add(itAlbum(L.albums[id])));
   }
   let list = out;
@@ -2969,7 +3160,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
     buildLibrary([]);
   }
   if (U.token) {
-    Collab.loadCached();
+    Collab.loadCached(); Smart.loadCached();
     if (await syncUser()) log('OK', `Session restored for ${U.name || U.username}`);
     else log('WARN', 'Could not reach account service — using saved data');
   }
@@ -2990,13 +3181,14 @@ window.AX = {
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
+  Smart, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
-  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   boot,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release

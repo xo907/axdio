@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Smart playlists that fill themselves.** Choose rules (genre, artist, album, title, year or decade, when songs were added, how often and how lately you played them, liked or not, length, file format), whether songs must match all of them or any, an order and how many songs at most, and the playlist keeps up by itself as music is added and as you listen. Make one with **Create → Smart playlist** (the + by Your Library), from scratch or from a starting point: Recently added, On repeat, Forgotten favourites or Never played. While you edit, it says how many songs match. They sit with your other playlists on computers and phones, play, shuffle and download like them, and the tune button on one changes its rules. Each person's are their own. Admins can turn them off: **Features → Smart playlists**.
+- **Subsonic apps get smart playlists too**, as ordinary playlists with their songs as they are right now (they're changed in Axdio, not in the app).
+- **Genres and years for Subsonic apps.** Songs and albums now carry their genre and year, and browsing by genre or by year works in apps like Symfonium and Feishin. The first library scan after updating reads every song's tags once more to pick up genres; after that, scans are as quick as before.
+
 ## Android 1.5.1
 
 - **The widget has a like button** (♥) to add the song to Liked Songs or take it out, and it fills in when the song is liked, in the app or on another device.

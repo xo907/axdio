@@ -2530,7 +2530,7 @@ class TestTitleFixer(Social):
         self.song(rel, "2808", "NERO")
         stale = lambda **x: dict({"title": "NERO - 2808", "artist": "NERO", "album": "Singles", "has_cover": None,
                                   "mtime": (MUSIC / rel).stat().st_mtime, "track_number": None,
-                                  "date": ""}, **x)                                # as entries are since 2.18
+                                  "date": "", "genre": ""}, **x)                   # as entries are since smart playlists
         # The fixer reads the file again when the library shows something else.
         with server.library_cache_lock: server.library_cache_data[rel] = stale()
         r = server.fix_track(rel, quick=True)
@@ -3367,3 +3367,113 @@ def tearDownModule():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSmartPlaylists(Social):
+    """Playlists that fill themselves from rules, in the apps and for Subsonic apps."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("smarty")
+        self.one, self.two, self.three = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        self.saved = {r: dict(server.library_cache_data[r]) for r in (self.one, self.two, self.three)}
+        tags = {self.one: ("Jazz; Soul", "1994-03-01", time.time() - 3 * 86400, 12.0), self.two: ("Rock", "2003", time.time() - 90 * 86400, 9.5),
+                self.three: ("Jazz", "", time.time() - 400 * 86400, 7.25)}
+        for r, (g, d, m, secs) in tags.items(): server.library_cache_data[r].update(genre=g, date=d, mtime=m, duration=secs)
+        server.rebuild_in_memory_tree()
+
+    def tearDown(self):
+        for r, e in self.saved.items(): server.library_cache_data[r] = e
+        server.rebuild_in_memory_tree()
+        self.settings(feature_smartpl=True)
+
+    def make(self, **d):
+        return self.c.post("/api/smart-playlists", json={"name": "Test", **d}, headers=self.h)
+
+    def rels(self, *rules, **d):
+        r = self.make(rules=list(rules), **d)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        return r.get_json()["rels"]
+
+    def test_genre_tags_are_read(self):
+        d = TMP / "genre-test"; d.mkdir(exist_ok=True)
+        f = d / "g.flac"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-metadata", "genre=Drum & Bass",
+                        str(f)], check=True)
+        self.assertEqual(server.extract_tags_for_file(f, "x/g.flac")["genre"], "Drum & Bass")
+        self.assertEqual(server._clean_genre("(17)"), "Rock")
+        self.assertEqual(server._clean_genre("(17)Classic Rock"), "Classic Rock")
+        self.assertEqual(server._clean_genre("Pop\x00Dance"), "Pop; Dance")
+
+    def test_rules(self):
+        self.assertEqual(set(self.rels({"f": "genre", "op": "is", "v": "jazz"})), {self.one, self.three})   # any genre in "Jazz; Soul"
+        self.assertEqual(self.rels({"f": "genre", "op": "hasnot", "v": "jaz"}), [self.two])
+        self.assertEqual(self.rels({"f": "decade", "op": "is", "v": 1990}), [self.one])
+        self.assertEqual(self.rels({"f": "year", "op": "range", "v": 2010, "v2": 1990}, sort="year_old"), [self.one, self.two])
+        self.assertEqual(self.rels({"f": "year", "op": "not", "v": 2003}, sort="title"), [self.one, self.three])   # no year counts as "not"
+        self.assertEqual(self.rels({"f": "added", "op": "last", "v": 30}), [self.one])
+        self.assertEqual(self.rels({"f": "artist", "op": "is", "v": "test artist"}, sort="artist"), [self.one, self.two])
+        self.assertEqual(self.rels({"f": "duration", "op": "gt", "v": 0.15}, sort="shortest"), [self.two, self.one])
+        self.assertEqual(self.rels({"f": "format", "op": "is", "v": ".FLAC"}, limit=2), [self.one, self.two])   # newest added first
+        self.assertEqual(set(self.rels({"f": "genre", "op": "is", "v": "rock"}, {"f": "added", "op": "last", "v": 7}, match="any")), {self.one, self.two})
+        self.assertEqual(self.rels({"f": "genre", "op": "is", "v": "rock"}, {"f": "added", "op": "last", "v": 7}), [])
+
+    def test_listening_and_likes(self):
+        server.record_play_for("smarty", self.two)
+        server.record_play_for("smarty", self.two)
+        server.record_play_for("smarty", self.three)
+        self.c.post("/api/user/sync", json={"liked_songs": [self.three]}, headers=self.h)
+        self.assertEqual(self.rels({"f": "plays", "op": "gt", "v": 0}, sort="plays"), [self.two, self.three])
+        self.assertEqual(self.rels({"f": "played", "op": "never"}), [self.one])
+        self.assertEqual(set(self.rels({"f": "played", "op": "last", "v": 1})), {self.two, self.three})
+        self.assertEqual(self.rels({"f": "liked", "op": "is", "v": True}), [self.three])
+        self.assertEqual(set(self.rels({"f": "liked", "op": "is", "v": False}, {"f": "played", "op": "notlast", "v": 1})), {self.one})
+        # Someone else's plays and likes don't count.
+        other = self.user("smarty2")
+        r = self.c.post("/api/smart-playlists", json={"name": "Mine", "rules": [{"f": "plays", "op": "gt", "v": 0}]}, headers=other)
+        self.assertEqual(r.get_json()["rels"], [])
+
+    def test_editing_checks_and_privacy(self):
+        for bad in ({"rules": [{"f": "mood", "op": "is", "v": "x"}]}, {"rules": [{"f": "year", "op": "gt", "v": "soon"}]},
+                    {"rules": [{"f": "genre", "op": "is", "v": " "}]}, {"rules": [{"f": "added", "op": "never"}]}, {"name": " "},
+                    {"rules": [{"f": "genre", "op": "is", "v": "x"}] * 21}):
+            self.assertEqual(self.make(**bad).status_code, 400, bad)
+        pl = self.make(rules=[{"f": "genre", "op": "is", "v": "Rock"}], sort="nonsense", limit=99999).get_json()
+        self.assertEqual((pl["sort"], pl["limit"], pl["rels"]), ("added", 5000, [self.two]))
+        self.assertIn("Jazz", self.c.get("/api/smart-playlists", headers=self.h).get_json()["genres"])
+        prev = self.c.post("/api/smart-playlists/preview", json={"rules": [{"f": "genre", "op": "has", "v": "jazz"}]}, headers=self.h).get_json()
+        self.assertEqual(prev["count"], 2)
+        r = self.c.post(f"/api/smart-playlists/{pl['id']}", json={"name": "Jazz", "rules": [{"f": "genre", "op": "is", "v": "Jazz"}], "sort": "title"}, headers=self.h)
+        self.assertEqual((r.get_json()["name"], r.get_json()["rels"], r.get_json()["id"]), ("Jazz", [self.one, self.three], pl["id"]))
+        stranger = self.user("nosy")
+        self.assertEqual(self.c.get(f"/api/smart-playlists/{pl['id']}", headers=stranger).status_code, 404)
+        self.assertEqual(self.c.post(f"/api/smart-playlists/{pl['id']}", json={"name": "Mine"}, headers=stranger).status_code, 404)
+        self.assertEqual(server.app.test_client().get("/api/smart-playlists").status_code, 401)
+        self.assertIn("smart_playlists", json.loads(self.c.get("/api/user/export", headers=self.h).data)["account"])
+        self.settings(feature_smartpl=False)
+        self.assertEqual(self.c.get("/api/smart-playlists", headers=self.h).status_code, 403)
+        self.assertFalse(self.c.get("/api/branding").get_json()["settings"]["features"]["smartpl"])
+        self.settings(feature_smartpl=True)
+        self.assertTrue(self.c.delete(f"/api/smart-playlists/{pl['id']}", headers=self.h).get_json()["deleted"])
+        self.assertEqual(self.c.get(f"/api/smart-playlists/{pl['id']}", headers=self.h).status_code, 404)
+
+    def test_subsonic(self):
+        pl = self.make(name="Nineties", rules=[{"f": "decade", "op": "is", "v": 1990}]).get_json()
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.h).get_json()["password"]
+        call = lambda m, **p: self.c.get(f"/rest/{m}", query_string={"u": "smarty", "p": pw, "v": "1.16.1", "c": "t", "f": "json", **p}).get_json()["subsonic-response"]
+        lists = call("getPlaylists")["playlists"]["playlist"]
+        sp = next(p for p in lists if p["name"] == "Nineties")
+        self.assertEqual((sp["id"], sp["songCount"], sp["readonly"]), ("spl-" + pl["id"], 1, True))
+        got = call("getPlaylist", id=sp["id"])["playlist"]
+        self.assertEqual([e["path"] for e in got["entry"]], [self.one])
+        self.assertEqual((got["entry"][0]["genre"], got["entry"][0]["year"]), ("Jazz", 1994))
+        self.assertEqual(call("updatePlaylist", playlistId=sp["id"], name="x")["error"]["code"], 50)
+        self.assertEqual(call("deletePlaylist", id=sp["id"])["error"]["code"], 50)
+        self.assertEqual(call("getPlaylist", id="spl-nope")["error"]["code"], 70)
+        genres = {g["value"]: g["songCount"] for g in call("getGenres")["genres"]["genre"]}
+        self.assertEqual(genres, {"Jazz": 2, "Soul": 1, "Rock": 1})
+        self.assertEqual([s["path"] for s in call("getSongsByGenre", genre="rock")["songsByGenre"]["song"]], [self.two])
+        years = call("getAlbumList2", type="byYear", fromYear=2010, toYear=1990)["albumList2"]["album"]
+        self.assertEqual([(a["name"], a["year"]) for a in years], [("First Album", 1994)])
+        self.assertEqual({a["name"] for a in call("getAlbumList2", type="byGenre", genre="Jazz")["albumList2"]["album"]}, {"First Album", "Other Album"})
+        self.settings(feature_smartpl=False)
+        self.assertFalse(any(p["name"] == "Nineties" for p in call("getPlaylists")["playlists"]["playlist"]))

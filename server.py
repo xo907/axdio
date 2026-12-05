@@ -331,7 +331,7 @@ def _first(tags, *keys):
 
 def extract_tags_for_file(file_path, rel_path):
     title, artist, album, album_artist, track_num, has_cover, duration = file_path.stem, "Unknown Artist", "Singles", "", None, False, None
-    date = ""
+    date, genre = "", ""
     unread = False
     if HAS_MUTAGEN:
         try:
@@ -344,6 +344,7 @@ def extract_tags_for_file(file_path, rel_path):
                 album_artist = _first(audio, "albumartist", "album artist") or ""
                 track_num = _first(audio, "tracknumber")
                 date = _first(audio, "date", "originaldate", "year") or ""
+                genre = _first(audio, "genre") or ""
                 if audio.pictures: has_cover = _save_cover(rel_path, audio.pictures[0].data)
             elif ext == ".mp3":
                 audio = MP3(str(file_path))
@@ -354,6 +355,7 @@ def extract_tags_for_file(file_path, rel_path):
                 album_artist = _first(tags, "TPE2") or ""
                 track_num = _first(tags, "TRCK")
                 date = _first(tags, "TDRC", "TDOR", "TYER") or ""
+                genre = _first(tags, "TCON") or ""
                 for k in list(tags.keys()):
                     if k.startswith("APIC:"):
                         has_cover = _save_cover(rel_path, tags[k].data); break
@@ -368,6 +370,7 @@ def extract_tags_for_file(file_path, rel_path):
                 trk = tags.get("trkn") if hasattr(tags, "get") else None
                 track_num = str(trk[0][0]) if trk else _first(tags, "tracknumber", "TRCK")
                 date = _first(tags, "\xa9day", "date", "year", "TDRC") or ""
+                genre = _first(tags, "\xa9gen", "genre", "TCON") or ""
                 covr = tags.get("covr") if hasattr(tags, "get") else None
                 if covr: has_cover = _save_cover(rel_path, covr[0])
                 elif hasattr(tags, "get") and tags.get("metadata_block_picture"):
@@ -386,6 +389,7 @@ def extract_tags_for_file(file_path, rel_path):
         "has_cover": has_cover,
         "mtime": file_path.stat().st_mtime,
         "date": _release_date(date),                     # when it came out (the player shows it), not when it was added
+        "genre": _clean_genre(genre),                    # always there (maybe ""), so older entries are read again once
     }
     if album_artist: entry["album_artist"] = album_artist
     if duration: entry["duration"] = duration
@@ -400,6 +404,17 @@ def _release_date(v):
     """A release date tag as "YYYY", "YYYY-MM" or "YYYY-MM-DD" ("" when there's none)."""
     m = re.match(r"\s*(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?", str(v or ""))
     return "-".join(x for x in m.groups() if x) if m else ""
+
+def _clean_genre(v):
+    """A genre tag as text: ID3's "(17)" / "(17)Rock" numbers become names, extra spaces go."""
+    v = re.sub(r"\s+", " ", str(v or "").replace("\x00", "; ")).strip()
+    m = re.fullmatch(r"\((\d{1,3})\)(.*)", v)
+    if m:
+        try:
+            from mutagen._constants import GENRES
+            v = m.group(2).strip() or (GENRES[int(m.group(1))] if int(m.group(1)) < len(GENRES) else "")
+        except Exception: v = m.group(2).strip()
+    return v[:100]
 
 def _looks_unread(entry, rel):
     return entry.get("has_cover") is None and entry.get("album") == "Singles" and entry.get("title") == Path(rel).stem
@@ -428,7 +443,7 @@ def scan_library():
                 try: mtime = p.stat().st_mtime
                 except OSError: continue
                 with library_cache_lock: existing = library_cache_data.get(rel)
-                if (existing and existing.get("mtime") == mtime and not existing.get("unread") and "date" in existing
+                if (existing and existing.get("mtime") == mtime and not existing.get("unread") and "date" in existing and "genre" in existing
                         and not (reread and _looks_unread(existing, rel))): continue
                 entry = extract_tags_for_file(p, rel)   # slow file IO stays outside the lock
                 with library_cache_lock: library_cache_data[rel] = entry
@@ -4314,6 +4329,8 @@ ADMIN_SCHEMA = [
         {"key": "chat_media_quota_mb", "type": "number", "label": "Space for each listener's attachments (MB)", "default": 2048, "min": 0, "max": 1000000,
          "help": "How much each listener can have stored in chats at once. Unsending, disappearing messages and deleting old messages free it up. 0 means no limit."},
         {"key": "feature_collab", "type": "bool", "label": "Collaborative playlists", "default": True, "help": "Playlist owners can invite friends to add, remove and reorder songs."},
+        {"key": "feature_smartpl", "type": "bool", "label": "Smart playlists", "default": True,
+         "help": "Listeners can make playlists that fill themselves from rules (genre, year, when songs were added, how often and how lately they played them, likes, length) and keep up as the library and their listening change. Each listener's are their own; Subsonic apps see them as playlists."},
         {"key": "feature_party", "type": "bool", "label": "Listening parties", "default": True,
          "help": "Listeners start a party and everyone who joins (with the code or link, or as a friend) hears the same song at the same moment, with a shared queue, reactions and chat."},
         {"key": "feature_daily", "type": "bool", "label": "Axdio Daily", "default": True,
@@ -4970,7 +4987,7 @@ def get_public_settings():
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
-                           rewind=rewind_on(), smart=smart_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
+                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
@@ -5077,6 +5094,8 @@ def admin_v2_gates():
         if p.startswith("/api/chat/") and not c.get("feature_chat", True): return jsonify({"error": "Messages are turned off on this server.", "disabled": True}), 403
         if p.startswith("/api/social/playlists") and not c.get("feature_collab", True):
             return jsonify({"error": "Collaborative playlists are turned off on this server.", "disabled": True}), 403
+    if p.startswith("/api/smart-playlists") and not c.get("feature_smartpl", True):
+        return jsonify({"error": "Smart playlists are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/party") and not c.get("feature_party", True):
         return jsonify({"error": "Listening parties are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/timecapsule") and not c.get("feature_capsule", True):
@@ -6105,6 +6124,8 @@ def ss_song(sid, lib, ctx):
     if m: out["track"] = int(m.group())
     if t.get("duration"): out["duration"] = int(round(t["duration"]))
     if t.get("mtime"): out["created"] = _iso(t["mtime"])
+    if _ss_genres(t): out["genre"] = _ss_genres(t)[0]
+    if _ss_year(t): out["year"] = _ss_year(t)
     if rel in ctx["liked"]: out["starred"] = _iso(t.get("mtime") or time.time())
     if ctx["plays"].get(rel): out["playCount"] = ctx["plays"][rel]
     return out
@@ -6115,6 +6136,9 @@ def ss_album(alid, lib, ctx, songs=False):
            "artist": al["artist"], "artistId": al["artistId"], "coverArt": al["cover"], "songCount": len(al["songs"]),
            "duration": al["duration"], "created": _iso(al["created"]),
            "playCount": sum(ctx["plays"].get(lib["songs"][s]["t"]["rel_path"], 0) for s in al["songs"])}
+    genre, year = _ss_album_tags(alid, lib)
+    if genre: out["genre"] = genre
+    if year: out["year"] = year
     if alid in ctx["albums"]: out["starred"] = _iso(al["created"] or time.time())
     if songs: out["song"] = [ss_song(s, lib, ctx) for s in al["songs"]]
     return out
@@ -6334,8 +6358,28 @@ def ss_directory(user):
                                           "child": [ss_song(s, lib, ctx) for s in al["songs"]]}})
     raise SSError(70, "Folder not found.")
 
+def _ss_genres(t):
+    return [g.strip() for g in re.split(r"[;,/|]", t.get("genre") or "") if g.strip()]
+
+def _ss_year(t):
+    y = (t.get("date") or "")[:4]
+    return int(y) if y.isdigit() else None
+
+def _ss_album_tags(alid, lib):
+    """An album's genre (its songs' most common) and year (its earliest song's)."""
+    ts = [lib["songs"][s]["t"] for s in lib["albums"][alid]["songs"]]
+    g = Counter(x for t in ts for x in _ss_genres(t)).most_common(1)
+    years = [y for y in map(_ss_year, ts) if y]
+    return (g[0][0] if g else None), (min(years) if years else None)
+
 @ss("getGenres")
-def ss_genres(user): return ss_response({"genres": {"genre": []}})
+def ss_genres(user):
+    lib = ss_library()
+    songs, albums = Counter(), {}
+    for sid, e in lib["songs"].items():
+        for g in _ss_genres(e["t"]):
+            songs[g] += 1; albums.setdefault(g, set()).add(e["albumId"])
+    return ss_response({"genres": {"genre": [{"value": g, "songCount": n, "albumCount": len(albums[g])} for g, n in songs.most_common()]}})
 
 @ss("getArtistInfo", "getArtistInfo2")
 def ss_artist_info(user):
@@ -6402,7 +6446,13 @@ def ss_album_list(user):
     elif kind == "alphabeticalByName": ids.sort(key=lambda a: lib["albums"][a]["name"].lower())
     elif kind == "alphabeticalByArtist": ids.sort(key=lambda a: (lib["albums"][a]["artist"].lower(), lib["albums"][a]["name"].lower()))
     elif kind == "starred": ids = [a for a in ids if a in ctx["albums"]]
-    elif kind in ("byYear", "byGenre"): ids = []   # the library doesn't record years or genres yet
+    elif kind == "byYear":
+        lo, hi = _pint("fromYear", 0, 0, 9999), _pint("toYear", 9999, 0, 9999)
+        years = {a: _ss_album_tags(a, lib)[1] for a in ids}
+        ids = sorted((a for a in ids if years[a] and min(lo, hi) <= years[a] <= max(lo, hi)), key=lambda a: years[a], reverse=lo > hi)
+    elif kind == "byGenre":
+        want = (_need("genre") or "").strip().lower()
+        ids = [a for a in ids if any(want == g.lower() for s in lib["albums"][a]["songs"] for g in _ss_genres(lib["songs"][s]["t"]))]
     else: raise SSError(0, f"Unknown list type: {kind}")
     key = "albumList2" if _method().endswith("2") else "albumList"
     return ss_response({key: {"album": [ss_album(a, lib, ctx) for a in ids[offset:offset + size]]}})
@@ -6414,7 +6464,12 @@ def ss_random_songs(user):
     return ss_response({"randomSongs": {"song": [ss_song(s, lib, ctx) for s in ids]}})
 
 @ss("getSongsByGenre")
-def ss_songs_by_genre(user): return ss_response({"songsByGenre": {"song": []}})
+def ss_songs_by_genre(user):
+    lib = ss_library(); ctx = ss_user_ctx(user)
+    want = _need("genre").strip().lower()
+    n, off = _pint("count", 10, 1, 500), _pint("offset", 0, 0, 10 ** 6)
+    sids = [s for s, e in lib["songs"].items() if any(want == g.lower() for g in _ss_genres(e["t"]))]
+    return ss_response({"songsByGenre": {"song": [ss_song(s, lib, ctx) for s in sids[off:off + n]]}})
 
 @ss("getNowPlaying")
 def ss_now_playing(user): return ss_response({"nowPlaying": {"entry": []}})
@@ -6463,15 +6518,36 @@ def ss_playlist(user, name, lib, ctx, entries=False):
     if entries: out["entry"] = [ss_song(s, lib, ctx) for s in sids]
     return out
 
+# Smart playlists show up as ordinary (read-only) playlists, with their songs as they are right now.
+def ss_smart_playlist(user, pl, lib, ctx, entries=False):
+    sids = [lib["by_rel"][r] for r in smart_songs(user, pl) if r in lib["by_rel"]]
+    out = {"id": "spl-" + pl["id"], "name": pl["name"], "owner": user, "public": False, "readonly": True, "comment": "Smart playlist",
+           "songCount": len(sids), "duration": sum(int(lib["songs"][s]["t"].get("duration") or 0) for s in sids),
+           "created": _iso(pl.get("created") or SERVER_START_TIME), "changed": _iso(time.time()), "coverArt": sids[0] if sids else None}
+    if entries: out["entry"] = [ss_song(s, lib, ctx) for s in sids]
+    return out
+
+def _ss_smart(user, pid):
+    pl = smart_get(user, pid[4:]) if pid.startswith("spl-") and smartpl_on() else None
+    if not pl: raise SSError(70, "Playlist not found.")
+    return pl
+
+def _ss_not_smart(pid):
+    if str(pid or "").startswith("spl-"): raise SSError(50, "Smart playlists fill themselves: change their rules in Axdio.")
+
 @ss("getPlaylists")
 def ss_playlists(user):
     lib = ss_library(); ctx = ss_user_ctx(user)
     with users_lock: names = list((users_data.get(user) or {}).get("playlists", {}))
-    return ss_response({"playlists": {"playlist": [ss_playlist(user, n, lib, ctx) for n in names]}})
+    out = [ss_playlist(user, n, lib, ctx) for n in names]
+    if smartpl_on(): out += [ss_smart_playlist(user, p, lib, ctx) for p in smart_list(user)]
+    return ss_response({"playlists": {"playlist": out}})
 
 @ss("getPlaylist")
 def ss_get_playlist(user):
-    lib = ss_library(); name = _pl_find(user, _need("id"))
+    lib = ss_library(); pid = _need("id")
+    if pid.startswith("spl-"): return ss_response({"playlist": ss_smart_playlist(user, _ss_smart(user, pid), lib, ss_user_ctx(user), entries=True)})
+    name = _pl_find(user, pid)
     return ss_response({"playlist": ss_playlist(user, name, lib, ss_user_ctx(user), entries=True)})
 
 def _rels_for(sids, lib):
@@ -6484,6 +6560,7 @@ def ss_create_playlist(user):
     with users_lock:
         pls = users_data[user].setdefault("playlists", {})
         pid = _p("playlistId")
+        _ss_not_smart(pid)
         name = _pl_find(user, pid) if pid else (_p("name") or "").strip()[:100]
         if not name: raise SSError(10, "Required parameter is missing: name")
         pls[name] = songs
@@ -6493,6 +6570,7 @@ def ss_create_playlist(user):
 @ss("updatePlaylist")
 def ss_update_playlist(user):
     lib = ss_library()
+    _ss_not_smart(_need("playlistId"))
     name = _pl_find(user, _need("playlistId"))
     with users_lock:
         pls = users_data[user]["playlists"]
@@ -6508,6 +6586,7 @@ def ss_update_playlist(user):
 
 @ss("deletePlaylist")
 def ss_delete_playlist(user):
+    _ss_not_smart(_need("id"))
     name = _pl_find(user, _need("id"))
     with users_lock:
         users_data[user]["playlists"].pop(name, None)
@@ -12755,6 +12834,207 @@ def api_rewind():
         years = [int(r[0]) for r in db().execute("SELECT DISTINCT CAST(strftime('%Y', ts - ?, 'unixepoch') AS INTEGER) FROM plays WHERE user = ? ORDER BY 1 DESC", (tz * 60, u))]
     return jsonify(dict(stats, period=period, label=label, year=y, month=m, years=years,
                         name=(users_data.get(u) or {}).get("display_name") or u))
+
+# ============================================================
+# SMART PLAYLISTS: playlists that fill themselves from rules
+# ============================================================
+# Each account keeps its smart playlists in its record ("smart_playlists"): a name, rules ("genre is Jazz", "added in the
+# last 30 days", "played more than 5 times"), whether all or any of them must match, a sort and a size limit. The songs
+# are worked out here whenever they're asked for, from the library and the account's own plays and likes, so the list
+# keeps up by itself. The apps show them with the other playlists, and Subsonic apps see them as normal playlists.
+SMART_MAX, SMART_RULES_MAX, SMART_LIMIT_MAX = 100, 20, 5000
+SMART_FIELDS = {"genre": "text", "artist": "text", "album": "text", "title": "text", "year": "number", "decade": "number",
+                "added": "date", "plays": "number", "played": "date", "liked": "bool", "duration": "number", "format": "text"}
+SMART_OPS = {"text": ("is", "not", "has", "hasnot"), "number": ("is", "not", "gt", "lt", "range"),
+             "date": ("last", "notlast", "never"), "bool": ("is",)}
+SMART_SORTS = ("added", "title", "artist", "album", "year_new", "year_old", "plays", "played", "longest", "shortest", "random")
+
+def smartpl_on(): return bool(cfg().get("feature_smartpl", True))
+
+def smart_clean(d, keep_id=None):
+    """A smart playlist from the apps, checked and tidied: (playlist, None) or (None, the problem)."""
+    if not isinstance(d, dict): return None, "That isn't a smart playlist."
+    name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:100]
+    if not name: return None, "Give the playlist a name."
+    rules = []
+    for r in (d.get("rules") if isinstance(d.get("rules"), list) else [])[:SMART_RULES_MAX + 1]:
+        if not isinstance(r, dict): continue
+        f, op = str(r.get("f") or ""), str(r.get("op") or "")
+        kind = SMART_FIELDS.get(f)
+        if not kind or op not in SMART_OPS[kind]: return None, "One of the rules isn't something Axdio knows."
+        rule = {"f": f, "op": op}
+        try:
+            if kind == "text":
+                rule["v"] = re.sub(r"\s+", " ", str(r.get("v") or "")).strip()[:200]
+                if not rule["v"]: return None, "Fill in every rule (or take out the empty ones)."
+            elif kind == "number":
+                rule["v"] = float(r.get("v"))
+                if op == "range": rule["v2"] = float(r.get("v2"))
+                if not all(math.isfinite(x) for x in (rule["v"], rule.get("v2", 0))): raise ValueError
+                rule.update({k: int(x) for k, x in rule.items() if k in ("v", "v2") and float(x).is_integer()})
+            elif kind == "date":
+                if op != "never": rule["v"] = max(1, min(36500, int(float(r.get("v")))))
+                elif f != "played": return None, "Only “Last played” can be “never”."
+            else: rule["v"] = bool(r.get("v"))
+        except (TypeError, ValueError): return None, "Use a number in every number rule."
+        rules.append(rule)
+    if len(rules) > SMART_RULES_MAX: return None, f"A smart playlist can have up to {SMART_RULES_MAX} rules."
+    sort = str(d.get("sort") or "added")
+    try: limit = max(0, min(SMART_LIMIT_MAX, int(d.get("limit") or 0)))
+    except (TypeError, ValueError): limit = 0
+    return {"id": keep_id or "sp" + secrets.token_hex(6), "name": name, "match": "any" if d.get("match") == "any" else "all",
+            "rules": rules, "sort": sort if sort in SMART_SORTS else "added", "limit": limit}, None
+
+def _smart_listening(username):
+    """{rel: (plays, last played as a timestamp)} for an account, from its history and the listening log."""
+    out = {}
+    with users_lock: hist = list((users_data.get(username) or {}).get("history") or [])
+    for h in hist:
+        rel = h.get("rel_path")
+        if rel: out[rel] = (int(h.get("count") or 1), _iso_ts(h.get("last_played")) or 0)
+    with _db_lock:
+        rows = db().execute("SELECT rel, SUM(n), MAX(ts) FROM plays WHERE user = ? GROUP BY rel", (username,)).fetchall()
+    for rel, n, ts in rows:
+        p, last = out.get(rel, (0, 0))
+        out[rel] = (max(p, int(n or 0)), max(last, ts or 0))
+    return out
+
+def _smart_text(f, t):
+    rel = t.get("rel_path") or ""
+    if f == "artist": return [x for x in {(t.get("display_artist") or "").lower(), (t.get("artist") or "").lower()} if x]
+    if f == "genre":
+        g = (t.get("genre") or "").lower()
+        return [g] + [x.strip() for x in re.split(r"[;,/|]", g) if x.strip()] if g else []
+    if f == "format": return [Path(rel).suffix.lstrip(".").lower()]
+    return [(t.get(f) or "").lower()] if t.get(f) else []
+
+def _smart_number(f, t, listen):
+    if f in ("year", "decade"):
+        y = (t.get("date") or "")[:4]
+        if not y.isdigit(): return None
+        return int(y) if f == "year" else int(y) // 10 * 10
+    if f == "plays": return listen.get(t["rel_path"], (0, 0))[0]
+    if f == "duration": return float(t["duration"]) / 60 if t.get("duration") else None
+    return None
+
+def _smart_match(rule, t, listen, liked, now):
+    f, op, v, kind = rule["f"], rule["op"], rule.get("v"), SMART_FIELDS[rule["f"]]
+    if kind == "text":
+        vals, q = _smart_text(f, t), str(v).lower()
+        if f == "format": q = q.lstrip(".")
+        hit = any(x == q for x in vals) if op in ("is", "not") else any(q in x for x in vals)
+        return not hit if op in ("not", "hasnot") else hit
+    if kind == "number":
+        x = _smart_number(f, t, listen)
+        if f == "decade" and op in ("is", "not"): v = int(v) // 10 * 10
+        if x is None: return op == "not"
+        if op == "is": return round(x, 3) == v
+        if op == "not": return round(x, 3) != v
+        if op == "gt": return x > v
+        if op == "lt": return x < v
+        lo, hi = sorted((v, rule.get("v2", v)))
+        return lo <= x <= hi
+    if kind == "date":
+        ts = (t.get("mtime") or 0) if f == "added" else listen.get(t["rel_path"], (0, 0))[1]
+        if op == "never": return not ts
+        recent = bool(ts) and ts >= now - v * 86400
+        return recent if op == "last" else not recent
+    return (t["rel_path"] in liked) == bool(v)
+
+def smart_songs(username, pl):
+    """The library songs in a smart playlist right now, as rel paths in its order."""
+    lib = ss_library()
+    with users_lock: liked = set((users_data.get(username) or {}).get("liked_songs") or [])
+    needs_listening = any(r["f"] in ("plays", "played") for r in pl["rules"]) or pl["sort"] in ("plays", "played")
+    listen = _smart_listening(username) if needs_listening else {}
+    now, test = time.time(), (all if pl.get("match") != "any" else any)
+    seen, hits = set(), []
+    for e in lib["songs"].values():
+        t = e["t"]
+        if t["rel_path"] in seen: continue
+        if not pl["rules"] or test(_smart_match(r, t, listen, liked, now) for r in pl["rules"]):
+            seen.add(t["rel_path"]); hits.append(t)
+    s = pl.get("sort", "added")
+    name = lambda t: (t.get("title") or "").lower()
+    year = lambda t: (t.get("date") or "")[:10]
+    if s == "random":
+        random.Random(f"{pl['id']}:{datetime.now():%Y-%m-%d}").shuffle(hits)  # a new order each day, not on every look
+    elif s == "title": hits.sort(key=name)
+    elif s == "artist": hits.sort(key=lambda t: ((t.get("artist") or "").lower(), (t.get("album") or "").lower(), (_track_no(t) or 999)))
+    elif s == "album": hits.sort(key=lambda t: ((t.get("album") or "").lower(), (_track_no(t) or 999)))
+    elif s == "year_new": hits.sort(key=lambda t: (year(t) or "0", t.get("mtime") or 0), reverse=True)
+    elif s == "year_old": hits.sort(key=lambda t: (year(t) or "9999", (t.get("album") or "").lower(), (_track_no(t) or 999)))
+    elif s == "plays": hits.sort(key=lambda t: (-listen.get(t["rel_path"], (0, 0))[0], -(listen.get(t["rel_path"], (0, 0))[1])))
+    elif s == "played": hits.sort(key=lambda t: -(listen.get(t["rel_path"], (0, 0))[1]))
+    elif s in ("longest", "shortest"): hits.sort(key=lambda t: float(t.get("duration") or 0), reverse=s == "longest")
+    else: hits.sort(key=lambda t: (-(t.get("mtime") or 0), (t.get("album") or "").lower(), (_track_no(t) or 999)))
+    if pl.get("limit"): hits = hits[:pl["limit"]]
+    return [t["rel_path"] for t in hits]
+
+def smart_view(username, pl):
+    rels = smart_songs(username, pl)
+    lib = ss_library()
+    secs = sum(float(lib["songs"][lib["by_rel"][r]]["t"].get("duration") or 0) for r in rels if r in lib["by_rel"])
+    return dict(pl, rels=rels, duration=round(secs))
+
+def smart_list(username):
+    with users_lock: return [dict(p) for p in (users_data.get(username) or {}).get("smart_playlists") or [] if isinstance(p, dict)]
+
+def smart_get(username, pid):
+    return next((p for p in smart_list(username) if p.get("id") == pid), None)
+
+@app.route("/api/smart-playlists", methods=["GET", "POST"])
+def smart_playlists_api():
+    u = _me()
+    if request.method == "GET":
+        return jsonify({"playlists": [smart_view(u, p) for p in smart_list(u)], "genres": smart_genres()})
+    pl, err = smart_clean(request.get_json(silent=True))
+    if err: return jsonify({"error": err}), 400
+    with users_lock:
+        mine = users_data[u].setdefault("smart_playlists", [])
+        if len(mine) >= SMART_MAX: return jsonify({"error": f"You can have up to {SMART_MAX} smart playlists."}), 400
+        pl["created"] = pl["updated"] = time.time()
+        mine.append(pl)
+        save_users(u)
+    return jsonify(smart_view(u, pl))
+
+@app.route("/api/smart-playlists/preview", methods=["POST"])
+def smart_playlists_preview():
+    u = _me()
+    pl, err = smart_clean(dict(request.get_json(silent=True) or {}, name="Preview"), keep_id="preview")
+    if err: return jsonify({"error": err}), 400
+    v = smart_view(u, pl)
+    return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50]})
+
+@app.route("/api/smart-playlists/<pid>", methods=["GET", "POST", "DELETE"])
+def smart_playlist_api(pid):
+    u = _me()
+    pl = smart_get(u, pid)
+    if not pl: return jsonify({"error": "That smart playlist isn't there anymore."}), 404
+    if request.method == "GET": return jsonify(smart_view(u, pl))
+    if request.method == "DELETE":
+        with users_lock:
+            users_data[u]["smart_playlists"] = [p for p in users_data[u].get("smart_playlists") or [] if p.get("id") != pid]
+            save_users(u)
+        return jsonify({"deleted": True, "id": pid})
+    new, err = smart_clean(request.get_json(silent=True), keep_id=pid)
+    if err: return jsonify({"error": err}), 400
+    new.update(created=pl.get("created") or time.time(), updated=time.time())
+    with users_lock:
+        users_data[u]["smart_playlists"] = [new if p.get("id") == pid else p for p in users_data[u].get("smart_playlists") or []]
+        save_users(u)
+    return jsonify(smart_view(u, new))
+
+def smart_genres():
+    """The library's genres, most songs first (for the rule editor's suggestions)."""
+    lib = ss_library()
+    if lib.get("_genres_v") != lib["version"]:
+        c = Counter()
+        for e in lib["songs"].values():
+            for g in re.split(r"[;,/|]", e["t"].get("genre") or ""):
+                if g.strip(): c[g.strip()] += 1
+        lib["_genres"], lib["_genres_v"] = c, lib["version"]
+    return [g for g, _ in lib["_genres"].most_common(300)]
 
 # ============================================================
 # SMART TRANSITIONS: loudness and silence of each song

@@ -17,6 +17,7 @@ const {
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   audio, D, P, CTX, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
@@ -57,6 +58,7 @@ const ROUTES = {
   settings: () => '/settings', profile: () => '/profile', lyrics: () => '/?view=lyrics',
   messages: p => '/messages' + (p.c ? '?c=' + encodeURIComponent(p.c) : ''), friends: p => '/friends' + (p.tab ? '?tab=' + p.tab : ''),
   user: p => '/user?u=' + encodeURIComponent(p.u), cpl: p => '/playlist?c=' + encodeURIComponent(p.id),
+  spl: p => '/playlist?s=' + encodeURIComponent(p.id),
   plugin: p => `/x/${encodeURIComponent(p.plugin)}/${encodeURIComponent(p.page || 'main')}` + (p.query && Object.keys(p.query).length ? '?' + new URLSearchParams(p.query) : ''),
 };
 function parseRoute() {
@@ -66,6 +68,7 @@ function parseRoute() {
   if (simple[path]) return { view: simple[path], params: {} };
   if (path === '/artists' || path === '/albums') return { view: 'list', params: { kind: path.slice(1) } };
   if (path === '/playlist' && q.get('c')) return { view: 'cpl', params: { id: q.get('c') } };
+  if (path === '/playlist' && q.get('s')) return { view: 'spl', params: { id: q.get('s') } };
   if (path === '/playlist') return { view: 'playlist', params: { name: q.get('playlist') || '' } };
   if (path === '/messages') return { view: 'messages', params: { c: q.get('c') || '' } };
   if (path === '/friends') return { view: 'friends', params: { tab: q.get('tab') || '' } };
@@ -86,6 +89,7 @@ function go(viewName, params = {}, opts = {}) {
   if (viewName === 'artist' && params.key && !params.key.startsWith('@')) touchRecent('artist:' + params.key.toLowerCase());
   if (viewName === 'playlist') touchRecent('playlist:' + params.name);
   if (viewName === 'mix') touchRecent('mix:' + params.id);
+  if (viewName === 'spl') touchRecent('spl:' + params.id);
   if (viewName === 'liked') touchRecent('liked');
   if (url === location.pathname + location.search && !opts.force) { view.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   try { history.replaceState(Object.assign({}, history.state, { scroll: view.scrollTop }), ''); } catch (e) { /* ignore */ }
@@ -100,6 +104,7 @@ function openItem(k, id) {
   else if (k === 'artist') goArtist(id);
   else if (k === 'playlist') go('playlist', { name: id });
   else if (k === 'cpl') go('cpl', { id });
+  else if (k === 'spl') go('spl', { id });
   else if (k === 'mix') go('mix', { id });
   else if (k === 'liked') go('liked');
   else if (k === 'downloads') go('downloads');
@@ -138,7 +143,7 @@ function render(scroll = 0) {
 }
 // Re-render what changed. The visible view only refreshes immediately when asked (e.g. after a like).
 function markDirty(views, nowVisible) {
-  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home'].includes(v))) renderSideSoon();
+  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home', 'spl'].includes(v))) renderSideSoon();
   const v = V.route && V.route.view;
   if (v && views.includes(v) && nowVisible) render(view.scrollTop);
   if (views.includes('settings') && v === 'settings') render(view.scrollTop);
@@ -529,6 +534,56 @@ VIEWS.mix = (el, p) => {
   fillTables(el);
   if (S.dynColor) view.style.setProperty('--c', tone(hexRgb(m.cover.m1), .32, .25));
 };
+/* Smart playlists: the songs their rules pick right now; the rules open in a dialog. */
+VIEWS.spl = (el, p) => {
+  if (!L.ready) { el.innerHTML = loading(); return; }
+  const pl = Smart.get(p.id);
+  if (!pl) { el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('tune', "This smart playlist isn't here anymore", 'It may have been deleted on another device.')}</div>`; return; }
+  Smart.catchUp();
+  const ids = Smart.ids(pl.id);
+  const ctx = vctx('playlist', 'spl:' + pl.id, pl.name, ids, 'spl:' + pl.id);
+  const line = `${avatarHtml()}<b>${esc(U.name || 'You')}</b><span class="dot"></span><span class="muted">${count(ids.length, 'song')}${pl.duration ? ', ' + fmtLong(pl.duration) : ''}</span>`;
+  let h = '<div class="vbg"></div>' + vhead(pl.name, ctx) + heroHtml({ kind: 'Smart playlist', cover: plCover(pl.rels), title: pl.name, desc: smartSummary(pl), line, editable: 'spl-edit' })
+    + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}<button class="act-btn" data-act="spl-edit" data-tip="Edit rules">${ic('tune')}</button>${moreBtn('spl', pl.id)}<span class="flex1"></span>${ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in playlist" autocomplete="off"></label>` : ''}</div><div class="content">`;
+  h += ids.length ? tableShell(ctx, {}) : emptyHtml('tune', 'No songs match yet', 'Songs show up here by themselves once they match the rules. You can also change the rules.', '<button class="btn light" data-act="spl-edit">Edit rules</button>');
+  el.innerHTML = h + '</div>';
+  fillTables(el);
+  if (ids.length) paint(L.tracks[ids[0]].rel);
+  const filter = el.querySelector('#pl-filter');
+  if (filter) filter.addEventListener('input', debounce(() => filterTable(el.querySelector('.tt'), filter.value), 120));
+};
+function splMenu(pl, ids) {
+  return [{ label: 'Edit rules', icon: 'tune', act: () => smartDialog(pl.id) },
+    ids.length ? { label: 'Save a copy as a playlist', icon: 'add', act: () => createPlaylistDlg(ids.slice(), pl.name) } : null,
+    { label: 'Delete', icon: 'trash', danger: true, act: () => deleteSmartDlg(pl) }];
+}
+async function smartDialog(id) {
+  const pl = id ? Smart.get(id) : null;
+  if (id && !pl) return;
+  if (!Smart.genres.length) Smart.refresh();
+  let form = null, busy = false;
+  const saved = await modal({ title: pl ? 'Edit smart playlist' : 'New smart playlist', ok: pl ? 'Save' : 'Create', body: smartForm(pl),
+    init: (w, done) => {
+      w.querySelector('.modal').classList.add('wide');
+      form = smartFormInit(w, id);
+      form.done = done;
+      const n = w.querySelector('#sp-name'); n.focus(); if (pl) n.select();
+    },
+    value: () => {
+      if (busy) return undefined;
+      busy = true;
+      form.save().then(p => { busy = false; if (p) form.done(p); });
+      return undefined;
+    } });
+  if (!saved) return;
+  toast(pl ? 'Saved' : `Created ${saved.name}`);
+  if (!pl) go('spl', { id: saved.id });
+}
+async function deleteSmartDlg(pl) {
+  if (!(await confirmDlg({ title: 'Delete from Your Library?', text: `This will delete ${pl.name} from Your Library on all your devices. The songs stay in the library.`, ok: 'Delete', danger: true }))) return;
+  const here = V.route.view === 'spl' && V.route.params.id === pl.id;
+  try { await Smart.remove(pl.id); toast(`Removed ${pl.name} from Your Library`); if (here) go('home', {}, { replace: true }); } catch (e) { toast(e.message); }
+}
 VIEWS.downloads = el => {
   const ts = [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).sort((a, b) => collator.compare(a.artist, b.artist) || a.albumId - b.albumId || a.no - b.no);
   const ctx = vctx('list', 'downloads', 'Downloads', ts.map(t => t.id), 'downloads');
@@ -919,7 +974,7 @@ const renderSideSoon = debounce(drawSideList, 60);
 function routeKey() {
   const r = V.route; if (!r) return '';
   const p = r.params || {};
-  return { album: 'album:' + p.key, artist: 'artist:' + p.key, playlist: 'playlist:' + p.name, cpl: 'cpl:' + p.id, mix: 'mix:' + p.id, liked: 'liked', downloads: 'downloads' }[r.view] || '';
+  return { album: 'album:' + p.key, artist: 'artist:' + p.key, playlist: 'playlist:' + p.name, cpl: 'cpl:' + p.id, spl: 'spl:' + p.id, mix: 'mix:' + p.id, liked: 'liked', downloads: 'downloads' }[r.view] || '';
 }
 function markSideActive() { const k = routeKey(); $$('#side .li').forEach(li => li.classList.toggle('active', !!k && li.dataset.ck === k)); }
 function layout() {
@@ -1373,6 +1428,7 @@ function itemMenu(k, id) {
   }
   if (k === 'playlist') return [...head, dlItem(ids, id), { sep: true }, { label: 'Edit details', icon: 'edit', act: () => renamePlaylistDlg(id) }, collabOn() ? { label: 'Invite collaborators', icon: 'person-add', act: () => inviteDialog({ personal: id }) } : null, { label: 'Delete', icon: 'trash', danger: true, act: () => deletePlaylistDlg(id) }];
   if (k === 'cpl') { const pl = Collab.get(id); return pl ? [...head, dlItem(ids, pl.name), { sep: true }, ...cplMenu(pl)] : []; }
+  if (k === 'spl') { const pl = Smart.get(id); return pl ? [...head, dlItem(ids, pl.name), { sep: true }, ...splMenu(pl, ids)] : []; }
   if (k === 'mix') { const m = getMix(id); return m ? [...head, { label: 'Save as playlist', icon: 'add', act: () => createPlaylistDlg(ids, m.name) }, dlItem(ids, m.name)] : []; }
   if (k === 'liked' || k === 'downloads') return [...head, k === 'liked' ? dlItem(ids, 'Liked Songs') : null];
   if (k === 'track') return trackMenu([+id]);
@@ -2293,6 +2349,7 @@ const ACT = {
   'save-album': b => toggleSaveAlbum(L.albums[+b.dataset.id]),
   follow: b => toggleFollow(L.artists[+b.dataset.id]),
   'dl-ctx': b => { const ctx = CTX.get(b.dataset.dlc); if (ctx) toggleCtxDownload(ctx); },
+  'spl-edit': () => smartDialog(V.route.params.id),
   'mix-save': b => { const m = getMix(b.dataset.id); if (m) createPlaylistDlg(m.ids.slice(), m.name); },
   'pl-rename': () => renamePlaylistDlg(V.route.params.name),
   'pl-add-one': b => {
@@ -2316,6 +2373,7 @@ const ACT = {
   'side-sort': b => menuAt(b, [{ head: 'Sort by' }, ...Object.entries(SORTS).map(([k, l]) => ({ label: l, icon: S.libSort === k ? 'check' : 'blank', on: S.libSort === k, act: () => { S.libSort = k; saveS(); renderSide(); } })),
     { sep: true }, { head: 'View as' }, ...[['compact', 'Compact', 'compact'], ['list', 'List', 'list'], ['grid', 'Grid', 'grid']].map(([k, l, i]) => ({ label: l, icon: i, on: S.sideView === k, act: () => { S.sideView = k; saveS(); renderSide(); } }))]),
   'create-menu': b => menuAt(b, [{ label: 'Playlist', icon: 'note', note: 'Create a playlist with songs', act: () => createPlaylistDlg() },
+    Smart.on() ? { label: 'Smart playlist', icon: 'tune', note: 'Fills itself from rules you choose', act: () => smartDialog() } : null,
     collabOn() ? { label: 'Collaborative playlist', icon: 'people', act: () => newCollabDialog() } : null,
     (P.cur != null) ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(uniq([P.cur, ...P.queue, ...upcoming(100).map(u => u.id)]), 'My queue') } : null]),
   'me-menu': b => menuAt(b, U.token
@@ -2410,6 +2468,8 @@ const ACT = {
     if (k.startsWith('album:')) go('album', { key: k.slice(6) });
     else if (k.startsWith('artist:')) go('artist', { key: k.slice(7) });
     else if (k.startsWith('playlist:')) go('playlist', { name: k.slice(9) });
+    else if (k.startsWith('cpl:')) go('cpl', { id: k.slice(4) });
+    else if (k.startsWith('spl:')) go('spl', { id: k.slice(4) });
     else if (k.startsWith('mix:')) go('mix', { id: k.slice(4) });
     else if (k === 'liked') go('liked');
     else if (k === 'downloads') go('downloads');

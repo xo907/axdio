@@ -1022,3 +1022,22 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .src-hint:hover { background: rgba(255,255,255,.09); border-color: rgba(255,255,255,.3); }
 .src-hint b { color: #fff; }
 .src-hint-ic { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.08); flex-shrink: 0; }
+
+/* Smart playlists: the rule editor */
+.modal.wide { width: min(680px, 100%); }
+.smart-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.smart-presets .muted { margin-right: 2px; }
+.smart-form .field { margin-bottom: 0; padding: 10px 12px; font-size: 14px; color: #fff; }
+.smart-form select.field { cursor: pointer; font-family: inherit; }
+.smart-match { display: flex; align-items: center; gap: 8px; margin: 20px 0 10px; font-size: 14px; color: var(--text-2); }
+.smart-match .field { width: auto; padding: 6px 10px; }
+.smart-rules { display: flex; flex-direction: column; gap: 8px; }
+.smart-rule { display: grid; grid-template-columns: 150px 140px 1fr 32px; gap: 8px; align-items: center; }
+.smart-val { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.smart-val .field { min-width: 0; }
+.smart-unit { display: flex; align-items: center; gap: 8px; flex: 1; color: var(--text-2); font-size: 14px; }
+.smart-and { color: var(--text-2); font-size: 14px; }
+.smart-add { margin-top: 12px; padding-left: 12px; }
+.smart-row2 { display: grid; grid-template-columns: 1fr 160px; gap: 12px; margin-top: 6px; }
+.smart-count { margin-top: 16px; font-size: 13px; color: var(--text-2); min-height: 18px; }
+.smart-form .form-err { margin-top: 4px; }
