@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.25.0
 
 - **Audiobooks.** Books and other long recordings get a player of their own. Put them in a folder called Audiobooks (or give them the genre Audiobook; .m4b files always count) and they play in order, start where you stopped, also on your other devices, and never crossfade or shuffle. While a book plays, the player has back 15 and forward 30 seconds instead of shuffle and repeat, a speed button (0.75× to 3×, kept for books only) and the book's chapters, read from the file itself or from a .cue sheet next to it: next and previous move between chapters, and the sleep timer can stop at the end of the chapter. **Audiobooks** in Your Library (and under Search on phones) shows the books you're in the middle of with how much is left, then the rest; Home has a **Continue listening** row. A book's menu can start it over or mark it finished. Admins choose which folders and genres are books, or turn them off: **Features → Audiobooks**.
 - **Bookmarks in Subsonic apps.** Apps that keep your place in long tracks (Symfonium, DSub, Substreamer and others) now save it on the server, and it's the same place the web player picks up from. Books show as audiobooks there.
