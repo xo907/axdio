@@ -49,7 +49,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
   - Discord and webhook notifications;
   - scheduled backups and restore;
   - library sharing with other Axdio servers, one-way or both ways;
-  - plugins: browse the **Plugin Store** (Axdio's own catalog, any you add, and plugins found on GitHub: categories, search, screenshots, READMEs, versions), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or remove them.
+  - plugins: browse the **Plugin Store** (Axdio's own catalog, any you add, and plugins found on GitHub: categories, search, screenshots, READMEs, downloads checked against their catalog's checksum, any listed version installable), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or remove them.
 - A library scanner for FLAC, MP3, M4A/M4B/AAC, OGG/Opus and WAV, with cover art extraction
 - Tools: a library audit that fingerprints songs against their tags and rewrites wrong ones, a fixer for titles and tags ("NERO - 2808" by NERO becomes "2808") that works on a folder, a song or chosen artists, a duplicate finder that keeps the best copy and moves it into its album, and fixers for metadata and lyrics. Whatever deletes or replaces files says so and asks first: Axdio keeps no copies, so its disk doesn't fill up
 - One small container: gunicorn, SQLite for accounts, a health check, and a non-root user

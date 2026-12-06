@@ -1758,6 +1758,68 @@ def register(api):
         self.assertEqual(a.get("/api/admin/v2/plugins/store/image", query_string={"u": shot}).status_code, 404)
         self.assertEqual(server.app.test_client().get("/api/admin/v2/plugins/store/image", query_string={"u": icon}).status_code, 401)
 
+    def test_store_installs_check_checksums_and_any_version(self):
+        a = self.admin()
+        self.store_setup()
+        h10, h11 = zip_of(self.copy_example("hello", "1.0.0")), zip_of(self.copy_example("hello", "1.1.0"))
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        base = "https://cat.example.com/axdio/"
+        self.web.routes[base + "plugins.json"] = {"name": "Axdio plugins", "format": 2, "plugins": [
+            {"id": "hello", "name": "Hello", "source": "packages/hello.zip", "sha256": sha(h11), "versions": [
+                {"version": "1.1.0", "date": "2026-11-01"},
+                {"version": "1.0.0", "date": "2026-10-01", "source": "packages/hello-1.0.zip", "sha256": sha(h10)},
+                {"version": "0.9.0", "date": "2026-09-01"}]},
+            {"name": "Hello 2", "source": "packages/hello-2.zip", "versions": [
+                {"version": "2.0.0", "axdio": "99.0.0"}, {"version": "1.0.0", "source": "packages/hello-1.0.zip", "sha256": sha(h10)}]},
+            {"id": "tampered", "name": "Tampered", "source": "packages/tampered.zip", "sha256": "0" * 64},
+            {"id": "wrong-id", "name": "Wrong id", "source": "packages/wrong.zip"},
+            {"id": "repo-plug", "name": "Repo plug", "source": "https://github.com/someone/repo-plug",
+             "versions": [{"version": "1.2.0"}, {"version": "1.0.0", "sha256": "1" * 64}]}]}
+        self.web.routes[base + "packages/hello.zip"] = h11
+        self.web.routes[base + "packages/hello-1.0.zip"] = h10
+        self.web.routes[base + "packages/tampered.zip"] = zip_of(self.copy_example("hello", id="tampered"))
+        self.web.routes[base + "packages/wrong.zip"] = h10
+        self.web.routes["https://api.github.com/repos/someone/repo-plug/tags?per_page=100"] = [{"name": "v1.2.0"}, {"name": "v1.0.0"}]
+        self.web.routes["https://api.github.com/repos/someone/repo-plug/tarball/v1.0.0"] = h10
+        self.addCleanup(lambda: server.plugin_record("hello") and self.remove(a, "hello"))
+        ins = lambda key, **b: a.post(f"/api/admin/v2/plugins/store/{key}/inspect", json=b)
+        # The newest version: the plugin's own download, checked against its checksum.
+        a.get("/api/admin/v2/plugins/store")
+        pv = ins("hello").get_json()
+        self.assertIn("id", pv, pv)
+        self.assertEqual((pv["id"], pv["version"], pv["checksum"], pv["store"]["version"], pv["store"]["newest"]), ("hello", "1.1.0", "ok", "1.1.0", True))
+        # A download that doesn't match is never unpacked or offered.
+        r = ins("tampered")
+        self.assertEqual(r.status_code, 400); self.assertIn("checksum", r.get_json()["error"])
+        # A catalog that names a different plugin than the download is.
+        r = ins("wrong-id")
+        self.assertEqual(r.status_code, 400); self.assertIn("\"hello\"", r.get_json()["error"])
+        # Versions: listed ones only, not ones for a newer Axdio, and only where the catalog says where to get them.
+        self.assertIn("isn't in the Store", ins("hello", version="5.0.0").get_json()["error"])
+        self.assertIn("99.0.0", ins("hello-2", version="2.0.0").get_json()["error"])
+        later = ins("hello-2").get_json()          # its newest needs a newer Axdio: the newest one that works here
+        self.assertEqual((later["version"], later["checksum"], later["store"]["newest"]), ("1.0.0", "ok", False))
+        self.assertIn("doesn't say where", ins("hello", version="0.9.0").get_json()["error"])
+        # Installing the reviewed download, then going back to an older version from the Store.
+        r = a.post("/api/admin/v2/plugins/install", json={"preview": pv["preview"], "password": "admin-password-1"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(self.wait_job(a)["job"]["state"], "done")
+        self.assertEqual(server.plugin_record("hello")["version"], "1.1.0")
+        pv = ins("hello", version="1.0.0").get_json()
+        self.assertEqual((pv["version"], pv["checksum"], pv["store"]["newest"], pv["replaces"]["version"]), ("1.0.0", "ok", False, "1.1.0"))
+        a.post("/api/admin/v2/plugins/install", json={"preview": pv["preview"], "password": "admin-password-1", "auto_update": False})
+        self.assertEqual(self.wait_job(a)["job"]["state"], "done")
+        self.assertEqual(server.plugin_record("hello")["version"], "1.0.0")
+        st = {p["key"]: p for p in a.get("/api/admin/v2/plugins/store").get_json()["plugins"]}
+        self.assertEqual((st["hello"]["installed"]["version"], st["hello"]["installed"]["update"]), ("1.0.0", True))
+        # A repository's older version comes from its tag, checked against that version's checksum.
+        r = ins("repo-plug", version="1.0.0")
+        self.assertEqual(r.status_code, 400); self.assertIn("checksum", r.get_json()["error"])
+        self.assertIn(("https://api.github.com/repos/someone/repo-plug/tarball/v1.0.0", None, "GET"), self.web.calls)
+        # Links and uploads say nothing about checksums; listeners can't use any of it.
+        self.assertIsNone(server.preview_plugin({"type": "upload", "name": "h.zip"}, upload=h10)["checksum"])
+        self.assertEqual(server.app.test_client().post("/api/admin/v2/plugins/store/hello/inspect", json={}).status_code, 401)
+
     def test_store_readmes(self):
         a = self.admin()
         self.store_setup()

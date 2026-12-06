@@ -10793,8 +10793,9 @@ def repo_archive_url(src, ref):
     if src["type"] == "gitlab": return f"{base}/repository/archive.tar.gz?sha={enc}"
     return f"{base}/archive/{enc}.tar.gz"
 
-def pypi_json(package):
-    _, body = _http(f"https://pypi.org/pypi/{urllib.parse.quote(package)}/json", accept="application/json")
+def pypi_json(package, version=None):
+    v = f"/{urllib.parse.quote(version)}" if version else ""
+    _, body = _http(f"https://pypi.org/pypi/{urllib.parse.quote(package)}{v}/json", accept="application/json")
     return json.loads(body)
 
 def pypi_latest(package):
@@ -10874,22 +10875,33 @@ def _folder_signature(path):
             h.update(f"{os.path.relpath(os.path.join(root, f), path)}:{st.st_size}:{st.st_mtime_ns}".encode())
     return h.hexdigest()[:16]
 
-def fetch_plugin(src, token=None, want=None, upload=None):
+def check_sha256(data, sha256):
+    """A download against the checksum a catalog gives for it. Nothing is unpacked when they differ."""
+    if sha256 and hashlib.sha256(data).hexdigest() != sha256.lower():
+        raise PluginSourceError("The download doesn't match the checksum its catalog gives, so it wasn't installed. It may have "
+                                "been changed since the catalog was made, or the catalog is out of date. Tell whoever runs the catalog.")
+
+def fetch_plugin(src, token=None, want=None, upload=None, sha256=None):
     """Download a plugin into a new folder under config/plugins/incoming. Returns (stage, root, ref): the folder to
-    clean up afterwards, the plugin's own folder inside it, and which version this is (a tag, commit, ETag…)."""
+    clean up afterwards, the plugin's own folder inside it, and which version this is (a tag, commit, ETag…).
+    With `sha256` (from a catalog), the download must match it."""
     t = src["type"]
+    if sha256 and t == "folder": raise PluginSourceError("A folder can't be checked against a checksum.")
     stage = _new_stage()
     try:
         if t in REPO_SITES:
             latest = want or repo_latest(src, token)
             try: _, data = _http(repo_archive_url(src, latest["ref"]), token, _token_kind(src), max_bytes=PLUGIN_MAX_DOWNLOAD, timeout=180)
             except PluginSourceError as ex: raise _token_hint(ex, src, token, files=True) from None
+            check_sha256(data, sha256)
             return stage, _unpack(data, stage / "src"), latest["ref"]
         if t == "url":
             headers, data = _http(src["url"], token, max_bytes=PLUGIN_MAX_DOWNLOAD, timeout=180)
+            check_sha256(data, sha256)
             ref = headers.get("ETag") or headers.get("Last-Modified") or hashlib.sha256(data).hexdigest()[:16]
             return stage, _unpack(data, stage / "src"), ref
         if t == "upload":
+            check_sha256(upload, sha256)
             return stage, _unpack(upload, stage / "src"), hashlib.sha256(upload).hexdigest()[:16]
         if t == "folder":
             path = Path(PLUGIN_SOURCES.get(src.get("id", ""), src["path"]))
@@ -11258,7 +11270,7 @@ def start_plugin_job(pid, action, who=None, **kw):
             elif kw.get("preview"):
                 pv = kw["preview"]
                 try:
-                    if pv["src"]["type"] == "pypi": msg = _install_pypi(pv["src"], None, kw.get("auto_update"))
+                    if pv["src"]["type"] == "pypi": msg = _install_pypi(pv["src"], pv.get("pin"), kw.get("auto_update"))
                     else: msg = _install_from(pv["info"], pv["root"], pv["src"], pv.get("token"), pv["ref"], kw.get("auto_update"))
                 finally:
                     if pv.get("stage"): shutil.rmtree(pv["stage"], ignore_errors=True)
@@ -11291,12 +11303,15 @@ def _clean_previews(max_age=3600):
                 if str(d) not in live and now - d.stat().st_mtime > max_age: shutil.rmtree(d, ignore_errors=True)
             except OSError: pass
 
-def preview_plugin(src, token=None, upload=None):
-    """Download a plugin and say what it is, without installing it. The same download is installed if the admin agrees."""
+def preview_plugin(src, token=None, upload=None, sha256=None, want=None, store=None):
+    """Download a plugin and say what it is, without installing it. The same download is installed if the admin agrees.
+    From the Store: `sha256` the download must match, `want` a version tag of a repository ({"ref"}), `store` what the
+    Store said about the version ({"version", "newest"})."""
     _clean_previews()
     if len(_plugin_previews) > 20: raise ValueError("Too many plugins are waiting to be installed. Try again in a while.")
+    pin = (store or {}).get("version") if src["type"] == "pypi" and store and not store.get("newest") else None
     if src["type"] == "pypi":
-        meta = pypi_json(src["package"])["info"]
+        meta = (pypi_json(src["package"], pin) if pin else pypi_json(src["package"]))["info"]
         info = {"id": None, "kind": "package", "name": _pretty(meta.get("name")), "version": str(meta.get("version") or ""),
                 "description": str(meta.get("summary") or "")[:800], "author": str(meta.get("author") or meta.get("author_email") or "")[:120],
                 "license": str(meta.get("license") or "")[:80], "homepage": str(meta.get("home_page") or source_page(src)),
@@ -11304,16 +11319,24 @@ def preview_plugin(src, token=None, upload=None):
                 "adds": {"server": True, "app": False, "admin": False, "share": False, "settings": False}, "manifest": {}}
         stage, ref = None, info["version"]
     else:
-        stage, root, ref = fetch_plugin(src, token, upload=upload)
-        try: info = inspect_plugin(root)
+        stage, root, ref = fetch_plugin(src, token, want=want, upload=upload, sha256=sha256)
+        try:
+            info = inspect_plugin(root)
+            if store and store.get("id") and info["id"] != store["id"]:
+                raise ValueError(f"Its catalog calls it \"{store['id']}\", but the download is the plugin \"{info['id']}\". It wasn't installed.")
         except BaseException:
             shutil.rmtree(stage, ignore_errors=True)
             raise
     key = secrets.token_urlsafe(12)
-    _plugin_previews[key] = {"src": src, "token": token, "stage": stage, "root": root if stage else None, "ref": ref, "info": info, "at": time.time()}
+    _plugin_previews[key] = {"src": src, "token": token, "stage": stage, "root": root if stage else None, "ref": ref, "info": info, "at": time.time(),
+                             "pin": pin}
     rec = plugin_record(info["id"]) if info.get("id") else None
     out = {k: v for k, v in info.items() if k not in ("manifest", "build_backend", "module")}
     out.update(preview=key, source=source_label(src), source_url=source_page(src), source_type=src["type"], private=bool(token))
+    # Whether the download was checked: "ok" (it matches its catalog's checksum), "none" (the catalog gives none), or
+    # None (not from a catalog, or from PyPI, which checks its own downloads).
+    out["checksum"] = ("ok" if sha256 else "none") if store is not None and src["type"] != "pypi" else None
+    if store is not None: out["store"] = {"version": store.get("version") or info.get("version"), "newest": bool(store.get("newest")), "compat": store.get("compat")}
     if rec: out["replaces"] = {"version": rec.get("version"), "source": source_label(rec.get("source")), "same_source": rec.get("source") == src,
                                "auto_update": bool(rec.get("auto_update"))}
     return out
@@ -11679,6 +11702,39 @@ def store_view(refresh=False):
             "categories": [{"id": k, "label": v, "count": counts.get(k, 0)} for k, v in STORE_CATEGORIES.items()],
             "sources": [{k: v for k, v in s.items() if k != "plugins"} | {"count": len(s["plugins"])} for s in store_sources(st)],
             "job": {k: (list(v) if k == "log" else v) for k, v in _plugin_job.items() if k != "versions"}}
+
+def repo_tag(src, version, token=None):
+    """The tag of a repository that holds `version` ("1.2.0" is the tag v1.2.0 or 1.2.0)."""
+    path = {"github": "/tags?per_page=100", "gitlab": "/repository/tags?per_page=100", "codeberg": "/tags?limit=50"}[src["type"]]
+    try: tags = _repo_json(src, path, token)
+    except PluginSourceError as ex: raise _token_hint(ex, src, token, files=False) from None
+    names = [str((t or {}).get("name") or "") for t in tags or []]
+    for n in (f"v{version}", version):
+        if n in names: return n
+    raise ValueError(f"The repository has no tag for version {version}.")
+
+def store_download(e, version=""):
+    """Where a Store plugin's version comes from: (source, sha256 or None, {"ref": tag} or None, what the Store says).
+    A version's own download (and checksum) when its catalog gives one; else the plugin's source, at that version's
+    tag for a repository. ValueError when the version isn't listed, can't be downloaded, or needs a newer Axdio."""
+    vs = e.get("versions") or []
+    newest = e.get("version") or (vs[0]["version"] if vs else "")
+    if not version:                 # the newest version that works here, when the newest one needs a newer Axdio
+        fits = [x for x in vs if not (x.get("axdio") and _vtuple(x["axdio"]) > _vtuple(AXDIO_VERSION))]
+        version = fits[0]["version"] if fits and vs and vs[0]["version"] == newest and fits[0] is not vs[0] else newest
+    v = next((x for x in vs if x["version"] == version), None)
+    if version != newest and not v: raise ValueError(f"Version {version} of {e['name']} isn't in the Store.")
+    compat = store_compat({"axdio": (v or {}).get("axdio") or e.get("axdio"), "axdio_max": e.get("axdio_max"), "api": e.get("api")})
+    if compat["level"] == "block": raise ValueError(compat["why"])
+    main = parse_source(e["source"])
+    if v and v.get("source"): src, sha, want = parse_source(v["source"]), v.get("sha256") or None, None
+    elif version == newest: src, sha, want = main, (v or {}).get("sha256") or e.get("sha256") or None, None
+    elif main["type"] in REPO_SITES and not main.get("branch"): src, sha, want = main, (v or {}).get("sha256") or None, {"ref": repo_tag(main, version)}
+    elif main["type"] == "pypi": src, sha, want = main, None, None
+    else: raise ValueError(f"Its catalog doesn't say where to download version {version}.")
+    if src["type"] in ("folder", "pypi"): sha = None
+    if want is None and src["type"] in REPO_SITES and version != newest and not src.get("branch"): want = {"ref": repo_tag(src, version)}
+    return src, sha, want, {"version": version, "newest": version == newest, "compat": compat, "id": e.get("id") or None}
 
 def _store_image_urls():
     return {u for e in store_entries() for u in [e.get("icon"), *e.get("screenshots", [])] if u}
@@ -12735,6 +12791,20 @@ def av2_plugins_store_readme(key):
     if not e: return jsonify({"error": "That plugin isn't in the Store any more."}), 404
     try: return jsonify(store_readme(e))
     except (PluginSourceError, ValueError) as ex: return jsonify({"error": str(ex)}), 502
+
+@app.route("/api/admin/v2/plugins/store/<key>/inspect", methods=["POST"])
+def av2_plugins_store_inspect(key):
+    """Download a plugin from the Store (its newest version, or {"version"}) and say what it is, like inspect: the
+    download is checked against its catalog's checksum, and versions made for a newer Axdio aren't offered."""
+    e = next((e for e in store_entries() if e["key"] == key), None)
+    if not e: return jsonify({"error": "That plugin isn't in the Store any more."}), 404
+    try:
+        src, sha, want, store = store_download(e, str(_json().get("version") or "").strip())
+        return jsonify(preview_plugin(src, sha256=sha, want=want, store=store))
+    except (ValueError, RuntimeError) as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception as ex:
+        return jsonify({"error": f"That didn't work: {ex}"}), 400
 
 @app.route("/api/admin/v2/plugins/<pid>", methods=["POST"])
 def av2_plugin(pid):

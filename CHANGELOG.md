@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Safer installs from the Plugin Store, and any version you like.** When a catalog gives a checksum for a plugin's download (Axdio's own catalog does), the Store now checks the download against it before anything is unpacked, and refuses one that doesn't match, so a plugin that was swapped or changed after the catalog was made can't slip in. The install screen says whether the download matched or wasn't checked, along with what the plugin is and what it will add. Each plugin's **Versions** list now has **Install this** (or **Switch to this**) on older versions, so you can go back to one that worked better; automatic updates start turned off then, so it stays where you put it. When a plugin's newest version needs a newer Axdio than yours, **Install** offers the newest one that works on your server. Updates started from the Store go through the same check and install screen.
+
 ## 2.29.0
 
 - **The Plugin Store finds plugins on GitHub.** Plugin makers no longer need a catalog to be found: when they give their plugin's GitHub repository the topic `axdio-plugin`, it shows up in the Store, marked **Found on GitHub**, with what its repository says about it: its name and description, its icon and screenshots if it has them, its README, its releases as versions with their notes, and what it will add to your server. Its page says plainly that it isn't in any catalog and nobody has looked at it. Installing works as for any plugin (you see what it is and give your admin password first). The Store looks on GitHub at most twice a day (or when you press **Look again**), only reads again what changed, and waits when GitHub asks it to. You can turn it off under **Plugin Store → Catalogs**, and add a GitHub access token under **Plugins → Updates and the Store** if you'd like it to look more often. PLUGINS.md ("Found on GitHub") explains it for plugin makers.

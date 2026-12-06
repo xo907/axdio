@@ -429,13 +429,18 @@ The Store shows more when a catalog says more. All of these are optional:
 | `version`, `added`, `updated` | Its newest version, and dates like `2026-12-05`. |
 | `axdio`, `axdio_max` | The oldest and newest Axdio it works with. Servers that are too old can't install it; newer ones than `axdio_max` are warned. |
 | `api` | The plugin interface it needs (`2`). |
-| `size`, `sha256` | The size in bytes and the SHA-256 checksum of the download in `source`. |
+| `size`, `sha256` | The size in bytes and the SHA-256 checksum of the download in `source`. When `sha256` is given, the Store checks the download against it and won't install one that doesn't match. |
 | `adds` | What it adds, as in its manifest: `{"server": true, "app": true, "admin": false, "share": false, "settings": true, "jobs": false, "requires": ["requests>=2.31"]}`. Shown before it's installed. |
-| `versions` | Its versions, newest first or not: `[{"version": "1.2.0", "date": "2026-11-28", "notes": "- What changed", "axdio": "2.20.0", "sha256": "…", "size": 3502}]`. Notes can use `-` lists, `**bold**` and `` `code` ``. |
+| `versions` | Its versions, newest first or not: `[{"version": "1.2.0", "date": "2026-11-28", "notes": "- What changed", "axdio": "2.20.0", "source": "packages/my-plugin-1.2.0.zip", "sha256": "…", "size": 3502}]`. Notes can use `-` lists, `**bold**` and `` `code` ``. A version's `source` and `sha256` are its own download and its checksum. |
 
 Links can be relative to the catalog (`"icon": "icons/my-plugin.png"`, `"source": "packages/my-plugin.zip"`). Links
 must be `https://`. Pictures and READMEs are fetched by the Axdio server, not by the admin's browser; pictures only when
 they really are pictures, at most 4 MB each.
+
+Admins can install any listed version from the plugin's Store page, to go back to an older one. A version needs its own
+`source`, unless the plugin comes from a GitHub, GitLab or Codeberg repository (then it's the tag `v1.2.0` or `1.2.0`)
+or from PyPI. When the newest version needs a newer Axdio than the server runs, **Install** offers the newest one that
+works there. The plugin's `id` in the catalog must be the id in the download, or it isn't installed.
 
 Axdio's catalog holds the example plugins. `python3 catalog/build.py` packs them into `catalog/packages/` and fills in
 their version, size, checksum and `adds`; the tests check that it's current.

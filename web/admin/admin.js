@@ -799,6 +799,9 @@ function addPluginDialog(pre = {}) {
         p.adds.app && 'Add scripts and styles to the player, which run in every listener\'s browser',
         p.adds.admin && 'Add pages or scripts to this admin panel', p.adds.share && 'Add scripts or styles to shared song, album and artist pages',
         p.adds.settings && 'Add settings', p.requires && p.requires.length && `Install ${plural(p.requires.length, 'Python package')}: ${p.requires.slice(0, 6).join(', ')}${p.requires.length > 6 ? '…' : ''}`].filter(Boolean);
+      const sv = p.store, older = sv && !sv.newest, warn = sv && sv.compat && sv.compat.level === 'warn';
+      const sum = p.checksum === 'ok' ? `<span class="badge ok">${ic('check', 'sm')}Matches</span> <span class="dim">the checksum its catalog gives</span>`
+        : p.checksum === 'none' ? '<span class="dim">Not checked: its catalog gives no checksum</span>' : '';
       const rep = p.replaces ? `<div class="callout" style="margin:0"><span>${esc(p.name)} ${esc(p.replaces.version || '')} is installed${p.replaces.same_source ? '' : ` from ${esc(p.replaces.source)}`}. This ${p.replaces.version === p.version ? 'installs it again' : `replaces it with ${esc(p.version)}`}${p.replaces.same_source ? '' : ` from ${esc(p.source)}`}; its settings and saved data are kept.</span></div>` : '';
       form.innerHTML = `<h3>Install ${esc(p.name)}?</h3><div class="m-b">
         <div class="plug-pv"><div class="t">${esc(p.name)} <span class="badge">${esc(p.version || '?')}</span>${p.private ? ` <span class="badge">${ic('lock', 'sm')} private</span>` : ''}</div>
@@ -806,11 +809,13 @@ function addPluginDialog(pre = {}) {
           <dl class="kv"><dt>From</dt><dd>${p.source_url ? `<a class="link" href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.source)}</a>` : esc(p.source)}</dd>
           ${p.author ? `<dt>Made by</dt><dd>${esc(p.author)}</dd>` : ''}${p.license ? `<dt>License</dt><dd>${esc(p.license)}</dd>` : ''}
           ${p.homepage ? `<dt>Website</dt><dd><a class="link" href="${esc(p.homepage)}" target="_blank" rel="noopener">${esc(p.homepage.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a></dd>` : ''}
-          ${p.id ? `<dt>Id</dt><dd class="mono">${esc(p.id)}</dd>` : ''}</dl></div>
+          ${p.id ? `<dt>Id</dt><dd class="mono">${esc(p.id)}</dd>` : ''}${sum ? `<dt>Download</dt><dd>${sum}</dd>` : ''}</dl></div>
         ${does.length ? `<div><b style="color:var(--text);font-size:13px">It will</b><ul class="plug-does">${does.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
         ${rep}
+        ${older ? `<div class="callout" style="margin:0"><span>${esc(sv.version)} isn't the newest version. Automatic updates would replace it with the newest one, so they start turned off.</span></div>` : ''}
+        ${warn ? `<div class="callout" style="margin:0"><span>${esc(sv.compat.why)}</span></div>` : ''}
         <div class="callout bad" style="margin:0"><span><b>Only install plugins you trust.</b> Plugins can do anything on this server and in listeners' browsers. Axdio's makers haven't checked this one.</span></div>
-        ${p.source_type === 'upload' ? '' : `<label class="check"><input type="checkbox" name="auto"${p.replaces && p.replaces.auto_update ? ' checked' : ''}> Keep it up to date automatically</label>`}
+        ${p.source_type === 'upload' ? '' : `<label class="check"><input type="checkbox" name="auto"${p.replaces && p.replaces.auto_update && !older ? ' checked' : ''}> Keep it up to date automatically</label>`}
         <label>Your admin password<input class="input" name="password" type="password" autocomplete="current-password"></label>
         <div class="m-err" role="alert"></div></div>
         <div class="m-f"><button type="button" class="btn ghost" data-back>Back</button><button type="submit" class="btn danger solid">Install</button></div>`;
@@ -820,12 +825,18 @@ function addPluginDialog(pre = {}) {
       const t = e.target.closest('[data-tab]');
       if (t) { tab = t.dataset.tab; form.querySelectorAll('[data-tab]').forEach(b => { b.classList.toggle('on', b === t); b.setAttribute('aria-selected', b === t); }); form.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== tab; }); const i = form.querySelector(`[data-pane="${tab}"] input`); if (i) i.focus(); err(''); return; }
       if (e.target.closest('[data-x]')) close(null);
-      if (e.target.closest('[data-back]')) step1();
+      if (e.target.closest('[data-back]')) { if (pre.store) close(null); else step1(); }
     });
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const btn = form.querySelector('[type=submit]');
       err('');
+      if (!preview && pre.store) {
+        btn.disabled = true; btn.textContent = 'Downloading…';
+        try { step2(await api(`/api/admin/v2/plugins/store/${encodeURIComponent(pre.store.key)}/inspect`, { version: pre.store.version || '' })); }
+        catch (ex) { btn.disabled = false; btn.textContent = 'Try again'; err(ex.message); }
+        return;
+      }
       if (!preview) {
         let body;
         if (tab === 'file') {
@@ -861,7 +872,7 @@ function addPluginDialog(pre = {}) {
     document.addEventListener('keydown', onKey, true);
     $('#layer').appendChild(back);
     step1();
-    if (pre.auto && pre.link) form.requestSubmit();
+    if (pre.auto && (pre.link || pre.store)) form.requestSubmit();
   });
 }
 async function addCatalogDialog() {
@@ -1019,6 +1030,12 @@ document.addEventListener('input', e => {
 });
 
 /* A plugin's page in the Store */
+// Whether version a is newer than b (numbers compared part by part, like the server does).
+function vNewer(a, b) {
+  const x = String(a).match(/\d+/g) || [], y = String(b).match(/\d+/g) || [];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (+x[i] || 0) - (+y[i] || 0); if (d) return d > 0; }
+  return false;
+}
 function drawStoreDetail(root, key) {
   const p = STORE.plugins.find(x => x.key === key);
   if (!p) { root.innerHTML = `<a class="store-back" href="#/store">${ic('back', 'sm')}Plugin Store</a><section class="card"><div class="empty" style="padding:40px 22px">That plugin isn't in the Store any more. Its catalog may have dropped it, or been turned off.</div></section>`; return; }
@@ -1060,7 +1077,8 @@ function drawStoreDetail(root, key) {
       <section class="card"><div class="card-h"><h2>About</h2><span class="sub" id="st-readme-link"></span></div><div class="card-b"><div class="md" id="st-readme"><p class="muted">Loading…</p></div></div></section>
       ${versions.length ? `<section class="card"><div class="card-h"><h2>Versions</h2></div><div class="card-b flush list">${versions.map(v => `<div class="li" style="align-items:flex-start"><div class="grow">
         <div class="t">${esc(v.version)}${v.version === p.version ? ' <span class="badge">Newest</span>' : ''}${inst && inst.version === v.version ? ' <span class="badge ok">Installed</span>' : ''}<span class="dim" style="font-weight:500;font-size:12.5px;margin-left:8px">${esc(storeDate(v.date))}</span></div>
-        ${v.notes ? `<div class="notes" style="margin-top:4px">${mdLite(v.notes)}</div>` : ''}${v.axdio ? `<div class="s dim">Needs Axdio ${esc(v.axdio)}</div>` : ''}</div></div>`).join('')}</div></section>` : ''}
+        ${v.notes ? `<div class="notes" style="margin-top:4px">${mdLite(v.notes)}</div>` : ''}${v.axdio ? `<div class="s dim">Needs Axdio ${esc(v.axdio)}</div>` : ''}</div>
+        ${p.versions.length && v.version !== p.version && (v.source || /^(pypi:|https:\/\/(github\.com|gitlab\.com|codeberg\.org)\/)/.test(p.source)) && !(inst && inst.version === v.version) && !(v.axdio && vNewer(v.axdio, STORE.version)) && !block ? `<button class="btn ghost sm" data-act="store-version" data-key="${esc(p.key)}" data-v="${esc(v.version)}"${running ? ' disabled' : ''}>${inst ? 'Switch to this' : 'Install this'}</button>` : ''}</div>`).join('')}</div></section>` : ''}
     </div><div class="stack">
       <section class="card"><div class="card-h"><h2>Details</h2></div><div class="card-b"><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div></section>
       <section class="card"><div class="card-h"><h2>What it can do</h2></div><div class="card-b">
@@ -1143,12 +1161,10 @@ async function storeAction(act, b) {
       break;
     }
     case 'store-shot': if (p) storeShot(p, +b.dataset.i); break;
-    case 'store-install': if (p) addPluginDialog({ link: p.source, auto: true, stay: true }); break;
-    case 'store-update':
-      if (!p) break;
-      if (p.installed.same_source) api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { action: 'update' }).then(() => loadStore().then(drawStore), fail);
-      else addPluginDialog({ link: p.source, auto: true, stay: true });
-      break;
+    // From the Store, a plugin is downloaded through its Store entry: the download is checked against its catalog's
+    // checksum, and the review screen shows that before anything is installed.
+    case 'store-install': case 'store-update': if (p) addPluginDialog({ store: { key: p.key }, auto: true, stay: true }); break;
+    case 'store-version': if (p) addPluginDialog({ store: { key: p.key, version: b.dataset.v }, auto: true, stay: true }); break;
     case 'store-onoff':
       if (!p) break;
       try {
