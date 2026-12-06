@@ -1,6 +1,8 @@
 # Changelog
 
-## 2.26.0 (and Axdio for Windows 1.2.0)
+## 2.26.0
+
+Axdio for Windows 1.2.0 comes with this release (switching servers, below).
 
 - **External music in listening parties.** Songs from the Downloader (or another library source) that aren't in the library yet can now be played and queued in a party like any other song, and everyone in the party hears them in sync, with their artwork, also friends who can't use External music in the player themselves. Only people who may use External music can add it. Admins can keep parties to the library's music: **Features → External music in listening parties**.
 - **No more External label on every song from a library source.** Songs from the Downloader (or another library source) that aren't in the library yet now look like any other song in lists, search and menus, on computers and phones; the **Get** button still shows which ones you can add. Admins who'd like the label back can turn on **Mark External songs** (Maintenance page, under Library scanning).
