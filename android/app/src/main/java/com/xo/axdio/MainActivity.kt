@@ -228,6 +228,8 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                 Snackbar(it, containerColor = Color.White, contentColor = Color.Black, shape = MaterialTheme.shapes.medium)
             }
             SharedSheets()
+            // Another of this account's devices asking for the message keys: answered from wherever the app is.
+            com.xo.axdio.ui.screens.LinkRequestDialog()
         }
     }
 }

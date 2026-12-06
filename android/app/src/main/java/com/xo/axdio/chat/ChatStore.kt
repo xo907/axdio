@@ -48,6 +48,8 @@ data class Msg(
 data class ConvState(
     val members: List<String>, val ok: Boolean, val problem: String, val admin: String = "", val name: String = "",
     val title: Map<String, Any?>? = null, val here: Boolean = false, val invite: Boolean = false, val elsewhere: Boolean = false, val waiting: Boolean = false,
+    /** A secret chat whose own banner says why it can't be used yet (an invite, or waiting for the other side). */
+    val quiet: Boolean = false,
 )
 
 class Conv(val raw: Map<String, Any?>, val st: ConvState, val people: Map<String, Person>, val preview: Msg?) {
@@ -82,6 +84,10 @@ data class Thread(
 /** A device of the same account asking for the message keys (this phone, while it's being linked). */
 class LinkRequest(val id: String, val eph: KeyPair, val pub: String, val expires: Long, val code: String)
 
+/** A new device of this account asking for the message keys, as a phone that has them sees it. [code] is what the
+ *  asking screen shows too; [device] is the server's description of it ("Windows PC (Chrome)"). */
+class LinkAsk(val id: String, val pub: String, val device: String, val code: String)
+
 class ChatStore(private val context: Context, private val prefs: Prefs, private val api: Api) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(E2State.OFF)
@@ -104,6 +110,11 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
     private var device: DeviceKeys? = null
     private var forUser = ""
     private var pulseC = -1L
+    private var pulseL = -1L
+    private val seenLinks = mutableSetOf<String>()
+    private val _linkAsk = MutableStateFlow<LinkAsk?>(null)
+    /** A link request waiting for an answer on this phone (shown wherever the app is), or null. */
+    val linkAsk: StateFlow<LinkAsk?> = _linkAsk
     var pending: LinkRequest? = null; private set
     /** What this server lets people send in messages (photos, videos, voice), or null when it allows none. */
     @Volatile var mediaLimits: MediaLimits? = null; private set
@@ -145,7 +156,7 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
     }
 
     private fun reset() {
-        me = null; vault = null; device = null; pins = mutableMapOf(); pending = null; pulseC = -1
+        me = null; vault = null; device = null; pins = mutableMapOf(); pending = null; pulseC = -1; pulseL = -1; seenLinks.clear(); _linkAsk.value = null
         keys.clear(); threads.clear(); queue.clear(); queued.clear(); mediaLimits = null; media.clear()
         _convs.value = emptyList(); _ready.value = false; _unread.value = 0; _friends.value = emptyList()
     }
@@ -210,6 +221,35 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         st
     }
     fun cancelLink() { pending = null }
+
+    /** New devices of this account waiting for the keys (web: E2EE.links). Only a phone that has them is asked. */
+    private suspend fun links(): List<LinkAsk> = withContext(Dispatchers.IO) {
+        if (_state.value != E2State.READY) return@withContext emptyList()
+        (get("/api/chat/links").list("links") ?: emptyList()).mapNotNull { l ->
+            @Suppress("UNCHECKED_CAST") val m = l as? Map<String, Any?> ?: return@mapNotNull null
+            val pub = m.str("pub") ?: return@mapNotNull null
+            val code = runCatching { E2ee.linkCode(pub) }.getOrNull() ?: return@mapNotNull null
+            LinkAsk(m.str("id") ?: return@mapNotNull null, pub, m.str("device").orEmpty(), code)
+        }
+    }
+    /** Shows the newest request this phone hasn't asked about yet (web: E2EE.checkLinks). */
+    private suspend fun checkLinks() {
+        val fresh = runCatching { links() }.getOrNull()?.filter { it.id !in seenLinks } ?: return
+        fresh.forEach { seenLinks += it.id }
+        if (fresh.isNotEmpty() && _linkAsk.value == null) _linkAsk.value = fresh.first()
+    }
+    /** Approve: the account's keys (and recovery key) go to the asking device, sealed to the key only it holds. */
+    suspend fun approveLink(l: LinkAsk) = withContext(Dispatchers.IO) {
+        val id = me ?: throw ApiException("Unlock private messages on this phone first.")
+        if (_linkAsk.value?.id == l.id) _linkAsk.value = null
+        post("/api/chat/link/" + android.net.Uri.encode(l.id) + "/approve", E2ee.approveLink(id, l.id, l.pub, user))
+    }
+    suspend fun denyLink(l: LinkAsk) = withContext(Dispatchers.IO) {
+        if (_linkAsk.value?.id == l.id) _linkAsk.value = null
+        post("/api/chat/link/" + android.net.Uri.encode(l.id) + "/deny", emptyMap())
+    }
+    /** Closed without answering: it stays pending (another device can still answer it) and isn't asked about again here. */
+    fun dismissLink() { _linkAsk.value = null }
 
     /* ---- Contacts' keys ---- */
 
@@ -287,21 +327,8 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
     private fun secretState(raw: Map<String, Any?>, members: List<String>, people: Map<String, Person>): ConvState {
         val other = members.firstOrNull { it != user }.orEmpty()
         @Suppress("UNCHECKED_CAST") val devs = (raw.map("devices") ?: emptyMap()).mapValues { it.value as? Map<String, Any?> }
-        val name = people[other]?.name ?: other
-        val d = if (_state.value == E2State.READY) dev() else null
-        val here = d != null && devs[user]?.str("id") == d.id
-        val invite = devs[user] == null
-        val elsewhere = devs[user] != null && !here
-        val waiting = devs[other] == null
-        val base = ConvState(members, true, "", here = here, invite = invite, elsewhere = elsewhere, waiting = waiting)
-        if (_state.value == E2State.READY && devs.any { (u, dv) -> !trusted(u, dv) })
-            return base.copy(ok = false, problem = "This secret chat's device keys can't be verified, so it isn't safe to use.")
-        return when {
-            invite -> base.copy(ok = false, problem = "$name started a secret chat. Open it to read and reply on this phone.")
-            elsewhere -> base.copy(ok = false, problem = "This secret chat is open on another of your devices.")
-            waiting -> base.copy(ok = false, problem = "Waiting for $name to open this secret chat on their device.")
-            else -> base
-        }
+        val ready = _state.value == E2State.READY
+        return SecretChat.state(user, members, if (ready) dev()?.id else null, devs, people[other]?.name ?: other, if (ready) ::trusted else null)
     }
 
     private fun merge(raw: Map<String, Any?>): Conv {
@@ -333,6 +360,8 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         val c = p.long("c") ?: 0
         if (c != pulseC || !_ready.value) { pulseC = c; if (_state.value == E2State.READY) { refresh(); if (cid != null) pull(cid) } }
         else if (queue.values.any { q -> q.value.any { it.failed } }) retryQueue()
+        val l = p.long("l") ?: 0
+        if (l != pulseL) { pulseL = l; if ((p.long("links") ?: 0) > 0 && _state.value == E2State.READY) checkLinks() }
     }
 
     /* ---- Keys ---- */
@@ -576,6 +605,29 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
 
     /** Opens (or makes) the conversation with a friend. */
     suspend fun dm(username: String): Conv = merge(withContext(Dispatchers.IO) { post("/api/chat/dm", mapOf("username" to username)) })
+
+    /* ---- Secret chats: one device on each side, and on this side it's this phone ---- */
+
+    /** What this phone tells the server and the other person about its own keys, vouched for by the account key. */
+    private fun deviceCard(): LinkedHashMap<String, Any?> {
+        val id = me ?: throw ApiException("Unlock private messages on this phone first.")
+        val d = dev() ?: throw ApiException("This phone couldn't make keys for secret chats.")
+        return d.card(user, id, KeyVault.DEVICE_LABEL)
+    }
+    /** Starts a secret chat with a friend: readable only on this phone and on the one device they open it on (web: Chat.secret). */
+    suspend fun secret(username: String): Conv = withContext(Dispatchers.IO) {
+        if (_state.value != E2State.READY) throw ApiException("Unlock private messages on this phone first.")
+        merge(post("/api/chat/secret", mapOf("username" to username, "device" to deviceCard())))
+    }
+    /** Opens a secret chat someone started, here: from now on it's readable only on this phone on this side (web: Chat.acceptSecret). */
+    suspend fun acceptSecret(cid: String): Conv {
+        if (_state.value != E2State.READY) throw ApiException("Unlock private messages on this phone first.")
+        val raw = try { withContext(Dispatchers.IO) { post("/api/chat/$cid/accept", mapOf("device" to deviceCard())) } }
+        catch (e: ApiException) { if (e.status == 409) refresh(); throw e }
+        val c = merge(raw)
+        runCatching { load(cid) }
+        return c
+    }
 
     /* ---- Friends, new groups and group changes ---- */
 

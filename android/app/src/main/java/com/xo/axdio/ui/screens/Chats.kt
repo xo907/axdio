@@ -477,6 +477,7 @@ fun ThreadScreen(cid: String) {
                     IconButton(onClick = { infoOpen = true }) { Icon(Icons.Rounded.MoreVert, if (c.kind == "group") "Group info" else "More", tint = TextMid) }
                 }
             } }) { app.nav.popBackStack() }
+        if (c != null && c.secret && state == E2State.READY) SecretBanner(c, scope)
         Box(Modifier.weight(1f)) {
             if (c == null || !th.loaded) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (err.isNotEmpty()) Text(err, color = TextMid, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center) else CircularProgressIndicator()
@@ -535,7 +536,8 @@ fun ThreadScreen(cid: String) {
             }
         }
         val problem = if (c == null) "" else remember(c, pinsVer, state) { chat.sendProblem(c) }
-        if (problem.isNotEmpty()) Note(problem, Modifier.padding(12.dp))
+        val quiet = c != null && c.secret && state == E2State.READY && c.st.quiet
+        if (problem.isNotEmpty()) { if (!quiet) Note(problem, Modifier.padding(12.dp)) }
         else if (c != null && recorder != null) RecordingBar(recorder!!) { finishRecording(it) }
         else if (c != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val lim = chat.mediaLimits
@@ -636,6 +638,10 @@ private fun ChatInfo(c: Conv, scope: kotlinx.coroutines.CoroutineScope, onVerify
                     SheetItem(Icons.Rounded.PersonAdd, "Add people") { adding = true; sheet = false }
                     SheetItem(Icons.Rounded.Edit, "Rename group") { renaming = true; sheet = false }
                 }
+            }
+            if (!group && !c.secret && chat.state.value == E2State.READY && c.peer(me).isNotEmpty()) SheetItem(Icons.Rounded.Lock, "Start a secret chat") {
+                sheet = false; onClose()
+                act { val s = chat.secret(c.peer(me)); app.go("chat/" + s.id) }
             }
             SheetItem(Icons.Rounded.Delete, "Clear chat") {
                 sheet = false
@@ -777,6 +783,62 @@ private fun Note(text: String, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(6.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = TextMid, textAlign = TextAlign.Center)
     }
+}
+
+/** A secret chat's own line under the top bar (web: secretBanner): an invite to open it on this phone, or which two
+ *  devices it lives on. */
+@Composable
+private fun SecretBanner(c: Conv, scope: kotlinx.coroutines.CoroutineScope) {
+    val app = LocalApp.current
+    val st = c.st
+    if (!st.quiet && !(st.here && st.ok)) return   // keys that can't be verified: the note under the chat says so instead
+    val peer = c.peer(chat.user)
+    val name = c.person(peer).name
+    var busy by remember(c.id) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).clip(RoundedCornerShape(12.dp)).background(Surface2)
+        .padding(start = 14.dp, end = if (st.invite) 4.dp else 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp), tint = TextMid)
+        Spacer(Modifier.width(10.dp))
+        if (st.invite) {
+            Text("A secret chat works on one device on each side. Open it here and it will only ever be readable on this phone.",
+                style = MaterialTheme.typography.bodySmall, color = TextHi, modifier = Modifier.weight(1f))
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    runCatching { chat.acceptSecret(c.id) }
+                        .onSuccess { app.repo.toast("Opened here. This secret chat now lives on this phone") }
+                        .onFailure { app.repo.toast(it.message ?: "Couldn't open it here") }
+                    busy = false
+                }
+            }) { Text("Open here") }
+        } else {
+            val label = c.devices[peer]?.get("label") as? String
+            Text("Secret chat · only on this phone" + (if (c.devices[peer] != null) " and $name's ${label?.takeIf { it.isNotBlank() } ?: "device"}" else ". $name hasn't opened it yet") +
+                ". Your other devices can't read it.", style = MaterialTheme.typography.bodySmall, color = TextHi, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/** Another of this account's devices asking for the message keys (web: linkRequestDialog). Shown over any screen;
+ *  closing it without answering leaves the request for another device to answer. */
+@Composable
+fun LinkRequestDialog() {
+    val app = LocalApp.current
+    val ask by chat.linkAsk.collectAsState()
+    val l = ask ?: return
+    val scope = rememberCoroutineScope()
+    AlertDialog(onDismissRequest = { chat.dismissLink() }, containerColor = Surface1,
+        title = { Text("Link a new device?") },
+        text = {
+            Column {
+                Text("${l.device.ifBlank { "A device" }} wants to read and send your private messages. Approve only if you're signing in there yourself and it shows:")
+                Text(l.code, style = MaterialTheme.typography.headlineMedium, color = TextHi, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { scope.launch { runCatching { chat.approveLink(l) }.onSuccess { app.repo.toast("Device approved") }.onFailure { app.repo.toast(it.message ?: "Couldn't approve it") } } }) { Text("Approve") } },
+        dismissButton = { TextButton(onClick = { scope.launch { runCatching { chat.denyLink(l) }.onSuccess { app.repo.toast("Request declined") }.onFailure { app.repo.toast(it.message ?: "Couldn't decline it") } } }) { Text("Decline", color = TextMid) } },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
