@@ -17,6 +17,9 @@ jobs:
             node --check "$f"
           done
 
+      - name: Web chat encryption still runs for the Android cross-check
+        run: node android/tools/e2ee/webcheck.mjs gen /tmp/web-vectors.json
+
       - name: Build the image
         run: docker build -t axdio:test .
 
