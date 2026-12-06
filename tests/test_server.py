@@ -1067,11 +1067,12 @@ class TestPlugins(Base):
             st = server.plugins_state(); st["checked"] = time.time(); server.plugins_save(st)   # no update checks behind the tests' back
         return v
 
-    def install(self, a, body=None, files=None, password="admin-password-1", auto_update=None, ok=True):
+    def install(self, a, body=None, files=None, password=None, auto_update=None, ok=True):
         r = a.post("/api/admin/v2/plugins/inspect", data=files, content_type="multipart/form-data") if files else a.post("/api/admin/v2/plugins/inspect", json=body)
         self.assertEqual(r.status_code, 200, r.get_json())
         pv = r.get_json()
-        r = a.post("/api/admin/v2/plugins/install", json={"preview": pv["preview"], "password": password, **({} if auto_update is None else {"auto_update": auto_update})})
+        self.assertEqual(pv["ask_password"], bool(password))
+        r = a.post("/api/admin/v2/plugins/install", json={"preview": pv["preview"], **({"password": password} if password else {}), **({} if auto_update is None else {"auto_update": auto_update})})
         self.assertEqual(r.status_code, 200, r.get_json())
         v = self.wait_job(a)
         if ok: self.assertEqual(v["job"]["state"], "done", v["job"])
@@ -1164,12 +1165,17 @@ class TestPlugins(Base):
         anon = server.app.test_client()
         data = zip_of(EXAMPLES / "hello")
         import io
+        # With Security → "Ask for my password before installing plugins" on, installing asks for the admin's password
+        # (off by default: self.install() installs without one).
+        self.addCleanup(server.cfg_save, {"plugins_ask_password": False})
+        server.cfg_save({"plugins_ask_password": True})
         r = a.post("/api/admin/v2/plugins/inspect", data={"file": (io.BytesIO(data), "hello.zip")}, content_type="multipart/form-data")
         pv = r.get_json()
         self.assertEqual((pv["id"], pv["name"], pv["version"], pv["source"]), ("hello", "Hello", "1.0.0", "Uploaded file · hello.zip"))
         self.assertEqual(pv["adds"], {"server": True, "app": True, "admin": False, "share": False, "settings": True})
         self.assertNotIn("replaces", pv)
-        # Installing asks for the admin's password again.
+        self.assertTrue(pv["ask_password"])
+        self.assertEqual(a.post("/api/admin/v2/plugins/install", json={"preview": pv["preview"]}).status_code, 403)
         r = a.post("/api/admin/v2/plugins/install", json={"preview": pv["preview"], "password": "wrong"})
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.c.get("/api/plugins/hello/stats").status_code, 404)
@@ -1181,6 +1187,7 @@ class TestPlugins(Base):
         self.assertEqual(h["settings"], ["hello"])
         self.assertTrue((server.PLUGIN_LOCAL / "hello" / "server.py").is_file())
         self.assertEqual(a.post("/api/admin/v2/plugins/install", json={"preview": pv["preview"], "password": "admin-password-1"}).status_code, 400)   # used up
+        server.cfg_save({"plugins_ask_password": False})
         # Its route, for signed-in listeners only, and the play event it counts.
         self.assertEqual(anon.get("/api/plugins/hello/stats").status_code, 401)
         self.assertEqual(self.c.get("/api/plugins/hello/stats", headers=hu).get_json(), {"user": "hellofan", "plays": 0, "greeting": "Hello"})

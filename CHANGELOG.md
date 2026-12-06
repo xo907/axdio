@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **No more password to install a plugin.** Installing a plugin from the **Plugin Store**, a link, a file or a folder no longer asks for your admin password: the install screen still shows what the plugin is, where it comes from, what it will be able to do and whether its download matched its catalog's checksum, and nothing is installed until you press **Install**. If you'd rather type your password each time, turn on **Security → Ask for my password before installing plugins**. Updating and going back to an earlier version work as before.
+
 ## Android 1.8.1
 
 - **Messages has its own tab.** **Messages** sits in the bottom bar next to Your Library, with the number of unread messages on it, so your chats are one tap away from anywhere. It shows when the server has private messages turned on.

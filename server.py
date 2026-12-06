@@ -15,7 +15,7 @@ from functools import wraps
 from collections import Counter
 import zlib
 
-from flask import Flask, render_template, request, jsonify, Response, send_file, abort, redirect, session, url_for, g
+from flask import Flask, render_template, request, jsonify, Response, send_file, abort, redirect, session, url_for, g, has_request_context
 
 try:
     from mutagen.flac import FLAC
@@ -4451,6 +4451,8 @@ ADMIN_SCHEMA = [
         {"key": "trust_proxy", "type": "bool", "label": "Behind a reverse proxy", "default": True,
          "help": "Read the visitor's address from X-Forwarded-For. Turn off if the server is exposed directly, so addresses can't be spoofed."},
         {"key": "login_max_attempts", "type": "number", "label": "Failed logins before a 15-minute lockout", "default": 10, "min": 3, "max": 100},
+        {"key": "plugins_ask_password", "type": "bool", "label": "Ask for my password before installing plugins", "default": False,
+         "help": "Installing a plugin always shows what it is, where it comes from and what it can do, and waits for you to confirm. Turn this on to also type your admin password each time."},
         {"key": "metrics_token", "type": "secret-text", "label": "Prometheus metrics token", "default": "", "max": 64,
          "help": "Set a token (letters and numbers) to expose /metrics for Prometheus or Grafana Agent; send it as a Bearer token. Empty keeps /metrics off."},
     ]},
@@ -11481,7 +11483,8 @@ def preview_plugin(src, token=None, upload=None, sha256=None, want=None, store=N
                              "pin": pin}
     rec = plugin_record(info["id"]) if info.get("id") else None
     out = {k: v for k, v in info.items() if k not in ("manifest", "build_backend", "module")}
-    out.update(preview=key, source=source_label(src), source_url=source_page(src), source_type=src["type"], private=bool(token))
+    out.update(preview=key, source=source_label(src), source_url=source_page(src), source_type=src["type"], private=bool(token),
+               ask_password=install_asks_password())
     # Whether the download was checked: "ok" (it matches its catalog's checksum), "none" (the catalog gives none), or
     # None (not from a catalog, or from PyPI, which checks its own downloads).
     out["checksum"] = ("ok" if sha256 else "none") if store is not None and src["type"] != "pypi" else None
@@ -11670,6 +11673,15 @@ def check_for_store(src, token=None, upload=None):
     stage, root, ref = fetch_plugin(src, token, upload=upload, got=got)
     try: return publish_check(root, src, ref, got or None, token)
     finally: shutil.rmtree(stage, ignore_errors=True)
+
+def install_asks_password():
+    """Whether installing a plugin asks for the admin's password (Security → "Ask for my password before installing
+    plugins", off by default: the install screen's notice is confirmed either way). Admins who only sign in with
+    Discord have no password to type."""
+    if not cfg().get("plugins_ask_password"): return False
+    if not has_request_context() or session.get("admin_kind") != "user": return True
+    with users_lock: rec = users_data.get(session.get("admin_user"))
+    return not (rec and rec.get("password_login") is False)
 
 def _admin_password_ok(pw):
     """The signed-in admin's password: installing code on the server asks for it again."""
@@ -13213,11 +13225,12 @@ def av2_plugins_install():
     d = _json()
     pv = _plugin_previews.get(str(d.get("preview") or ""))
     if not pv: return jsonify({"error": "Look the plugin up again: that was more than an hour ago, or the server restarted."}), 400
-    ip = client_ip()
-    if login_locked(ip): return jsonify({"error": LOCKED_MSG}), 429
-    if not _admin_password_ok(d.get("password")):
-        login_failed(ip, admin_name(), "plugin install")
-        return jsonify({"error": "That isn't your admin password."}), 403
+    if install_asks_password():
+        ip = client_ip()
+        if login_locked(ip): return jsonify({"error": LOCKED_MSG}), 429
+        if not _admin_password_ok(d.get("password")):
+            login_failed(ip, admin_name(), "plugin install")
+            return jsonify({"error": "That isn't your admin password."}), 403
     pid = pv["info"].get("id") or "pypi:" + pv["src"].get("package", "")
     auto = bool(d["auto_update"]) if "auto_update" in d and pv["src"]["type"] != "upload" else None     # None: as it was
     try: start_plugin_job(pid, "install", admin_name(), preview=pv, auto_update=auto)

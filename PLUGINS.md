@@ -7,7 +7,8 @@ events, scheduled jobs and storage of its own. Anyone can make one and publish i
 
 Plugins aren't part of Axdio, and Axdio doesn't check them. A plugin's server code runs inside the server with the same
 access as Axdio itself, and its player scripts run in every listener's browser. That's why only admins can install
-plugins, and why installing one asks for the admin's password again.
+plugins, and why installing one first shows what it is, where it comes from and what it can do, and waits for the
+admin to confirm (with their password too, when **Security → Ask for my password before installing plugins** is on).
 
 - [A first plugin](#a-first-plugin)
 - [axdio-plugin.json](#axdio-pluginjson)
@@ -426,7 +427,7 @@ The smallest catalog:
 ```
 
 `source` is what an admin would paste into **Add a plugin**: a repository, a link to a .zip or .tar.gz, or
-`pypi:package-name`. Installing from a catalog still shows what the plugin is, and asks for the admin's password.
+`pypi:package-name`. Installing from a catalog still shows what the plugin is and waits for the admin to confirm.
 
 The Store shows more when a catalog says more. All of these are optional:
 

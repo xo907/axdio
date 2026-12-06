@@ -290,7 +290,7 @@ An admin can also add them on the **Plugins** page (**Add a plugin**) from:
 - a folder inside the container (for making plugins);
 - PyPI (`pypi:package-name`).
 
-Axdio first shows what the plugin is and what it will be able to do, and installs it after you type your admin password.
+Axdio first shows what the plugin is and what it will be able to do, and installs it once you confirm (turn on **Security → Ask for my password before installing plugins** to type your admin password each time too).
 Plugins live in `config/plugins`, so they survive restarts and image updates. On the Plugins page you can also:
 - turn a plugin off without removing it;
 - keep it up to date automatically (from its repository's release tags, checked every 24 hours by default), or update

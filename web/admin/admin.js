@@ -815,7 +815,8 @@ async function removePluginDialog(p) {
   if (!v) return;
   return api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { action: 'remove', delete_data: v.data }).then(d => (ST.page === 'plugins' ? loadPlugins(d) : (PLUG = d)), fail);
 }
-// Adding a plugin: where it comes from, then what it is, then the admin's password.
+// Adding a plugin: where it comes from, then what it is (confirmed with Install; the admin's password too when
+// Security → "Ask for my password before installing plugins" is on).
 function addPluginDialog(pre = {}) {
   return new Promise(resolve => {
     const back = document.createElement('div');
@@ -866,10 +867,10 @@ function addPluginDialog(pre = {}) {
         ${warn ? `<div class="callout" style="margin:0"><span>${esc(sv.compat.why)}</span></div>` : ''}
         <div class="callout bad" style="margin:0"><span><b>Only install plugins you trust.</b> Plugins can do anything on this server and in listeners' browsers. Axdio's makers haven't checked this one.</span></div>
         ${p.source_type === 'upload' ? '' : `<label class="check"><input type="checkbox" name="auto"${p.replaces && p.replaces.auto_update && !older ? ' checked' : ''}> Keep it up to date automatically</label>`}
-        <label>Your admin password<input class="input" name="password" type="password" autocomplete="current-password"></label>
+        ${p.ask_password ? '<label>Your admin password<input class="input" name="password" type="password" autocomplete="current-password"></label>' : ''}
         <div class="m-err" role="alert"></div></div>
         <div class="m-f"><button type="button" class="btn ghost" data-back>Back</button><button type="submit" class="btn danger solid">Install</button></div>`;
-      form.elements.password.focus();
+      (form.elements.password || form.querySelector('[type=submit]')).focus();
     };
     form.addEventListener('click', e => {
       const t = e.target.closest('[data-tab]');
@@ -908,15 +909,15 @@ function addPluginDialog(pre = {}) {
         catch (ex) { btn.disabled = false; btn.textContent = 'Look it up'; err(/\(413\)/.test(ex.message) ? 'That file is too big.' : ex.message); }
         return;
       }
-      const pw = form.elements.password.value;
-      if (!pw) { err('Type your admin password to install it.'); return; }
+      const pw = form.elements.password ? form.elements.password.value : '';
+      if (form.elements.password && !pw) { err('Type your admin password to install it.'); return; }
       btn.disabled = true; btn.textContent = 'Installing…';
       try {
-        const d = await api('/api/admin/v2/plugins/install', Object.assign({ preview: preview.preview, password: pw }, form.elements.auto ? { auto_update: form.elements.auto.checked } : {}));
+        const d = await api('/api/admin/v2/plugins/install', Object.assign({ preview: preview.preview }, pw ? { password: pw } : {}, form.elements.auto ? { auto_update: form.elements.auto.checked } : {}));
         close(true);
         if (pre.stay && ST.page.split('/')[0] === 'store') { PLUG = d; loadStore().then(drawStore).catch(() => {}); }
         else if (ST.page !== 'plugins') go('plugins'); else loadPlugins(d);
-      } catch (ex) { btn.disabled = false; btn.textContent = 'Install'; err(ex.message); form.elements.password.select(); }
+      } catch (ex) { btn.disabled = false; btn.textContent = 'Install'; err(ex.message); if (form.elements.password) form.elements.password.select(); }
     });
     back.addEventListener('mousedown', e => { if (e.target === back) close(null); });
     document.addEventListener('keydown', onKey, true);
