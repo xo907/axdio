@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.36.0
 
 - **The Android app updates itself.** In the app's **Settings**, **App version** shows the version you have and checks for a newer one when you tap it. When there is one, you see what's new in it, and **Update** downloads it (with its progress), checks that it is exactly the file that was published, and hands it to Android, which asks you to confirm. The first time, Android asks you to allow Axdio to install apps; the app explains this and opens that setting for you. The app also checks quietly once a day when it starts (turn off **Check for updates automatically** in Settings to stop that), and when an update is ready, a short note at the top of Home says so; close it with its × to hide it until the next version. Nothing is installed until you tap **Update**, and your sign-in and downloads stay. Comes with Axdio for Android 1.9.0 (install that one by hand once). The app asks your server which version is newest; with servers before 2.36.0 it asks GitHub directly.
 - **For the apps:** `/api/apps` now also gives each app's file address, its SHA-256 checksum and its release notes.
