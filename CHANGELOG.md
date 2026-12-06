@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Android 1.11.0
 
 - **Sound effects in the Android app.** The equalizer, volume boost and normalization from the web player are now in the Android app: **Settings → Equalizer and volume**. Pick one of the same 12 presets (Bass Booster, Vocal Booster, Late Night and the rest) or drag the six points on the curve to shape your own; changes play right away. **Volume boost** goes up to 600% for quiet recordings or weak speakers, and a limiter keeps boosted sound from clipping. **Volume normalization** evens out loud and quiet songs, and **Match volume between songs** brings loud recordings down to the level of the rest using your server's measurement of each song. The effects run inside the app's own player, so they sound the same on every phone, work with downloads and Data saver streams, and carry across gapless song changes. With everything off the sound is left untouched.
 
