@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.33.1
 
 - **Fixed:** a plugin you put back on an older version from the **Plugin Store** never heard of newer versions when its catalog gives each version its own download. The **Plugins** page and its **Updates** list now show the newer version, and **Update** (or automatic updates, when turned on) installs the newest version that works with your server, checked against its catalog's checksum. The Store also no longer says such a plugin "came from" somewhere other than its catalog.
 - **Fixed:** version numbers are now compared the way people read them. `1.2` and `1.2.0` are the same version, so a plugin no longer shows an update to the version it already has, and a test version like `2.0.0-beta.1` or `2.0.0-rc.1` comes before `2.0.0`, so the release is offered as an update. When a catalog lists test versions without saying which version is current, the Store offers the newest release, not the test version. Test versions are marked **Test version** in a plugin's version list and can still be installed by hand.
