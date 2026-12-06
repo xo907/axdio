@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.30.1
 
 - **Plugin updates are checked too.** When a plugin you installed has a newer version and its catalog gives a checksum for that download, the update is now checked against it before anything is unpacked, whether you press **Update** or the plugin updates itself, and a download that doesn't match isn't installed. The activity log says when an update matched. An automatic update that fails is tried again once a day instead of every few minutes, so it doesn't fill the activity log.
 
