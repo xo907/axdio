@@ -17,7 +17,7 @@ const {
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
@@ -59,6 +59,7 @@ const ROUTES = {
   messages: p => '/messages' + (p.c ? '?c=' + encodeURIComponent(p.c) : ''), friends: p => '/friends' + (p.tab ? '?tab=' + p.tab : ''),
   user: p => '/user?u=' + encodeURIComponent(p.u), cpl: p => '/playlist?c=' + encodeURIComponent(p.id),
   spl: p => '/playlist?s=' + encodeURIComponent(p.id), radio: () => '/radio', books: () => '/books',
+  genre: p => '/?genre=' + encodeURIComponent(p.id), decade: p => '/?decade=' + encodeURIComponent(p.id), folder: p => '/?folder=' + encodeURIComponent(p.id || ''),
   plugin: p => `/x/${encodeURIComponent(p.plugin)}/${encodeURIComponent(p.page || 'main')}` + (p.query && Object.keys(p.query).length ? '?' + new URLSearchParams(p.query) : ''),
 };
 function parseRoute() {
@@ -74,6 +75,9 @@ function parseRoute() {
   if (path === '/friends') return { view: 'friends', params: { tab: q.get('tab') || '' } };
   if (path === '/user') return { view: 'user', params: { u: q.get('u') || '' } };
   if (q.has('search')) return { view: 'search', params: { q: q.get('search') || '' } };
+  if (q.get('genre')) return { view: 'genre', params: { id: q.get('genre') } };
+  if (q.get('decade')) return { view: 'decade', params: { id: q.get('decade') } };
+  if (q.has('folder')) return { view: 'folder', params: { id: q.get('folder') || '' } };
   if (q.get('album')) return { view: 'album', params: { key: q.get('album') } };
   if (q.get('artist')) { const k = q.get('artist'); return { view: 'artist', params: { key: k.startsWith('@') ? k : k.toLowerCase() } }; }
   if (q.get('mix')) return { view: 'mix', params: { id: q.get('mix') } };
@@ -92,6 +96,7 @@ function go(viewName, params = {}, opts = {}) {
   if (viewName === 'spl') touchRecent('spl:' + params.id);
   if (viewName === 'liked') touchRecent('liked');
   if (viewName === 'radio') touchRecent('radio');
+  if (['genre', 'decade', 'folder'].includes(viewName)) touchRecent(viewName + ':' + (params.id || ''));
   if (url === location.pathname + location.search && !opts.force) { view.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   try { history.replaceState(Object.assign({}, history.state, { scroll: view.scrollTop }), ''); } catch (e) { /* ignore */ }
   if (opts.replace) history.replaceState({ idx: NAV.idx, scroll: 0 }, '', url);
@@ -113,6 +118,7 @@ function openItem(k, id) {
   else if (k === 'books') go('books');
   else if (k === 'station') Radio.play(id);
   else if (k === 'list') go('list', { kind: id });
+  else if (k === 'genre' || k === 'decade' || k === 'folder') go(k, { id });
   else if (k === 'track') { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); }
 }
 window.addEventListener('popstate', e => {
@@ -259,10 +265,20 @@ const BROWSE = [
   ['Compilations & DJ mixes', '#ba5d07', 'data-act="go" data-view="list" data-kind="comps"', 'album'],
   ['All artists', '#509bf5', 'data-act="go" data-view="list" data-kind="artists"', 'person'],
   ['All albums', '#af2896', 'data-act="go" data-view="list" data-kind="albums"', 'album'],
+  ['Genres', '#0d73ec', 'data-act="go" data-view="list" data-kind="genres"', 'genre', () => Browse.genres().length > 0],
+  ['Decades', '#e13300', 'data-act="go" data-view="list" data-kind="decades"', 'calendar', () => Browse.decades().length > 0],
+  ['Folders', '#006450', 'data-act="go" data-view="folder" data-id=""', 'folder', () => Browse.hasFolders()],
   ['Downloaded', '#27856a', 'data-act="go" data-view="downloads"', 'dl-f'],
   ['Recently played', '#503750', 'data-act="go" data-view="recent"', 'history'],
   ['Shuffle everything', '#e91429', 'data-act="shuffle-all"', 'shuffle'],
 ];
+// The library's biggest genres as tiles on the search page, each with the cover of its biggest album.
+function genreTiles() {
+  const gs = Browse.genres().slice(0, 8);
+  if (gs.length < 2) return '';
+  const tile = g => { const al = g.albumIds.map(a => L.albums[a]).find(a => a.hc); return `<div class="tile" style="background:${PALETTE[[...g.key].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length]}" data-act="go" data-view="genre" data-id="${esc(g.key)}"><span>${esc(g.name)}</span>${al ? img(coverUrl(al.cover, 192)) : `<div class="tile-ic">${ic('genre')}</div>`}</div>`; };
+  return `<section style="margin-bottom:32px"><div class="sec-h"><h2>Your genres</h2>${Browse.genres().length > gs.length ? '<button class="more" data-act="go" data-view="list" data-kind="genres">Show all</button>' : ''}</div><div class="browse">${gs.map(tile).join('')}</div></section>`;
+}
 const SR = { f: 'all' };
 VIEWS.search = (el, p) => {
   if (!L.ready) { el.innerHTML = loading(); return; }
@@ -275,7 +291,8 @@ VIEWS.search = (el, p) => {
     const tile = ([label, color, act, icon]) => `<div class="tile" style="background:${color}" ${act}><span>${esc(label)}</span><div class="tile-ic">${ic(icon)}</div></div>`;
     el.innerHTML = `<div class="content" style="padding-top:88px">`
       + (recents.length ? `<section class="recent-searches" style="margin-bottom:32px"><div class="sec-h"><h2>Recent searches</h2><button class="more" data-act="clear-searches">Clear all</button></div><div class="shelf">${recents.map(([s, it]) => `<div class="card${it.circle ? ' circle' : ''}" ${it.k === 'track' ? `data-act="open" data-k="track" data-id="${it.id}"` : openAttrs(it)}><button class="x" data-act="forget-search" data-sk="${esc(s.k)}" data-skey="${esc(s.key)}" aria-label="Remove">${ic('close', 'sm')}</button><div class="card-img">${it.cover}</div><div class="card-t">${esc(it.title)}</div><div class="card-s clamp2">${esc(it.sub)}</div></div>`).join('')}</div></section>` : '')
-      + `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div></div>`;
+      + genreTiles()
+      + `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.filter(b => !b[4] || b[4]()).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div></div>`;
     return;
   }
   const res = Src.merge(searchAll(q), q, () => { if (V.route.view === 'search' && (V.route.params.q || '').trim() === q) render(view.scrollTop); });
@@ -417,12 +434,20 @@ VIEWS.album = (el, p) => {
     + (bk && bk.started ? `<div class="content" style="padding-bottom:0"><div class="book-prog">${bk.done ? '' : `<div class="book-bar"><i style="width:${Math.round(bk.pct * 100)}%"></i></div>`}<span>${esc(Book.line(al))}</span></div></div>` : '')
     + `<div class="actions">${playBtn(ctx)}${bk ? '' : shufBtn()}<button class="act-btn${saved ? ' lit' : ''}" data-act="save-album" data-id="${al.id}" data-save="${al.id}" data-tip="${saved ? 'Remove from' : 'Save to'} Your Library">${ic(saved ? 'check-c' : 'add')}</button>${dlBtn(ctx)}${moreBtn('album', al.id)}</div>`
     + `<div class="content">${tableShell(ctx, { noAlbum: !al.comp, noArt: !al.comp, trackNo: !al.comp && realTrackNos(al) })}`
-    + `<p class="list-foot">${al.date ? esc(relDate(al.date)) + '<br>' : ''}${count(al.trackIds.length, 'song')}${al.comp ? ` • ${count(uniq(al.trackIds.map(id => L.tracks[id].artistId)).length, 'artist')}` : ''} • ${esc(fileExt(al.cover))}</p>`;
+    + `<p class="list-foot">${al.date ? esc(relDate(al.date)) + '<br>' : ''}${browseLinks(al)}${count(al.trackIds.length, 'song')}${al.comp ? ` • ${count(uniq(al.trackIds.map(id => L.tracks[id].artistId)).length, 'artist')}` : ''} • ${esc(fileExt(al.cover))}</p>`;
   if (ar) h += shelf(`More by ${ar.name}`, ar.albumIds.filter(id => id !== al.id).slice(0, 12).map(id => itAlbum(L.albums[id])), { moreAttr: ar.albumIds.length > 6 ? `data-act="go" data-view="discog" data-id="${ar.id}"` : '' });
   el.innerHTML = h + '</div>';
   fillTables(el);
   paint(al.cover);
 };
+// An album's genres and decade as links to their pages ("Jazz • Soul • 1960s").
+function browseLinks(al) {
+  if (al.book || al.ext) return '';
+  const dec = Browse.decadeOf(al.date);
+  const links = Browse.albumGenres(al).slice(0, 3).map(g => `<a class="lnk" data-act="go" data-view="genre" data-id="${esc(g.key)}">${esc(g.name)}</a>`)
+    .concat(dec && Browse.decade(dec) ? [`<a class="lnk" data-act="go" data-view="decade" data-id="${dec}">${dec}s</a>`] : []);
+  return links.length ? links.join(' • ') + '<br>' : '';
+}
 // Show tag track numbers only when they're sane (unique and ascending); many files are all tagged "1".
 const realTrackNos = al => al.trackIds.every((id, i) => { const n = L.tracks[id].no; return n > 0 && (i === 0 || n > L.tracks[al.trackIds[i - 1]].no); });
 VIEWS.artist = (el, p) => {
@@ -699,6 +724,60 @@ async function removeRadioDlg(st) {
   if (!(await confirmDlg({ title: 'Remove this station?', text: st.shared ? `${st.name} will be removed for everyone on this server.` : `${st.name} will be removed from your stations.`, ok: 'Remove', danger: true }))) return;
   try { await Radio.remove(st.id); toast(`Removed ${st.name}`); } catch (e) { toast(e.message); }
 }
+/* Browse by genre, decade and folder (see Browse in core.js). A genre or a decade is a page like an album's: its
+   albums (the ones with most of its songs first; a decade's in order of release), artists and every song. */
+function groupView(el, g, kind) {
+  const ctx = vctx('list', kind + ':' + g.key, g.name, g.ids, kind + ':' + g.key);
+  const line = `<span class="muted">${count(g.ids.length, 'song')} • ${count(g.artistIds.length, 'artist')} • ${count(g.albumIds.length, 'release')}</span>`;
+  let h = '<div class="vbg"></div>' + vhead(g.name, ctx) + heroHtml({ kind: kind === 'genre' ? 'Genre' : 'Decade', cover: albumsCover(g.albumIds, kind === 'genre' ? 'genre' : 'calendar'), title: g.name, line })
+    + `<div class="actions">${playBtn(ctx)}${shufBtn()}<span class="flex1"></span>${g.ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in ${esc(g.name)}" autocomplete="off"></label>` : ''}</div><div class="content">`;
+  const rel = Browse.related(g, kind);
+  if (rel.length > 1) h += `<div class="chips browse-chips">${rel.map(([x]) => `<button class="chip" data-act="go" data-view="${kind === 'genre' ? 'decade' : 'genre'}" data-id="${esc(x.key)}">${esc(x.name)}</button>`).join('')}</div>`;
+  h += shelf('Albums', g.albumIds.slice(0, 14).map(id => itAlbum(L.albums[id])), { moreAttr: g.albumIds.length > 14 ? `data-act="go" data-view="list" data-kind="${kind}-albums:${esc(g.key)}"` : '' });
+  h += shelf('Artists', g.artistIds.slice(0, 14).map(id => itArtist(L.artists[id])));
+  h += `<section class="sec"><div class="sec-h"><div><h2>Songs</h2></div></div>${tableShell(ctx, {})}</section>`;
+  el.innerHTML = h + '</div>';
+  fillTables(el);
+  const first = g.albumIds.map(a => L.albums[a]).find(a => a.hc);
+  if (first) paint(first.cover);
+  const filter = el.querySelector('#pl-filter');
+  if (filter) filter.addEventListener('input', debounce(() => filterTable(el.querySelector('.tt'), filter.value), 120));
+}
+VIEWS.genre = (el, p) => {
+  if (!L.ready) { el.innerHTML = loading(); return; }
+  const g = Browse.genre(p.id);
+  if (g) groupView(el, g, 'genre'); else VIEWS.missing(el);
+};
+VIEWS.decade = (el, p) => {
+  if (!L.ready) { el.innerHTML = loading(); return; }
+  const d = Browse.decade(p.id);
+  if (d) groupView(el, d, 'decade'); else VIEWS.missing(el);
+};
+// A folder of the music folder: its subfolders, then the songs right in it. Play plays everything inside.
+VIEWS.folder = (el, p) => {
+  if (!L.ready) { el.innerHTML = loading(); return; }
+  if (!Browse.foldersOn()) { el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('folder', 'Browsing by folder is turned off', 'Browsing by folder is turned off on this server.')}</div>`; return; }
+  const n = Browse.folder(p.id);
+  if (!n || !n.total) { VIEWS.missing(el); return; }
+  const name = n.path ? n.name : 'Folders';
+  const ctx = vctx('list', 'folder:' + n.path, name, Browse.folderIds(n.path), 'folder:' + n.path);
+  const segs = n.path ? n.path.split('/') : [];
+  const crumbs = [['', 'Folders'], ...segs.map((x, i) => [segs.slice(0, i + 1).join('/'), x])].slice(0, -1)
+    .map(([path, label]) => `<a class="lnk" data-act="go" data-view="folder" data-id="${esc(path)}">${esc(label)}</a>`).join('<span class="crumb-sep">/</span>');
+  const counts = `<span class="muted">${n.dirs.length ? count(n.dirs.length, 'folder') + ' • ' : ''}${count(n.total, 'song')}</span>`;
+  let h = '<div class="vbg"></div>' + vhead(name, ctx) + heroHtml({ kind: 'Folder', cover: albumsCover(Browse.folderAlbums(n.path), 'folder'), title: name,
+    desc: n.path ? '' : 'Your music the way it is organised in the music folder.', line: crumbs ? `<span class="crumbs">${crumbs}</span><span class="dot"></span>${counts}` : counts })
+    + `<div class="actions">${playBtn(ctx)}${shufBtn()}</div><div class="content">`;
+  if (n.dirs.length) h += `<section class="sec"><div class="sec-h"><div><h2>Folders</h2></div></div><div class="grid" id="fd-grid"></div></section>`;
+  const own = n.ids.length ? vctx('list', 'folder:' + n.path, name, n.ids, 'folder:' + n.path) : null;
+  if (own) h += `<section class="sec"><div class="sec-h"><div><h2>${n.dirs.length ? 'Songs in this folder' : 'Songs'}</h2></div></div>${tableShell(own, {})}</section>`;
+  el.innerHTML = h + '</div>';
+  const grid = el.querySelector('#fd-grid');
+  if (grid) chunked(grid, n.dirs.length, i => cardHtml(itFolder(Browse.folder(n.dirs[i]))), 48);
+  fillTables(el);
+  const al = Browse.folderAlbums(n.path).map(a => L.albums[a]).find(a => a.hc);
+  if (al) paint(al.cover);
+};
 VIEWS.downloads = el => {
   const ts = [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).sort((a, b) => collator.compare(a.artist, b.artist) || a.albumId - b.albumId || a.no - b.no);
   const ctx = vctx('list', 'downloads', 'Downloads', ts.map(t => t.id), 'downloads');
@@ -744,6 +823,10 @@ VIEWS.list = (el, p) => {
     albums: ['All albums', () => L.azAlbums.map(id => itAlbum(L.albums[id]))],
     mixes: ['Made for you', () => buildMixes().map(itMix)],
   };
+  defs.genres = ['Genres', () => Browse.genres().map(itGenre)];
+  defs.decades = ['Decades', () => Browse.decades().map(itDecade)];
+  const m = /^(genre|decade)-albums:(.+)$/.exec(p.kind || ''), g = m && (m[1] === 'genre' ? Browse.genre(m[2]) : Browse.decade(m[2]));
+  if (g) defs[p.kind] = [`${g.name}: albums`, () => g.albumIds.map(id => itAlbum(L.albums[id]))];
   const d = defs[p.kind];
   if (!d) { VIEWS.missing(el); return; }
   const items = d[1]();
@@ -2552,6 +2635,7 @@ const ACT = {
     else if (v === 'artist') goArtist(id);
     else if (v === 'discog') { const ar = L.artists[+id]; if (ar) go('discog', { key: ar.key }); }
     else if (v === 'list') go('list', { kind: b.dataset.kind });
+    else if (v === 'genre' || v === 'decade' || v === 'folder') go(v, { id: id || '' });
     else if (v === 'search') byId('q').focus();
     else go(v);
   },

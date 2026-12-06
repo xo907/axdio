@@ -929,3 +929,8 @@ body.book .seek .wv { opacity: 0; }
 .auth-card .ax-qs-btn { margin-top: 12px; }
 .qs-box .ax-qs-btns > * { flex: 1; }
 .qs-box .ax-qs-input { background: var(--bg, #121212); }
+/* Browse by genre, decade and folder: links on album pages and the folder above */
+.browse-links { margin-top: 6px; }
+.browse-links .lnk, .hero-sub .lnk { color: var(--text); font-weight: 600; text-decoration: none; }
+.hero-sub .lnk .i { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+.browse-chips { padding: 0 16px 4px; }

@@ -21,7 +21,7 @@ const {
   PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
@@ -191,6 +191,7 @@ function openPage(view, params) {
   if (view === 'liked') touchRecent('liked');
   if (view === 'radio') touchRecent('radio');
   if (view === 'books') touchRecent('books');
+  if (['genre', 'decade', 'folder'].includes(view)) touchRecent(view + ':' + (params.id || ''));
   haptic(5);
   return pushPage(view, params);
 }
@@ -208,6 +209,7 @@ function openItem(k, id) {
     case 'books': return openPage('books');
     case 'station': Radio.play(id); return null;
     case 'list': return openPage('list', { kind: id });
+    case 'genre': case 'decade': case 'folder': return openPage(k, { id: id || '' });
     case 'track': { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); return null; }
     default: return null;
   }
@@ -378,6 +380,9 @@ const BROWSE = [
   ['Compilations & DJ mixes', '#ba5d07', 'data-act="open" data-k="list" data-id="comps"', 'album'],
   ['All artists', '#509bf5', 'data-act="open" data-k="list" data-id="artists"', 'person'],
   ['All albums', '#af2896', 'data-act="open" data-k="list" data-id="albums"', 'album'],
+  ['Genres', '#0d73ec', 'data-act="open" data-k="list" data-id="genres"', 'genre', () => Browse.genres().length > 0],
+  ['Decades', '#e13300', 'data-act="open" data-k="list" data-id="decades"', 'calendar', () => Browse.decades().length > 0],
+  ['Folders', '#006450', 'data-act="open" data-k="folder" data-id=""', 'folder', () => Browse.hasFolders()],
   ['Downloaded', '#27856a', 'data-act="open" data-k="downloads"', 'dl-f'],
   ['Radio', '#b4521f', 'data-act="open" data-k="radio"', 'radio', () => Radio.on()],
   ['Audiobooks', '#5a6b3a', 'data-act="open" data-k="books"', 'book', () => Book.albums().length > 0],
@@ -391,6 +396,8 @@ VIEWS.search = pg => {
   const rand = rng(dayKey());
   const tops = topArtists(8);
   const arts = (tops.length >= 4 ? tops : shuffled(L.artists.filter(a => a.trackIds.length >= 8), rand)).slice(0, 8);
+  const gs = Browse.genres().slice(0, 6);
+  if (gs.length >= 2) h += `<div class="sec-h"><h2>Your genres</h2>${Browse.genres().length > gs.length ? '<button class="more" data-act="open" data-k="list" data-id="genres">Show all</button>' : ''}</div><div class="browse">${gs.map(g => { const al = g.albumIds.map(a => L.albums[a]).find(a => a.hc); return `<div class="tile" style="background:${PALETTE[[...g.key].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length]}" data-act="open" data-k="genre" data-id="${esc(g.key)}"><span>${esc(g.name)}</span>${al ? img(coverUrl(al.cover, 192)) : `<div class="tile-ic">${ic('genre')}</div>`}</div>`; }).join('')}</div>`;
   h += `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.slice(4).filter(b => !b[4] || b[4]()).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div>`;
   pg.el.innerHTML = h;
 };
@@ -591,7 +598,7 @@ VIEWS.album = pg => {
     + (bk && bk.started ? `<div class="book-prog">${bk.done ? '' : `<div class="book-bar"><i style="width:${Math.round(bk.pct * 100)}%"></i></div>`}<span>${esc(Book.line(al))}</span></div>` : '')
     + `<div class="actions"><button class="ib${saved ? ' lit' : ''}" data-act="save-album" data-id="${al.id}" data-save="${al.id}" aria-label="Save to Your Library">${ic(saved ? 'check-c' : 'add')}</button>${dlBtn(ctx)}<button class="ib" data-act="more-ctx" data-k="album" data-id="${al.id}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${bk ? '' : shuffleBtn()}${playBtn(ctx)}</div>`
     + trackList(ctx, { num: al.trackIds.length > 1, noArt: false })
-    + `<div class="list-foot">${count(al.trackIds.length, bk ? 'part' : 'song')}${al.comp ? ` • ${count(uniq(al.trackIds.map(id => L.tracks[id].artistId)).length, 'artist')}` : ''}</div>`;
+    + `<div class="list-foot">${count(al.trackIds.length, bk ? 'part' : 'song')}${al.comp ? ` • ${count(uniq(al.trackIds.map(id => L.tracks[id].artistId)).length, 'artist')}` : ''}${browseLinks(al)}</div>`;
   if (ar) {
     const more = ar.albumIds.filter(id => id !== al.id).slice(0, 12).map(id => itAlbum(L.albums[id]));
     h += shelf(`More by ${ar.name}`, more, { more: more.length >= 6 ? `data-act="discog" data-id="${ar.id}"` : '' });
@@ -600,6 +607,14 @@ VIEWS.album = pg => {
   afterRender(pg);
   paint(pg, al.cover);
 };
+// An album's genres and decade, as links to their pages.
+function browseLinks(al) {
+  if (al.book || al.ext) return '';
+  const dec = Browse.decadeOf(al.date);
+  const links = Browse.albumGenres(al).slice(0, 3).map(g => `<a class="lnk" data-act="open" data-k="genre" data-id="${esc(g.key)}">${esc(g.name)}</a>`)
+    .concat(dec && Browse.decade(dec) ? [`<a class="lnk" data-act="open" data-k="decade" data-id="${dec}">${dec}s</a>`] : []);
+  return links.length ? `<div class="browse-links">${links.join(' • ')}</div>` : '';
+}
 VIEWS.artist = pg => {
   if (Src.key(pg.params.key)) { srcArtistView(pg); return; }
   const ar = L.artistByKey.get(pg.params.key);
@@ -892,6 +907,46 @@ VIEWS.mix = pg => {
     pg.el.style.setProperty('--c', tone([n >> 16, (n >> 8) & 255, n & 255], .3, .25));
   }
 };
+/* Browse by genre, decade and folder (see Browse in core.js). */
+function groupPage(pg, g, kind) {
+  const ctx = pageCtx(pg, 'list', kind + ':' + g.key, g.name, g.ids, kind + ':' + g.key), rel = Browse.related(g, kind);
+  let h = topbar(g.name, ctx) + '<div class="wash"></div>'
+    + heroHtml({ cover: albumsCover(g.albumIds, kind === 'genre' ? 'genre' : 'calendar'), title: g.name, sub: `${kind === 'genre' ? 'Genre' : 'Decade'} • ${count(g.ids.length, 'song')} • ${count(g.artistIds.length, 'artist')}` })
+    + `<div class="actions"><span class="flex1"></span>${shuffleBtn()}${playBtn(ctx)}</div>`
+    + (rel.length > 1 ? `<div class="chips browse-chips">${rel.map(([x]) => `<button class="chip" data-act="open" data-k="${kind === 'genre' ? 'decade' : 'genre'}" data-id="${esc(x.key)}">${esc(x.name)}</button>`).join('')}</div>` : '')
+    + shelf('Albums', g.albumIds.slice(0, 12).map(id => itAlbum(L.albums[id])), { more: g.albumIds.length > 12 ? `data-act="open" data-k="list" data-id="${kind}-albums:${esc(g.key)}"` : '' })
+    + shelf('Artists', g.artistIds.slice(0, 12).map(id => itArtist(L.artists[id])))
+    + `<div class="sec-h"><h2>Songs</h2></div><div class="rows" data-ctx="${ctx.rid}"></div>`;
+  pg.el.innerHTML = h;
+  chunked(pg, pg.el.querySelector('.rows[data-ctx]'), ctx.ids.length, i => trackRow(L.tracks[ctx.ids[i]], i));
+  afterRender(pg);
+  const al = g.albumIds.map(a => L.albums[a]).find(a => a.hc);
+  if (al) paint(pg, al.cover);
+}
+VIEWS.genre = pg => { const g = Browse.genre(pg.params.id); if (g) groupPage(pg, g, 'genre'); else VIEWS.missing(pg); };
+VIEWS.decade = pg => { const d = Browse.decade(pg.params.id); if (d) groupPage(pg, d, 'decade'); else VIEWS.missing(pg); };
+// A folder of the music folder: its subfolders, then the songs right in it. Play plays everything inside.
+VIEWS.folder = pg => {
+  if (!Browse.foldersOn()) { pg.el.innerHTML = topbar('Folders') + `<div style="padding-top:80px">${emptyHtml('folder', 'Browsing by folder is turned off', 'Browsing by folder is turned off on this server.')}</div>`; return; }
+  const n = Browse.folder(pg.params.id);
+  if (!n || !n.total) { VIEWS.missing(pg); return; }
+  const name = n.path ? n.name : 'Folders';
+  const ctx = pageCtx(pg, 'list', 'folder:' + n.path, name, Browse.folderIds(n.path), 'folder:' + n.path);
+  const parent = n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '';
+  const up = n.path ? `<a class="lnk" data-act="open" data-k="folder" data-id="${esc(parent)}">${ic('folder', 'sm')}${esc(parent ? parent.split('/').pop() : 'Folders')}</a> • ` : '';
+  let h = topbar(name, ctx) + '<div class="wash"></div>'
+    + heroHtml({ cover: albumsCover(Browse.folderAlbums(n.path), 'folder'), title: name, desc: n.path ? '' : 'Your music the way it is organised in the music folder.', sub: `${up}${n.dirs.length ? count(n.dirs.length, 'folder') + ' • ' : ''}${count(n.total, 'song')}` })
+    + `<div class="actions"><span class="flex1"></span>${shuffleBtn()}${playBtn(ctx)}</div>`;
+  if (n.dirs.length) h += '<div class="rows fd-rows"></div>';
+  const own = n.ids.length ? pageCtx(pg, 'list', 'folder:' + n.path, name, n.ids, 'folder:' + n.path) : null;
+  if (own) h += `${n.dirs.length ? '<div class="sec-h"><h2>Songs in this folder</h2></div>' : ''}<div class="rows" data-ctx="${own.rid}"></div>`;
+  pg.el.innerHTML = h;
+  if (n.dirs.length) chunked(pg, pg.el.querySelector('.fd-rows'), n.dirs.length, i => rowHtml(itFolder(Browse.folder(n.dirs[i])), true), 40);
+  if (own) chunked(pg, pg.el.querySelector('.rows[data-ctx]'), own.ids.length, i => trackRow(L.tracks[own.ids[i]], i));
+  afterRender(pg);
+  const al = Browse.folderAlbums(n.path).map(a => L.albums[a]).find(a => a.hc);
+  if (al) paint(pg, al.cover);
+};
 VIEWS.downloads = pg => {
   const ts = [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).sort((a, b) => collator.compare(a.artist, b.artist) || a.albumId - b.albumId || a.no - b.no);
   const ctx = pageCtx(pg, 'list', 'downloads', 'Downloads', ts.map(t => t.id), 'downloads');
@@ -921,10 +976,14 @@ VIEWS.list = pg => {
     albums: ['All albums', () => L.azAlbums.map(id => itAlbum(L.albums[id]))],
     mixes: ['Made for you', () => buildMixes().map(itMix)],
   };
+  defs.genres = ['Genres', () => Browse.genres().map(itGenre)];
+  defs.decades = ['Decades', () => Browse.decades().map(itDecade)];
+  const m = /^(genre|decade)-albums:(.+)$/.exec(kind || ''), g = m && (m[1] === 'genre' ? Browse.genre(m[2]) : Browse.decade(m[2]));
+  if (g) defs[kind] = [`${g.name}: albums`, () => g.albumIds.map(id => itAlbum(L.albums[id]))];
   const d = defs[kind];
   if (!d) { VIEWS.missing(pg); return; }
   const items = d[1]();
-  const grid = kind === 'mixes';
+  const grid = ['mixes', 'genres', 'decades'].includes(kind);
   pg.el.innerHTML = topbar(d[0]) + `<div class="hero" style="padding-bottom:6px"><h1 class="hero-title">${esc(d[0])}</h1><div class="hero-sub">${nf(items.length)} items</div></div><div class="${grid ? 'lib-grid' : 'rows'}"></div>`;
   chunked(pg, pg.el.querySelector(grid ? '.lib-grid' : '.rows'), items.length, i => grid ? cardHtml(items[i]) : rowHtml(items[i], true), 50);
 };

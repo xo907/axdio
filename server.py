@@ -4391,6 +4391,8 @@ ADMIN_SCHEMA = [
          "help": "Folder names, separated by commas. Everything in a folder with one of these names (at any depth in the music folder) is a book."},
         {"key": "book_genres", "type": "text", "label": "Audiobook genres", "default": "Audiobook, Audiobooks, Audio book", "max": 400,
          "help": "Genres, separated by commas. Add Podcast, Spoken Word or Lecture here to treat those long recordings like books too."},
+        {"key": "feature_folders", "type": "bool", "label": "Browse by folder", "default": True,
+         "help": "Listeners can browse the music folder the way it's arranged on disk (Search → Folders), next to browsing by genre and decade. Turn it off if the folders are untidy or say more than the tags do."},
         {"key": "feature_subsonic", "type": "bool", "label": "Subsonic apps", "default": True,
          "help": "Lets listeners use Subsonic-compatible apps (Symfonium, Feishin, DSub, Substreamer…) with an app password from their Settings. The API lives at /rest."},
         {"key": "feature_scrobbling", "type": "bool", "label": "Scrobbling", "default": True,
@@ -5039,7 +5041,7 @@ def get_public_settings():
     out = {k: c.get(k) for k in ("site_title", "accent_color", "custom_css", "allow_indexing", "custom_favicon_url",
                                   "custom_logo_url", "app_version", "site_tagline", "meta_description", "public_url",
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
-    out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social")}
+    out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social", "folders")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
                            rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
                            ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on())

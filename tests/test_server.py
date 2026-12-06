@@ -95,6 +95,34 @@ class TestBasics(Base):
         data = json.loads(gzip.decompress(r.data))
         self.assertEqual(len(data["library"]), 2)
 
+    def test_library_tracks_carry_genre_date_and_path(self):
+        """Browse by genre, decade and folder is worked out in the player from the library index, so every song in it
+        must keep its genre tag, its release date and its path in the music folder."""
+        rel = self.rel("Opening")
+        with server.library_cache_lock:
+            old = dict(server.library_cache_data[rel])
+            server.library_cache_data[rel].update(genre="Jazz; Soul", date="1967-03-01")
+        self.addCleanup(lambda: (server.library_cache_data.__setitem__(rel, old), server.rebuild_in_memory_tree()))
+        server.rebuild_in_memory_tree()
+        data = self.c.get("/api/library/cache").get_json()
+        tracks = {t["rel_path"]: t for a in data["library"] for al in a["albums"] for t in al["tracks"]}
+        self.assertEqual(set(tracks), set(server.library_cache_data))
+        self.assertEqual((tracks[rel]["genre"], tracks[rel]["date"]), ("Jazz; Soul", "1967-03-01"))
+        self.assertIn("/", rel)                     # songs sit in folders (Artist/Album/file), which the folder view shows
+        self.assertTrue(all("genre" in t for t in tracks.values()))
+        self.assertEqual(server._clean_genre("(17)"), "Rock")
+
+    def test_browse_by_folder_switch(self):
+        """Admins can turn browsing by folder off (folder names can say more than the tags); the player hears it from
+        the public settings."""
+        self.assertTrue(self.c.get("/api/library/cache").get_json()["settings"]["features"]["folders"])
+        admin = self.admin()
+        self.addCleanup(lambda: self.settings(feature_folders=True))
+        r = admin.post("/api/admin/v2/config", json={"values": {"feature_folders": False}})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertFalse(server.cfg()["feature_folders"])
+        self.assertFalse(self.c.get("/api/library/cache").get_json()["settings"]["features"]["folders"])
+
     def test_path_traversal_is_refused(self):
         for bad in ("../config/settings.json", "../../etc/passwd", "Test Artist/../../config/secret_key"):
             self.assertEqual(self.c.get("/api/stream_path", query_string={"path": bad}).status_code, 404, bad)

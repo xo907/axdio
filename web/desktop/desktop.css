@@ -1099,3 +1099,7 @@ body.book .seek .wv { opacity: 0; }
 .smart-ext small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); }
 .auth-card .ax-qs-btn { margin-top: 12px; }
 .auth-card .qs-wait { margin-top: 22px; }
+/* Browse by folder: the path above a folder's name */
+.crumbs .lnk { font-weight: 700; }
+.crumb-sep { margin: 0 6px; color: var(--text-2); }
+.browse-chips { flex-wrap: wrap; margin: 0 0 12px; }

@@ -64,6 +64,9 @@ const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform ==
 
 // One sprite for both UIs (24px Material-style glyphs). Injected once so every <use href="#i-…"> resolves.
 const ICONS = {
+  folder: '<path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>',
+  genre: '<path d="M12 2l-5.5 9h11z"/><circle cx="17.5" cy="17.5" r="4.5"/><path d="M3 13.5h8v8H3z"/>',
+  calendar: '<path d="M9 11H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2zm2-7h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V9h14v11z"/>',
   spark: '<path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/>',
   image: '<path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>',
   timer: '<path d="M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61l1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42C16.07 4.74 14.12 4 12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9 9-4.03 9-9c0-2.12-.74-4.07-1.97-5.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/>',
@@ -403,6 +406,7 @@ function buildLibrary(raw) {
           id: tracks.length, rel: t.rel_path, title: String(t.title || fileTitle(t.rel_path)),
           artist: String(t.display_artist || ar.name), artistId: ar.id, albumId: al.id,
           no: trackNo(t), mtime: +t.mtime || 0, hc: t.has_cover !== false, st: '', sa: '', s: '', src: t.src || '', date: String(t.date || ''),
+          genre: String(t.genre || ''),
         };
         if (t.book) { tr.book = true; tr.dur = +t.duration || 0; }      // an audiobook (see Book)
         if (t.src) sources[t.src] = t.src_name || 'another server';
@@ -3212,6 +3216,9 @@ function itFromKey(k) {
   if (kind === 'liked') return U.liked.length ? itLiked() : null;
   if (kind === 'downloads') return Off.set.size ? itDownloads() : null;
   if (kind === 'books') return Book.albums().length ? itBooks() : null;
+  if (kind === 'genre') { const g = Browse.genre(ref); return g ? itGenre(g) : null; }
+  if (kind === 'decade') { const d = Browse.decade(ref); return d ? itDecade(d) : null; }
+  if (kind === 'folder') { const n = Browse.foldersOn() && Browse.folder(ref); return n && n.total ? itFolder(n) : null; }
   if (kind === 'radio') { if (!Radio.on()) return null; if (!ref) return Radio.list.length ? itRadio() : null; const st = Radio.get(ref); return st ? itStation(st) : null; }
   return null;
 }
@@ -3231,6 +3238,9 @@ function itemIds(k, id) {
   if (k === 'downloads') return [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'track') return L.tracks[+id] ? [+id] : [];
   if (k === 'radio') return Radio.ids();
+  if (k === 'genre') { const g = Browse.genre(id); return g ? g.ids.slice() : []; }
+  if (k === 'decade') { const d = Browse.decade(id); return d ? d.ids.slice() : []; }
+  if (k === 'folder') return Browse.foldersOn() ? Browse.folderIds(id) : [];
   if (k === 'books') { const al = Book.inProgress()[0]; return al ? al.trackIds.slice() : []; }   // the book they're in
   if (k === 'station') { const t = Radio.track(id); return t ? [t.id] : []; }
   return [];
@@ -3247,6 +3257,9 @@ function itemCtx(k, id) {
   if (k === 'liked') return makeCtx('liked', '', 'Liked Songs', ids, 'liked');
   if (k === 'downloads') return makeCtx('list', 'downloads', 'Downloads', ids, 'downloads');
   if (k === 'radio' || k === 'station') return Radio.ctx(k === 'station' ? id : '');
+  if (k === 'genre') { const g = Browse.genre(id); return makeCtx('list', 'genre:' + g.key, g.name, ids, 'genre:' + g.key); }
+  if (k === 'decade') return makeCtx('list', 'decade:' + id, id + 's', ids, 'decade:' + id);
+  if (k === 'folder') { const n = Browse.folder(id); return makeCtx('list', 'folder:' + n.path, n.path ? n.name : 'Folders', ids, 'folder:' + n.path); }
   if (k === 'books') { const al = Book.inProgress()[0]; return makeCtx('album', al.key, al.title, ids, 'album:' + al.key); }
   return null;
 }
@@ -3262,6 +3275,144 @@ function plCover(rels) {
   if (covers.length < 4) return img(covers[0]);
   return `<div class="mosaic">${covers.map(c => img(c)).join('')}</div>`;
 }
+/* Browse by genre, decade and folder. Worked out from the library index the first time a page asks (and again once
+   the library changes): genres from the songs' genre tags ("Rock; Indie" counts for both, "Hip-Hop" and "hip hop" are
+   one genre), decades from their release dates, folders from where the files sit in the music folder. Audiobooks and
+   radio stay out; songs shared by other servers have no folder here. */
+const GENRE_SPLIT = /[;,/|]/;
+const genreKey = s => { const k = String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); return /^(unknown|none|genre|na|other|misc)$/.test(k) ? '' : k; };
+const Browse = {
+  _for: null, _g: null, _gk: null, _d: null, _f: null,
+  _fresh() { if (this._for !== L.tracks) { this._for = L.tracks; this._g = this._gk = this._d = this._f = null; } },
+  _ok: t => !t.book && !t.radio && !t.ext,
+  // Albums ordered by how many of the group's songs they hold (or by `order`), the songs following their albums.
+  _group(g, order) {
+    const per = new Map(), arts = new Map(), inG = new Set(g.ids);
+    for (const id of g.ids) { const t = L.tracks[id]; per.set(t.albumId, (per.get(t.albumId) || 0) + 1); arts.set(t.artistId, (arts.get(t.artistId) || 0) + 1); }
+    g.albumIds = [...per.keys()].sort(order || ((a, b) => per.get(b) - per.get(a) || L.albums[b].mtime - L.albums[a].mtime));
+    g.artistIds = [...arts.keys()].filter(a => L.artists[a].trackIds.length).sort((a, b) => arts.get(b) - arts.get(a));
+    g.ids = g.albumIds.flatMap(a => L.albums[a].trackIds.filter(id => inG.has(id)));
+    return g;
+  },
+  genres() {
+    this._fresh();
+    if (this._g) return this._g;
+    const map = new Map();
+    for (const t of L.tracks) {
+      if (!t.genre || !this._ok(t)) continue;
+      for (const part of t.genre.split(GENRE_SPLIT)) {
+        const name = part.trim(), key = genreKey(name);
+        if (!key) continue;
+        let g = map.get(key);
+        if (!g) map.set(key, g = { key, name, names: new Map(), ids: [] });
+        if (g.ids[g.ids.length - 1] !== t.id) g.ids.push(t.id);
+        g.names.set(name, (g.names.get(name) || 0) + 1);
+      }
+    }
+    for (const g of map.values()) {
+      let n = -1; for (const [nm, c] of g.names) if (c > n) { g.name = nm; n = c; }    // the spelling most songs use
+      delete g.names;
+      this._group(g);
+    }
+    this._gk = map;
+    return (this._g = [...map.values()].sort((a, b) => b.ids.length - a.ids.length || collator.compare(a.name, b.name)));
+  },
+  genre(key) { this.genres(); return this._gk.get(key) || this._gk.get(genreKey(key)) || null; },
+  // The genres of an album, most of its songs first ("Jazz", "Soul").
+  albumGenres(al) {
+    const c = new Map();
+    for (const id of al.trackIds) for (const part of (L.tracks[id].genre || '').split(GENRE_SPLIT)) { const k = genreKey(part); if (k) c.set(k, (c.get(k) || 0) + 1); }
+    return [...c.keys()].sort((a, b) => c.get(b) - c.get(a)).map(k => this.genre(k)).filter(Boolean);
+  },
+  // A song's year: its own release date, else its album's.
+  year(t) { const y = parseInt(t.date || L.albums[t.albumId].date, 10); return y >= 1900 && y <= new Date().getFullYear() + 1 ? y : 0; },
+  decades() {
+    this._fresh();
+    if (this._d) return this._d;
+    const map = new Map();
+    for (const t of L.tracks) {
+      const y = this.year(t);
+      if (!y || !this._ok(t)) continue;
+      const key = String(y - y % 10);
+      let d = map.get(key);
+      if (!d) map.set(key, d = { key, name: key + 's', ids: [] });
+      d.ids.push(t.id);
+    }
+    const when = a => L.albums[a].date || '9999';
+    for (const d of map.values()) this._group(d, (a, b) => when(a).localeCompare(when(b)) || collator.compare(L.albums[a].title, L.albums[b].title));
+    return (this._d = [...map.values()].sort((a, b) => b.key - a.key));
+  },
+  decade(key) { return this.decades().find(d => d.key === String(key)) || null; },
+  decadeOf: date => { const y = parseInt(date, 10); return y >= 1900 ? String(y - y % 10) : ''; },
+  // The music folder as a tree: each folder has its subfolders (paths), the songs right in it, and how many songs it holds in all.
+  _folders() {
+    this._fresh();
+    if (this._f) return this._f;
+    const f = new Map(), node = (path, name) => { let n = f.get(path); if (!n) f.set(path, n = { path, name, dirs: [], ids: [], total: 0 }); return n; };
+    node('', 'Folders');
+    for (const t of L.tracks) {
+      if (!this._ok(t) || t.src || t.rel[0] === '@' || t.rel.includes('://')) continue;
+      const parts = t.rel.split('/'); parts.pop();
+      let p = '', n = f.get(''); n.total++;
+      for (const part of parts) {
+        const child = p ? p + '/' + part : part;
+        if (!f.has(child)) n.dirs.push(child);
+        n = node(child, part); n.total++; p = child;
+      }
+      n.ids.push(t.id);
+    }
+    const base = id => L.tracks[id].rel.split('/').pop();
+    for (const n of f.values()) {
+      n.dirs.sort((a, b) => collator.compare(f.get(a).name, f.get(b).name));
+      n.ids.sort((a, b) => collator.compare(base(a), base(b)));
+    }
+    return (this._f = f);
+  },
+  folder(path) { return this._folders().get(String(path || '').replace(/^\/+|\/+$/g, '')) || null; },
+  // Worth showing: turned on by the admin, and more than one folder (a library in one folder has nothing to browse).
+  foldersOn: () => feat('folders'),
+  hasFolders() { if (!this.foldersOn()) return false; const f = this._folders(); return f.size > 2 || (f.size === 2 && f.get('').ids.length > 0); },
+  // The decades of a genre's songs, or the genres of a decade's, as [item, songs], the biggest first.
+  related(g, kind) {
+    const n = new Map();
+    for (const id of g.ids) {
+      const t = L.tracks[id];
+      if (kind === 'genre') { const y = this.year(t); if (y) { const d = String(y - y % 10); n.set(d, (n.get(d) || 0) + 1); } }
+      else for (const part of t.genre.split(GENRE_SPLIT)) { const k = genreKey(part); if (k) n.set(k, (n.get(k) || 0) + 1); }
+    }
+    return [...n].map(([k, c]) => [kind === 'genre' ? this.decade(k) : this.genre(k), c]).filter(x => x[0])
+      .sort((a, b) => kind === 'genre' ? b[0].key - a[0].key : b[1] - a[1]).slice(0, 12);
+  },
+  // Every song in a folder and its subfolders, in folder order (what "Play" plays).
+  folderIds(path) {
+    const n = this.folder(path); if (!n) return [];
+    const out = [], walk = x => { for (const d of x.dirs) walk(this._f.get(d)); out.push(...x.ids); };
+    walk(n);
+    return out;
+  },
+  // Up to four albums from the start of a folder, for its cover.
+  folderAlbums(path) {
+    const n = this.folder(path); if (!n) return [];
+    if (!n.albums) {
+      const seen = new Set(), walk = x => {
+        for (const id of x.ids) { if (seen.size >= 4) return; seen.add(L.tracks[id].albumId); }
+        for (const d of x.dirs) { if (seen.size >= 4) return; walk(this._f.get(d)); }
+      };
+      walk(n); n.albums = [...seen];
+    }
+    return n.albums;
+  },
+};
+// A cover made of up to four albums' covers (only ones with artwork), or a glyph when none has any.
+function albumsCover(albumIds, glyph = 'note') {
+  const al = []; for (const a of albumIds) { if (L.albums[a].hc) al.push(L.albums[a]); if (al.length === 4) break; }
+  if (!al.length) return `<div class="cover-glyph">${ic(glyph)}</div>`;
+  if (al.length < 4) return img(coverUrl(al[0].cover, 384));
+  return `<div class="mosaic">${al.map(a => img(coverUrl(a.cover, 192))).join('')}</div>`;
+}
+function itGenre(g) { return { k: 'genre', id: g.key, title: g.name, sub: `Genre • ${count(g.ids.length, 'song')}`, cover: albumsCover(g.albumIds, 'genre'), ck: 'genre:' + g.key }; }
+function itDecade(d) { return { k: 'decade', id: d.key, title: d.name, sub: `Decade • ${count(d.ids.length, 'song')}`, cover: albumsCover(d.albumIds, 'calendar'), ck: 'decade:' + d.key }; }
+function itFolder(n) { return { k: 'folder', id: n.path, title: n.name, sub: `Folder • ${count(n.total, 'song')}`, cover: albumsCover(Browse.folderAlbums(n.path), 'folder'), ck: 'folder:' + n.path }; }
 function mixCover(m) {
   const c = m.cover;
   if (c.type === 'band') return `<div class="mixart" style="--m1:${c.m1}">${img(c.img)}<div class="band"><small>${esc(c.label || 'Made for you')}</small>${esc(m.name)}</div></div>`;
@@ -3763,7 +3914,7 @@ window.AX = {
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
-  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   boot,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release
