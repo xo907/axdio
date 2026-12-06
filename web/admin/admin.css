@@ -356,6 +356,15 @@ td.act { text-align: right; white-space: nowrap; width: 1%; }
 .plug-pv .kv { margin-top: 10px; font-size: 12.5px; }
 .plug-does { margin: 6px 0 0 18px; font-size: 13px; line-height: 1.55; }
 /* Plugin Store */
+.chk-form { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; max-width: 640px; }
+.chk-form .seg { align-self: flex-start; }
+.chk-form label { display: flex; flex-direction: column; gap: 6px; color: var(--text); font-weight: 600; font-size: 13px; }
+.chk-form .hint { font-size: 12.5px; color: var(--text-3, #8b8b8b); margin-top: 6px; line-height: 1.45; }
+.chk-form .m-err { color: #f87171; font-size: 13px; }
+.chk-li { align-items: flex-start; min-height: 0; }
+.chk-li .badge { flex: none; width: 84px; justify-content: center; margin-top: 1px; }
+.chk-li .s { font-size: 13.5px; line-height: 1.5; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.chk-entry { max-height: 460px; overflow: auto; margin: 0; }
 .store-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
 .store-bar .input { flex: 1 1 100%; width: auto; }
 .store-bar .select { width: auto; flex: 0 1 auto; }

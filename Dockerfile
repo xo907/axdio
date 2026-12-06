@@ -16,6 +16,7 @@ RUN pip install -r requirements.txt
 
 COPY entrypoint.sh gunicorn.conf.py server.py ./
 COPY web/ ./web/
+COPY catalog/check.py ./catalog/
 
 # Music is read from /music and everything the server writes goes to /app/config.
 # PUID/PGID choose the user the server runs as (the owner of your config folder).

@@ -49,7 +49,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
   - Discord and webhook notifications;
   - scheduled backups and restore;
   - library sharing with other Axdio servers, one-way or both ways;
-  - plugins: browse the **Plugin Store** (Axdio's own catalog, any you add, and plugins found on GitHub: categories, search, screenshots, READMEs, downloads checked against their catalog's checksum, any listed version installable), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or all at once (with what changed in each), go back to the version they had before their last update, or remove them.
+  - plugins: browse the **Plugin Store** (Axdio's own catalog, any you add, and plugins found on GitHub: categories, search, screenshots, READMEs, downloads checked against their catalog's checksum, any listed version installable), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or all at once (with what changed in each), go back to the version they had before their last update, or remove them; plugin makers can check a plugin before publishing it.
 - A library scanner for FLAC, MP3, M4A/M4B/AAC, OGG/Opus and WAV, with cover art extraction
 - Tools: a library audit that fingerprints songs against their tags and rewrites wrong ones, a fixer for titles and tags ("NERO - 2808" by NERO becomes "2808") that works on a folder, a song or chosen artists, a duplicate finder that keeps the best copy and moves it into its album, and fixers for metadata and lyrics. Whatever deletes or replaces files says so and asks first: Axdio keeps no copies, so its disk doesn't fill up
 - One small container: gunicorn, SQLite for accounts, a health check, and a non-root user
@@ -297,6 +297,9 @@ Plugins live in `config/plugins`, so they survive restarts and image updates. On
   it by hand, one at a time or all together under **Updates** at the top of the page, with what changed in each version;
 - remove it, along with the Python packages only it needed, and what it saved if you want;
 - add **catalogs**: lists of plugins that anyone can publish, which then show up in the Plugin Store.
+
+Making a plugin? [PLUGINS.md](PLUGINS.md) explains how, and how to publish it to the Store. **Plugin Store → Making
+plugins → Check a plugin** (or `python3 catalog/check.py`) checks one before you publish it and gives its catalog entry.
 
 A plugin can also add a **library source**: music from somewhere else that shows in the player's own search, artist
 and album pages and plays straight from there, until someone gets it into the library. Each source is on unless an

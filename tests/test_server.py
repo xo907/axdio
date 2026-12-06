@@ -62,6 +62,20 @@ class Base(unittest.TestCase):
 
 
 class TestBasics(Base):
+    def test_logo_upload(self):
+        """A logo upload is recognised by its bytes (the Plugin Store's own picture check once took over that name and
+        broke it) and served with its type."""
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"\x00\x00\x00\x10" * 2 + b"\x08\x06\x00\x00\x00" + b"\x00" * 40
+        a = self.admin()
+        r = a.post("/api/admin/v2/upload/logo", data={"file": (io.BytesIO(png), "logo.png")}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.addCleanup(lambda: a.post("/api/admin/v2/upload/logo/delete"))
+        r = self.c.get("/api/branding/logo")
+        self.assertEqual((r.status_code, r.mimetype), (200, "image/png"))
+        r.close()
+        r = a.post("/api/admin/v2/upload/logo", data={"file": (io.BytesIO(b"GIF89a" + b"\x00" * 40), "logo.gif")}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 400)
+
     def test_health_and_headers(self):
         r = self.c.get("/api/health")
         self.assertEqual(r.status_code, 200)
@@ -1972,6 +1986,78 @@ def register(api):
         self.assertEqual((r["text"], r["links"]), ("Hello", "https://github.com/someone/future/blob/HEAD/"))
         self.assertEqual(a.get("/api/admin/v2/plugins/store/old-api/readme").get_json()["text"], "")     # none there
         self.assertEqual(a.get("/api/admin/v2/plugins/store/nothing/readme").status_code, 404)
+
+    def test_publish_check(self):
+        """Check a plugin before publishing: what stops it installing, what the Store would show badly, and its catalog
+        entry with the download's checksum. Nothing is installed."""
+        import struct
+        png = lambda w, h: b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", w, h) + b"\x08\x06\x00\x00\x00" + b"\x00" * 40
+        self.assertEqual(server.image_size(png(256, 128)), (256, 128))
+        a = self.admin()
+        good = self.probe(description="Probes.", author="Me", license="MIT", homepage="https://example.com/probe", axdio="2.12.0",
+                          category="developer", tags=["test"], icon="store/icon.png", screenshots=["store/1.png"], version="1.2.0")
+        (good / "store").mkdir()
+        (good / "store" / "icon.png").write_bytes(png(256, 256)); (good / "store" / "1.png").write_bytes(png(1280, 800))
+        (good / "README.md").write_text("# Probe\n")
+        check = lambda body=None, **kw: a.post("/api/admin/v2/plugins/publish-check", **({"json": body} if body is not None else kw))
+        r = check({"folder": str(good)}).get_json()
+        self.assertTrue(r["ready"], r)
+        self.assertEqual([f for f in r["findings"] if f["level"] != "ok"], [])
+        self.assertEqual((r["info"]["id"], r["entry"]["category"], r["entry"]["icon"], r["entry"]["version"]), ("probe", "developer", "store/icon.png", "1.2.0"))
+        self.assertNotIn("sha256", r["entry"])                      # a folder has no checksum
+        self.assertIsNone(server.plugin_record("probe"))             # nothing was installed
+        # A file: its exact size and checksum go in the entry.
+        z = zip_of(good)
+        r = check(data={"file": (io.BytesIO(z), "probe-1.2.0.zip")}, content_type="multipart/form-data").get_json()
+        self.assertTrue(r["ready"], r)
+        self.assertEqual((r["entry"]["sha256"], r["entry"]["size"], r["entry"]["versions"][0]["sha256"]), (hashlib.sha256(z).hexdigest(), len(z), hashlib.sha256(z).hexdigest()))
+        # What's wrong is said, and what's only missing is a suggestion.
+        bad = self.probe(category="music", icon="store/icon.svg", screenshots=["store/nope.png"], axdio="99.0.0")
+        m = json.loads((bad / "axdio-plugin.json").read_text()); del m["version"]; (bad / "axdio-plugin.json").write_text(json.dumps(m))
+        (bad / "store").mkdir(); (bad / "store" / "icon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+        (bad / "helpers.py").write_text("def broken(:\n    pass\n")
+        (bad / "static" / ".env").write_text("TOKEN=x")
+        (bad / "__pycache__").mkdir(); (bad / "__pycache__" / "x.pyc").write_bytes(b"\0")
+        r = check({"folder": str(bad)}).get_json()
+        self.assertFalse(r["ready"])
+        errs = " | ".join(f["text"] for f in r["findings"] if f["level"] == "error")
+        warns = " | ".join(f["text"] for f in r["findings"] if f["level"] == "warn")
+        for bit in ("no \"version\"", "\"music\" isn't a Store category", "icon.svg", "SVG", "store/nope.png", "helpers.py, line 1", "static/.env"):
+            self.assertIn(bit, errs)
+        for bit in ("needs Axdio 99.0.0", "README", "no \"license\""):
+            self.assertIn(bit, warns)
+        r = check(data={"file": (io.BytesIO(zip_of(bad)), "bad.zip")}, content_type="multipart/form-data").get_json()
+        self.assertIn("__pycache__", " | ".join(f["text"] for f in r["findings"] if f["level"] == "warn"))   # a folder's copy leaves it out
+        self.assertEqual(r["findings"][0]["level"], "error")         # what to fix comes first
+        # Not a plugin at all.
+        empty = self.tmp / f"empty-{time.time_ns()}"; empty.mkdir(); (empty / "x.txt").write_text("x")
+        r = check({"folder": str(empty)}).get_json()
+        self.assertEqual((r["ready"], r["info"], r["entry"]), (False, None, None))
+        # A GitHub repository: its newest tag against the manifest's version, and its topic.
+        api_base = "https://api.github.com/repos/someone/probe"
+        old = self.probe(version="1.1.0", icon="store/icon.png"); (old / "store").mkdir(); (old / "store" / "icon.png").write_bytes(png(200, 100))
+        self.web.routes[f"{api_base}/tags?per_page=100"] = [{"name": "v1.2.0"}, {"name": "v1.0.0"}]
+        self.web.routes[f"{api_base}/tarball/v1.2.0"] = zip_of(old)
+        self.web.routes[api_base] = {"default_branch": "main", "topics": ["music"]}
+        r = check({"link": "https://github.com/someone/probe"}).get_json()
+        errs = " | ".join(f["text"] for f in r["findings"] if f["level"] == "error")
+        warns = " | ".join(f["text"] for f in r["findings"] if f["level"] == "warn")
+        self.assertIn("newest tag is v1.2.0", errs)
+        self.assertIn("topic axdio-plugin", warns)
+        self.assertIn("200×100", warns)
+        self.assertEqual(r["entry"]["source"], "https://github.com/someone/probe")
+        self.assertEqual(r["entry"]["icon"], "https://raw.githubusercontent.com/someone/probe/v1.2.0/store/icon.png")
+        self.assertEqual(r["entry"]["sha256"], hashlib.sha256(zip_of(old)).hexdigest())
+        self.assertFalse(any(server.PLUGIN_STAGE.iterdir()) if server.PLUGIN_STAGE.exists() else False)   # downloads aren't kept
+        # Only admins.
+        self.assertIn(server.app.test_client().post("/api/admin/v2/plugins/publish-check", json={"folder": str(good)}).status_code, (401, 403))
+        # The same from a terminal.
+        out = subprocess.run([sys.executable, str(ROOT / "catalog" / "check.py"), str(good)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("Ready to publish.", out.stdout)
+        out = subprocess.run([sys.executable, str(ROOT / "catalog" / "check.py"), "--json", str(bad)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertFalse(json.loads(out.stdout)["ready"])
 
     def test_official_catalog_in_the_repository(self):
         """catalog/plugins.json is current with the example plugins, and its packages install."""

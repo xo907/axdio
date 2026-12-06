@@ -985,6 +985,7 @@ async function pageStore(el) {
 function drawStore() {
   const root = $('#store'); if (!root || !STORE) return;
   const key = ST.page.split('/')[1];
+  if (key === '~check') return drawStoreCheck(root);
   if (key) return drawStoreDetail(root, decodeURIComponent(key));
   const filtered = !!(SQ.q || SQ.cat || SQ.src || SQ.kind || SQ.fits);
   const sel = (name, opts, val) => `<select class="select" data-sq="${name}" aria-label="${esc(opts[0][1])}">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -1058,7 +1059,9 @@ function drawStoreSources() {
       <div class="s ${s.error && s.enabled ? '' : 'dim'}" style="font-size:12px${s.error && s.enabled ? ';color:#f87171' : ''}">${!s.enabled ? 'Turned off' : s.error ? esc(s.error) + (s.wait_until ? ` Looks again after ${storeTime(s.wait_until)}.` : '') : s.checked ? `${plural(s.count, 'plugin')} · checked ${ago(s.checked)}` : 'Not looked at yet'}</div>
       ${s.discovered && s.enabled && !s.token ? `<div class="s dim" style="font-size:12px">Without an access token GitHub answers 60 requests an hour. <a class="link" href="#/plugins">Add a token</a> under Updates and the Store.</div>` : ''}</div>
       <label class="toggle" title="${s.enabled ? 'Turn off' : 'Turn on'}"><input type="checkbox" data-store-src="${esc(s.key)}"${s.enabled ? ' checked' : ''} aria-label="Show plugins ${s.discovered ? 'found on GitHub' : `from ${esc(storeSrcName(s))}`}"><span></span></label>
-      ${s.official || s.discovered ? '' : `<button class="icon-btn" data-act="store-src-rm" data-key="${esc(s.key)}" aria-label="Remove catalog">${ic('close')}</button>`}</div>`).join('')}</div></section>`;
+      ${s.official || s.discovered ? '' : `<button class="icon-btn" data-act="store-src-rm" data-key="${esc(s.key)}" aria-label="Remove catalog">${ic('close')}</button>`}</div>`).join('')}</div></section>
+    <section class="card" style="margin-top:20px"><div class="card-h"><h2>Making plugins</h2><a class="btn ghost sm" href="#/store/~check">${ic('check', 'sm')}Check a plugin</a></div>
+    <p class="desc">Made a plugin? Check it before you publish it: what would stop it from installing, what the Store would show badly, and its catalog entry with the download's checksum. PLUGINS.md in Axdio's repository explains how to get it into the Store.</p></section>`;
 }
 async function storeSourceSet(key, on) {
   const s = STORE.sources.find(x => x.key === key); if (!s) return;
@@ -1232,6 +1235,93 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act^="store-"]'); if (!b) return;
   e.preventDefault();
   storeAction(b.dataset.act, b);
+});
+
+/* Checking a plugin before publishing it (Plugin Store → Check a plugin): for plugin makers. Nothing is installed. */
+const CHK = { tab: 'link', link: '', folder: '', result: null };
+function drawStoreCheck(root) {
+  const r = CHK.result;
+  root.innerHTML = `<a class="store-back" href="#/store">${ic('back', 'sm')}Plugin Store</a>
+    <section class="card"><div class="card-h"><h2>Check a plugin</h2></div>
+      <p class="desc">For plugin makers: checks a plugin the way installing it and the Store will see it, before you publish it. It says what would stop it from installing, what the Store would show badly, and gives you its catalog entry with the download's checksum. Nothing is installed, and none of its code is run. PLUGINS.md in Axdio's repository explains publishing, under "Publishing to the Store".</p>
+      <form class="card-b chk-form" novalidate>
+        <div class="seg" role="tablist">${[['link', 'A link'], ['file', 'A file'], ['folder', 'A folder']].map(([k, l]) => `<button type="button" role="tab" data-chk-tab="${k}" class="${CHK.tab === k ? 'on' : ''}" aria-selected="${CHK.tab === k}">${l}</button>`).join('')}</div>
+        <div data-pane="link"${CHK.tab === 'link' ? '' : ' hidden'}><label>Link<input class="input" name="link" placeholder="https://github.com/you/my-plugin" value="${esc(CHK.link)}" autocomplete="off" spellcheck="false"></label>
+          <p class="hint">A GitHub, GitLab or Codeberg repository (its newest version tag is checked), or a link to the .zip or .tar.gz you publish.</p></div>
+        <div data-pane="file"${CHK.tab === 'file' ? '' : ' hidden'}><label>File<input class="input" type="file" name="file" accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"></label>
+          <p class="hint">The .zip or .tar.gz you're about to publish. Its checksum goes in the catalog entry.</p></div>
+        <div data-pane="folder"${CHK.tab === 'folder' ? '' : ' hidden'}><label>Folder on the server<input class="input" name="folder" placeholder="/app/config/my-plugin" value="${esc(CHK.folder)}" autocomplete="off" spellcheck="false"></label>
+          <p class="hint">A folder inside Axdio's container, while you're working on the plugin.</p></div>
+        <div class="row" style="gap:12px"><button type="submit" class="btn primary">Check it</button><span class="m-err" role="alert"></span></div>
+      </form></section>
+    <div id="chk-out">${r ? storeCheckResult(r) : ''}</div>`;
+}
+// The entry in the order PLUGINS.md lists the keys (the server's JSON comes sorted by name).
+function chkEntry(e) {
+  const keys = ['id', 'name', 'description', 'author', 'license', 'homepage', 'source', 'category', 'tags', 'icon', 'screenshots', 'version', 'updated', 'axdio', 'axdio_max', 'api', 'size', 'sha256', 'adds', 'versions'];
+  const sorted = (o, order) => Object.fromEntries([...order.filter(k => k in o), ...Object.keys(o).filter(k => !order.includes(k))].map(k => [k, o[k]]));
+  const out = sorted(e, keys);
+  if (out.versions) out.versions = out.versions.map(v => sorted(v, ['version', 'date', 'notes', 'axdio', 'source', 'size', 'sha256']));
+  if (out.adds) out.adds = sorted(out.adds, ['server', 'app', 'admin', 'share', 'settings', 'requires']);
+  return JSON.stringify(out, null, 2);
+}
+function storeCheckResult(r) {
+  const errs = r.findings.filter(f => f.level === 'error').length, warns = r.findings.filter(f => f.level === 'warn').length;
+  const label = { error: ['bad', 'Fix'], warn: ['warn', 'Suggestion'], ok: ['ok', 'Fine'] };
+  const i = r.info;
+  const sum = !i ? "It can't be installed as it is." : errs ? `${plural(errs, 'thing')} to fix before publishing${warns ? `, and ${plural(warns, 'suggestion')}` : ''}.`
+    : warns ? `Ready to publish. ${plural(warns, 'suggestion')} would make it look better in the Store.` : 'Ready to publish.';
+  const entry = r.entry ? chkEntry(r.entry) : '';
+  const fill = r.entry && !r.entry.source ? 'Fill in "source" with where you publish it: the repository, or a link to the file.' : '';
+  const pics = r.entry && (r.entry.icon || r.entry.screenshots) && !/^(github|gitlab|codeberg)$/.test(r.checksum_for || '') ? ' The icon and screenshots are links relative to the catalog: put the pictures next to it, or give whole https:// links.' : '';
+  const sha = r.checksum_for === 'github' || r.checksum_for === 'gitlab' || r.checksum_for === 'codeberg' ? ' The checksum is of the archive of that tag, which is what Axdio downloads and checks.'
+    : r.checksum_for ? ' The size and checksum are of exactly that file: publish it unchanged, or check the new one again.' : ' A folder has no checksum: check the .zip you publish to get one.';
+  return `<section class="card" style="margin-top:20px"><div class="card-h" style="flex-wrap:wrap"><h2>${i ? `${esc(i.name)} <span class="badge">${esc(i.version || '?')}</span>` : 'Not an Axdio plugin yet'}</h2>
+      <span class="badge ${!i || errs ? 'bad' : 'ok'}" style="margin-left:auto">${!i || errs ? 'Not ready' : 'Ready'}</span></div>
+    <p class="desc">${esc(sum)}${r.source ? ` <span class="dim">Checked: ${esc(r.source)}.</span>` : ''}</p>
+    <div class="card-b flush list">${r.findings.map(f => `<div class="li chk-li"><span class="badge ${label[f.level][0]}">${label[f.level][1]}</span><div class="grow s">${esc(f.text)}</div></div>`).join('')}</div></section>
+    ${entry ? `<section class="card" style="margin-top:20px"><div class="card-h"><h2>Catalog entry</h2><button class="btn ghost sm" data-act="chk-copy">${ic('copy', 'sm')}Copy</button></div>
+      <p class="desc">For a catalog's "plugins" list. ${esc(fill)}${esc(sha)}${esc(pics)} Write the version's notes for the admins who read them under What's new. Plugins found on GitHub don't need a catalog.</p>
+      <div class="card-b" style="padding-top:0"><pre class="code-block chk-entry">${esc(entry)}</pre></div></section>` : ''}`;
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-chk-tab]');
+  if (t) {
+    const form = t.closest('form'); CHK.tab = t.dataset.chkTab;
+    form.querySelectorAll('[data-chk-tab]').forEach(b => { b.classList.toggle('on', b === t); b.setAttribute('aria-selected', b === t); });
+    form.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== CHK.tab; });
+    const i = form.querySelector(`[data-pane="${CHK.tab}"] input`); if (i) i.focus();
+    $('.m-err', form).textContent = '';
+    return;
+  }
+  if (e.target.closest('[data-act="chk-copy"]') && CHK.result && CHK.result.entry) copy(chkEntry(CHK.result.entry), 'Catalog entry copied');
+});
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('.chk-form'); if (!form) return;
+  e.preventDefault();
+  const err = t => { $('.m-err', form).textContent = t || ''; }, btn = form.querySelector('[type=submit]');
+  let body;
+  err('');
+  if (CHK.tab === 'file') {
+    const f = form.elements.file.files[0];
+    if (!f) { err('Choose a file first.'); return; }
+    if (f.size > 64 * 1024 * 1024) { err('That file is bigger than 64 MB.'); return; }
+    body = new FormData(); body.append('file', f);
+  } else if (CHK.tab === 'folder') {
+    CHK.folder = form.elements.folder.value.trim();
+    if (!CHK.folder.startsWith('/')) { err('Give the full path of the folder, starting with /.'); return; }
+    body = { folder: CHK.folder };
+  } else {
+    CHK.link = form.elements.link.value.trim();
+    if (!CHK.link) { err('Paste a link to the plugin.'); return; }
+    body = { link: CHK.link };
+  }
+  btn.disabled = true; btn.textContent = CHK.tab === 'link' ? 'Downloading…' : 'Checking…';
+  try {
+    CHK.result = await api('/api/admin/v2/plugins/publish-check', body);
+    const out = $('#chk-out'); if (out) { out.innerHTML = storeCheckResult(CHK.result); out.firstElementChild.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  } catch (ex) { err(/\(413\)/.test(ex.message) ? 'That file is too big.' : ex.message); }
+  btn.disabled = false; btn.textContent = 'Check it';
 });
 
 /* Updates: new versions of Axdio, installed from here when the container can reach Docker */

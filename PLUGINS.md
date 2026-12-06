@@ -20,6 +20,7 @@ plugins, and why installing one asks for the admin's password again.
 - [Publishing and updates](#publishing-and-updates)
 - [Catalogs](#catalogs)
 - [Found on GitHub](#found-on-github)
+- [Publishing to the Store](#publishing-to-the-store)
 - [Private plugins](#private-plugins)
 - [Safe mode and troubleshooting](#safe-mode-and-troubleshooting)
 - [Compatibility](#compatibility)
@@ -478,6 +479,83 @@ Without an access token, GitHub answers 60 requests an hour from a server. So th
 and once for each repository's releases, reads only repositories that changed since it last looked, leaves requests
 over for installing and updating plugins, and waits when GitHub asks it to. An admin can add a token under
 **Plugins → Updates and the Store** (a fine-grained one without any permissions is enough), or turn the search off.
+
+## Publishing to the Store
+
+There are two ways into Stores, and a plugin can use both:
+- **Found on GitHub:** a public GitHub repository with the topic `axdio-plugin` (see [above](#found-on-github)). Nothing
+  else is needed; every Store with GitHub search turned on finds it.
+- **In a catalog:** a `.json` file you publish anywhere, which admins add (see [Catalogs](#catalogs)). This works for
+  GitLab, Codeberg, .zip links and PyPI too, and lets you give checksums.
+
+Before publishing, check it. In the admin panel, **Plugin Store → Making plugins → Check a plugin** takes a link, a file
+or a folder, or from a copy of Axdio's repository (with its requirements installed):
+
+```
+python3 catalog/check.py path/to/my-plugin
+python3 catalog/check.py my-plugin-1.2.0.zip
+python3 catalog/check.py https://github.com/you/my-plugin
+```
+
+Inside Axdio's container it's `docker exec axdio python3 /app/catalog/check.py /app/config/my-plugin`. Nothing is
+installed and none of the plugin's code is run. It says what would stop the plugin from installing (marked **Fix**) and
+what the Store would show badly or not at all (**Suggestion**), and gives a catalog entry for it with the download's
+size and checksum. It checks:
+- the manifest, as installing does: the id, settings keys, files it names, that the server code is there;
+- `version` (like `1.2.3`), `name`, `description` (the Store shows 600 characters), `author`, `license`, an https
+  `homepage`, and `axdio`, the oldest Axdio it works with;
+- `category`, `tags`, the icon (a PNG, JPEG, WebP or GIF in the plugin, square, at most 4 MB) and the screenshots, and
+  that there's a README;
+- that its Python files compile, and that it holds nothing it shouldn't: `.git`, `__pycache__`, `node_modules`, and key
+  or password files (anything in `static/` is served to anyone);
+- for a repository: that its newest version tag is the manifest's `version`, and on GitHub that it has the topic.
+
+A plugin that's ready for the Store looks like this:
+
+```
+my-plugin/
+├── axdio-plugin.json
+├── README.md            (shown on its Store page)
+├── server.py
+├── static/
+│   └── my-plugin.js
+└── store/               (only for the Store; not served by Axdio)
+    ├── icon.png         (square, 256×256)
+    └── screenshot-1.png (1280×800)
+```
+
+```json
+{
+  "id": "my-plugin",
+  "name": "My plugin",
+  "version": "1.2.0",
+  "description": "What it does, in a sentence or two.",
+  "author": "You",
+  "license": "MIT",
+  "homepage": "https://github.com/you/my-plugin",
+  "axdio": "2.32.0",
+  "category": "player",
+  "tags": ["lyrics"],
+  "icon": "store/icon.png",
+  "screenshots": ["store/screenshot-1.png"],
+  "server": "server.py",
+  "app": { "scripts": ["my-plugin.js"] }
+}
+```
+
+Then, for each new version:
+1. Raise `version` in `axdio-plugin.json`, and `axdio` if it now needs something newer.
+2. Check it.
+3. Tag it with the same version (`v1.2.0`) and push the tag. On GitHub, make a release from the tag: its notes are what
+   admins read under **What's new** before updating, so say what changed, in a few lines. Don't move or reuse a tag:
+   admins who installed it, and checksums in catalogs, depend on it staying the same.
+4. In a catalog, add the version to `versions` with its notes, and update `version`, `updated`, `size` and `sha256`
+   (the check gives them). For a repository, the checksum is of the archive GitHub, GitLab or Codeberg makes of the tag,
+   which is what Axdio downloads. Those archives are made on the fly and have changed before, so for checksums that
+   always hold, attach a .zip of the plugin to the release and give its link as the version's `source`.
+
+The `id` never changes once a plugin is published: it's how Axdio knows an update is the same plugin, and the start
+of its settings keys.
 
 ## Private plugins
 

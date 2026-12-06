@@ -10364,7 +10364,7 @@ PLUGIN_PIP_ARGS = shlex.split(os.environ.get("PLUGIN_PIP_ARGS", ""))
 # For working on a plugin: PLUGIN_SOURCES="myplugin=/src/myplugin" updates that installed plugin from the folder.
 PLUGIN_SOURCES = dict(x.strip().split("=", 1) for x in os.environ.get("PLUGIN_SOURCES", "").split(",") if "=" in x)
 PLUGIN_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
-PLUGIN_RESERVED = {"check", "inspect", "install", "catalogs", "ui", "store", "client"}
+PLUGIN_RESERVED = {"check", "publish-check", "inspect", "install", "catalogs", "ui", "store", "client"}
 PLUGIN_MAX_DOWNLOAD = 100 << 20
 PLUGIN_MAX_UNPACKED = 400 << 20
 PLUGIN_MAX_FILES = 8000
@@ -10584,9 +10584,9 @@ def _legacy_plugin(root, project):
     if not name or len(found) != 1: return None
     return name.removeprefix("axdio-"), found[0][0], found[0][1]
 
-def inspect_plugin(root, pid_hint=None):
+def inspect_plugin(root, pid_hint=None, compat=True):
     """What a downloaded plugin is: id, name, version, what it adds and what it needs. Raises ValueError when it isn't
-    an Axdio plugin, or doesn't work with this server."""
+    an Axdio plugin, or (with `compat`) doesn't work with this server."""
     raw = {}
     mf = root / "axdio-plugin.json"
     if mf.is_file():
@@ -10618,7 +10618,7 @@ def inspect_plugin(root, pid_hint=None):
     if m["api"] not in PLUGIN_API_SUPPORTED:
         raise ValueError(f"It was made for version {m['api']} of the plugin interface; this Axdio has {PLUGIN_API_VERSION}. Update Axdio first.")
     need = re.sub(r"^[>=~^ ]+", "", m.get("axdio") or "")
-    if need and _vtuple(need) > _vtuple(AXDIO_VERSION):
+    if compat and need and _vtuple(need) > _vtuple(AXDIO_VERSION):
         raise ValueError(f"It needs Axdio {need} or newer, and this server has {AXDIO_VERSION}. Update Axdio first.")
     static = root / "static" if not package else None
     for where in ("app", "admin", "share"):
@@ -10883,10 +10883,12 @@ def check_sha256(data, sha256):
         raise PluginSourceError("The download doesn't match the checksum its catalog gives, so it wasn't installed. It may have "
                                 "been changed since the catalog was made, or the catalog is out of date. Tell whoever runs the catalog.")
 
-def fetch_plugin(src, token=None, want=None, upload=None, sha256=None):
+def fetch_plugin(src, token=None, want=None, upload=None, sha256=None, got=None):
     """Download a plugin into a new folder under config/plugins/incoming. Returns (stage, root, ref): the folder to
     clean up afterwards, the plugin's own folder inside it, and which version this is (a tag, commit, ETag…).
-    With `sha256` (from a catalog), the download must match it."""
+    With `sha256` (from a catalog), the download must match it. A dict as `got` is given the download's size and checksum."""
+    def keep(data):
+        if got is not None: got.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
     t = src["type"]
     if sha256 and t == "folder": raise PluginSourceError("A folder can't be checked against a checksum.")
     stage = _new_stage()
@@ -10895,15 +10897,15 @@ def fetch_plugin(src, token=None, want=None, upload=None, sha256=None):
             latest = want or repo_latest(src, token)
             try: _, data = _http(repo_archive_url(src, latest["ref"]), token, _token_kind(src), max_bytes=PLUGIN_MAX_DOWNLOAD, timeout=180)
             except PluginSourceError as ex: raise _token_hint(ex, src, token, files=True) from None
-            check_sha256(data, sha256)
+            check_sha256(data, sha256); keep(data)
             return stage, _unpack(data, stage / "src"), latest["ref"]
         if t == "url":
             headers, data = _http(src["url"], token, max_bytes=PLUGIN_MAX_DOWNLOAD, timeout=180)
-            check_sha256(data, sha256)
+            check_sha256(data, sha256); keep(data)
             ref = headers.get("ETag") or headers.get("Last-Modified") or hashlib.sha256(data).hexdigest()[:16]
             return stage, _unpack(data, stage / "src"), ref
         if t == "upload":
-            check_sha256(upload, sha256)
+            check_sha256(upload, sha256); keep(upload)
             return stage, _unpack(upload, stage / "src"), hashlib.sha256(upload).hexdigest()[:16]
         if t == "folder":
             path = Path(PLUGIN_SOURCES.get(src.get("id", ""), src["path"]))
@@ -11439,6 +11441,187 @@ def preview_plugin(src, token=None, upload=None, sha256=None, want=None, store=N
                                "auto_update": bool(rec.get("auto_update"))}
     return out
 
+# --- Checking a plugin before it's published (PLUGINS.md, "Publishing to the Store") ---
+# What a plugin maker sees in the Store's "Check a plugin" (and catalog/check.py): what stops it from installing, what
+# the Store would show badly or not at all, and a catalog entry for it with the download's size and checksum. Nothing
+# is installed, and nothing in it is run (Python files are only compiled).
+PUBLISH_JUNK = {".git", "__pycache__", "node_modules", ".venv", "venv", ".DS_Store", ".idea", ".vscode"}
+PUBLISH_SECRET = re.compile(r"(?i)^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa)|credentials\.json|secrets?\.json)$")
+
+def image_size(data):
+    """(width, height) of a PNG, GIF, WebP or JPEG, or None when it can't be told."""
+    try:
+        if data[:8] == b"\x89PNG\r\n\x1a\n": return struct.unpack(">II", data[16:24])
+        if data[:6] in (b"GIF87a", b"GIF89a"): return struct.unpack("<HH", data[6:10])
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            kind = data[12:16]
+            if kind == b"VP8X": return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+            if kind == b"VP8 ": w, h = struct.unpack("<HH", data[26:30]); return w & 0x3FFF, h & 0x3FFF
+            if kind == b"VP8L": b = int.from_bytes(data[21:25], "little"); return (b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1
+            return None
+        if data[:3] == b"\xff\xd8\xff":
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF: i += 1; continue
+                marker = data[i + 1]
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7 or marker == 0xFF: i += 1 if marker == 0xFF else 2; continue
+                seg = struct.unpack(">H", data[i + 2:i + 4])[0]
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                    h, w = struct.unpack(">HH", data[i + 5:i + 9]); return w, h
+                i += 2 + seg
+    except struct.error: pass
+    return None
+
+def _store_picture(root, path, what):
+    """A picture a manifest names (icon, screenshot): (problem or None, (w, h) or None)."""
+    try: rel = _asset_path(path)
+    except ValueError: return f"{what} \"{str(path)[:60]}\" isn't a path inside the plugin, like \"store/icon.png\".", None
+    f = (root / rel)
+    if not f.resolve().is_relative_to(root.resolve()) or not f.is_file(): return f"{what} \"{rel}\" isn't in the plugin.", None
+    if f.stat().st_size > 4 << 20: return f"{what} \"{rel}\" is bigger than 4 MB; the Store doesn't show it.", None
+    data = f.read_bytes()
+    kind = _store_image_kind(data[:16]) or _sniff_image(data[:2048])[1]
+    if kind not in ("image/png", "image/jpeg", "image/webp", "image/gif"):
+        svg = " (SVG isn't shown, as it can carry scripts)" if kind == "image/svg+xml" else ""
+        return f"{what} \"{rel}\" isn't a PNG, JPEG, WebP or GIF picture{svg}.", None
+    return None, image_size(data)
+
+def publish_check(root, src=None, ref=None, got=None, token=None):
+    """Everything worth knowing before publishing the plugin in `root`. Returns {"findings": [{"level": "error" | "warn" |
+    "ok", "text"}], "ready": no errors, "info": what it is, "entry": a catalog entry for it}."""
+    found = []
+    add = lambda level, text: found.append({"level": level, "text": text})
+    try: info = inspect_plugin(root, compat=False)
+    except ValueError as ex:
+        add("error", str(ex))
+        return {"findings": found, "ready": False, "info": None, "entry": None}
+    package, m = info["kind"] == "package", info["manifest"]
+    raw = {}
+    if (root / "axdio-plugin.json").is_file():
+        try: raw = json.loads((root / "axdio-plugin.json").read_text("utf-8"))
+        except ValueError: raw = {}
+    if not raw: add("warn", "It has no axdio-plugin.json, so the Store only knows what pyproject.toml says. Add one for the Store's category, icon and screenshots.")
+    text = lambda k: str(raw.get(k)).strip() if isinstance(raw.get(k), (str, int, float)) and not isinstance(raw.get(k), bool) and str(raw.get(k)).strip() else ""
+    pid, version = info["id"], (m.get("version") or (info["version"] if package and info["version"] != "0" else ""))
+    add("ok", f"It's an Axdio plugin with the id \"{pid}\"{' (a Python package)' if package else ''}.")
+
+    # Who made it, what it is
+    if not version: add("error", "It has no \"version\". Add one like \"1.0.0\": updates are found by it.")
+    elif not re.fullmatch(r"\d+\.\d+\.\d+", version): add("warn", f"Its version \"{version}\" isn't like 1.2.3. Axdio compares the numbers in it, so 1.10 is newer than 1.9, but three numbers are clearest.")
+    for k, why in (("name", "The Store would show its id instead."), ("description", "Say what it does in a sentence or two."),
+                   ("author", "Say who made it."), ("license", "Say which license it has (like MIT), so people know what they may do with it.")):
+        if not info.get(k) or (k == "name" and not m.get("name") and not package): add("warn", f"It has no \"{k}\". {why}")
+    if len(text("description")) > 600: add("warn", "Its description is longer than 600 characters; the Store cuts it there. Put the rest in the README.")
+    hp = info.get("homepage") or ""
+    if not hp: add("warn", "It has no \"homepage\". Link to its repository or website, so admins can read more and report problems.")
+    elif not hp.startswith("https://"): add("warn", "Its \"homepage\" isn't an https:// link; the Store doesn't show it.")
+
+    # Which Axdio it needs
+    need, top = re.sub(r"^[>=~^ ]+", "", text("axdio")), text("axdio_max")
+    if not need: add("warn", "It doesn't say the oldest Axdio it works with (\"axdio\": \"" + AXDIO_VERSION + "\"). Servers that are too old would install it and then fail.")
+    elif not re.fullmatch(r"\d+(\.\d+){0,2}", need): add("error", f"\"axdio\" should be a version like \"{AXDIO_VERSION}\", not \"{need}\".")
+    elif _vtuple(need) > _vtuple(AXDIO_VERSION): add("warn", f"It needs Axdio {need}, newer than this server ({AXDIO_VERSION}), so it can't be tried here.")
+    else: add("ok", f"It works with Axdio {need} and newer.")
+    if top and need and _vtuple(top) < _vtuple(need): add("error", f"\"axdio_max\" ({top}) is older than \"axdio\" ({need}).")
+
+    # What the Store shows
+    cat = text("category").lower()
+    if not cat: add("warn", "It has no \"category\", so the Store lists it under Other. Use one of: " + ", ".join(STORE_CATEGORIES) + ".")
+    elif cat not in STORE_CATEGORIES: add("error", f"\"{cat}\" isn't a Store category. Use one of: " + ", ".join(STORE_CATEGORIES) + ".")
+    tags = raw.get("tags")
+    if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)): add("error", "\"tags\" should be a list of words, like [\"lyrics\", \"translation\"].")
+    elif isinstance(tags, list) and len(tags) > 12: add("warn", "The Store uses only the first 12 \"tags\".")
+    if not raw.get("icon"): add("warn", "It has no \"icon\". Add a square PNG (256×256 is plenty), like \"icon\": \"store/icon.png\".")
+    else:
+        bad, size = _store_picture(root, raw["icon"], "The icon")
+        if bad: add("error", bad)
+        elif size and size[0] != size[1]: add("warn", f"The icon is {size[0]}×{size[1]}; the Store shows it square, so it gets cut.")
+        elif size and size[0] < 64: add("warn", f"The icon is only {size[0]}×{size[1]}; it looks blurry. Use 128×128 or more.")
+        else: add("ok", "Its icon is fine.")
+    shots = raw.get("screenshots")
+    if shots is None or shots == []: add("warn", "It has no \"screenshots\". A picture or two of what it adds helps admins choose it.")
+    elif not isinstance(shots, list): add("error", "\"screenshots\" should be a list of paths, like [\"store/1.png\"].")
+    else:
+        if len(shots) > 8: add("warn", "The Store shows only the first 8 screenshots.")
+        bad = [b for b in (_store_picture(root, s, "The screenshot")[0] for s in shots[:8]) if b]
+        for b in bad: add("error", b)
+        if not bad: add("ok", "Its screenshot is fine." if len(shots[:8]) == 1 else f"Its {len(shots[:8])} screenshots are fine.")
+    readme = text("readme")
+    if readme:
+        try: ok = (root / _asset_path(readme)).is_file()
+        except ValueError: ok = False
+        if not ok: add("error", f"\"readme\" names \"{readme[:60]}\", but it isn't in the plugin.")
+    elif not any((root / n).is_file() for n in ("README.md", "readme.md", "README.MD")):
+        add("warn", "It has no README.md. The Store shows it on the plugin's page: what it does, its settings, how to use it.")
+
+    # What's in it
+    broken = []
+    for f in sorted(root.rglob("*.py")):
+        if any(p in PUBLISH_JUNK for p in f.relative_to(root).parts): continue
+        try: compile(f.read_bytes(), str(f.relative_to(root)), "exec", dont_inherit=True)
+        except SyntaxError as ex: broken.append(f"{f.relative_to(root).as_posix()}, line {ex.lineno}: {ex.msg}")
+        except ValueError as ex: broken.append(f"{f.relative_to(root).as_posix()}: {ex}")
+    for b in broken[:5]: add("error", f"Python code that doesn't compile: {b}.")
+    if not broken and (info["adds"]["server"]): add("ok", "Its Python code compiles.")
+    junk, secret = set(), []
+    for f in root.rglob("*"):
+        rel = f.relative_to(root)
+        hit = next((p for p in rel.parts if p in PUBLISH_JUNK), None)
+        if hit: junk.add(hit)
+        elif f.is_file() and PUBLISH_SECRET.match(f.name): secret.append(rel.as_posix())
+    if junk: add("warn", "It holds " + ", ".join(sorted(junk)) + ", which a plugin doesn't need. Leave it out of what you publish (a .gitignore or .gitattributes \"export-ignore\" does it for repositories).")
+    for s_ in secret[:5]:
+        add("error", f"\"{s_}\" looks like a key or password file{' and would be served to anyone' if s_.startswith('static/') else ''}. Take it out before publishing.")
+    if got and got.get("size", 0) > 20 << 20: add("warn", f"The download is {got['size'] >> 20} MB. Smaller plugins install and update faster.")
+
+    # Where it's published
+    t = (src or {}).get("type")
+    if t in REPO_SITES:
+        if src.get("branch") or not re.fullmatch(r"v?\d+(\.\d+)*", str(ref or "")):
+            add("warn", "The repository has no version tags (like v1.0.0), so Axdio installs its newest commit and calls every commit an update. Tag each release.")
+        elif version and _vtuple(ref) != _vtuple(version):
+            add("error", f"Its newest tag is {ref}, but axdio-plugin.json in it says version {version}. Keep them the same.")
+        else: add("ok", f"Its newest tag, {ref}, matches its version.")
+        if t == "github":
+            try:
+                repo = _repo_json(src, "", token) or {}
+                if GITHUB_TOPIC not in (repo.get("topics") or []):
+                    add("warn", f"The repository doesn't have the topic {GITHUB_TOPIC}, so Stores don't find it on their own.")
+                elif repo.get("private") or repo.get("archived") or repo.get("fork"):
+                    add("warn", "Stores don't list private, archived or forked repositories.")
+                else: add("ok", f"It has the topic {GITHUB_TOPIC}, so Stores find it on GitHub.")
+            except PluginSourceError: pass
+    elif t == "url" and not src["url"].startswith("https://"):
+        add("error", "Catalogs only take https:// links.")
+
+    # Pictures in a catalog are links, relative to the catalog; from a repository, link to them in the checked version.
+    pics = {"github": "https://raw.githubusercontent.com/{r}/{ref}/", "gitlab": "https://gitlab.com/{r}/-/raw/{ref}/",
+           "codeberg": "https://codeberg.org/{r}/raw/{ref}/"}.get(t) if ref and t in REPO_SITES else None
+    pic = lambda x: pics.format(r=src["repo"], ref=urllib.parse.quote(str(ref), safe="")) + urllib.parse.quote(str(x).lstrip("/")) if pics else str(x)
+    entry = {"id": pid, "name": info["name"], "description": info["description"][:600], "author": info["author"], "license": info["license"],
+             "homepage": hp if hp.startswith("https://") else "", "source": (source_page(src) if t in REPO_SITES or t == "url" else ""),
+             "category": cat if cat in STORE_CATEGORIES else "other",
+             "tags": [str(x)[:30].lower() for x in tags[:12]] if isinstance(tags, list) else [],
+             "icon": pic(text("icon")) if text("icon") else "", "screenshots": [pic(x) for x in shots[:8]] if isinstance(shots, list) else [],
+             "version": version, "axdio": need, "axdio_max": top, "api": m.get("api", PLUGIN_API_VERSION),
+             "adds": dict(info["adds"], requires=list(info.get("requires") or []))}
+    if got: entry.update(size=got["size"], sha256=got["sha256"])
+    if version: entry["versions"] = [{"version": version, "date": time.strftime("%Y-%m-%d"), "notes": "- What changed, in a few lines.",
+                                      **({"size": got["size"], "sha256": got["sha256"]} if got else {})}]
+    entry = {k: v for k, v in entry.items() if v not in ("", [], None)}
+    errors = sum(f["level"] == "error" for f in found)
+    return {"findings": sorted(found, key=lambda f: ("error", "warn", "ok").index(f["level"])), "ready": not errors,
+            "info": {k: info[k] for k in ("id", "name", "version", "kind", "adds")}, "entry": entry,
+            "source": source_label(src) if src else None, "checksum_for": t if got else None}
+
+def check_for_store(src, token=None, upload=None):
+    """Download (or read) a plugin and check it as publish_check does; nothing is kept."""
+    if src["type"] == "pypi": raise ValueError("Plugins on PyPI can't be checked here. Check the folder or a .zip of it instead.")
+    got = {}
+    stage, root, ref = fetch_plugin(src, token, upload=upload, got=got)
+    try: return publish_check(root, src, ref, got or None, token)
+    finally: shutil.rmtree(stage, ignore_errors=True)
+
 def _admin_password_ok(pw):
     """The signed-in admin's password: installing code on the server asks for it again."""
     who, kind = session.get("admin_user"), session.get("admin_kind")
@@ -11837,7 +12020,7 @@ def store_download(e, version=""):
 def _store_image_urls():
     return {u for e in store_entries() for u in [e.get("icon"), *e.get("screenshots", [])] if u}
 
-def _sniff_image(b):
+def _store_image_kind(b):
     if b[:8] == b"\x89PNG\r\n\x1a\n": return "image/png"
     if b[:3] == b"\xff\xd8\xff": return "image/jpeg"
     if b[:6] in (b"GIF87a", b"GIF89a"): return "image/gif"
@@ -11859,17 +12042,17 @@ def store_image(url):
     f = STORE_IMAGES / hashlib.sha256(url.encode()).hexdigest()[:40]
     try: cached = f.read_bytes() if f.is_file() else None
     except OSError: cached = None
-    if cached and time.time() - f.stat().st_mtime < 7 * 86400 and _sniff_image(cached): return _sniff_image(cached), cached
+    if cached and time.time() - f.stat().st_mtime < 7 * 86400 and _store_image_kind(cached): return _store_image_kind(cached), cached
     try: _, data = _http(url, accept="image/*", max_bytes=4 << 20, timeout=15)
     except Exception: data = None
-    if not data or not _sniff_image(data):
-        return (_sniff_image(cached), cached) if cached and _sniff_image(cached) else None
+    if not data or not _store_image_kind(data):
+        return (_store_image_kind(cached), cached) if cached and _store_image_kind(cached) else None
     try:
         STORE_IMAGES.mkdir(parents=True, exist_ok=True)
         f.write_bytes(data)
         _prune_store_images()
     except OSError: pass
-    return _sniff_image(data), data
+    return _store_image_kind(data), data
 
 def _readme_url(e):
     if e.get("readme"): return e["readme"]
@@ -12939,6 +13122,28 @@ def av2_plugins_inspect():
         if token and (src["type"] not in REPO_SITES and src["type"] != "url"): raise ValueError("Access tokens are only for repositories and links.")
         if token and len(token) > 400: raise ValueError("That access token is too long.")
         return jsonify(preview_plugin(src, token))
+    except (ValueError, RuntimeError) as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception as ex:
+        return jsonify({"error": f"That didn't work: {ex}"}), 400
+
+@app.route("/api/admin/v2/plugins/publish-check", methods=["POST"])
+def av2_plugins_publish_check():
+    """Check a plugin before publishing it (Plugin Store → Check a plugin): a link or folder as JSON, or a file upload.
+    Nothing is installed or run."""
+    upload = request.files.get("file")
+    try:
+        if upload is not None:
+            data = upload.read(PLUGIN_MAX_DOWNLOAD + 1)
+            if len(data) > PLUGIN_MAX_DOWNLOAD: raise ValueError(f"The file is bigger than {PLUGIN_MAX_DOWNLOAD >> 20} MB.")
+            name = re.sub(r"[^\w.() -]", "", upload.filename or "")[:80]
+            return jsonify(check_for_store({"type": "upload", "name": name}, upload=data))
+        d = _json()
+        src = parse_source(d.get("link") or d.get("folder") or "")
+        token = (d.get("token") or "").strip() or None
+        if token and src["type"] not in REPO_SITES: raise ValueError("Access tokens are only for repositories.")
+        if token and len(token) > 400: raise ValueError("That access token is too long.")
+        return jsonify(check_for_store(src, token))
     except (ValueError, RuntimeError) as ex:
         return jsonify({"error": str(ex)}), 400
     except Exception as ex:
