@@ -5086,7 +5086,10 @@ def apps_latest():
                     m = re.fullmatch(tag_re, str(rel.get("tag_name") or ""))
                     a = m and next((a for a in rel.get("assets") or [] if re.fullmatch(file_re, str(a.get("name") or ""))), None)
                     if a and (kind not in out or _vtuple(m.group(1)) > _vtuple(out[kind]["version"])):
-                        out[kind] = {"version": m.group(1), "url": a.get("browser_download_url"), "size": a.get("size") or 0}
+                        dg = str(a.get("digest") or "")
+                        out[kind] = {"version": m.group(1), "url": a.get("browser_download_url"), "size": a.get("size") or 0,
+                                     "sha256": dg[7:].lower() if re.fullmatch(r"sha256:[0-9a-fA-F]{64}", dg) else "",
+                                     "notes": str(rel.get("body") or "").strip()[:6000], "published": rel.get("published_at") or ""}
         except Exception as ex:
             print(f"[WARN] Couldn't look up the newest apps: {ex}")
             if _apps["data"] is None: _apps["data"] = {}
@@ -5097,7 +5100,11 @@ def apps_latest():
 
 @app.route("/api/apps")
 def api_apps():
-    return jsonify({k: {"version": v["version"], "size": v["size"], "url": f"/download/{k}"} for k, v in apps_latest().items()})
+    # "file" is the release file itself (the apps download it straight from there, so no account token follows a redirect),
+    # with its size and SHA-256 to check it, and the release notes for "What's new".
+    return jsonify({k: {"version": v["version"], "size": v["size"], "url": f"/download/{k}", "file": v.get("url") or "",
+                        "sha256": v.get("sha256", ""), "notes": v.get("notes", ""), "published": v.get("published", "")}
+                    for k, v in apps_latest().items()})
 
 @app.route("/download/<any(windows, android):kind>")
 def download_app(kind):

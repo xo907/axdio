@@ -154,12 +154,14 @@ fun HomeScreen() {
 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(Unit) { app.reselect.collect { if (it == "home") list.animateScrollToItem(0) } }
+    LaunchedEffect(Unit) { app.updater.checkDaily() }
     PullToRefreshBox(refreshing, { scope.launch { refreshing = true; app.repo.refresh(force = true); refreshing = false } }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item { PageTitle(greeting) {
                 if (!app.repo.prefs.guest) MessagesButton()
                 IconButton(onClick = { app.go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") }
             } }
+            item { HomeUpdateNote() }
             if (!online) item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(Surface2)
                     .clickable { app.go("downloads") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -532,6 +534,9 @@ fun SettingsScreen() {
     val dl by app.downloads.states.collectAsState()
     val used = remember(dl) { app.downloads.bytesUsed() }
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    var showUpdate by remember { mutableStateOf(false) }
+    var autoUpd by remember { mutableStateOf(app.updater.autoCheck) }
+    if (showUpdate) UpdateDialog { showUpdate = false }
     SubPage("Settings") {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
@@ -577,7 +582,25 @@ fun SettingsScreen() {
             }
             item { Header("About") }
             item { SettingRow("Library", "${plural(lib.tracks.size, "song")} on ${prefs.siteTitle}") {} }
-            item { SettingRow("Version", "Axdio for Android ${BuildConfig.VERSION_NAME}") {} }
+            item {
+                val us by app.updater.state.collectAsState()
+                SettingRow("App version", updateLine(us, BuildConfig.VERSION_NAME)) {
+                    val has = us is com.xo.axdio.update.UpdateState.Available || us is com.xo.axdio.update.UpdateState.Ready ||
+                        us is com.xo.axdio.update.UpdateState.Downloading || us is com.xo.axdio.update.UpdateState.Installing
+                    if (!has) app.updater.check()
+                    showUpdate = true
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().clickable { autoUpd = !autoUpd; app.updater.autoCheck = autoUpd }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Check for updates automatically", style = MaterialTheme.typography.bodyLarge)
+                        Text("Once a day when the app starts. Updates are only installed when you tap Update.", style = MaterialTheme.typography.bodySmall, color = TextMid)
+                    }
+                    androidx.compose.material3.Switch(autoUpd, { autoUpd = it; app.updater.autoCheck = it })
+                }
+            }
             item { HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant) }
             item {
                 Text(if (prefs.guest) "Leave server" else "Sign out", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium,

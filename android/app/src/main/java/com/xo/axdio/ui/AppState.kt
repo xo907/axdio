@@ -27,6 +27,7 @@ class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavH
 
     val api get() = repo.api
     val downloads get() = com.xo.axdio.AxdioApp.instance.downloads
+    val updater get() = com.xo.axdio.AxdioApp.instance.updater
 
     // Offline, only downloaded songs can play, so the rest are left out of the queue.
     private fun playable(tracks: List<Track>, start: Int): Pair<List<Track>, Int>? {

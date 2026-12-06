@@ -3019,7 +3019,8 @@ class TestGetTheApp(Base):
                                                             {"name": "Axdio-1.10.0-portable.exe", "browser_download_url": "https://dl/p"}]},
                 {"tag_name": "windows-latest", "assets": [{"name": "Axdio-Setup-9.9.9.exe", "browser_download_url": "https://dl/nope"}]},
                 {"tag_name": "android-v1.4.0", "draft": True, "assets": [{"name": "Axdio-1.4.0.apk", "browser_download_url": "https://dl/draft"}]},
-                {"tag_name": "android-v1.3.0", "assets": [{"name": "Axdio-1.3.0.apk", "browser_download_url": "https://dl/a130", "size": 3}]},
+                {"tag_name": "android-v1.3.0", "body": "- **New.** Things\n", "published_at": "2026-12-01T10:00:00Z",
+                 "assets": [{"name": "Axdio-1.3.0.apk", "browser_download_url": "https://dl/a130", "size": 3, "digest": "sha256:" + "AB" * 32}]},
                 {"tag_name": "v2.23.1", "assets": []}]
         class Res(io.BytesIO):
             def __enter__(self): return self
@@ -3031,8 +3032,11 @@ class TestGetTheApp(Base):
         server._apps.update(t=0, data=None)
         with unittest.mock.patch.object(server.urllib.request, "urlopen", fake):
             d = self.c.get("/api/apps").get_json()
-            self.assertEqual(d, {"windows": {"version": "1.10.0", "size": 10, "url": "/download/windows"},
-                                 "android": {"version": "1.3.0", "size": 3, "url": "/download/android"}})
+            self.assertEqual(d, {"windows": {"version": "1.10.0", "size": 10, "url": "/download/windows", "file": "https://dl/w1100",
+                                             "sha256": "", "notes": "", "published": ""},
+                                 # The Android app's update check: the file itself, its checksum and the release notes.
+                                 "android": {"version": "1.3.0", "size": 3, "url": "/download/android", "file": "https://dl/a130",
+                                             "sha256": "ab" * 32, "notes": "- **New.** Things", "published": "2026-12-01T10:00:00Z"}})
             self.assertEqual(self.c.get("/download/windows").headers["Location"], "https://dl/w1100")
             self.assertEqual(self.c.get("/download/android").headers["Location"], "https://dl/a130")
             self.assertEqual(len(calls), 1)                          # looked up once, then kept for an hour

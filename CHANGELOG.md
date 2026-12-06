@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The Android app updates itself.** In the app's **Settings**, **App version** shows the version you have and checks for a newer one when you tap it. When there is one, you see what's new in it, and **Update** downloads it (with its progress), checks that it is exactly the file that was published, and hands it to Android, which asks you to confirm. The first time, Android asks you to allow Axdio to install apps; the app explains this and opens that setting for you. The app also checks quietly once a day when it starts (turn off **Check for updates automatically** in Settings to stop that), and when an update is ready, a short note at the top of Home says so; close it with its × to hide it until the next version. Nothing is installed until you tap **Update**, and your sign-in and downloads stay. Comes with Axdio for Android 1.9.0 (install that one by hand once). The app asks your server which version is newest; with servers before 2.36.0 it asks GitHub directly.
+- **For the apps:** `/api/apps` now also gives each app's file address, its SHA-256 checksum and its release notes.
+
 ## 2.35.0
 
 - **Discover starts songs almost instantly.** Each card in **Discover** now plays a short clip cut ahead of time from the song's catchiest part, and the next few cards' clips are downloaded while you listen (just the next one on mobile data), so a swipe goes from the scroll to sound in about 0.3 seconds instead of loading the song and jumping into it. On a test server that was 0.7–0.9 seconds per swipe for lossless before and 1.8–2.5 seconds with data saver; both are now 0.3–0.37 seconds, including the scroll. **Play** still plays the whole song in your usual quality. Songs from a library source or another server play the way they did.

@@ -11,6 +11,8 @@
     <!-- Voice messages in private chats; asked for the first time someone records one. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Settings → Check for updates: installs a newer Axdio for Android after the user taps Update (Android confirms). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".AxdioApp"
@@ -64,5 +66,6 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/now_playing_widget" />
         </receiver>
         <receiver android:name=".widget.WidgetCommands" android:exported="false" />
+        <receiver android:name=".update.UpdateReceiver" android:exported="false" />
     </application>
 </manifest>

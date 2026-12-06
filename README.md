@@ -122,7 +122,9 @@ group, and the picture and microphone buttons send photos, videos and voice mess
 phone can approve your new devices for messages). Download
 [`Axdio.apk`](https://github.com/xo907/axdio/releases/download/android-latest/Axdio.apk) (always the newest version,
 from the [latest Android release](https://github.com/xo907/axdio/releases/tag/android-latest)), open it on your phone
-and enter your server's address; it installs over an earlier version and keeps your sign-in and downloads. Its source
+and enter your server's address; it installs over an earlier version and keeps your sign-in and downloads. From 1.9.0
+it updates itself: **Settings → App version** checks for a newer version, shows what's new and installs it when you tap
+**Update** (it also checks once a day, which you can turn off there). Its source
 is in [`android/`](android); each version's notes and earlier builds are on the
 [releases page](https://github.com/xo907/axdio/releases).
 
