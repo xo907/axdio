@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.27.0
 
 - **Sign in with another device.** Signing in on a TV, a shared computer or a new phone no longer means typing your password there. Choose **Sign in with another device** on the sign-in screen and it shows a short code and a QR code. Scan the QR code with your phone's camera (where you're signed in to the player), or open **Settings → Sign in a device** on any phone or computer where you're signed in and type the code. You see which device is asking, and whether it's on your network, before you tap **Approve**, and it signs in within a couple of seconds. Codes work once and only for 5 minutes, the device shows up under **Signed-in devices** where you can sign it out, and the activity log notes it. Works in the web player on computers and phones, on a private server's sign-in page and in the Windows app; the Android app gets it with its next update. It never opens the admin panel, which still asks for its own password (and two-factor code). Admins can turn it off: **Features → Sign in with another device**.
 
