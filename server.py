@@ -4540,7 +4540,7 @@ def _coerce(field, value):
     if t == "bool": return bool(value)
     if t == "number":
         try: n = int(float(value))
-        except (TypeError, ValueError): raise ValueError(f"{label} must be a number.")
+        except (TypeError, ValueError, OverflowError): raise ValueError(f"{label} must be a number.")
         return max(field.get("min", n), min(field.get("max", n), n))
     if t == "select":
         if value not in [o[0] for o in field["options"]]: raise ValueError(f"Pick one of the options for {label}.")
@@ -6866,7 +6866,7 @@ def ss_bookmarks(user):
 def ss_create_bookmark(user):
     rel = _ss_song_rel(_need("id"))
     try: pos = int(_need("position")) / 1000
-    except ValueError: raise SSError(0, "The position must be a number of milliseconds")
+    except (ValueError, OverflowError): raise SSError(0, "The position must be a number of milliseconds")
     book_set(user, rel, pos, done=False)
     return ss_response()
 
@@ -14439,7 +14439,7 @@ def smart_clean(d, keep_id=None):
                 if op != "never": rule["v"] = max(1, min(36500, int(float(r.get("v")))))
                 elif f != "played": return None, "Only “Last played” can be “never”."
             else: rule["v"] = bool(r.get("v"))
-        except (TypeError, ValueError): return None, "Use a number in every number rule."
+        except (TypeError, ValueError, OverflowError): return None, "Use a number in every number rule."
         rules.append(rule)
     if len(rules) > SMART_RULES_MAX: return None, f"A smart playlist can have up to {SMART_RULES_MAX} rules."
     sort = str(d.get("sort") or "added")

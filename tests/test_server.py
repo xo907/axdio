@@ -218,6 +218,8 @@ class TestAdmin(Base):
     def test_settings_validation_and_saving(self):
         admin = self.admin()
         self.assertEqual(admin.post("/api/admin/v2/config", json={"values": {"accent_color": "red"}}).status_code, 400)
+        huge = admin.post("/api/admin/v2/config", data='{"values": {"chat_group_max": 1e999}}', content_type="application/json")
+        self.assertEqual(huge.status_code, 400)   # a number too big for the server is a plain "must be a number", not a crash
         r = admin.post("/api/admin/v2/config", json={"values": {"site_title": "Test Server"}})
         self.assertIn("site_title", r.get_json()["changed"])
         raw = json.loads((CONFIG / "settings.json").read_text())
@@ -4253,6 +4255,12 @@ class TestSmartPlaylistRules(Social):
         for rel in self.SONGS: server.library_cache_data.pop(rel, None)
         server.rebuild_in_memory_tree()
 
+    def test_huge_numbers_are_refused_plainly(self):
+        for v in (1e999, float("nan"), "9" * 400):
+            for f, op in (("added", "last"), ("year", "gt"), ("duration", "range")):
+                pl, err = server.smart_clean({"name": "T", "rules": [dict(f=f, op=op, v=v, v2=v)], "ext": False})
+                self.assertEqual((pl, err), (None, "Use a number in every number rule."), (f, v))
+
     def got(self, *rules, match="all"):
         pl, err = server.smart_clean({"name": "T", "rules": list(rules), "match": match, "ext": False})
         self.assertIsNone(err, rules)
@@ -4651,6 +4659,7 @@ class TestAudiobooks(Social):
         self.assertEqual(call("createBookmark", id="tr-nope", position=1)["error"]["code"], 70)
         self.assertEqual(call("createBookmark", id=sid)["error"]["code"], 10)
         self.assertEqual(call("createBookmark", id=sid, position="x")["error"]["code"], 0)
+        self.assertIn("milliseconds", call("createBookmark", id=sid, position="9" * 400)["error"]["message"])
 
     def test_books_page(self):
         r = self.c.get("/books")
