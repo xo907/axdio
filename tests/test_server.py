@@ -3978,3 +3978,118 @@ class TestSmartExternal(Social):
         sp2 = next(p for p in call2("getPlaylists")["playlists"]["playlist"] if p["name"] == "Ext")
         self.assertEqual(sp2["songCount"], 2)
         self.assertEqual(call2("stream", id="ex-far-ft1")["error"]["code"], 50)
+
+
+class TestPartyExternal(Social):
+    """External songs (a library source's) in listening parties: whoever adds one must be allowed to use the source;
+    then everyone in the party hears it and sees its artwork, also people the source doesn't play for otherwise.
+    An admin switch turns it off."""
+    def setUp(self):
+        super().setUp()
+        self.h, self.g, self.out = self.user("pxhost"), self.user("pxguest"), self.user("pxout")
+        self.one = self.rel("Opening")
+        self.public = None
+        api = self.api = server.PluginAPI("pxplug", {"name": "Px Plugin"})
+        kw = dict(stream=lambda i: server.Response(b"audio of " + i.encode(), mimetype="audio/mp4"),
+                  cover=lambda i: server.Response(b"art of " + i.encode(), mimetype="image/jpeg"),
+                  ready=lambda: (True, "") if api.user() == "pxhost" else (False, "Only for some."))
+        api.source("px", "Px Away", search=lambda q: {"songs": []}, **kw)
+        src = server.LIBRARY_SOURCES["px"]
+        src["public"] = lambda: self.public if self.public is not None else True
+        self.settings(library_source_px=True, party_external=True)
+        self.art = "https://img.example/cover.jpg"
+        self.signed = "/api/sources/px/art?" + server.urllib.parse.urlencode({"u": self.art, "s": server._art_sig("px", self.art)})
+        self.item = {"id": "s1", "src": "px", "path": "@px/s1", "title": "Far Tune", "artists": ["Someone"], "album": "Far", "duration": 200,
+                     "cover": self.signed, "evil": "<script>", "rel": None}
+
+    def tearDown(self):
+        with server._party_cv:
+            for p in list(server._parties.values()): server._party_end(p)
+        server._plugin_unregister("pxplug")
+        self.settings(library_source_px=False, party_external=True)
+
+    def op(self, pid, h, **d):
+        return self.c.post(f"/api/party/{pid}", json=d, headers=h)
+
+    def start(self):
+        v = self.c.post("/api/party", json={"queue": [self.one, "@px/s1"], "items": {"@px/s1": self.item}}, headers=self.h).get_json()
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=self.g)
+        return v
+
+    def test_external_songs_play_for_the_whole_party(self):
+        v = self.start()
+        pid = v["id"]
+        self.assertEqual([q["r"] for q in v["queue"]], ["@px/s1"])
+        it = v["items"]["@px/s1"]
+        self.assertEqual((it["title"], it["artists"], it["src"], it["path"], it["cover"], it["duration"]), ("Far Tune", ["Someone"], "px", "@px/s1", self.signed, 200.0))
+        self.assertNotIn("evil", it)
+        # The guest can't use the source in the player, but hears it in the party: audio, its cover and its artwork.
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.g).data, b"audio of s1")
+        self.assertEqual(self.c.get("/api/cover", query_string={"path": "@px/s1"}, headers=self.g).data, b"art of s1")
+        orig = server.fetch_bytes
+        server.fetch_bytes = lambda url, **k: b"\xff\xd8 picture" if url == self.art else None
+        self.settings(share_external=False)               # so it's the party that lets them see it, not a shared link
+        try:
+            self.assertEqual(self.c.get(self.signed, headers=self.g).data, b"\xff\xd8 picture")
+            self.assertEqual(self.c.get(self.signed, headers=self.out).status_code, 403)          # not in the party
+        finally: server.fetch_bytes = orig; self.settings(share_external=True)
+        # Not other songs of the source, and not for people outside the party.
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s2"}, headers=self.g).status_code, 403)
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.out).status_code, 403)
+        # Next: the External song plays, with its length from the source.
+        st = self.op(pid, self.h, op="next").get_json()["state"]
+        self.assertEqual((st["rel"], st["dur"]), ("@px/s1", 200.0))
+        self.assertEqual(self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=self.g).get_json()["items"]["@px/s1"]["title"], "Far Tune")
+        # The guest may not add the source's songs themselves (the source doesn't play for them)...
+        r = self.op(pid, self.g, op="add", rels=["@px/s2"], items={"@px/s2": dict(self.item, id="s2", path="@px/s2")})
+        self.assertEqual((r.status_code, r.get_json()["error"]), (400, "Only for some."))
+        # ...but the host may, also with "play now", and an unsigned cover isn't kept.
+        r = self.op(pid, self.h, op="play", rel="@px/s3", items={"@px/s3": dict(self.item, id="s3", path="@px/s3", cover="https://elsewhere.example/x.jpg")}).get_json()
+        self.assertEqual(r["state"]["rel"], "@px/s3")
+        self.assertNotIn("cover", r["items"]["@px/s3"])
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s3"}, headers=self.g).data, b"audio of s3")
+        # Once the guest leaves, it's theirs no more.
+        self.op(pid, self.g, op="leave")
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.g).status_code, 403)
+
+    def test_switches_and_the_sources_say(self):
+        v = self.start()
+        pid = v["id"]
+        # A source that says it doesn't play for everyone (public()) plays only for those it lets in.
+        self.public = (False, "Not for all.")
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.g).status_code, 403)
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.h).data, b"audio of s1")
+        self.public = None
+        # The source turned off: nothing plays from it.
+        self.settings(library_source_px=False)
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.g).status_code, 403)
+        r = self.op(pid, self.h, op="add", rels=["@px/s4"], items={"@px/s4": dict(self.item, id="s4")})
+        self.assertEqual(r.status_code, 400)
+        self.settings(library_source_px=True)
+        # The admin switch off: no External songs join parties, and those in one stop playing for guests.
+        self.settings(party_external=False)
+        self.assertEqual((server.SCHEMA_FIELDS["party_external"]["type"], server.SCHEMA_FIELDS["party_external"]["default"]), ("bool", True))
+        r = self.op(pid, self.h, op="add", rels=["@px/s4"], items={"@px/s4": dict(self.item, id="s4")})
+        self.assertEqual((r.status_code, r.get_json()["error"]), (400, "External music can't be played in listening parties on this server."))
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.g).status_code, 403)
+        self.op(pid, self.h, op="end")
+        v = self.c.post("/api/party", json={"queue": ["@px/s1", self.one], "items": {"@px/s1": self.item}}, headers=self.h).get_json()
+        self.assertEqual((v["state"]["rel"], v["queue"], v["items"]), (self.one, [], {}))
+        # Bad paths and ids are refused either way.
+        self.settings(party_external=True)
+        for bad in ("@px/../x", "@nope/s1", "@px/" + "x" * 200):
+            self.assertEqual(self.op(v["id"], self.h, op="add", rels=[bad]).status_code, 400, bad)
+
+    def test_items_are_forgotten_with_the_songs(self):
+        v = self.start()
+        pid = v["id"]
+        qid = v["queue"][0]["id"]
+        self.assertIn("@px/s1", server._parties[pid]["items"])
+        self.op(pid, self.h, op="remove", id=qid)
+        # Still in the feed ("added …"), so kept for now; gone from the party when nothing mentions it.
+        with server._party_cv:
+            p = server._parties[pid]
+            p["feed"].clear()
+            server._party_tidy(p)
+            self.assertEqual(p["items"], {})
+        self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.g).status_code, 403)

@@ -8,8 +8,24 @@
 'use strict';
 const AX = window.AX;
 if (!AX || AX.Party) return;
-const { UI, api, L, U, P, D, S, esc, ic, img, coverUrl, count, clamp, fmt, feat, makeCtx, load, play, pause, curTrack, trackChanged, haptic, SITE } = AX;
+const { UI, api, L, U, P, D, S, esc, ic, img, coverUrl, count, clamp, fmt, feat, makeCtx, load, play, pause, curTrack, trackChanged, haptic, SITE, Src } = AX;
 const on = () => !!U.token && feat('party');
+// A party's song as a track of the player: the library's, or an External song (a library source's) the party sent
+// along in `items`, which plays through the server for everyone in the party.
+const trackOf = rel => {
+  if (!rel) return null;
+  const t = L.byRel.get(rel);
+  if (t) return t;
+  const it = Party.v && Party.v.items && Party.v.items[rel];
+  return it && it.src && Src ? Src.track(it) : null;
+};
+// What the server needs to know about the External songs among some tracks (their title, artists and artwork).
+const itemsOf = tracks => {
+  const items = {};
+  for (const t of tracks) if (t && t.ext && t.item && Object.keys(items).length < 500) items[t.rel] = t.item;
+  return items;
+};
+const rowCover = t => img(coverUrl(t.rel, 96));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const agoText = AX.agoText || (() => '');
 
@@ -43,9 +59,10 @@ const Party = {
   },
   async create() {
     const t = curTrack();
-    const queue = t ? [t.rel, ...(P.queue.length ? P.queue : (AX.upcoming(50).map(x => x.id))).map(id => L.tracks[id] && L.tracks[id].rel).filter(Boolean)] : [];
+    const tracks = t ? [t, ...(P.queue.length ? P.queue : (AX.upcoming(50).map(x => x.id))).map(id => L.tracks[id])].filter(x => x && !x.radio) : [];
+    const queue = tracks.map(x => x.rel);
     try {
-      const t0 = Date.now(), v = await api('/api/party', { queue, pos: t ? (D.a.currentTime || 0) : 0 }), t1 = Date.now();
+      const t0 = Date.now(), v = await api('/api/party', { queue, items: itemsOf(tracks), pos: t ? (D.a.currentTime || 0) : 0 }), t1 = Date.now();
       Clock.add(v.now, t0, t1);
       this.enter(v);
       UI.toast('Your listening party is on. Share the invite link!');
@@ -128,7 +145,7 @@ const Party = {
     this.syncKey();
     this.paint();
     if (fromWait && (!prevV || prevV.state.item !== v.state.item) && v.state.by && v.state.by !== U.username && v.state.rel) {
-      const t = L.byRel.get(v.state.rel);
+      const t = trackOf(v.state.rel);
       if (t && UI.toastQuiet) UI.toastQuiet(`${this.nameOf(v.state.by)} picked "${t.title}"`);
     }
   },
@@ -139,9 +156,9 @@ const Party = {
   partyIds() {
     const v = this.v, st = v.state;
     const ids = [], items = [];
-    const cur = st.rel && L.byRel.get(st.rel);
+    const cur = trackOf(st.rel);
     if (cur) { ids.push(cur.id); items.push(st.item); }
-    v.queue.forEach(q => { const t = L.byRel.get(q.r); if (t) { ids.push(t.id); items.push(q.id); } });
+    v.queue.forEach(q => { const t = trackOf(q.r); if (t) { ids.push(t.id); items.push(q.id); } });
     this.ctxItems = items;
     return ids;
   },
@@ -152,8 +169,8 @@ const Party = {
     P.ctx = makeCtx('party', v.id, v.name, ids.length ? ids : [0]);
     P.order = P.ctx.ids.map((_, i) => i); P.pos = 0; P.fromQueue = false; P.queue = [];
     if (!st.rel) { if (!D.a.paused) pause(); UI.queue(); return; }
-    const t = L.byRel.get(st.rel);
-    if (!t) { UI.toast("This party's song isn't in your library view yet"); return; }
+    const t = trackOf(st.rel);
+    if (!t) { UI.toast("This party's song can't play here yet"); return; }
     const target = this.target();
     if (P.cur !== t.id || this.item !== st.item) {
       this.item = st.item;
@@ -285,7 +302,7 @@ const Party = {
       ${live ? `<div class="party-sec">Your friends' parties</div>${live}` : ''}</div>`;
   },
   inside() {
-    const v = this.v, st = v.state, t = st.rel ? L.byRel.get(st.rel) : null;
+    const v = this.v, st = v.state, t = trackOf(st.rel);
     const link = `${SITE.public_url || location.origin}/party/${v.code}`;
     if (this.tab === 'chat') this.unread = 0;
     const face = (m, cls = '') => `<span class="party-face${cls}" title="${esc(m.display_name)}">${m.avatar ? img(m.avatar) : esc((m.display_name || '?')[0].toUpperCase())}</span>`;
@@ -295,9 +312,9 @@ const Party = {
     let body = '', cls = '';
     if (this.tab === 'queue') {
       cls = ' pq';
-      const now = t ? `<div class="pq-label">Now playing</div><div class="pq-row now">${img(coverUrl(t.rel))}<div class="flex1"><b>${esc(t.title)}</b><span>${esc(t.artist)}${st.by ? ` · picked by ${esc(who(st.by))}` : ''}</span></div>${st.playing ? `<span class="pq-eq">${AX.EQB || ''}</span>` : ''}</div>` : '';
-      const rows = v.queue.map((q, i) => { const qt = L.byRel.get(q.r); if (!qt) return ''; const mine = q.by === U.username;
-        return `<div class="pq-row">${img(coverUrl(qt.rel))}<div class="flex1"><b>${esc(qt.title)}</b><span>${esc(qt.artist)} · ${esc(who(q.by))}</span></div><div class="pq-act">`
+      const now = t ? `<div class="pq-label">Now playing</div><div class="pq-row now">${rowCover(t)}<div class="flex1"><b>${esc(t.title)}</b><span>${esc(t.artist)}${st.by ? ` · picked by ${esc(who(st.by))}` : ''}</span></div>${st.playing ? `<span class="pq-eq">${AX.EQB || ''}</span>` : ''}</div>` : '';
+      const rows = v.queue.map((q, i) => { const qt = trackOf(q.r); if (!qt) return ''; const mine = q.by === U.username;
+        return `<div class="pq-row">${rowCover(qt)}<div class="flex1"><b>${esc(qt.title)}</b><span>${esc(qt.artist)} · ${esc(who(q.by))}</span></div><div class="pq-act">`
           + (v.can_control ? `<button data-pa="jump" data-id="${q.id}" title="Play now" aria-label="Play now">${ic('play', 'sm')}</button>${i ? `<button data-pa="up" data-id="${q.id}" data-i="${i}" title="Move up" aria-label="Move up">${ic('up', 'sm')}</button>` : ''}` : '')
           + (v.can_control || mine ? `<button data-pa="remove" data-id="${q.id}" title="Remove" aria-label="Remove">${ic('close', 'sm')}</button>` : '') + `</div></div>`; }).join('');
       body = now + `<div class="pq-label">Up next</div>` + (rows || `<p class="pq-empty">${v.can_add ? 'Nothing up next. Add songs with <b>Add to queue</b>, or tap any song to play it for everyone.' : 'The host picks the songs.'}</p>`);
@@ -308,7 +325,7 @@ const Party = {
       const feed = (v.feed || []).filter(f => f.kind !== 'react').slice(-80);
       const lines = feed.map((f, i) => {
         if (f.kind !== 'chat') {
-          const tr = f.rel && L.byRel.get(f.rel);
+          const tr = trackOf(f.rel);
           const text = f.kind === 'join' ? `${who(f.user)} joined` : f.kind === 'leave' ? `${who(f.user)} left`
             : f.kind === 'play' ? `${who(f.user)} played ${tr ? tr.title : 'a song'}` : f.kind === 'add' ? `${who(f.user)} added ${f.count > 1 ? count(f.count, 'song') : tr ? tr.title : 'a song'}` : f.text || '';
           return `<div class="pc-sys">${esc(text)}</div>`;
@@ -406,8 +423,9 @@ const HOOK = {
     if (ctx && ctx.type === 'party') return false;
     const id = start >= 0 ? ctx.ids[start] : ctx.ids[Math.floor(Math.random() * ctx.ids.length)];
     const t = AX.L.tracks[id]; if (!t) return true;
-    if (v.can_control) { Party.op('play', { rel: t.rel }); UI.toast(`Playing "${t.title}" for everyone`); }
-    else if (v.can_add) { Party.op('add', { rels: [t.rel] }).then(r => r && UI.toast('Added to the party queue')); }
+    if (t.radio) { UI.toast("Radio stations can't play in a party"); return true; }
+    if (v.can_control) { Party.op('play', { rel: t.rel, items: itemsOf([t]) }).then(r => r && UI.toast(`Playing "${t.title}" for everyone`)); }
+    else if (v.can_add) { Party.op('add', { rels: [t.rel], items: itemsOf([t]) }).then(r => r && UI.toast('Added to the party queue')); }
     else deny();
     return true;
   },
@@ -422,8 +440,10 @@ const HOOK = {
   add(ids, playNext) {
     const v = Party.v; if (!v) return false;
     if (!v.can_add) { UI.toast('The host is choosing the songs in this party'); return true; }
-    const rels = ids.map(id => L.tracks[id] && L.tracks[id].rel).filter(Boolean);
-    Party.op('add', { rels, next: !!playNext }).then(r => r && UI.toast(rels.length === 1 ? 'Added to the party queue' : `${count(rels.length, 'song')} added to the party queue`));
+    const tracks = ids.map(id => L.tracks[id]).filter(t => t && !t.radio);
+    if (!tracks.length) { UI.toast("Radio stations can't play in a party"); return true; }
+    const rels = tracks.map(t => t.rel);
+    Party.op('add', { rels, items: itemsOf(tracks), next: !!playNext }).then(r => r && UI.toast(rels.length === 1 ? 'Added to the party queue' : `${count(rels.length, 'song')} added to the party queue`));
     return true;
   },
 };

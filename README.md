@@ -20,7 +20,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Private messages: end-to-end encrypted chats and group chats between friends, with photos, videos and voice messages (encrypted on your device before upload), disappearing messages, songs, albums and artists you can play right from the conversation, reactions and read receipts
 - Blend: see how well your taste matches a friend's, and play a mix of the music you both love
 - Collaborative playlists: invite friends to add, remove and reorder songs together
-- Listening parties: friends listen together in sync, with a shared queue, live reactions and end-to-end encrypted party chat
+- Listening parties: friends listen together in sync, with a shared queue (External music from library sources too), live reactions and end-to-end encrypted party chat
 - Secret chats: end-to-end encrypted chats that only work on one device on each side, so even your other signed-in devices can't read them
 - Axdio Daily: a daily game where everyone on the server names the same song from a 1-second clip, then longer ones, with streaks and a shareable result
 - Discover: a swipeable feed of songs you've never played, each starting at its catchiest part

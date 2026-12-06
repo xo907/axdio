@@ -278,6 +278,10 @@ Listeners share the source's songs, albums and artists like the library's. Whoev
 page and can play it there, also when `ready()` wouldn't let them use the source in the player (an admin can turn
 that off: **Share External music**). Similar songs on the page come from `radio`.
 
+In a listening party, a song of the source can be added by listeners `ready()` lets in, and then plays for everyone
+in the party, also those `ready()` would turn away (`public()` is asked for them when the source has it). An admin
+can turn that off: **External music in listening parties**.
+
 Items are dicts. Ids are 1 to 120 letters, digits, `_`, `.`, `:`, `=` or `-`. The fields the player uses are:
 - song: `id`, `title`, `artists` (a list of names), `artist_id`, `album`, `album_id`, `duration` (seconds), `track`,
   `cover` (an image's address), and `rel`, the song's path in the library when it's there already;

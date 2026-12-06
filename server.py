@@ -4337,6 +4337,8 @@ ADMIN_SCHEMA = [
          "help": "Listeners can make playlists that fill themselves from rules (genre, year, when songs were added, how often and how lately they played them, likes, length) and keep up as the library and their listening change. Each listener's are their own; Subsonic apps see them as playlists."},
         {"key": "feature_party", "type": "bool", "label": "Listening parties", "default": True,
          "help": "Listeners start a party and everyone who joins (with the code or link, or as a friend) hears the same song at the same moment, with a shared queue, reactions and chat."},
+        {"key": "party_external", "type": "bool", "label": "External music in listening parties", "default": True,
+         "help": "Listeners who may use External music (from library sources such as the Downloader's) can play it in a party too. Everyone in the party hears it, also people who can't use External music in the player themselves."},
         {"key": "feature_daily", "type": "bool", "label": "Axdio Daily", "default": True,
          "help": "A daily game: everyone on the server gets the same song and names it from a 1-second clip, then longer ones. Streaks, a shareable result and friends' scores. Songs come from what's popular on this server."},
         {"key": "feature_discover", "type": "bool", "label": "Discover", "default": True,
@@ -11276,8 +11278,9 @@ def api_source_art(sid):
     signed = lambda s: bool(request.args.get("u")) and hmac.compare_digest(request.args.get("s") or "", _art_sig(s["id"], request.args["u"]))
     if err:
         # Someone opening a shared External link sees its artwork (signed by the server for its page).
+        # So does someone whose listening party has the source's songs.
         shared = LIBRARY_SOURCES.get(sid or "")
-        if not (shared and _share_visible() and source_shareable(shared) and signed(shared)): return err
+        if not (shared and signed(shared) and ((_share_visible() and source_shareable(shared)) or party_sees_art(shared))): return err
         src = shared
     key = (src["id"], request.args.get("u") or "")
     with _source_art_lock:
@@ -11331,6 +11334,7 @@ def api_source_warm(sid):
 def source_stream(rel):
     src, item = source_of(rel)
     ok, why = source_usable(src)
+    if not ok and party_hears(rel): ok = True             # it's playing in their listening party
     if not ok: return jsonify({"error": why}), 403 if src else 404
     try: return src["stream"](item)
     except Exception as ex:
@@ -11339,7 +11343,7 @@ def source_stream(rel):
 
 def source_cover(rel):
     src, item = source_of(rel)
-    if src and src.get("cover") and source_usable(src)[0]:
+    if src and src.get("cover") and (source_usable(src)[0] or party_hears(rel)):
         try:
             r = src["cover"](item)
             if r is not None: return r
@@ -12547,6 +12551,60 @@ _party_of = {}            # username -> party id
 _party_cv = threading.Condition(threading.RLock())
 
 def party_on(): return bool(cfg().get("feature_party", True))
+def party_ext_on(): return bool(cfg().get("party_external", True))
+
+# External songs (a library source's, "@<source>/<id>") play in parties too: whoever adds one must be allowed to use
+# the source, and then everyone in the party hears it, like a shared link (the source's public() is asked when it has
+# one). What the apps show of them (title, artists, artwork the server signed) is kept with the party, in p["items"].
+def _party_ext_item(rel, it, usable):
+    """An External song as the party keeps it, or None. `usable` remembers source_usable() per source for this request."""
+    src, iid = source_of(rel)
+    if not src or not SOURCE_ITEM_RE.fullmatch(iid or ""): return None
+    if src["id"] not in usable: usable[src["id"]] = source_usable(src)
+    if not usable[src["id"]][0]: return None
+    it = it if isinstance(it, dict) else {}
+    keep = {k: str(it[k])[:300] for k in ("title", "album", "album_id", "artist_id", "track", "year") if isinstance(it.get(k), (str, int)) and not isinstance(it.get(k), bool)}
+    dur = it.get("duration")
+    if isinstance(dur, (int, float)) and not isinstance(dur, bool) and 0 < dur < 86400: keep["duration"] = float(dur)
+    arts = it.get("artists") if isinstance(it.get("artists"), list) else []
+    out = _source_item(src, "song", dict(keep, id=iid, artists=[str(a)[:200] for a in arts[:10] if isinstance(a, str)]))
+    if not out: return None
+    cover = it.get("cover")
+    if isinstance(cover, str) and cover.startswith(f"/api/sources/{src['id']}/art?") and len(cover) < 3000:
+        q = urllib.parse.parse_qs(cover.split("?", 1)[1])
+        u, sig = (q.get("u") or [""])[0], (q.get("s") or [""])[0]
+        if u and sig and hmac.compare_digest(sig, _art_sig(src["id"], u)):
+            out["cover"] = f"/api/sources/{src['id']}/art?" + urllib.parse.urlencode({"u": u, "s": sig})
+    return out
+
+
+def party_hears(rel, user=None):
+    """Whether a listener hears an External song because it's in their party (playing, coming up or played lately)."""
+    src, _ = source_of(rel)
+    u = user or get_current_user()
+    if not u or not src or not party_on() or not party_ext_on() or not cfg().get(source_setting(src["id"])): return False
+    with _party_cv:
+        p = _parties.get(_party_of.get(u) or "")
+        if not p or rel not in p.get("items", {}): return False
+    return _party_src_public(src)
+
+
+def party_sees_art(src, user=None):
+    """Whether a listener's party has songs of this source (so they see the artwork the server signed for them)."""
+    u = user or get_current_user()
+    if not u or not src or not party_on() or not party_ext_on() or not cfg().get(source_setting(src["id"])): return False
+    with _party_cv:
+        p = _parties.get(_party_of.get(u) or "")
+        if not p or not any(r.startswith(f"@{src['id']}/") for r in p.get("items", {})): return False
+    return _party_src_public(src)
+
+
+def _party_src_public(src):
+    fn = src.get("public")
+    if not fn: return True
+    try: r = fn()
+    except Exception: return False
+    return bool(r if isinstance(r, bool) else (r and r[0]))
 
 
 def _party_code():
@@ -12556,7 +12614,9 @@ def _party_code():
         if c not in _party_by_code: return c
 
 
-def _party_dur(rel):
+def _party_dur(rel, p=None):
+    it = (p or {}).get("items", {}).get(rel) if rel else None
+    if it: return float(it.get("duration") or 0)
     e = library_entry(rel) if rel else None
     return float((e or {}).get("duration") or 0)
 
@@ -12582,7 +12642,7 @@ def _party_start(p, item):
     st = p["state"]
     if st["rel"]: p["played"].append({"id": st["item"], "r": st["rel"], "by": st.get("by")})
     del p["played"][:-50]
-    p["state"] = {"rel": item["r"], "item": item["id"], "by": item.get("by"), "playing": True, "pos": 0.0, "at": time.time(), "dur": _party_dur(item["r"])}
+    p["state"] = {"rel": item["r"], "item": item["id"], "by": item.get("by"), "playing": True, "pos": 0.0, "at": time.time(), "dur": _party_dur(item["r"], p)}
 
 
 def _party_next(p, auto=False):
@@ -12643,7 +12703,9 @@ def party_view(p, me):
             "keyv": p.get("keyv", 0), "my_wrap": (p.get("wraps") or {}).get(p.get("keyv", 0), {}).get(me),
             "wrapped": sorted((p.get("wraps") or {}).get(p.get("keyv", 0), {})),
             "state": dict(p["state"], pos=_party_pos(p), at=time.time()),
-            "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS}
+            "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
+            # The External songs among them, as the apps show them.
+            "items": {r: p["items"][r] for r in [p["state"]["rel"]] + [q["r"] for q in p["queue"][:200]] + [f.get("rel") for f in p["feed"]] if r in p.get("items", {})}}
 
 
 def _party_for(pid, u):
@@ -12678,12 +12740,36 @@ def party_badge(friend, viewer):
     return {"id": p["id"], "code": p["code"], "name": p["name"], "members": len(p["members"])}
 
 
-def _party_rels(values):
-    out = []
+def _party_rels(values, p=None, items=None):
+    """The songs of a list that can play in the party: the library's, and External songs (with what the apps sent
+    about them in `items`) when the admin allows them in parties and the one adding them may use their source.
+    Returns (paths, why the others can't play, or "")."""
+    out, why, usable = [], "", {}
+    items = items if isinstance(items, dict) else {}
     for r in values if isinstance(values, list) else []:
-        r = str(r or "")
-        if r and library_entry(r) is not None: out.append(r)
-    return out[:500]
+        r = str(r or "")[:400]
+        if not r: continue
+        if is_source_path(r):
+            if not party_ext_on():
+                why = "External music can't be played in listening parties on this server."
+                continue
+            it = (p or {}).get("items", {}).get(r) or _party_ext_item(r, items.get(r), usable)
+            if not it:
+                src, _ = source_of(r)
+                why = (usable.get(src["id"]) or (False, ""))[1] if src else "That isn't available."
+                why = why or "That song isn't available."
+                continue
+            if p is not None: p.setdefault("items", {})[r] = it
+            out.append(r)
+        elif library_entry(r) is not None: out.append(r)
+        if len(out) >= 500: break
+    return out, why
+
+
+def _party_tidy(p):
+    """Forget the External songs the party doesn't have any more."""
+    have = {p["state"]["rel"]} | {q["r"] for q in p["queue"]} | {x["r"] for x in p["played"]} | {f.get("rel") for f in p["feed"]}
+    p["items"] = {r: it for r, it in p.get("items", {}).items() if r in have}
 
 
 @app.route("/api/party", methods=["GET", "POST"])
@@ -12695,14 +12781,14 @@ def party_home():
             name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:60] or f"{_party_name(u)}'s party"
             pid = "pty_" + secrets.token_urlsafe(9)
             p = {"id": pid, "code": _party_code(), "name": name, "host": u, "created": time.time(), "members": {}, "rev": 0, "keyv": 0, "wraps": {},
-                 "perm": {"add": True, "control": False}, "visible": True, "queue": [], "played": [],
+                 "perm": {"add": True, "control": False}, "visible": True, "queue": [], "played": [], "items": {},
                  "feed": collections.deque(maxlen=80), "ended": False,
                  "state": {"rel": None, "item": None, "by": None, "playing": False, "pos": 0.0, "at": time.time(), "dur": 0.0}}
             _parties[pid] = p
             _party_by_code[p["code"]] = pid
             _party_join(p, u)
             # Start with what the host is playing, if anything.
-            rels = _party_rels(d.get("queue") or [])
+            rels, _ = _party_rels(d.get("queue") or [], p, d.get("items"))
             if rels:
                 p["queue"] = [{"id": uuid.uuid4().hex[:8], "r": r, "by": u} for r in rels]
                 _party_start(p, p["queue"].pop(0))
@@ -12770,8 +12856,8 @@ def party_op(pid):
         if need == "control" and not control: return jsonify({"error": "The host controls playback in this party."}), 403
         if need == "add" and not add: return jsonify({"error": "The host is choosing the songs in this party."}), 403
         if op == "play":                                       # play a song now, for everyone
-            rels = _party_rels(d.get("rels") or [d.get("rel")])
-            if not rels: return jsonify({"error": "That song isn't in the library."}), 400
+            rels, why = _party_rels(d.get("rels") or [d.get("rel")], p, d.get("items"))
+            if not rels: return jsonify({"error": why or "That song isn't in the library."}), 400
             items = [{"id": uuid.uuid4().hex[:8], "r": r, "by": u} for r in rels]
             p["queue"][0:0] = items[1:]
             _party_start(p, items[0])
@@ -12790,15 +12876,15 @@ def party_op(pid):
             else:
                 back = p["played"].pop()
                 if st["rel"]: p["queue"].insert(0, {"id": st["item"], "r": st["rel"], "by": st.get("by")})
-                st.update(rel=back["r"], item=back["id"], by=back.get("by"), pos=0.0, at=time.time(), playing=True, dur=_party_dur(back["r"]))
+                st.update(rel=back["r"], item=back["id"], by=back.get("by"), pos=0.0, at=time.time(), playing=True, dur=_party_dur(back["r"], p))
         elif op == "jump":
             i = next((i for i, it in enumerate(p["queue"]) if it["id"] == d.get("id")), None)
             if i is None: return jsonify({"error": "That song isn't in the queue any more."}), 404
             item = p["queue"].pop(i)
             _party_start(p, item)
         elif op == "add":
-            rels = _party_rels(d.get("rels") or [])
-            if not rels: return jsonify({"error": "Nothing to add."}), 400
+            rels, why = _party_rels(d.get("rels") or [], p, d.get("items"))
+            if not rels: return jsonify({"error": why or "Nothing to add."}), 400
             if len(p["queue"]) + len(rels) > 1000: return jsonify({"error": "The queue is full."}), 400
             items = [{"id": uuid.uuid4().hex[:8], "r": r, "by": u} for r in rels]
             if d.get("next"): p["queue"][0:0] = items
@@ -12875,6 +12961,7 @@ def party_op(pid):
             return jsonify({"ended": True})
         elif op not in ("pause", "resume", "seek"):
             return jsonify({"error": "Unknown party action."}), 400
+        if p.get("items"): _party_tidy(p)
         _party_changed(p)
         return jsonify(party_view(p, u))
 

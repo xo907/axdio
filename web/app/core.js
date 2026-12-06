@@ -814,7 +814,7 @@ const Src = {
   warm(songs) {
     const by = {};
     for (const s of songs) {
-      if (!s || !s.src || this.warmed.has(s.path)) continue;
+      if (!s || !s.src || !this.byId[s.src] || this.warmed.has(s.path)) continue;     // not a source of theirs (a party's song)
       (by[s.src] = by[s.src] || []).push(s.id);
       this.warmed.add(s.path);
     }
@@ -967,7 +967,7 @@ const Src = {
   pending(q) { q = String(q || '').trim(); return this.on() && q.length >= 2 && !this.got.has(q) && this.results.has(q); },
   // A song all ready to play (saved by the server ahead of time): the next one up, a link searched for.
   preload(item) {
-    if (!item || !item.src || this.preloaded.has(item.path)) return;
+    if (!item || !item.src || !this.byId[item.src] || this.preloaded.has(item.path)) return;
     this.preloaded.add(item.path);
     this.warmed.add(item.path);
     api(`/api/sources/${item.src}/preload`, { id: item.id }).catch(() => this.preloaded.delete(item.path));
