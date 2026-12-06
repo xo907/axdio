@@ -23,7 +23,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Listening parties: friends listen together in sync, with a shared queue (External music from library sources too), live reactions and end-to-end encrypted party chat
 - Secret chats: end-to-end encrypted chats that only work on one device on each side, so even your other signed-in devices can't read them
 - Axdio Daily: a daily game where everyone on the server names the same song from a 1-second clip, then longer ones, with streaks and a shareable result
-- Discover: a swipeable feed of songs you've never played, each starting at its catchiest part
+- Discover: a swipeable feed of songs you've never played, each starting at its catchiest part, with the next songs loaded ahead so a swipe plays at once
 - Levels, streaks and achievements: XP for listening, a daily streak, and 15 badges in bronze, silver and gold
 - Music notes: a short line and a song for your friends, shown above their chats for 24 hours
 - Friends Chart and Time capsule: this week's top 20 among you and your friends, what you played on this day in earlier years, and forgotten favourites

@@ -15159,7 +15159,98 @@ def api_discover():
                     "dur": dur, "hook": hook if hook is not None else round(dur * .33, 1), "why": why})
         shown.append(r)
         if len(out) >= n: break
+    q = request.args.get("q", "") if request.args.get("q", "") in QUALITY_KBPS else ""
+    for k, it in enumerate(out):
+        if not clip_ok(it["rel"]): continue
+        it["clip_start"] = clip_start(it["hook"], it["dur"])
+        it["clip"] = "/api/discover/clip?" + urllib.parse.urlencode({"path": it["rel"], "start": it["clip_start"], **({"q": q} if q else {})})
+        if k < 6: clip_want(it["rel"], it["clip_start"], QUALITY_KBPS.get(q, CLIP_KBPS))   # the first cards are ready before they're swiped to
     return jsonify({"items": out})
+
+# Discover plays a short clip from each song's catchiest part, cut ahead of time: a swipe then plays a small file from its
+# first byte instead of loading the song, seeking into it and (with data saver) waiting for it to be converted up to there.
+CLIP_DIR = CONFIG_DIR / "cache" / "discover"
+CLIP_SECONDS, CLIP_KBPS, CLIP_KEEP = 30, 256, 240
+_clip_jobs, _clip_lock = {}, threading.Lock()
+_clip_q, _clip_wake = collections.deque(maxlen=60), threading.Event()
+_clip_worker = [None]
+
+def clip_start(start, dur):
+    """Where a clip starts: on a half second (so the same song asks for the same clip), and with room for the whole clip."""
+    try: start, dur = float(start or 0), float(dur or 0)
+    except (TypeError, ValueError): start, dur = 0.0, 0.0
+    if dur > 0: start = min(start, dur - CLIP_SECONDS)
+    return max(0.0, round(start * 2) / 2)
+
+def clip_ok(rel):
+    return bool(rel) and not FED_REMOTE_RE.match(rel) and not is_source_path(rel) and bool(shutil.which("ffmpeg"))
+
+def clip_make(rel, start, kbps):
+    """The clip's file (made now if it isn't there yet), or None for songs that aren't files here or ffmpeg failing."""
+    if not clip_ok(rel): return None
+    src = resolve_safe_music_file(rel)
+    if not src or not src.is_file(): return None
+    key = hashlib.md5(f"{rel}|{src.stat().st_mtime}|{start}|{kbps}".encode()).hexdigest()
+    dest = CLIP_DIR / f"{key}.mp3"
+    if dest.exists():
+        try: os.utime(dest)
+        except OSError: pass
+        return dest
+    with _clip_lock:
+        ev = _clip_jobs.get(key)
+        mine = ev is None
+        if mine: ev = _clip_jobs[key] = threading.Event()
+    if not mine:                                   # someone's making it: wait for theirs
+        ev.wait(25)
+        return dest if dest.exists() else None
+    try:
+        CLIP_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".part")
+        fade = max(0.0, CLIP_SECONDS - 1.5)
+        r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{start:.1f}", "-t", str(CLIP_SECONDS), "-i", str(src),
+                            "-map", "0:a:0", "-vn", "-ac", "2", "-ar", "44100", "-af", f"afade=t=out:st={fade}:d=1.5",
+                            "-c:a", "libmp3lame", "-b:a", f"{kbps}k", "-id3v2_version", "0", "-f", "mp3", str(tmp)],
+                           capture_output=True, timeout=40)
+        if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size < 1000:
+            tmp.unlink(missing_ok=True)
+            return None
+        os.replace(tmp, dest)
+        clips = sorted(CLIP_DIR.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
+        for old in clips[:max(0, len(clips) - CLIP_KEEP)]: old.unlink(missing_ok=True)
+        return dest
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        with _clip_lock: _clip_jobs.pop(key, None)
+        ev.set()
+
+def clip_want(rel, start, kbps):
+    """Make this clip in the background, one at a time."""
+    if not clip_ok(rel): return
+    _clip_q.append((rel, start, kbps))
+    _clip_wake.set()
+    if _clip_worker[0] is None or not _clip_worker[0].is_alive():
+        def work():
+            while True:
+                _clip_wake.wait(60); _clip_wake.clear()
+                while _clip_q:
+                    try: clip_make(*_clip_q.popleft())
+                    except Exception as ex: print(f"[WARN] Discover clip: {ex}")
+        _clip_worker[0] = threading.Thread(target=work, daemon=True, name="discover-clips")
+        _clip_worker[0].start()
+
+@app.route("/api/discover/clip")
+def api_discover_clip():
+    """A Discover card's audio: CLIP_SECONDS from `start` as a small MP3 (q= picks the data saver bitrate). 404 when there's
+    no clip for it (a song from a library source or another server): the player then streams the song as usual."""
+    _me()
+    rel = request.args.get("path") or ""
+    kbps = QUALITY_KBPS.get(request.args.get("q", ""), CLIP_KBPS)
+    path = clip_make(rel, clip_start(request.args.get("start", 0, type=float), 0), kbps)
+    if not path: return jsonify({"error": "No clip for this song."}), 404
+    resp = send_file(str(path), mimetype="audio/mpeg", conditional=True)
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 @app.route("/api/discover/log", methods=["POST"])
 def api_discover_log():

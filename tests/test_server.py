@@ -2832,6 +2832,31 @@ class TestDiscover(Social):
         self.assertNotEqual(pick["why"]["kind"], "friend")            # zoe keeps her listening to herself now
         self.c.post("/api/social/settings", json={"share_activity": True}, headers=hb)
 
+    def test_clips_from_the_catchiest_part(self):
+        ha, _ = self.friends("cleo", "dex")
+        self.assertEqual(server.clip_start(61.3, 200), 61.5)                # on a half second
+        self.assertEqual(server.clip_start(190, 200), 200 - server.CLIP_SECONDS)   # room for the whole clip
+        self.assertEqual(server.clip_start(5, 12), 0)
+        items = self.c.get("/api/discover?n=5&q=low", headers=ha).get_json()["items"]
+        it = items[0]
+        self.assertIn("/api/discover/clip?", it["clip"])
+        self.assertIn("q=low", it["clip"])
+        self.assertLessEqual(it["clip_start"], it["hook"])
+        r = self.c.get(it["clip"], headers=ha)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, "audio/mpeg")
+        f = TMP / "clip.mp3"
+        f.write_bytes(r.data)
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)],
+                                   capture_output=True, text=True).stdout.strip())
+        self.assertLessEqual(dur, server.CLIP_SECONDS + 0.5)
+        made = len(list(server.CLIP_DIR.glob("*.mp3")))
+        self.assertEqual(self.c.get(it["clip"], headers=ha).data, r.data)      # kept: the same file again
+        self.assertEqual(len(list(server.CLIP_DIR.glob("*.mp3"))), made)
+        self.assertEqual(server.app.test_client().get(it["clip"]).status_code, 401)   # signed in only
+        self.assertEqual(self.c.get("/api/discover/clip?path=../../etc/passwd&start=0", headers=ha).status_code, 404)
+        self.assertEqual(self.c.get("/api/discover/clip?path=@src/x/y&start=0", headers=ha).status_code, 404)
+
 
 class TestAchievements(Social):
     def test_levels_streaks_and_badges(self):

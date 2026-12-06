@@ -7,7 +7,7 @@ if (!AX || AX.Discover) return;
 const { UI, U, S, esc, ic, api, coverUrl, L, feat } = AX;
 const toast = m => UI.toast && UI.toast(m);
 const on = () => !!(U.token && feat('discover'));
-const F = { el: null, items: [], i: -1, audio: null, io: null, busy: false, liked: 0, wasPlaying: false, tap: 0, tapT: 0, fade: 0 };
+const F = { el: null, items: [], i: -1, audio: null, io: null, busy: false, liked: 0, wasPlaying: false, tap: 0, tapT: 0, fade: 0, ready: new Map(), off: 0 };
 
 function homeCard() {
   if (!on() || L.tracks.length < 5) return '';
@@ -22,7 +22,8 @@ async function more() {
   if (F.busy) return;
   F.busy = true;
   try {
-    const d = await api('/api/discover?n=12');
+    const q = AX.streamQuality ? AX.streamQuality() : 'original';
+    const d = await api('/api/discover?n=12' + (q !== 'original' ? '&q=' + q : ''));
     const fresh = (d.items || []).filter(it => L.byRel.get(it.rel) && !F.items.some(x => x.rel === it.rel));
     const start = F.items.length;
     F.items.push(...fresh);
@@ -31,6 +32,7 @@ async function more() {
     const end = feed.querySelector('.dc-end');
     fresh.forEach((it, k) => { end.insertAdjacentHTML('beforebegin', itemHtml(it, start + k)); F.io.observe(feed.querySelector(`[data-i="${start + k}"]`)); });
     if (!start) feed.scrollTop = 0;
+    ahead();
     if (!F.items.length) end.innerHTML = `<p>${ic('compass')}<br>You've heard everything here. Add more music and come back!</p>`;
   } catch (e) { toast(e.message); }
   finally { F.busy = false; }
@@ -44,27 +46,60 @@ function itemHtml(it, i) {
     + `<div class="dc-side"><button data-dc="like" class="${liked ? 'on' : ''}" aria-label="Like">${ic('heart')}<small>Like</small></button><button data-dc="queue" aria-label="Add to queue">${ic('queue')}<small>Queue</small></button><button data-dc="full" aria-label="Play the whole song">${ic('play')}<small>Play</small></button></div>`
     + `<div class="dc-prog"><i></i></div></section>`;
 }
+/* Each card plays a short clip cut from its catchiest part. The clips of the next cards are downloaded while you
+   listen (one ahead on mobile data or data saver), so a swipe starts the next song from memory. */
+function ahead() {
+  const n = AX.onCellular && AX.onCellular() ? 1 : 3, from = Math.max(0, F.i);
+  for (const [k, r] of F.ready) if (k < from - 1 || k > from + n) { F.ready.delete(k); r.then(u => u && URL.revokeObjectURL(u)); }
+  for (let k = from; k <= from + n; k++) {
+    const it = F.items[k];
+    if (!it || !it.clip || F.ready.has(k)) continue;
+    F.ready.set(k, fetch(it.clip, { headers: U.token ? { 'X-Auth-Token': U.token } : {} })
+      .then(r => r.ok ? r.blob() : null).then(b => b && b.size ? URL.createObjectURL(b) : null).catch(() => null));
+  }
+}
 function activate(i) {
   if (i === F.i || !F.items[i]) return;
   F.i = i;
-  const it = F.items[i], a = F.audio;
+  const it = F.items[i], a = F.audio, t0 = performance.now();
   F.el.querySelectorAll('.dc-item').forEach(s => s.classList.toggle('on', +s.dataset.i === i));
   clearInterval(F.fade);
   a.pause();
-  a.src = AX.playUrl(it.rel);
   a.volume = 0;
-  const go = () => {
-    try { a.currentTime = Math.max(0, Math.min(it.hook || 0, (a.duration || it.dur || 60) - 20)); } catch (e) { /* not seekable yet */ }
-    a.play().then(() => fadeTo(vol())).catch(() => F.el && F.el.querySelector(`[data-i="${i}"]`).classList.add('paused'));
+  const failed = () => F.el && F.el.querySelector(`[data-i="${i}"]`).classList.add('paused');
+  const start = () => a.play().then(() => {
+    if (F.i !== i) return;
+    F.took = Math.round(performance.now() - t0);      // swipe to sound, in ms (for measuring)
+    fadeTo(vol());
+  }).catch(failed);
+  const whole = () => {         // no clip (a song from a library source or another server): the song, from its hook
+    if (F.i !== i) return;
+    F.off = 0;
+    a.onerror = null;
+    a.src = AX.playUrl(it.rel);
+    a.addEventListener('loadedmetadata', () => {
+      if (F.i !== i) return;
+      try { a.currentTime = Math.max(0, Math.min(it.hook || 0, (a.duration || it.dur || 60) - 20)); } catch (e) { /* not seekable yet */ }
+      start();
+    }, { once: true });
   };
-  a.addEventListener('loadedmetadata', go, { once: true });
+  if (!it.clip) whole();
+  else {
+    F.off = it.clip_start || 0;
+    const r = F.ready.get(i), lossless = !AX.streamQuality || AX.streamQuality() === 'original';
+    const play = u => { if (F.i !== i) return; if (!u && lossless) { whole(); return; } a.onerror = () => { if (F.i === i) whole(); }; a.src = u || it.clip; start(); };
+    // Downloaded already: play it from memory. Still on its way: give it a moment, then stream the clip instead (lossless:
+    // the song itself from its hook, which is quicker than waiting for a clip that's still being cut).
+    if (r) Promise.race([r, new Promise(res => setTimeout(() => res(null), 250))]).then(play); else play(null);
+  }
+  ahead();
   if (i >= F.items.length - 3) more();
 }
 const vol = () => S.muted ? 0 : Math.max(0, Math.min(1, +S.volume || 1));
 function fadeTo(v, done) {
   const a = F.audio, from = a.volume, t0 = performance.now();
   clearInterval(F.fade);
-  F.fade = setInterval(() => { const p = Math.min(1, (performance.now() - t0) / 450); a.volume = from + (v - from) * p; if (p >= 1) { clearInterval(F.fade); if (done) done(); } }, 30);
+  F.fade = setInterval(() => { const p = Math.min(1, (performance.now() - t0) / 250); a.volume = from + (v - from) * p; if (p >= 1) { clearInterval(F.fade); if (done) done(); } }, 30);
 }
 function toggle() {
   const a = F.audio, s = F.el.querySelector('.dc-item.on');
@@ -104,14 +139,14 @@ async function open() {
   document.body.appendChild(el);
   document.documentElement.classList.add('dc-open');
   requestAnimationFrame(() => el.classList.add('on'));
-  F.items = []; F.i = -1; F.liked = 0;
+  F.items = []; F.i = -1; F.liked = 0; F.off = 0; F.ready = new Map();
   F.audio = new Audio();
   F.audio.preload = 'auto';
   // Touching the audio inside the tap that opened Discover lets it keep playing as you swipe (iPhone).
   F.audio.play().catch(() => {});
   F.audio.addEventListener('timeupdate', () => {
     const it = F.items[F.i], bar = F.el && F.el.querySelector('.dc-item.on .dc-prog i');
-    if (bar && it) bar.style.width = (F.audio.currentTime / (F.audio.duration || it.dur || 1) * 100).toFixed(2) + '%';
+    if (bar && it) bar.style.width = Math.min(100, (F.off + F.audio.currentTime) / (it.dur || F.audio.duration || 1) * 100).toFixed(2) + '%';
   });
   F.audio.addEventListener('ended', () => step(1));
   F.io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && e.intersectionRatio > .6) activate(+e.target.dataset.i); }), { root: el.querySelector('.dc-feed'), threshold: [.6] });
@@ -124,7 +159,9 @@ function close(keepQuiet) {
   if (!F.el) return;
   const el = F.el; F.el = null;
   clearInterval(F.fade);
-  if (F.audio) { F.audio.pause(); F.audio.removeAttribute('src'); F.audio.load(); F.audio = null; }
+  if (F.audio) { F.audio.onerror = null; F.audio.pause(); F.audio.removeAttribute('src'); F.audio.load(); F.audio = null; }
+  for (const r of F.ready.values()) r.then(u => u && URL.revokeObjectURL(u));
+  F.ready.clear();
   if (F.io) F.io.disconnect();
   document.removeEventListener('keydown', onKey, true);
   document.documentElement.classList.remove('dc-open');
