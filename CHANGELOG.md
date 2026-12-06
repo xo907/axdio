@@ -1,5 +1,10 @@
 # Changelog
 
+## Android 1.8.1
+
+- **Messages has its own tab.** **Messages** sits in the bottom bar next to Your Library, with the number of unread messages on it, so your chats are one tap away from anywhere. It shows when the server has private messages turned on.
+- **Fixed:** starting a new chat (and adding people to a group) failed with "The coroutine scope left the composition": the request was cancelled when the friend picker closed. It now finishes and opens the chat.
+
 ## 2.33.1
 
 - **Fixed:** a plugin you put back on an older version from the **Plugin Store** never heard of newer versions when its catalog gives each version its own download. The **Plugins** page and its **Updates** list now show the newer version, and **Update** (or automatic updates, when turned on) installs the newest version that works with your server, checked against its catalog's checksum. The Store also no longer says such a plugin "came from" somewhere other than its catalog.

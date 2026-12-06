@@ -22,6 +22,8 @@ class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavH
     var createPlaylist by mutableStateOf<List<String>?>(null)  // song paths for a new playlist (may be empty)
     /** A tab's button tapped while its first page shows: that page scrolls back to the top. */
     val reselect = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** For work that must finish even when the sheet or screen that started it closes (starting a chat, adding people). */
+    val scope = kotlinx.coroutines.MainScope()
 
     val api get() = repo.api
     val downloads get() = com.xo.axdio.AxdioApp.instance.downloads

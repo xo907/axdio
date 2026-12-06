@@ -24,11 +24,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -134,6 +136,7 @@ private val TABS = listOf(
     Tab("home", "Home", Icons.Outlined.Home, Icons.Rounded.Home),
     Tab("search", "Search", Icons.Outlined.Search, Icons.Rounded.Search),
     Tab("library", "Your Library", Icons.AutoMirrored.Outlined.LibraryBooks, Icons.AutoMirrored.Rounded.LibraryBooks),
+    Tab("chats", "Messages", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Rounded.Chat),
 )
 
 @Composable
@@ -189,7 +192,12 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                     Column {
                         if (hasSong) MiniPlayer(Modifier.padding(top = 4.dp, bottom = 2.dp))
                         NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding(), windowInsets = androidx.compose.foundation.layout.WindowInsets(0)) {
-                            TABS.forEach { tab ->
+                            // Messages only when the server has private messages; its icon carries the unread count.
+                            val chatSvc = com.xo.axdio.AxdioApp.instance.chat
+                            val chatState by chatSvc.state.collectAsState()
+                            val unread by chatSvc.unread.collectAsState()
+                            LaunchedEffect(Unit) { runCatching { chatSvc.init() }; while (true) { runCatching { chatSvc.pulse() }; kotlinx.coroutines.delay(30_000) } }
+                            TABS.filter { it.route != "chats" || chatState != com.xo.axdio.chat.E2State.OFF }.forEach { tab ->
                                 val sel = currentTab == tab.route
                                 NavigationBarItem(
                                     selected = sel,
@@ -208,7 +216,11 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                                             }
                                         }
                                     },
-                                    icon = { Icon(if (sel) tab.selected else tab.icon, null) },
+                                    icon = {
+                                        if (tab.route == "chats" && unread > 0) androidx.compose.material3.BadgedBox(badge = { androidx.compose.material3.Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) {
+                                            Icon(if (sel) tab.selected else tab.icon, null)
+                                        } else Icon(if (sel) tab.selected else tab.icon, null)
+                                    },
                                     label = { Text(tab.label) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = Color.Transparent,

@@ -229,9 +229,10 @@ private fun ago(ms: Long): String {
 @Composable
 private fun NewChat(onClose: () -> Unit) {
     val app = LocalApp.current
-    val scope = rememberCoroutineScope()
+    // The picker closes as soon as Chat is tapped, taking this composable with it: run in the app's scope, or the
+    // request is cancelled ("The coroutine scope left the composition").
     FriendPicker("New message", "Chat", withName = true, onClose = onClose) { users, name ->
-        scope.launch {
+        app.scope.launch {
             runCatching { if (users.size == 1) chat.dm(users[0]) else chat.group(users, name) }
                 .onSuccess { app.go("chat/" + it.id) }
                 .onFailure { app.repo.toast(it.message ?: "Couldn't start the chat") }
@@ -603,7 +604,7 @@ private fun ChatInfo(c: Conv, scope: kotlinx.coroutines.CoroutineScope, onVerify
     var adding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
-    fun act(done: String = "", block: suspend () -> Unit) = scope.launch {
+    fun act(done: String = "", block: suspend () -> Unit) = app.scope.launch {   // outlives the sheet (it closes on Add)
         runCatching { block() }.onSuccess { if (done.isNotEmpty()) app.repo.toast(done) }.onFailure { app.repo.toast(it.message ?: "That didn't work") }
     }
     val ok = c.st.ok   // a group whose history can't be checked can't be changed from here either
