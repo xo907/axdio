@@ -238,6 +238,22 @@ class ChatCryptoTest {
         val (g2, gk2) = E2ee.newKeyRecord(gid, 2, "lee", ids["lee"]!!, rcpt("kim", "lee"), events.size)
         val gm2 = msg(gk2, gid, "lee", 2, mapOf("t" to "Lee, after Max left"))
         assertTrue(E2ee.groupState(gid, events, listOf("kim", "lee")) { u, s, d -> Pins.check(Pins.update(null, ids[u]!!.pub, 0), s, d) }.ok)
+        // The app's group changes (ChatStore.addMember/removeMember): lee adds max back, a "remove" by lee (not the
+        // admin) changes nothing, kim (the admin) removes max. Kept to this phone's check, the web cross-check stays as it is.
+        run {
+            val chk: (String, String?, String) -> String = { u, s, d -> Pins.check(Pins.update(null, ids[u]!!.pub, 0), s, d) }
+            val ev = ArrayList(events)
+            ev += E2ee.newEvent(gid, ev, "lee", ids["lee"]!!, mapOf("t" to "add", "user" to "max"))
+            assertEquals(listOf("kim", "lee", "max"), E2ee.groupState(gid, ev, listOf("kim", "lee", "max"), chk).members)
+            ev += E2ee.newEvent(gid, ev, "lee", ids["lee"]!!, mapOf("t" to "remove", "user" to "max"))
+            assertTrue(E2ee.groupState(gid, ev, listOf("kim", "lee", "max"), chk).ok)
+            ev += E2ee.newEvent(gid, ev, "kim", ids["kim"]!!, mapOf("t" to "remove", "user" to "max"))
+            val st = E2ee.groupState(gid, ev, listOf("kim", "lee"), chk)
+            assertTrue(st.ok); assertEquals("kim", st.admin); assertEquals(listOf("kim", "lee"), st.members)
+            // An add signed with the wrong key isn't trusted.
+            val forged = LinkedHashMap(E2ee.newEvent(gid, ev, "lee", ids["kim"]!!, mapOf("t" to "add", "user" to "max")))
+            assertEquals(false, E2ee.groupState(gid, ev + forged, listOf("kim", "lee", "max"), chk).ok)
+        }
 
         // Linking: a new browser for kim made this key pair; kim's phone approves.
         val eph = Crypto.newKeyPair()

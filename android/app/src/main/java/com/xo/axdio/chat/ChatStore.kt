@@ -135,7 +135,7 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
     private fun reset() {
         me = null; vault = null; device = null; pins = mutableMapOf(); pending = null; pulseC = -1
         keys.clear(); threads.clear(); queue.clear(); queued.clear()
-        _convs.value = emptyList(); _ready.value = false; _unread.value = 0
+        _convs.value = emptyList(); _ready.value = false; _unread.value = 0; _friends.value = emptyList()
     }
 
     /** Signing out: the phone forgets this account's message keys (as the web does when you sign out). */
@@ -560,6 +560,71 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
 
     /** Opens (or makes) the conversation with a friend. */
     suspend fun dm(username: String): Conv = merge(withContext(Dispatchers.IO) { post("/api/chat/dm", mapOf("username" to username)) })
+
+    /* ---- Friends, new groups and group changes ---- */
+
+    private val _friends = MutableStateFlow<List<Person>>(emptyList())
+    /** This account's friends, by name (web: Social.friends()). Only friends can be messaged or added to groups. */
+    val friends: StateFlow<List<Person>> = _friends
+    suspend fun loadFriends() = withContext(Dispatchers.IO) {
+        val d = runCatching { get("/api/social/me") }.getOrNull() ?: return@withContext
+        _friends.value = (d.list("friends") ?: emptyList()).mapNotNull { f ->
+            @Suppress("UNCHECKED_CAST") val m = f as? Map<String, Any?> ?: return@mapNotNull null
+            val u = m.str("username") ?: return@mapNotNull null
+            Person(u, m.str("display_name") ?: u, m.str("avatar").orEmpty())
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    /** Makes a group with [members] (friends) and, if given, its [name] (web: Chat.group). The member list is a
+     *  signed "create" event; the name is encrypted with the group's first key, so the server never sees it. */
+    suspend fun group(members: List<String>, name: String): Conv {
+        val id = me ?: throw ApiException("Unlock private messages on this phone first.")
+        val cid = "gr_" + B64.enc(Crypto.rand(16))
+        val ev = E2ee.newEvent(cid, emptyList(), user, id, linkedMapOf("t" to "create", "members" to listOf(user) + members.filter { it != user }.distinct()))
+        val c = merge(withContext(Dispatchers.IO) { post("/api/chat/groups", mapOf("event" to ev)) })
+        if (name.isNotBlank()) runCatching { rename(c.id, name) }
+        return conv(c.id) ?: c
+    }
+
+    /** A signed change to a group, chained to the one before it (web: Chat.change). Returns null when you left it. */
+    private suspend fun change(cid: String, fields: Map<String, Any?>, attempt: Int = 0): Conv? {
+        val c = conv(cid) ?: throw ApiException("That conversation is gone.")
+        val id = me ?: throw ApiException("Unlock private messages on this phone first.")
+        return try {
+            val ev = E2ee.newEvent(cid, c.events, user, id, LinkedHashMap(fields))
+            val r = withContext(Dispatchers.IO) { post("/api/chat/$cid/events", mapOf("event" to ev)) }
+            if (r["left"] == true) { forget(cid); null } else merge(r)
+        } catch (e: ApiException) {
+            if (e.status == 409 && attempt < 2) { merge(withContext(Dispatchers.IO) { get("/api/chat/$cid") }); change(cid, fields, attempt + 1) }
+            else throw e
+        }
+    }
+    suspend fun addMember(cid: String, username: String) = change(cid, mapOf("t" to "add", "user" to username))
+    /** Only the group's admin can do this; the next message goes out under a new key the removed person can't open. */
+    suspend fun removeMember(cid: String, username: String) = change(cid, mapOf("t" to "remove", "user" to username))
+    suspend fun leave(cid: String) = change(cid, mapOf("t" to "leave"))
+
+    /** Names (or renames) a group. The name is sealed with the current key for everyone in it (web: Chat.rename). */
+    suspend fun rename(cid: String, name: String): Conv? {
+        val n = name.trim().take(100)
+        if (n.isEmpty()) return conv(cid)
+        val (v, k) = sendKey(conv(cid) ?: throw ApiException("That conversation is gone."))
+        val fresh = conv(cid) ?: throw ApiException("That conversation is gone.")
+        val at = fresh.events.size.toLong()
+        return change(cid, mapOf("t" to "title", "v" to v, "title" to Crypto.seal(k, n, E2ee.titleAad(cid, at)).toMap()))
+    }
+
+    /** "Clear chat": earlier messages disappear from this account's devices; everyone else keeps theirs. */
+    suspend fun hide(cid: String) {
+        withContext(Dispatchers.IO) { post("/api/chat/$cid/hide", emptyMap()) }
+        forget(cid)
+    }
+
+    private fun forget(cid: String) {
+        threads.remove(cid)
+        _convs.value = _convs.value.filter { it.id != cid }
+        _unread.value = _convs.value.sumOf { it.unread }
+    }
 
     companion object {
         /** The times the server accepts (TTL_CHOICES), as the web lists them. */

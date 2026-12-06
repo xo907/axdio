@@ -38,6 +38,14 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,8 +119,11 @@ fun ChatsScreen() {
     val ready by chat.listReady.collectAsState()
     LaunchedEffect(Unit) { chat.init() }
     LaunchedEffect(state) { while (state == E2State.READY) { chat.pulse(); delay(5_000) } }
+    var picking by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        ChatTop("Messages") { app.nav.popBackStack() }
+        ChatTop("Messages", action = if (state != E2State.READY) null else { {
+            IconButton(onClick = { picking = true }, modifier = Modifier.padding(end = 4.dp)) { Icon(Icons.Rounded.Edit, "New message") }
+        } }) { app.nav.popBackStack() }
         when (state) {
             E2State.OFF -> EmptyState(Icons.Rounded.Lock, "Messages", if (app.repo.prefs.guest) "Sign in to message your friends." else "Messages are turned off on this server.")
             E2State.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -120,13 +131,16 @@ fun ChatsScreen() {
             E2State.LOCKED -> UnlockGate()
             E2State.READY -> when {
                 !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                convs.isEmpty() -> EmptyState(Icons.Rounded.Lock, "No messages yet", "Messages here are end-to-end encrypted. Start a chat with a friend from the web player for now; it shows up here straight away.")
+                convs.isEmpty() -> EmptyState(Icons.Rounded.Lock, "No messages yet", "Messages here are end-to-end encrypted. Start a chat with a friend, or make a group.") {
+                    Button(onClick = { picking = true }) { Text("New message") }
+                }
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(convs, key = { it.id }) { c -> ConvRow(c) { app.go("chat/" + c.id) } }
                 }
             }
         }
     }
+    if (picking) NewChat { picking = false }
 }
 
 @Composable
@@ -195,6 +209,75 @@ private fun ago(ms: Long): String {
         s < 86400 -> "${s / 3600}h"
         s < 7 * 86400 -> "${s / 86400}d"
         else -> DateFormat.getDateInstance(DateFormat.SHORT).format(Date(ms))
+    }
+}
+
+/** "New message": one friend opens your chat with them, two or more make a group (web: newChat). */
+@Composable
+private fun NewChat(onClose: () -> Unit) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    FriendPicker("New message", "Chat", withName = true, onClose = onClose) { users, name ->
+        scope.launch {
+            runCatching { if (users.size == 1) chat.dm(users[0]) else chat.group(users, name) }
+                .onSuccess { app.go("chat/" + it.id) }
+                .onFailure { app.repo.toast(it.message ?: "Couldn't start the chat") }
+        }
+    }
+}
+
+/** Pick friends (web: friendPickerSheet). [withName] asks for a group name once two or more are picked. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FriendPicker(title: String, ok: String, exclude: List<String> = emptyList(), withName: Boolean = false, onClose: () -> Unit, onPick: (List<String>, String) -> Unit) {
+    val all by chat.friends.collectAsState()
+    var loaded by remember { mutableStateOf(all.isNotEmpty()) }
+    LaunchedEffect(Unit) { chat.loadFriends(); loaded = true }
+    val friends = all.filter { it.username !in exclude }
+    var q by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf(listOf<String>()) }
+    var name by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = Surface1) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
+            Spacer(Modifier.height(10.dp))
+            when {
+                !loaded -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                friends.isEmpty() -> Text(if (exclude.isNotEmpty() && all.isNotEmpty()) "All your friends are already here." else "Add friends first: find them under Friends in the web player. You can message them here once they've accepted.",
+                    style = MaterialTheme.typography.bodyMedium, color = TextMid, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp))
+                else -> {
+                    if (friends.size > 6) TextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, placeholder = { Text("Search friends") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(12.dp),
+                        colors = TextFieldDefaults.colors(focusedContainerColor = Surface2, unfocusedContainerColor = Surface2, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+                    val needle = q.trim().lowercase()
+                    val shown = friends.filter { needle.isEmpty() || needle in it.name.lowercase() || needle in it.username.lowercase() }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                        items(shown, key = { it.username }) { f ->
+                            val on = f.username in picked
+                            Row(Modifier.fillMaxWidth().clickable { picked = if (on) picked - f.username else picked + f.username }.padding(horizontal = 20.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Avatar(f, 40)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("@" + f.username, style = MaterialTheme.typography.bodySmall, color = TextMid, maxLines = 1)
+                                }
+                                Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary else Surface3), contentAlignment = Alignment.Center) {
+                                    if (on) Icon(Icons.Rounded.Check, "Picked", Modifier.size(16.dp), tint = onAccent(MaterialTheme.colorScheme.primary))
+                                }
+                            }
+                        }
+                    }
+                    if (withName && picked.size >= 2) TextField(name, { if (it.length <= 100) name = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), singleLine = true,
+                        placeholder = { Text("Group name (optional)") }, shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        colors = TextFieldDefaults.colors(focusedContainerColor = Surface2, unfocusedContainerColor = Surface2, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+                    Button(onClick = { val u = picked; val n = name.trim(); onClose(); onPick(u, n) }, enabled = picked.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { Text(ok) }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
@@ -320,6 +403,7 @@ fun ThreadScreen(cid: String) {
     var menu by remember { mutableStateOf<Msg?>(null) }
     var verify by remember { mutableStateOf<String?>(null) }
     var ttlOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
     // Disappearing messages drop out of view once their time is up, like the web's 10-second sweep.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
@@ -345,6 +429,7 @@ fun ThreadScreen(cid: String) {
                 Row(Modifier.padding(end = 4.dp)) {
                     IconButton(onClick = { ttlOpen = true }) { Icon(Icons.Rounded.Timer, "Disappearing messages", tint = if (c.ttl > 0) MaterialTheme.colorScheme.primary else TextMid) }
                     if (peer.isNotEmpty()) IconButton(onClick = { verify = peer }) { Icon(Icons.Rounded.Shield, "Verify security code", tint = TextMid) }
+                    IconButton(onClick = { infoOpen = true }) { Icon(Icons.Rounded.MoreVert, if (c.kind == "group") "Group info" else "More", tint = TextMid) }
                 }
             } }) { app.nav.popBackStack() }
         Box(Modifier.weight(1f)) {
@@ -419,6 +504,7 @@ fun ThreadScreen(cid: String) {
 
     verify?.let { u -> if (c != null) SafetySheet(u, c.person(u).name, pinsVer) { verify = null } }
     if (ttlOpen && c != null) TtlSheet(c, scope) { ttlOpen = false }
+    if (infoOpen && c != null) ChatInfo(c, scope, onVerify = { verify = it }, onGone = { app.nav.popBackStack() }) { infoOpen = false }
 
     menu?.let { m ->
         val clip = LocalClipboardManager.current
@@ -441,6 +527,112 @@ fun ThreadScreen(cid: String) {
         }
     }
 }
+
+/** A chat's menu: for groups the members (who's admin), adding people, renaming, removing someone (admin only) and
+ *  leaving; for every chat, clearing it from this account's devices (web: chatSheet + groupSheet). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatInfo(c: Conv, scope: kotlinx.coroutines.CoroutineScope, onVerify: (String) -> Unit, onGone: () -> Unit, onClose: () -> Unit) {
+    val app = LocalApp.current
+    val me = chat.user
+    val group = c.kind == "group"
+    val admin = c.st.admin
+    var sheet by remember { mutableStateOf(true) }
+    var member by remember { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Confirm?>(null) }
+    fun act(done: String = "", block: suspend () -> Unit) = scope.launch {
+        runCatching { block() }.onSuccess { if (done.isNotEmpty()) app.repo.toast(done) }.onFailure { app.repo.toast(it.message ?: "That didn't work") }
+    }
+    val ok = c.st.ok   // a group whose history can't be checked can't be changed from here either
+    if (sheet) ModalBottomSheet(onDismissRequest = onClose, containerColor = Surface1) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                ConvAvatar(c, 44)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(c.title(me), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (group) "${c.st.members.size} ${if (c.st.members.size == 1) "member" else "members"}" else if (c.secret) "Secret chat" else "@" + c.peer(me),
+                        style = MaterialTheme.typography.bodySmall, color = TextMid)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (group) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    items(c.st.members, key = { it }) { m ->
+                        val p = c.person(m)
+                        Row(Modifier.fillMaxWidth().clickable(enabled = m != me) { member = m; sheet = false }.padding(horizontal = 20.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(p, 36)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (m == me) "You" else p.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (m == admin) "Admin" else "@$m", style = MaterialTheme.typography.bodySmall, color = TextMid, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                if (ok) {
+                    SheetItem(Icons.Rounded.PersonAdd, "Add people") { adding = true; sheet = false }
+                    SheetItem(Icons.Rounded.Edit, "Rename group") { renaming = true; sheet = false }
+                }
+            }
+            SheetItem(Icons.Rounded.Delete, "Clear chat") {
+                sheet = false
+                confirm = Confirm("Clear this chat?", "Messages disappear from your devices. Everyone else keeps theirs.", "Clear", false) { act { chat.hide(c.id); onGone() } }
+            }
+            if (group) SheetItem(Icons.AutoMirrored.Rounded.Logout, "Leave group", MaterialTheme.colorScheme.error) {
+                sheet = false
+                confirm = Confirm("Leave this group?", if (admin == me) "You're the admin; whoever joined next becomes admin." else "You won't get its messages anymore.", "Leave", true) {
+                    act { chat.leave(c.id); onGone() }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    member?.let { u ->
+        val p = c.person(u)
+        ModalBottomSheet(onDismissRequest = onClose, containerColor = Surface1) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(p, 44)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("@$u", style = MaterialTheme.typography.bodySmall, color = TextMid)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            SheetItem(Icons.Rounded.Shield, "Verify security code") { onClose(); onVerify(u) }
+            if (admin == me) SheetItem(Icons.Rounded.PersonRemove, "Remove from group", MaterialTheme.colorScheme.error) {
+                member = null
+                confirm = Confirm("Remove ${p.name}?", "They won't see new messages.", "Remove", true) { act { chat.removeMember(c.id, u) } }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    if (adding) FriendPicker("Add people", "Add", exclude = c.st.members, onClose = { adding = false; onClose() }) { users, _ ->
+        act { for (u in users) runCatching { chat.addMember(c.id, u) }.onFailure { app.repo.toast(it.message ?: "Couldn't add ${u}") } }
+    }
+    if (renaming) {
+        var name by remember { mutableStateOf(c.st.name) }
+        AlertDialog(onDismissRequest = onClose, title = { Text("Name this group") },
+            text = {
+                TextField(name, { if (it.length <= 100) name = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    colors = TextFieldDefaults.colors(focusedContainerColor = Surface2, unfocusedContainerColor = Surface2))
+            },
+            dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { val n = name; onClose(); act("Group renamed") { chat.rename(c.id, n) } }) { Text("Save") } })
+    }
+    confirm?.let { k ->
+        AlertDialog(onDismissRequest = onClose, title = { Text(k.title) }, text = { Text(k.text, color = TextMid) },
+            dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { onClose(); k.run() }) { Text(k.ok, color = if (k.danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) } })
+    }
+}
+
+private class Confirm(val title: String, val text: String, val ok: String, val danger: Boolean, val run: () -> Unit)
 
 /** Disappearing messages (web: ttlDialog). */
 @OptIn(ExperimentalMaterial3Api::class)
