@@ -199,6 +199,22 @@ class Api(private val prefs: Prefs) {
     suspend fun getPath(path: String): JSONObject = getJson(url(path))
     suspend fun postPath(path: String, body: JSONObject): JSONObject = postJson(url(path), body)
 
+    /** Raw JSON text to and from the server (the chat code reads it with its own JSON reader, see chat/Json.kt).
+     *  [method] GET, POST or DELETE; a failed request throws an [ApiException] with the server's message and status. */
+    suspend fun rawJson(method: String, path: String, body: String? = null): String = withContext(Dispatchers.IO) {
+        val b = Request.Builder().url(url(path)).header("Cache-Control", "no-store")
+        when (method) {
+            "POST" -> b.post((body ?: "{}").toRequestBody("application/json".toMediaType()))
+            "DELETE" -> b.delete()
+            else -> b.get()
+        }
+        http.newCall(b.build()).await().use { r ->
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw ApiException(runCatching { JSONObject(text).optString("error") }.getOrNull()?.ifEmpty { null } ?: "Request failed (${r.code})", r.code)
+            text
+        }
+    }
+
     // --- plumbing ---
 
     private suspend fun getJson(u: String): JSONObject = call(Request.Builder().url(u).header("Cache-Control", "no-store").build(), true)

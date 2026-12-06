@@ -116,7 +116,8 @@ Axdio server and picks up new features when the server updates. Its source is in
 ## Android app
 
 **Axdio for Android** plays your server's music in a native app, with downloads, lyrics, lock screen controls and a home
-screen widget (from 1.5.0: hold an empty spot on the home screen, choose Widgets, then Axdio). Download
+screen widget (from 1.5.0: hold an empty spot on the home screen, choose Widgets, then Axdio) and end-to-end encrypted
+private messages (the Messages button at the top of Home; in the next version). Download
 [`Axdio.apk`](https://github.com/xo907/axdio/releases/download/android-latest/Axdio.apk) (always the newest version,
 from the [latest Android release](https://github.com/xo907/axdio/releases/tag/android-latest)), open it on your phone
 and enter your server's address; it installs over an earlier version and keeps your sign-in and downloads. Its source

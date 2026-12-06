@@ -1,0 +1,501 @@
+package com.xo.axdio.ui.screens
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.xo.axdio.AxdioApp
+import com.xo.axdio.chat.ChatStore
+import com.xo.axdio.chat.Conv
+import com.xo.axdio.chat.E2State
+import com.xo.axdio.chat.Msg
+import com.xo.axdio.chat.Person
+import com.xo.axdio.ui.AppState
+import com.xo.axdio.ui.LocalApp
+import com.xo.axdio.ui.components.Cover
+import com.xo.axdio.ui.components.EmptyState
+import com.xo.axdio.ui.theme.Surface1
+import com.xo.axdio.ui.theme.Surface2
+import com.xo.axdio.ui.theme.Surface3
+import com.xo.axdio.ui.theme.TextHi
+import com.xo.axdio.ui.theme.TextLo
+import com.xo.axdio.ui.theme.TextMid
+import com.xo.axdio.ui.theme.onAccent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.Date
+
+private val chat get() = AxdioApp.instance.chat
+
+/* ---------- Messages: the conversation list ---------- */
+
+@Composable
+fun ChatsScreen() {
+    val app = LocalApp.current
+    val state by chat.state.collectAsState()
+    val convs by chat.convs.collectAsState()
+    val ready by chat.listReady.collectAsState()
+    LaunchedEffect(Unit) { chat.init() }
+    LaunchedEffect(state) { while (state == E2State.READY) { chat.pulse(); delay(5_000) } }
+    Column(Modifier.fillMaxSize()) {
+        ChatTop("Messages") { app.nav.popBackStack() }
+        when (state) {
+            E2State.OFF -> EmptyState(Icons.Rounded.Lock, "Messages", if (app.repo.prefs.guest) "Sign in to message your friends." else "Messages are turned off on this server.")
+            E2State.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            E2State.NONE -> SetupGate()
+            E2State.LOCKED -> UnlockGate()
+            E2State.READY -> when {
+                !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                convs.isEmpty() -> EmptyState(Icons.Rounded.Lock, "No messages yet", "Messages here are end-to-end encrypted. Start a chat with a friend from the web player for now; it shows up here straight away.")
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    items(convs, key = { it.id }) { c -> ConvRow(c) { app.go("chat/" + c.id) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatTop(title: String, sub: String = "", onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack, modifier = Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = TextMid, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun Avatar(p: Person?, size: Int = 48) {
+    val app = LocalApp.current
+    Box(Modifier.size(size.dp).clip(CircleShape).background(Surface3), contentAlignment = Alignment.Center) {
+        if (p != null && p.avatar.isNotEmpty()) AsyncImage(app.api.artUrl(p.avatar), null, Modifier.fillMaxSize())
+        else Text((p?.name ?: "?").take(1).uppercase(), color = TextHi, fontWeight = FontWeight.Bold, fontSize = (size / 2.6).sp)
+    }
+}
+
+@Composable
+private fun ConvAvatar(c: Conv, size: Int = 48) {
+    val me = chat.user
+    if (c.kind == "dm") Avatar(c.person(c.peer(me)), size)
+    else Box(Modifier.size(size.dp)) {
+        val o = c.others(me)
+        Box(Modifier.align(Alignment.TopEnd)) { Avatar(o.getOrNull(0)?.let { c.person(it) }, (size * 0.7).toInt()) }
+        Box(Modifier.align(Alignment.BottomStart)) { Avatar(o.getOrNull(1)?.let { c.person(it) }, (size * 0.7).toInt()) }
+    }
+}
+
+@Composable
+private fun ConvRow(c: Conv, onClick: () -> Unit) {
+    val me = chat.user
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        ConvAvatar(c)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (c.secret) { Icon(Icons.Rounded.Lock, "Secret chat", Modifier.size(14.dp), tint = TextMid); Spacer(Modifier.width(4.dp)) }
+                Text(c.title(me), style = MaterialTheme.typography.titleSmall, fontWeight = if (c.unread > 0) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(ChatStore.previewText(c, me), style = MaterialTheme.typography.bodySmall, color = if (c.unread > 0) TextHi else TextMid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            c.preview?.let { Text(ago(it.ts), style = MaterialTheme.typography.labelSmall, color = TextLo) }
+            if (c.unread > 0) {
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary).padding(horizontal = 7.dp, vertical = 1.dp)) {
+                    Text(if (c.unread > 99) "99+" else c.unread.toString(), color = onAccent(MaterialTheme.colorScheme.primary), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+private fun ago(ms: Long): String {
+    val s = (System.currentTimeMillis() - ms) / 1000
+    return when {
+        s < 60 -> "now"
+        s < 3600 -> "${s / 60}m"
+        s < 86400 -> "${s / 3600}h"
+        s < 7 * 86400 -> "${s / 86400}d"
+        else -> DateFormat.getDateInstance(DateFormat.SHORT).format(Date(ms))
+    }
+}
+
+/* ---------- Turning messages on, and bringing the keys to this phone ---------- */
+
+@Composable
+private fun Gate(title: String, body: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Rounded.Lock, null, Modifier.size(40.dp), tint = TextMid)
+        Spacer(Modifier.height(12.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = TextMid, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(20.dp))
+        content()
+    }
+}
+
+@Composable
+private fun SetupGate() {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    var rk by remember { mutableStateOf("") }
+    Gate("Private messages", "Chat with friends and send each other music. Messages are end-to-end encrypted: only the people in a conversation can read them. The server and its admins only see scrambled data.") {
+        Button(onClick = { busy = true; err = ""; scope.launch { runCatching { rk = chat.setup() }.onFailure { err = it.message ?: "That didn't work" }; busy = false } },
+            enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Turn on private messages") }
+        if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp), textAlign = TextAlign.Center)
+    }
+    if (rk.isNotEmpty()) RecoveryKeyDialog(rk) { rk = "" }
+}
+
+@Composable
+private fun RecoveryKeyDialog(rk: String, onDone: () -> Unit) {
+    val clip = LocalClipboardManager.current
+    AlertDialog(onDismissRequest = {}, title = { Text("Save your recovery key") },
+        text = {
+            Column {
+                Text("You need it to read your messages on a new device if none of your devices is at hand. Keep it somewhere safe, like a password manager. Nobody else can get it back for you.", color = TextMid)
+                Spacer(Modifier.height(14.dp))
+                Text(rk, fontFamily = FontFamily.Monospace, fontSize = 17.sp, color = TextHi, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Surface2).padding(14.dp))
+            }
+        },
+        dismissButton = { TextButton(onClick = { clip.setText(AnnotatedString(rk)) }) { Text("Copy") } },
+        confirmButton = { TextButton(onClick = onDone) { Text("I've saved it") } })
+}
+
+@Composable
+private fun UnlockGate() {
+    val scope = rememberCoroutineScope()
+    var mode by rememberSaveable { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    when (mode) {
+        "rk" -> {
+            var text by rememberSaveable { mutableStateOf("") }
+            Gate("Use your recovery key", "The 32-character key you saved when you turned on private messages.") {
+                TextField(text, { text = it; err = "" }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("ABCD-EFGH-…") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                    colors = TextFieldDefaults.colors(focusedContainerColor = Surface2, unfocusedContainerColor = Surface2))
+                Spacer(Modifier.height(14.dp))
+                Button(onClick = { busy = true; scope.launch { runCatching { chat.unlock(text) }.onFailure { err = it.message ?: "That didn't work" }; busy = false } },
+                    enabled = !busy && text.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Unlock") }
+                TextButton(onClick = { mode = ""; err = "" }) { Text("Back") }
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+            }
+        }
+        "link" -> {
+            var code by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) {
+                runCatching { code = chat.requestLink().code }.onFailure { err = it.message ?: "That didn't work"; return@LaunchedEffect }
+                while (true) {
+                    delay(2_000)
+                    val st = runCatching { chat.checkLink() }.getOrElse { if (it is java.io.IOException && it !is com.xo.axdio.data.ApiException) "pending" else { err = it.message ?: ""; "error" } }
+                    if (st == "approved") break
+                    if (st == "denied") { err = "The request was turned down on your other device."; break }
+                    if (st == "expired") { err = "The request expired. Try again."; break }
+                    if (st == "error") break
+                }
+            }
+            Gate("Approve from another device", "On a device where your messages already work, open Axdio in the browser. It asks whether to share your keys with this phone. Check that it shows this code, then approve.") {
+                if (code.isEmpty() && err.isEmpty()) CircularProgressIndicator()
+                if (code.isNotEmpty()) Text(code, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp, fontFamily = FontFamily.Monospace)
+                Spacer(Modifier.height(12.dp))
+                if (err.isEmpty() && code.isNotEmpty()) Text("Waiting for approval…", color = TextMid)
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                TextButton(onClick = { chat.cancelLink(); mode = ""; err = "" }) { Text(if (err.isEmpty()) "Cancel" else "Back") }
+            }
+        }
+        else -> Gate("Unlock your messages", "Private messages are set up on another of your devices. Bring your keys to this phone:") {
+            GateOption(Icons.Rounded.Devices, "Approve from another device", "Confirm a code on a device where messages already work.") { mode = "link" }
+            Spacer(Modifier.height(10.dp))
+            GateOption(Icons.Rounded.Key, "Use your recovery key", "The 32-character key you saved.") { mode = "rk" }
+        }
+    }
+}
+
+@Composable
+private fun GateOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Surface2).clickable(onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = TextHi)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = TextMid)
+        }
+    }
+}
+
+/* ---------- One conversation ---------- */
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun ThreadScreen(cid: String) {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    val convs by chat.convs.collectAsState()
+    val state by chat.state.collectAsState()
+    val c = convs.firstOrNull { it.id == cid }
+    val th by chat.thread(cid).collectAsState()
+    val out by chat.outbox(cid).collectAsState()
+    val me = chat.user
+    var menu by remember { mutableStateOf<Msg?>(null) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    LaunchedEffect(cid, state) {
+        if (state != E2State.READY) chat.init()
+        if (chat.conv(cid) == null) chat.refresh()
+        runCatching { chat.load(cid) }.onFailure { err = it.message ?: "" }
+        while (true) { delay(3_000); chat.pulse(cid) }
+    }
+    val list = rememberLazyListState()
+    val shown = remember(th, out) { th.msgs.filter { it.err != "keys" && (it.expires == 0L || it.expires > System.currentTimeMillis()) } + out }
+    val lost = remember(th) { th.msgs.count { it.err == "keys" } }
+    LaunchedEffect(shown.size) { if (shown.isNotEmpty()) list.animateScrollToItem(0) }
+    LaunchedEffect(list.firstVisibleItemIndex, shown.size) { if (th.more && th.loaded && shown.isNotEmpty() && list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1) runCatching { chat.older(cid) } }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        ChatTop(c?.title(me) ?: "Messages", if (c == null) "" else if (c.secret) "Secret chat" else if (c.kind == "group") "${c.st.members.size} people" else "") { app.nav.popBackStack() }
+        Box(Modifier.weight(1f)) {
+            if (c == null || !th.loaded) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (err.isNotEmpty()) Text(err, color = TextMid, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center) else CircularProgressIndicator()
+            } else LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                val rev = shown.asReversed()
+                if (c.kind == "dm") {
+                    val peer = c.peer(me)
+                    val last = shown.lastOrNull()
+                    if (last != null && last.mine && !last.pending && !last.deleted && (c.reads[peer] ?: 0) >= last.seq)
+                        item(key = "seen") { Text("Seen", style = MaterialTheme.typography.labelSmall, color = TextLo, modifier = Modifier.fillMaxWidth().padding(top = 2.dp, end = 4.dp), textAlign = TextAlign.End) }
+                }
+                items(rev.size, key = { rev[it].id }) { i ->
+                    val m = rev[i]
+                    val prev = rev.getOrNull(i + 1)
+                    val newDay = prev == null || !sameDay(prev.ts, m.ts)
+                    val gap = prev != null && m.ts - prev.ts > 30 * 60_000
+                    val grouped = prev != null && !newDay && !gap && prev.from == m.from && m.ts - prev.ts < 5 * 60_000
+                    Column {
+                        if (newDay || gap) Text(if (newDay) dayLabel(m.ts) + " • " + timeLabel(m.ts) else timeLabel(m.ts), style = MaterialTheme.typography.labelSmall, color = TextLo,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), textAlign = TextAlign.Center)
+                        MessageRow(c, m, grouped, th.reacts[m.id], onLong = { if (!m.deleted && m.err.isEmpty() && !m.pending) menu = m },
+                            onRetry = { if (m.pending) chat.retry(cid, m.id) }, onDiscard = { chat.discard(cid, m.id) }, app = app)
+                    }
+                }
+                if (lost > 0) item(key = "lost") { Note("${lost} earlier ${if (lost == 1) "message" else "messages"} can't be read on this phone") }
+                if (!th.more) item(key = "start") {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ConvAvatar(c, 72)
+                        Spacer(Modifier.height(10.dp))
+                        Text(c.title(me), style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.height(6.dp))
+                        Text("End-to-end encrypted. Only ${if (c.kind == "dm") "the two of you" else "people in this group"} can read these messages.",
+                            style = MaterialTheme.typography.bodySmall, color = TextMid, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
+                    }
+                }
+            }
+        }
+        val problem = if (c == null) "" else chat.sendProblem(c)
+        if (problem.isNotEmpty()) Note(problem, Modifier.padding(12.dp))
+        else if (c != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(text, { if (it.length <= 4000) text = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 5, shape = RoundedCornerShape(22.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                colors = TextFieldDefaults.colors(focusedContainerColor = Surface2, unfocusedContainerColor = Surface2, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = { chat.send(cid, text); text = "" }, enabled = text.isNotBlank(),
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(if (text.isNotBlank()) MaterialTheme.colorScheme.primary else Surface2)) {
+                Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = if (text.isNotBlank()) onAccent(MaterialTheme.colorScheme.primary) else TextLo)
+            }
+        }
+    }
+
+    menu?.let { m ->
+        val clip = LocalClipboardManager.current
+        ModalBottomSheet(onDismissRequest = { menu = null }, containerColor = Surface1) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                ChatStore.REACTIONS.forEach { e ->
+                    val mine = th.reacts[m.id]?.get(me) == e
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(if (mine) Surface3 else Color.Transparent)
+                        .clickable { menu = null; scope.launch { runCatching { chat.react(cid, m.id, e) }.onFailure { app.repo.toast(it.message ?: "Couldn't react") } } },
+                        contentAlignment = Alignment.Center) { Text(e, fontSize = 24.sp) }
+                }
+            }
+            if (m.text.isNotEmpty()) SheetItem(Icons.Rounded.ContentCopy, "Copy text") { clip.setText(AnnotatedString(m.text)); menu = null; app.repo.toast("Copied") }
+            if (m.mine) SheetItem(Icons.Rounded.Delete, "Unsend", MaterialTheme.colorScheme.error) {
+                menu = null; scope.launch { runCatching { chat.unsend(cid, m.id) }.onFailure { app.repo.toast(it.message ?: "Couldn't unsend") } }
+            }
+            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.ts)), style = MaterialTheme.typography.labelSmall, color = TextLo,
+                modifier = Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color = TextHi, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = tint)
+        Spacer(Modifier.width(16.dp))
+        Text(label, color = tint)
+    }
+}
+
+@Composable
+private fun Note(text: String, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = TextMid)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = TextMid, textAlign = TextAlign.Center)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageRow(c: Conv, m: Msg, grouped: Boolean, reacts: Map<String, String>?, onLong: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit, app: AppState) {
+    val who = c.person(m.from)
+    val accent = MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().padding(top = if (grouped) 2.dp else 8.dp), horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
+        if (!m.mine) { if (grouped) Spacer(Modifier.width(32.dp)) else Avatar(who, 32); Spacer(Modifier.width(8.dp)) }
+        Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (m.mine) Alignment.End else Alignment.Start) {
+            if (!m.mine && !grouped && c.kind == "group") Text(who.name, style = MaterialTheme.typography.labelSmall, color = TextMid, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+            val bubble = Modifier.clip(RoundedCornerShape(18.dp)).combinedClickable(onClick = { if (m.failed) onRetry() }, onLongClick = onLong)
+            when {
+                m.deleted -> Text(if (m.mine) "You unsent a message" else "Message unsent", color = TextLo, modifier = bubble.background(Surface1).padding(horizontal = 14.dp, vertical = 9.dp))
+                m.err.isNotEmpty() && !m.pending -> Text("This message can't be decrypted", color = TextLo, modifier = bubble.background(Surface1).padding(horizontal = 14.dp, vertical = 9.dp))
+                else -> {
+                    m.body?.map("a")?.let { a -> SharedMusic(a, app) }
+                    if (m.body?.map("f") != null) Text(when (m.body.map("f")?.str("kind")) { "voice" -> "Voice message"; "video" -> "Video"; else -> "Photo" } + " (open the web player to see it)",
+                        color = TextMid, modifier = bubble.background(Surface2).padding(horizontal = 14.dp, vertical = 9.dp))
+                    if (m.text.isNotEmpty()) Text(m.text, color = if (m.mine) onAccent(accent) else TextHi,
+                        modifier = bubble.background(if (m.mine) accent.copy(alpha = if (m.pending) 0.6f else 1f) else Surface2).padding(horizontal = 14.dp, vertical = 9.dp))
+                }
+            }
+            if (!reacts.isNullOrEmpty()) Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                reacts.values.groupingBy { it }.eachCount().forEach { (e, n) ->
+                    Text(if (n > 1) "$e $n" else e, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (reacts[chat.user] == e) Surface3 else Surface1).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
+            if (m.trust == "unknown" && m.err.isEmpty() && !m.mine) Text("Unverified sender", style = MaterialTheme.typography.labelSmall, color = TextLo)
+            if (m.pending) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(when { !m.failed -> "Sending…"; m.err.isNotEmpty() -> "Not sent: ${m.err}"; else -> "Not sent. Tap to try again." }, style = MaterialTheme.typography.labelSmall,
+                    color = if (m.failed) MaterialTheme.colorScheme.error else TextLo, modifier = Modifier.clickable(enabled = m.failed, onClick = onRetry).padding(top = 2.dp))
+                if (m.failed) TextButton(onClick = onDiscard) { Text("Delete", fontSize = 12.sp) }
+            }
+        }
+    }
+}
+
+/** A song, album or artist shared in the chat: tap to open, play button for songs (from where the moment starts). */
+@Composable
+private fun SharedMusic(a: Map<String, Any?>, app: AppState) {
+    val lib by app.repo.library.collectAsState()
+    val k = a.str("k").orEmpty()
+    val track = if (k == "track") lib.byRel[a.str("rel").orEmpty()] else null
+    val album = if (k == "album") lib.albums.firstOrNull { it.title.equals(a.str("title"), true) } else null
+    val artist = if (k == "artist") lib.artist(a.str("title").orEmpty()) else null
+    val at = (a["at"] as? Number)?.toLong() ?: 0
+    val found = track != null || album != null || artist != null
+    val sub = when (k) { "track" -> track?.artist ?: "Song"; "album" -> "Album" + (album?.artist?.let { " • $it" } ?: ""); "artist" -> "Artist"; else -> "Playlist" } +
+        (if (!found) " • not in this library" else "") + (if (at > 0) " • from ${at / 60}:${"%02d".format(at % 60)}" else "")
+    Row(Modifier.padding(bottom = 4.dp).widthIn(min = 220.dp, max = 300.dp).clip(RoundedCornerShape(14.dp)).background(Surface2)
+        .clickable(enabled = found) { when { track != null -> app.openAlbum(track); album != null -> app.openAlbum(album); artist != null -> app.openArtist(artist.name) } }
+        .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val rel = track?.rel ?: album?.tracks?.firstOrNull()?.rel ?: artist?.let { ar -> lib.tracks.firstOrNull { it.artist.equals(ar.name, true) }?.rel }
+        if (rel != null) Cover(rel, Modifier.size(48.dp), if (k == "artist") CircleShape else RoundedCornerShape(8.dp))
+        else Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Surface3), contentAlignment = Alignment.Center) { Icon(if (k == "artist") Icons.Rounded.Person else Icons.Rounded.MusicNote, null, tint = TextMid) }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(track?.title ?: a.str("title") ?: "Something", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = TextMid, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (track != null) IconButton(onClick = { app.play(listOf(track)); if (at > 0) app.player.seekTo(at * 1000) }) { Icon(Icons.Rounded.PlayArrow, "Play") }
+    }
+}
+
+private fun sameDay(a: Long, b: Long): Boolean {
+    val x = Calendar.getInstance().apply { timeInMillis = a }; val y = Calendar.getInstance().apply { timeInMillis = b }
+    return x.get(Calendar.YEAR) == y.get(Calendar.YEAR) && x.get(Calendar.DAY_OF_YEAR) == y.get(Calendar.DAY_OF_YEAR)
+}
+private fun dayLabel(ms: Long): String {
+    val now = System.currentTimeMillis()
+    return when {
+        sameDay(ms, now) -> "Today"
+        sameDay(ms, now - 86_400_000) -> "Yesterday"
+        else -> DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ms))
+    }
+}
+private fun timeLabel(ms: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms))
+
+private fun Map<String, Any?>.str(k: String): String? = this[k] as? String
+@Suppress("UNCHECKED_CAST") private fun Map<String, Any?>.map(k: String): Map<String, Any?>? = this[k] as? Map<String, Any?>

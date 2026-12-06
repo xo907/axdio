@@ -19,6 +19,7 @@ class AxdioApp : Application(), SingletonImageLoader.Factory {
     lateinit var api: Api; private set
     lateinit var repo: Repository; private set
     lateinit var downloads: Downloads; private set
+    lateinit var chat: com.xo.axdio.chat.ChatStore; private set
 
     override fun onCreate() {
         super.onCreate()
@@ -27,8 +28,10 @@ class AxdioApp : Application(), SingletonImageLoader.Factory {
         api = Api(prefs)
         repo = Repository(this, prefs, api)
         downloads = Downloads(this, api, prefs)
+        chat = com.xo.axdio.chat.ChatStore(this, prefs, api)
         repo.onSignOut = {                           // downloads, and what was playing, belong to the server they came from
             downloads.removeAll()
+            chat.signOut()                           // this phone's message keys for the account, too
             getSharedPreferences("resume", MODE_PRIVATE).edit().clear().apply()
             com.xo.axdio.widget.Widget.clear()
         }

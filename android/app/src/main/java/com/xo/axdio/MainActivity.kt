@@ -181,6 +181,8 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                     composable("albums") { AllAlbumsScreen() }
                     composable("artists") { AllArtistsScreen() }
                     composable("settings") { SettingsScreen() }
+                    composable("chats") { com.xo.axdio.ui.screens.ChatsScreen() }
+                    composable("chat/{c}") { com.xo.axdio.ui.screens.ThreadScreen(it.arguments?.getString("c").orEmpty()) }
                 }
                 // Mini player sits on top of the tab bar, over a fade so content scrolls under it cleanly.
                 Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Bg.copy(alpha = 0.92f), Bg)))) {

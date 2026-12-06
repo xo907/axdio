@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Person
@@ -155,7 +156,10 @@ fun HomeScreen() {
     LaunchedEffect(Unit) { app.reselect.collect { if (it == "home") list.animateScrollToItem(0) } }
     PullToRefreshBox(refreshing, { scope.launch { refreshing = true; app.repo.refresh(force = true); refreshing = false } }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
-            item { PageTitle(greeting) { IconButton(onClick = { app.go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") } } }
+            item { PageTitle(greeting) {
+                if (!app.repo.prefs.guest) MessagesButton()
+                IconButton(onClick = { app.go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") }
+            } }
             if (!online) item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(Surface2)
                     .clickable { app.go("downloads") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -640,5 +644,21 @@ private fun SettingRow(title: String, sub: String, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         Text(sub, style = MaterialTheme.typography.bodySmall, color = TextMid)
+    }
+}
+
+/** Messages, with the number of unread ones (the web player's chat button). Checks now and then while Home shows. */
+@Composable
+private fun MessagesButton() {
+    val app = LocalApp.current
+    val chat = com.xo.axdio.AxdioApp.instance.chat
+    val unread by chat.unread.collectAsState()
+    val state by chat.state.collectAsState()
+    LaunchedEffect(Unit) { chat.init(); while (true) { chat.pulse(); kotlinx.coroutines.delay(30_000) } }
+    if (state == com.xo.axdio.chat.E2State.OFF || state == com.xo.axdio.chat.E2State.LOADING) return
+    IconButton(onClick = { app.go("chats") }) {
+        androidx.compose.material3.BadgedBox(badge = { if (unread > 0) androidx.compose.material3.Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) {
+            Icon(Icons.AutoMirrored.Rounded.Chat, "Messages")
+        }
     }
 }
