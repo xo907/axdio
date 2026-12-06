@@ -198,7 +198,7 @@ the player should accept only POST, PUT or DELETE for that, with JSON bodies.
   (`event`), its time (`at`) and:
   - `play`: `user`, `rel`, `title`, `artist`, `album`, `duration`.
   - `library`: `added`, `updated`, `removed`, each a list of paths.
-  - `signed_in`: `user`, `how` (`password` or `link`).
+  - `signed_in`: `user`, `how` (`password`, `link`, or `device` when another device approved the sign-in).
   - `signed_up`: `user`, `display_name`.
   - `settings`: `keys`, the settings that were saved.
   - `activity`: `kind`, `message`, `who`, `level`, for everything the admin panel's Activity page lists.

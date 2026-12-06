@@ -15,4 +15,5 @@ Security fixes go into the latest release. Update with `docker compose pull && d
 - Use **Accounts & access → Sign-ups: invite code required** or **closed** on public servers, and consider **Private server**.
 - Backups and the `config` folder contain password hashes, login token hashes, webhook URLs and the session key. Keep them private.
 - Custom `<head>` HTML runs in every listener's browser. Only paste code you trust.
+- **Sign in with another device** lets someone who is signed in approve a device that shows a code. Codes work once, for 5 minutes, and wrong codes are limited per account and per address; the approve screen names the device and says whether it's on the same network. It signs in to the player only, never the admin panel. Turn it off under **Features → Sign in with another device**.
 - Internet radio streams through the server. Stations listeners add can only reach addresses on the public internet (checked on every connection); stations admins add can also reach your own network, so add only stations you trust there. **Features → Listeners can add their own stations** turns listeners' own stations off.

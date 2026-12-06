@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Visibility
@@ -35,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -75,9 +77,10 @@ fun SetupScreen(repo: Repository) {
     var invite by remember { mutableStateOf("") }
     var create by remember { mutableStateOf(false) }
     var showPass by remember { mutableStateOf(false) }
+    var quick by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
 
-    BackHandler(enabled = info != null) { info = null; error = null }
+    BackHandler(enabled = info != null) { if (quick) quick = false else { info = null; error = null } }
 
     // Each address tried, live: which one, and why it didn't work.
     val steps = remember { com.xo.axdio.data.Steps() }
@@ -143,6 +146,8 @@ fun SetupScreen(repo: Repository) {
                         if (stepList.isNotEmpty()) com.xo.axdio.ui.components.StatusSteps(stepList, Modifier.fillMaxWidth())
                         else Error(error)
                         Primary(if (busy) null else "Continue", ::connect)
+                    } else if (quick) {
+                        QuickSignIn(repo, i, onBack = { quick = false })
                     } else {
                         Text(if (create) "Create your account" else "Sign in to ${i.title}", style = MaterialTheme.typography.headlineMedium,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -160,6 +165,12 @@ fun SetupScreen(repo: Repository) {
                         if (busy && stepList.isNotEmpty()) com.xo.axdio.ui.components.StatusSteps(stepList, Modifier.fillMaxWidth())
                         Error(error)
                         Primary(if (busy) null else if (create) "Create account" else "Sign in", ::signIn)
+                        if (!create && i.quickSignIn && !busy) OutlinedButton(onClick = { error = null; quick = true }, shape = RoundedCornerShape(50),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                            Icon(Icons.Rounded.Devices, null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.size(10.dp))
+                            Text("Sign in with another device", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (i.registration != "closed") TextButton(onClick = { create = !create; error = null }) {
                                 Text(if (create) "I already have an account" else "Create an account", color = TextMid)

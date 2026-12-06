@@ -15,7 +15,7 @@ const {
   UI, byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, rng, shuffled, pick, dayKey, monthYear,
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
-  U, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
+  U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
@@ -769,6 +769,7 @@ VIEWS.settings = el => {
   h += `<div class="set-sec">Account</div>` + (U.token
     ? setRow({ title: U.name || U.username, sub: `Logged in as @${U.username}`, ctl: `<button class="btn ghost sm" data-act="go" data-view="profile">View profile</button><button class="btn ghost sm" data-act="logout">Log out</button>` })
       + setRow({ title: 'Signed-in devices', sub: 'See where you are logged in and sign out devices you don\'t use', ctl: '<button class="btn ghost sm" data-act="devices-signed">Manage</button>' })
+      + (QuickSignIn.on() ? setRow({ title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows to sign it in without your password', ctl: '<button class="btn ghost sm" data-act="qs-approve">Enter code</button>' }) : '')
       + (U.passwordLogin ? '' : setRow({ title: 'Password', sub: 'You sign in with Discord. Set a password to sign in without it too.', ctl: '<button class="btn ghost sm" data-act="change-pw">Set password</button>' }))
       + setRow({ title: 'Download your data', sub: 'A copy of your profile, likes, playlists and listening history', ctl: '<button class="btn ghost sm" data-act="export-data">Download</button>' })
       + setRow({ title: 'Delete account', sub: 'Permanently remove your account and everything saved in it', ctl: '<button class="btn danger sm" data-act="delete-account">Delete</button>' })
@@ -882,6 +883,23 @@ function eqEditor(svg, root) {
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
 }
 const AUTH = { mode: 'login' };
+function signedIn(who) {
+  toast(`Welcome, ${who}!`); refreshAll(); renderMe(); Social.start(); if (window.AX.Party) window.AX.Party.start();
+  approvePending();
+}
+// Sign in a device (Settings, or the QR code another device shows, which opens /link here).
+function approveDialog(secret) {
+  modal({ title: 'Sign in a device', ok: null, body: '<div class="qs-box"></div>',
+    init: (w, done) => QuickSignIn.approve(w.querySelector('.qs-box'), { secret, close: () => done(null), cls: { primary: 'btn light', ghost: 'btn ghost' } }) });
+}
+function approvePending() {
+  if (!QuickSignIn.pending()) return;
+  if (!QuickSignIn.on()) { QuickSignIn.take(); return; }
+  if (U.token) { approveDialog(QuickSignIn.take()); return; }
+  if (document.getElementById('ax-gate')) return;   // the private server's sign-in comes first
+  AUTH.mode = 'login'; go('profile');
+  toast('Log in here first, then approve the other device');
+}
 VIEWS.profile = el => {
   if (!U.token) {
     const reg = SITE.registration || 'open';
@@ -893,9 +911,16 @@ VIEWS.profile = el => {
       + `<form id="auth-form" novalidate>${r ? '<label class="lbl" for="au-name">Display name</label><input class="field" id="au-name" autocomplete="nickname">' : ''}<label class="lbl" for="au-user">Username</label><input class="field" id="au-user" autocomplete="username" spellcheck="false" required><label class="lbl" for="au-pass">Password</label><input class="field" id="au-pass" type="password" autocomplete="${r ? 'new-password' : 'current-password'}" required>`
       + (r && reg === 'invite' ? `<label class="lbl" for="au-invite">Invite code</label><input class="field" id="au-invite" value="${esc(pendingInvite())}" spellcheck="false" placeholder="ABCD-1234">` : '')
       + `<div class="form-err" id="au-err" role="alert"></div><button class="btn primary" type="submit" style="width:100%;margin-top:12px">${r ? 'Sign up' : 'Log in'}</button></form>`
+      + (r ? '' : QuickSignIn.button())
       + (reg === 'closed' ? '<p class="muted" style="margin-top:16px;font-size:13px">Accounts on this server are created by the admin.</p>' : '') + '</div></div>';
     const form = el.querySelector('#auth-form');
     form.querySelector('#au-user').focus();
+    const qs = el.querySelector('[data-qs-start]');
+    if (qs) qs.onclick = () => {
+      const card = el.querySelector('.auth-card');
+      card.innerHTML = '<h2>Sign in with another device</h2><div class="qs-wait"></div>';
+      QuickSignIn.wait(card.querySelector('.qs-wait'), { back: () => render(0), done: signedIn });
+    };
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const u = form.querySelector('#au-user').value.trim(), pw = form.querySelector('#au-pass').value, n = form.querySelector('#au-name'), inv = form.querySelector('#au-invite');
@@ -903,7 +928,7 @@ VIEWS.profile = el => {
       if (!u || !pw) { err.textContent = 'Enter your username and password.'; return; }
       if (r && pw.length < minPassword()) { err.textContent = `Use at least ${minPassword()} characters for your password.`; return; }
       btn.disabled = true; err.textContent = '';
-      try { const who = await signIn(u, pw, r, n ? n.value.trim() : '', inv ? inv.value.trim().toUpperCase() : undefined); toast(`Welcome, ${who}!`); refreshAll(); renderMe(); Social.start(); if (window.AX.Party) window.AX.Party.start(); }
+      try { signedIn(await signIn(u, pw, r, n ? n.value.trim() : '', inv ? inv.value.trim().toUpperCase() : undefined)); }
       catch (ex) { err.textContent = ex.message; btn.disabled = false; }
     });
     return;
@@ -2721,6 +2746,7 @@ const ACT = {
   'change-pw': changePasswordDialog,
   'set-quality': b => { setQuality(b.dataset.q); toast(`Streaming quality: ${QUALITIES[b.dataset.q]}`); },
   'devices-signed': sessionsDialog,
+  'qs-approve': () => approveDialog(),
   subsonic: subsonicDialog,
   scrobbling: scrobblingDialog,
   'delete-account': deleteAccountDialog,
@@ -2877,6 +2903,7 @@ async function boot() {
     const code = await promptDlg({ title: 'Invite code needed', label: 'This server needs an invite code for new accounts', placeholder: 'ABCD-1234', ok: 'Sign up' });
     if (code) { try { await discordFinish(code.toUpperCase()); toast(`Welcome, ${U.name || U.username}!`); refreshAll(); renderMe(); Social.start(); } catch (e) { toast(e.message); } }
   } else if (note && note.text) setTimeout(() => toast(note.text), 400);
+  approvePending();
   attachPlugins();
   Boot.log('OK', 'Startup complete.');
   Boot.done();

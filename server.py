@@ -543,6 +543,7 @@ def require_admin_for_admin_api():
 @app.route("/user")
 @app.route("/radio")
 @app.route("/books")
+@app.route("/link")
 def spa_router():
     nxt = request.args.get("next", "")
     if nxt and _SHARE_OPEN.fullmatch(nxt) and get_current_user(): return redirect(nxt)
@@ -4318,6 +4319,8 @@ ADMIN_SCHEMA = [
         {"key": "share_previews", "type": "bool", "label": "Link previews on a private server", "default": True,
          "help": "On a private server, shared links still show the title, artist and artwork to anyone who has the link. Turn off to keep everything about a shared link behind sign-in."},
         {"key": "feature_avatars", "type": "bool", "label": "Profile photos", "default": True, "help": "Listeners can upload a profile photo. You can remove anyone's photo under Accounts & access."},
+        {"key": "quick_signin", "type": "bool", "label": "Sign in with another device", "default": True,
+         "help": "A device that isn't signed in can show a code and a QR code; someone signed in on their phone or computer approves it, and it signs in without typing a password. Codes work once and for 5 minutes. It doesn't open the admin panel."},
         {"key": "feature_social", "type": "bool", "label": "Friends", "default": True,
          "help": "Listeners can add friends, see what their friends are playing (unless they turn that off) and visit their profiles. Messages and collaborative playlists need this."},
         {"key": "feature_chat", "type": "bool", "label": "Private messages", "default": True,
@@ -5010,7 +5013,7 @@ def get_public_settings():
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
                            rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
-                           ext_badge=bool(c.get("external_badge", False)))
+                           ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on())
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
@@ -5076,7 +5079,7 @@ def download_app(kind):
 _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
                   "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/")
 _PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books",
-               "/mobile", "/mobile.html"}
+               "/link", "/mobile", "/mobile.html"}
 
 def _maintenance_page(c):
     accent = c.get("accent_color") or "#22c55e"
@@ -9393,7 +9396,7 @@ def login_code(username):
     _login_codes[code] = (username, now)
     return code
 
-def _session_login_response(u):
+def _session_login_response(u, how="link"):
     with users_lock:
         rec = users_data.get(u)
         if not rec: return jsonify({"error": "That account no longer exists."}), 404
@@ -9402,7 +9405,7 @@ def _session_login_response(u):
         rec["last_login"] = datetime.now().isoformat()
         save_users(u)
         _start_user_session(u)
-        plugin_emit("signed_in", user=u, how="link")
+        plugin_emit("signed_in", user=u, how=how)
         return jsonify({"success": True, "username": u, "display_name": rec.get("display_name", u), "avatar": rec.get("avatar", ""),
                         "token": token, "is_admin": bool(rec.get("is_admin"))})
 
@@ -9412,6 +9415,261 @@ def auth_exchange():
     if not entry or time.time() - entry[1] > 120: return jsonify({"error": "That sign-in link expired. Try again."}), 400
     login_succeeded(client_ip())
     return _session_login_response(entry[0])
+
+# --- QR codes (drawn here, no outside service): byte mode, error correction M, versions 1-10 ---
+# (total codewords, EC codewords per block, [(blocks, data codewords per block), ...]) per version, level M.
+_QR_M = {1: (26, 10, [(1, 16)]), 2: (44, 16, [(1, 28)]), 3: (70, 26, [(1, 44)]), 4: (100, 18, [(2, 32)]), 5: (134, 24, [(2, 43)]),
+         6: (172, 16, [(4, 27)]), 7: (196, 18, [(4, 31)]), 8: (242, 22, [(2, 38), (2, 39)]), 9: (292, 22, [(3, 36), (2, 37)]),
+         10: (346, 26, [(4, 43), (1, 44)])}
+_QR_ALIGN = {1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34], 7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50]}
+_GF_EXP, _GF_LOG = [0] * 512, [0] * 256
+_x = 1
+for _i in range(255):
+    _GF_EXP[_i] = _x; _GF_LOG[_x] = _i
+    _x <<= 1
+    if _x & 0x100: _x ^= 0x11D
+for _i in range(255, 512): _GF_EXP[_i] = _GF_EXP[_i - 255]
+
+def _rs_ec(data, n):
+    gen = [1]
+    for i in range(n):   # (x - a^0)(x - a^1)...(x - a^(n-1))
+        nxt = [0] * (len(gen) + 1)
+        for j, g in enumerate(gen):
+            nxt[j] ^= g
+            if g: nxt[j + 1] ^= _GF_EXP[_GF_LOG[g] + i]
+        gen = nxt
+    rem = list(data) + [0] * n
+    for i in range(len(data)):
+        f = rem[i]
+        if f:
+            for j in range(1, len(gen)): rem[i + j] ^= _GF_EXP[_GF_LOG[gen[j]] + _GF_LOG[f]] if gen[j] else 0
+    return rem[len(data):]
+
+def qr_matrix(text):
+    """The QR code for `text` as rows of "0"/"1" (1 = dark), without the quiet zone; None when it's too long."""
+    data = str(text).encode("utf-8")
+    for ver in range(1, 11):
+        total, ecn, groups = _QR_M[ver]
+        cap = sum(b * d for b, d in groups)
+        if 4 + (8 if ver < 10 else 16) + 8 * len(data) <= cap * 8: break
+    else: return None
+    bits = [0, 1, 0, 0] + [int(b) for b in format(len(data), "08b" if ver < 10 else "016b")] + [int(b) for x in data for b in format(x, "08b")]
+    bits += [0] * min(4, cap * 8 - len(bits))
+    bits += [0] * (-len(bits) % 8)
+    words = [int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8)]
+    pad = 0
+    while len(words) < cap: words.append((0xEC, 0x11)[pad % 2]); pad += 1
+    blocks, at = [], 0
+    for b, d in groups:
+        for _ in range(b): blocks.append(words[at:at + d]); at += d
+    ecs = [_rs_ec(b, ecn) for b in blocks]
+    out = [b[i] for i in range(max(map(len, blocks))) for b in blocks if i < len(b)] + [e[i] for i in range(ecn) for e in ecs]
+    size = 17 + 4 * ver
+    mod = [[False] * size for _ in range(size)]
+    fn = [[False] * size for _ in range(size)]
+    def put(x, y, dark): mod[y][x] = bool(dark); fn[y][x] = True
+    for i in range(size): put(6, i, i % 2 == 0); put(i, 6, i % 2 == 0)
+    for cx, cy in ((3, 3), (size - 4, 3), (3, size - 4)):
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                if 0 <= cx + dx < size and 0 <= cy + dy < size: put(cx + dx, cy + dy, max(abs(dx), abs(dy)) not in (2, 4))
+    al = _QR_ALIGN[ver]
+    for i, ax in enumerate(al):
+        for j, ay in enumerate(al):
+            if (i, j) in ((0, 0), (0, len(al) - 1), (len(al) - 1, 0)): continue
+            for dy in range(-2, 3):
+                for dx in range(-2, 3): put(ax + dx, ay + dy, max(abs(dx), abs(dy)) != 1)
+    def format_bits(mask):
+        d = (0 << 3) | mask   # level M
+        rem = d
+        for _ in range(10): rem = (rem << 1) ^ ((rem >> 9) * 0x537)
+        b = ((d << 10) | rem) ^ 0x5412
+        bit = lambda i: (b >> i) & 1
+        for i in range(6): put(8, i, bit(i))
+        put(8, 7, bit(6)); put(8, 8, bit(7)); put(7, 8, bit(8))
+        for i in range(9, 15): put(14 - i, 8, bit(i))
+        for i in range(8): put(size - 1 - i, 8, bit(i))
+        for i in range(8, 15): put(8, size - 15 + i, bit(i))
+        put(8, size - 8, 1)
+    format_bits(0)   # reserves the format areas before the data goes in
+    if ver >= 7:
+        rem = ver
+        for _ in range(12): rem = (rem << 1) ^ ((rem >> 11) * 0x1F25)
+        vb = (ver << 12) | rem
+        for i in range(18):
+            a, b = size - 11 + i % 3, i // 3
+            put(a, b, (vb >> i) & 1); put(b, a, (vb >> i) & 1)
+    i, right = 0, size - 1
+    while right >= 1:
+        if right == 6: right = 5
+        for vert in range(size):
+            for j in range(2):
+                x = right - j
+                y = size - 1 - vert if ((right + 1) & 2) == 0 else vert
+                if not fn[y][x] and i < len(out) * 8:
+                    mod[y][x] = bool((out[i >> 3] >> (7 - (i & 7))) & 1)
+                    i += 1
+        right -= 2
+    masks = [lambda x, y: (x + y) % 2 == 0, lambda x, y: y % 2 == 0, lambda x, y: x % 3 == 0, lambda x, y: (x + y) % 3 == 0,
+             lambda x, y: (x // 3 + y // 2) % 2 == 0, lambda x, y: x * y % 2 + x * y % 3 == 0,
+             lambda x, y: (x * y % 2 + x * y % 3) % 2 == 0, lambda x, y: ((x + y) % 2 + x * y % 3) % 2 == 0]
+    def masked(m):
+        g = [row[:] for row in mod]
+        for y in range(size):
+            for x in range(size):
+                if not fn[y][x] and masks[m](x, y): g[y][x] = not g[y][x]
+        return g
+    def penalty(g):
+        p = 0
+        for lines in (g, list(zip(*g))):
+            for row in lines:
+                run = 1
+                for k in range(1, size + 1):
+                    if k < size and row[k] == row[k - 1]: run += 1
+                    else:
+                        if run >= 5: p += run - 2
+                        run = 1
+                s = "".join("1" if v else "0" for v in row)
+                p += 40 * (s.count("10111010000") + s.count("00001011101"))
+        p += 3 * sum(1 for y in range(size - 1) for x in range(size - 1) if g[y][x] == g[y][x + 1] == g[y + 1][x] == g[y + 1][x + 1])
+        dark = sum(map(sum, g))
+        return p + 10 * (abs(dark * 20 - size * size * 10) // (size * size))
+    best = None
+    for m in range(8):
+        format_bits(m)
+        g = masked(m)
+        score = penalty(g)
+        if best is None or score < best[0]: best = (score, m, g)
+    format_bits(best[1])
+    g = best[2]
+    for y in range(size):   # the format bits as drawn for the chosen mask
+        for x in range(size):
+            if fn[y][x]: g[y][x] = mod[y][x]
+    return ["".join("1" if v else "0" for v in row) for row in g]
+
+# --- Sign in with another device: a code (and a QR code) on a device that isn't signed in, approved on one that is ---
+# The waiting device gets a short code to type (8 letters/digits, ~40 bits), a link with a longer secret for the QR code
+# and a private poll key only it knows. A signed-in account approves (or turns down) the request; the waiting device then
+# collects a normal login token once. Requests live 5 minutes in memory, are single-use and rate-limited; wrong codes
+# count per account and per address. It signs in to the player only: the admin panel still asks for its password (and 2FA).
+QS_TTL = 300
+QS_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"    # no 0/O, 1/I
+_qs = {}
+_qs_fails = {}
+_qs_lock = threading.Lock()
+
+def quick_signin_on(): return bool(cfg().get("quick_signin", True))
+
+def _qs_prune(now=None):
+    now = now or time.time()
+    for k in [k for k, r in _qs.items() if now - r["t"] > QS_TTL]: _qs.pop(k, None)
+
+def _qs_code(v):
+    v = re.sub(r"[^A-Z0-9]", "", str(v or "").upper()).replace("0", "O").replace("1", "I")
+    return v if len(v) == 8 else ""
+
+def _qs_too_many(keys, limit=10, window=600):
+    now = time.time()
+    for k in keys:
+        q = _qs_fails.setdefault(k, collections.deque())
+        while q and now - q[0] > window: q.popleft()
+        if len(q) >= limit: return True
+    return False
+
+def _qs_find(d, u):
+    """(request, error response) for the code or link secret in `d`, checked and counted for account `u`."""
+    keys = (("u", u), ("ip", client_ip()))
+    with _qs_lock:
+        if _qs_too_many(keys): return None, (jsonify({"error": "Too many tries. Wait a few minutes, then get a new code on the other device."}), 429)
+        _qs_prune()
+        code, secret = _qs_code(d.get("code")), str(d.get("secret") or "")
+        r = next((r for r in _qs.values() if r["state"] == "pending" and (
+            (code and hmac.compare_digest(r["code"], code)) or (len(secret) >= 20 and hmac.compare_digest(r["secret"], secret)))), None)
+        if not r:
+            now = time.time()
+            for k in keys: _qs_fails.setdefault(k, collections.deque()).append(now)
+            return None, (jsonify({"error": "That code didn't work. Check it, or get a new one on the other device."}), 404)
+        return r, None
+
+def _qs_view(r):
+    return {"device": r["device"], "asked": int(r["t"]), "expires_in": max(0, int(r["t"] + QS_TTL - time.time())),
+            "same_network": r["ip"] == client_ip()}
+
+def _qs_off():
+    return jsonify({"error": "Signing in with another device is turned off on this server.", "disabled": True}), 403
+
+def _qs_maintenance_blocks(u):
+    with users_lock: return bool(cfg().get("maintenance_mode")) and not (users_data.get(u) or {}).get("is_admin")
+
+@app.route("/api/auth/device/start", methods=["POST"])
+def qs_start():
+    if not quick_signin_on(): return _qs_off()
+    ip = client_ip()
+    if login_locked(ip): return jsonify({"error": LOCKED_MSG}), 429
+    if not rate_ok(("qs-start", ip), 12, 600):
+        return jsonify({"error": "Too many sign-in codes from here. Try again in a few minutes."}), 429
+    d = _json()
+    app_name = re.sub(r"[^\w .()-]", "", str(d.get("app") or ""))[:40].strip()
+    ua = request.headers.get("User-Agent", "")
+    label = app_name if app_name and not ua.startswith("Mozilla/") else device_label(ua)   # apps name themselves; browsers by their UA
+    with _qs_lock:
+        _qs_prune()
+        if len(_qs) >= 500: return jsonify({"error": "Too many people are signing in right now. Try again in a minute."}), 503
+        codes = {r["code"] for r in _qs.values()}
+        code = ""
+        while not code or code in codes: code = "".join(secrets.choice(QS_ALPHABET) for _ in range(8))
+        r = {"id": secrets.token_urlsafe(12), "poll": secrets.token_urlsafe(24), "code": code, "secret": secrets.token_urlsafe(24),
+             "t": time.time(), "ip": ip, "device": label or "Unknown device", "state": "pending", "user": None}
+        _qs[r["id"]] = r
+    link = ((cfg().get("public_url") or "").rstrip("/") or base_url()) + "/link#" + r["secret"]
+    return jsonify({"id": r["id"], "poll": r["poll"], "code": code[:4] + "-" + code[4:], "link": link, "qr": qr_matrix(link),
+                    "expires_in": QS_TTL, "device": r["device"]})
+
+@app.route("/api/auth/device/poll", methods=["POST"])
+def qs_poll():
+    if not quick_signin_on(): return _qs_off()
+    d = _json()
+    gone = (jsonify({"error": "This code expired. Get a new one.", "expired": True}), 410)
+    with _qs_lock:
+        _qs_prune()
+        r = _qs.get(str(d.get("id") or ""))
+        if not r or not hmac.compare_digest(r["poll"], str(d.get("poll") or "")): return gone
+        if r["state"] == "pending":
+            return jsonify({"state": "pending", "expires_in": max(0, int(r["t"] + QS_TTL - time.time()))})
+        _qs.pop(r["id"], None)   # approved or turned down: used up either way
+    if r["state"] == "denied": return jsonify({"state": "denied", "error": "The sign-in was turned down on the other device."})
+    u = r["user"]
+    if _qs_maintenance_blocks(u): return jsonify({"error": "The server is under maintenance.", "maintenance": True}), 503
+    resp = _session_login_response(u, "device")
+    if isinstance(resp, tuple): return resp   # the account was removed or disabled in the meantime
+    login_succeeded(client_ip())
+    activity("account", f"Signed in on {r['device']} with another device", u)
+    return jsonify(dict(resp.get_json(), state="approved"))
+
+@app.route("/api/auth/device/find", methods=["POST"])
+def qs_find():
+    """Which device is asking (for the approve screen)."""
+    if not quick_signin_on(): return _qs_off()
+    u = _me()
+    r, err = _qs_find(_json(), u)
+    return err or jsonify(_qs_view(r))
+
+@app.route("/api/auth/device/approve", methods=["POST"])
+def qs_approve():
+    if not quick_signin_on(): return _qs_off()
+    u = _me()
+    if _qs_maintenance_blocks(u): return jsonify({"error": "The server is under maintenance.", "maintenance": True}), 503
+    d = _json()
+    r, err = _qs_find(d, u)
+    if err: return err
+    yes = d.get("approve") is True
+    with _qs_lock:
+        if r["state"] != "pending" or r["id"] not in _qs:
+            return jsonify({"error": "That code didn't work. Check it, or get a new one on the other device."}), 404
+        r["state"], r["user"] = ("approved" if yes else "denied"), u
+    if yes: activity("account", f"Approved a sign-in on {r['device']}", u)
+    return jsonify({"ok": True, "approved": yes, "device": r["device"]})
+
 
 def discord_username(ident):
     base = re.sub(r"[^a-z0-9_.-]", "", str(ident.get("username") or "").lower()).strip("._-")[:28] or "listener"

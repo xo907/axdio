@@ -37,6 +37,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Works with Subsonic apps (Symfonium, Feishin, DSub, Substreamer, play:Sub, Tempo and more)
 - Scrobbling to ListenBrainz and Last.fm
 - Sign in with Discord, and show what you're playing as your Discord status (song, artist, album, artwork and time left)
+- Sign in with another device: a TV, computer or phone that isn't signed in shows a code and a QR code, and you approve it from your phone or computer instead of typing your password (web player, private-server sign-in page, Windows and Android apps)
 
 **Running a server**
 - An admin panel that covers:

@@ -926,3 +926,6 @@ body.book .seek .wv { opacity: 0; }
 .smart-ext input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
 .smart-ext b { display: block; font-size: 15px; }
 .smart-ext small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); }
+.auth-card .ax-qs-btn { margin-top: 12px; }
+.qs-box .ax-qs-btns > * { flex: 1; }
+.qs-box .ax-qs-input { background: var(--bg, #121212); }

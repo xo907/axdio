@@ -18,7 +18,7 @@ const {
   SITE, feat, featOn, CREDIT, minPassword, pendingInvite, PH, coverUrl, img, tone, hexRgb, dominant, applyAccent,
   ACCENTS, setAccent, setThemeColor, L, sortName, fileExt, buildLibrary, albumArtist, albumSource,
   albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX,
-  PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
+  PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime,
@@ -936,6 +936,7 @@ VIEWS.settings = pg => {
   h += `<div class="set-sec">Account</div><div class="set-row" data-act="nav" data-view="profile">${avatarHtml()}<div class="meta"><div class="t">${esc(U.token ? U.name || U.username : 'Not logged in')}</div><div class="s">${U.token ? 'View profile' : 'Log in to sync likes, playlists and history'}</div></div>${ic('back', 'chev')}</div>`;
   if (U.token && !U.passwordLogin) h += setRow({ act: 'change-pw', title: 'Set a password', sub: 'You sign in with Discord. Add a password to sign in without it too.', chev: true });
   if (U.token) h += setRow({ act: 'devices-signed', title: 'Signed-in devices', sub: "Sign out devices you don't use", chev: true })
+    + (QuickSignIn.on() ? setRow({ act: 'qs-approve', title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows', chev: true }) : '')
     + setRow({ act: 'export-data', title: 'Download your data', sub: 'Your profile, likes, playlists and history', chev: true })
     + setRow({ act: 'delete-account', title: 'Delete account', sub: 'Permanently remove your account', chev: true });
   if (extras.length) h += `<div class="set-sec">Extras</div>` + extras.map((m, i) => setRow({ act: 'px-menu', attrs: `data-i="${i}"`, title: m.label, chev: true })).join('');
@@ -1038,6 +1039,26 @@ VIEWS.eq = pg => {
   const end = () => { if (band >= 0) { band = -1; saveS(); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
 };
+function signedIn(who) {
+  toast(`Welcome, ${who}!`);
+  refreshAll();
+  Social.start();
+  if (window.AX.Party) window.AX.Party.start();
+  approvePending();
+}
+// Sign in a device (Settings, or the QR code another device shows, which opens /link here).
+function approveSheet(secret) {
+  const sh = openSheet('<div class="sheet-title">Sign in a device</div><div class="sheet-body qs-box" style="padding:0 16px 16px"></div>');
+  QuickSignIn.approve(sh.el.querySelector('.qs-box'), { secret, close: sh.close, cls: { primary: 'btn primary', ghost: 'btn ghost' } });
+}
+function approvePending() {
+  if (!QuickSignIn.pending()) return;
+  if (!QuickSignIn.on()) { QuickSignIn.take(); return; }
+  if (U.token) { approveSheet(QuickSignIn.take()); return; }
+  if (document.getElementById('ax-gate')) return;   // the private server's sign-in comes first
+  openPage('profile', { mode: 'login' });
+  toast('Log in here first, then approve the other device');
+}
 VIEWS.profile = pg => {
   if (!U.token) {
     const reg = SITE.registration || 'open';
@@ -1049,8 +1070,16 @@ VIEWS.profile = pg => {
       + `<form id="auth-form" novalidate>${r ? '<label class="lbl" for="au-name">Display name</label><input class="input" id="au-name" autocomplete="nickname">' : ''}<label class="lbl" for="au-user">Username</label><input class="input" id="au-user" autocomplete="username" autocapitalize="off" spellcheck="false" required><label class="lbl" for="au-pass">Password</label><input class="input" id="au-pass" type="password" autocomplete="${r ? 'new-password' : 'current-password'}" required>`
       + (r && reg === 'invite' ? `<label class="lbl" for="au-invite">Invite code</label><input class="input" id="au-invite" value="${esc(pendingInvite())}" autocapitalize="characters" spellcheck="false" placeholder="ABCD-1234">` : '')
       + `<div class="form-err" id="au-err" role="alert"></div><button class="btn primary block" type="submit">${r ? 'Sign up' : 'Log in'}</button></form>`
+      + (r ? '' : QuickSignIn.button())
       + (reg === 'closed' ? '<p class="muted" style="margin-top:14px;font-size:13px;text-align:center">Accounts on this server are created by the admin.</p>' : '') + '</div>';
     const form = pg.el.querySelector('#auth-form');
+    const qs = pg.el.querySelector('[data-qs-start]');
+    if (qs) qs.onclick = () => {
+      const hero = pg.el.querySelector('.prof-hero');
+      hero.querySelector('h1').textContent = 'Sign in with another device';
+      hero.querySelector('.muted').remove();
+      QuickSignIn.wait(pg.el.querySelector('.auth-card'), { back: () => renderPage(pg), done: signedIn });
+    };
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const u = form.querySelector('#au-user').value.trim(), p = form.querySelector('#au-pass').value, n = form.querySelector('#au-name'), inv = form.querySelector('#au-invite');
@@ -1058,13 +1087,8 @@ VIEWS.profile = pg => {
       if (!u || !p) { err.textContent = 'Enter your username and password.'; return; }
       if (r && p.length < minPassword()) { err.textContent = `Use at least ${minPassword()} characters for your password.`; return; }
       btn.disabled = true; err.textContent = '';
-      try {
-        const who = await signIn(u, p, r, n ? n.value.trim() : '', inv ? inv.value.trim().toUpperCase() : undefined);
-        toast(`Welcome, ${who}!`);
-        refreshAll();
-        Social.start();
-        if (window.AX.Party) window.AX.Party.start();
-      } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+      try { signedIn(await signIn(u, p, r, n ? n.value.trim() : '', inv ? inv.value.trim().toUpperCase() : undefined)); }
+      catch (ex) { err.textContent = ex.message; btn.disabled = false; }
     });
     return;
   }
@@ -2421,6 +2445,7 @@ const ACT = {
   'change-pw': changePasswordSheet,
   quality: b => qualitySheet(!!b.dataset.cell),
   'devices-signed': sessionsSheet,
+  'qs-approve': () => approveSheet(),
   subsonic: subsonicSheet,
   scrobbling: scrobblingSheet,
   'delete-account': deleteAccountSheet,
@@ -2611,6 +2636,7 @@ async function boot() {
   } else if (note && note.text) setTimeout(() => toast(note.text), 600);
   attachPlugins();
   handleDeepLink();
+  approvePending();
   if (pendingInvite() && !U.token && SITE.registration !== 'closed' && !document.getElementById('ax-gate')) openPage('profile', { mode: 'register' });
   Boot.log('OK', 'Startup complete. Tap anywhere to continue.');
   Boot.done();

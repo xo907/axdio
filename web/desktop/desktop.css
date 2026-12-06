@@ -1097,3 +1097,5 @@ body.book .seek .wv { opacity: 0; }
 .smart-ext input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
 .smart-ext b { display: block; font-size: 14px; }
 .smart-ext small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); }
+.auth-card .ax-qs-btn { margin-top: 12px; }
+.auth-card .qs-wait { margin-top: 22px; }

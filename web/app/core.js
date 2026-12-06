@@ -3402,6 +3402,135 @@ function showAnnouncement() {
   el.innerHTML = `<span>${esc(a.text)}</span><button type="button" aria-label="Dismiss">${ic('close')}</button>`;
   el.querySelector('button').onclick = () => { LS.setRaw('axdio_announce_seen', a.id); el.remove(); };
 }
+/* Sign in with another device: a device that isn't signed in shows a code and a QR code; someone signed in approves it
+   (Settings → Sign in a device, or the QR code's /link page), and this device signs in. The QR code is drawn by the
+   server (no outside service); its link carries a longer secret than the code, after # so it never reaches logs. */
+const QS_LINK = 'axdio_qs_link';
+const QuickSignIn = {
+  on: () => featOn('quick_signin'),
+  button: (cls = 'ax-qs-btn') => featOn('quick_signin') ? `<button type="button" class="${cls}" data-qs-start>${ic('devices')}<span>Sign in with another device</span></button>` : '',
+  qrSvg(rows) {
+    const n = rows.length, q = 4;
+    let d = '';
+    rows.forEach((r, y) => { r.replace(/1+/g, (m, x) => { d += `M${x + q} ${y + q}h${m.length}v1h-${m.length}z`; return m; }); });
+    return `<svg viewBox="0 0 ${n + 2 * q} ${n + 2 * q}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  },
+  // The waiting screen, drawn into `box`. back(): show the password form again; done(name): signed in.
+  wait(box, { back, done }) {
+    let alive = true, timer = 0, tick = 0;
+    const stop = () => { alive = false; clearTimeout(timer); clearInterval(tick); };
+    const site = esc(SITE.site_title || 'Axdio');
+    const frame = inner => {
+      box.innerHTML = `<div class="ax-qs">${inner}<button type="button" class="ax-qs-link" data-qs-back>Use a password instead</button></div>`;
+      box.querySelector('[data-qs-back]').onclick = () => { stop(); back(); };
+    };
+    const ended = msg => {
+      stop();
+      box.querySelectorAll('.ax-qs-qr, .ax-qs-code').forEach(e => e.classList.add('off'));
+      const st = box.querySelector('.ax-qs-status'); if (st) st.textContent = msg;
+      const again = box.querySelector('[data-qs-again]'); if (again) again.hidden = false;
+    };
+    const go = async () => {
+      stop(); alive = true;
+      frame(`<div class="ax-qs-status" role="status">Getting a code…</div>`);
+      let s;
+      try { s = await api('/api/auth/device/start', {}); }
+      catch (e) { frame(`<div class="ax-qs-status ax-qs-err" role="alert">${esc(e.message)}</div><button type="button" class="ax-qs-btn" data-qs-again>Try again</button>`); box.querySelector('[data-qs-again]').onclick = go; return; }
+      if (!box.isConnected) return;
+      const until = Date.now() + s.expires_in * 1000;
+      frame((s.qr ? `<div class="ax-qs-qr">${QuickSignIn.qrSvg(s.qr)}</div>` : '')
+        + `<p class="ax-qs-how">On a phone or computer where you're signed in to ${site}, ${s.qr ? 'scan the QR code with the camera, or ' : ''}open <b>Settings → Sign in a device</b> and enter this code:</p>`
+        + `<div class="ax-qs-code" aria-label="Code ${esc(s.code.split('').join(' '))}">${esc(s.code)}</div>`
+        + `<div class="ax-qs-status" role="status" aria-live="polite"></div><button type="button" class="ax-qs-btn" data-qs-again hidden>Get a new code</button>`);
+      box.querySelector('[data-qs-again]').onclick = go;
+      const st = box.querySelector('.ax-qs-status');
+      const left = () => {
+        const sec = Math.max(0, Math.round((until - Date.now()) / 1000));
+        if (!box.isConnected) { stop(); return; }
+        if (!sec) { ended('This code expired.'); return; }
+        st.textContent = `Waiting for approval · expires in ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      };
+      left(); tick = setInterval(left, 1000);
+      const poll = async () => {
+        if (!alive || !box.isConnected) { stop(); return; }
+        try {
+          const res = await fetch('/api/auth/device/poll', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: s.id, poll: s.poll }), cache: 'no-store' });
+          const d = await res.json().catch(() => ({}));
+          if (!alive) return;
+          if (res.status === 410) { ended('This code expired.'); return; }
+          if (d.state === 'denied') { ended('The sign-in was turned down on the other device.'); return; }
+          if (d.state === 'approved' && d.token) {
+            stop(); st.textContent = 'Approved. Signing in…';
+            done(await finishSignIn(d, d.username));
+            return;
+          }
+          if (!res.ok && res.status !== 429) { ended(d.error || "Couldn't sign in. Get a new code to try again."); return; }
+        } catch (e) { /* offline for a moment: keep trying until the code expires */ }
+        timer = setTimeout(poll, 2000);
+      };
+      timer = setTimeout(poll, 2000);
+    };
+    go();
+    return stop;
+  },
+  // A visit to /link#<secret> (the QR code), kept until someone here is signed in to approve it.
+  pending: () => { try { return sessionStorage.getItem(QS_LINK) || ''; } catch (e) { return ''; } },
+  take() { const s = QuickSignIn.pending(); try { sessionStorage.removeItem(QS_LINK); } catch (e) { /* ignore */ } return s; },
+  // The approve screen, drawn into `box` (a dialog). close(): close the dialog; cls: the app's button classes.
+  approve(box, { secret = '', close, cls = { primary: 'btn primary', ghost: 'btn ghost' } }) {
+    let ask = secret ? { secret } : null;
+    const btns = (...b) => `<div class="ax-qs-btns">${b.join('')}</div>`;
+    const ago = t => { const m = Math.floor((Date.now() / 1000 - t) / 60); return m < 1 ? 'just now' : m === 1 ? 'a minute ago' : `${m} minutes ago`; };
+    const enter = (err = '') => {
+      box.innerHTML = `<div class="ax-qs-ap"><p>Signing in on a TV, a computer or another phone? Choose <b>Sign in with another device</b> there, then enter the code it shows.</p>`
+        + `<label class="ax-qs-lbl" for="ax-qs-in">Code</label><input class="ax-qs-input" id="ax-qs-in" placeholder="ABCD-EFGH" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text">`
+        + `<div class="ax-qs-err" role="alert">${esc(err)}</div>` + btns(`<button type="button" class="${cls.ghost}" data-qa="cancel">Cancel</button>`, `<button type="button" class="${cls.primary}" data-qa="next">Continue</button>`) + '</div>';
+      const inp = box.querySelector('input');
+      inp.addEventListener('input', () => {
+        const v = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        inp.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v;
+      });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); box.querySelector('[data-qa="next"]').click(); } });
+      box.querySelector('[data-qa="cancel"]').onclick = () => close();
+      box.querySelector('[data-qa="next"]').onclick = () => {
+        const v = inp.value.replace(/[^A-Z0-9]/gi, '');
+        if (v.length !== 8) { box.querySelector('.ax-qs-err').textContent = 'The code has 8 letters and numbers.'; inp.focus(); return; }
+        ask = { code: v }; find();
+      };
+      setTimeout(() => inp.focus(), 50);
+    };
+    const find = async () => {
+      box.innerHTML = '<div class="ax-qs-ap"><p class="ax-qs-muted">Looking for the device…</p></div>';
+      let f;
+      try { f = await api('/api/auth/device/find', ask); }
+      catch (e) { if (ask.secret) { ask = null; enter(e.status === 404 ? 'That QR code expired or was already used. Enter the code the device shows now.' : e.message); } else enter(e.message); return; }
+      box.innerHTML = `<div class="ax-qs-ap"><div class="ax-qs-dev">${esc(f.device)}</div><div class="ax-qs-muted">Asked ${ago(f.asked)} · ${f.same_network ? 'on the same network as this device' : 'on a different network from this device'}</div>`
+        + `<p>It will be signed in to your account, <b>@${esc(U.username)}</b>, and can do everything you can in the player. Only approve a device you have in front of you.</p>`
+        + '<div class="ax-qs-err" role="alert"></div>'
+        + btns(`<button type="button" class="${cls.ghost}" data-qa="no">Not me</button>`, `<button type="button" class="${cls.primary}" data-qa="yes">Approve</button>`) + '</div>';
+      const answer = async yes => {
+        box.querySelectorAll('[data-qa]').forEach(b => { b.disabled = true; });
+        try {
+          const r = await api('/api/auth/device/approve', Object.assign({ approve: yes }, ask));
+          box.innerHTML = `<div class="ax-qs-ap"><div class="ax-qs-dev">${yes ? 'Approved' : 'Turned down'}</div><p>${yes ? `${esc(r.device)} is signing in now. You can see it, and sign it out, under <b>Signed-in devices</b>.` : `${esc(r.device)} won't be signed in.`}</p>`
+            + btns(`<button type="button" class="${cls.primary}" data-qa="close">Done</button>`) + '</div>';
+          box.querySelector('[data-qa="close"]').onclick = () => close();
+          box.querySelector('[data-qa="close"]').focus();
+        } catch (e) { box.querySelector('.ax-qs-err').textContent = e.message; box.querySelectorAll('[data-qa]').forEach(b => { b.disabled = false; }); }
+      };
+      box.querySelector('[data-qa="no"]').onclick = () => answer(false);
+      box.querySelector('[data-qa="yes"]').onclick = () => answer(true);
+      box.querySelector('[data-qa="yes"]').focus();
+    };
+    if (ask) find(); else enter();
+  },
+};
+(() => {   // the QR code's page: keep its secret for the approve screen and show the player's home address
+  if (location.pathname !== '/link') return;
+  const s = location.hash.slice(1);
+  try { if (/^[\w-]{20,}$/.test(s)) sessionStorage.setItem(QS_LINK, s); } catch (e) { /* ignore */ }
+  history.replaceState(history.state, '', '/');
+})();
 // Full-screen sign-in for private servers. Signing in reloads, so the library loads with the new session.
 function authGate() {
   if (byId('ax-gate')) return;
@@ -3414,7 +3543,7 @@ function authGate() {
   const draw = () => {
     const r = mode === 'register';
     gate.innerHTML = `<form class="axg-card" novalidate><div class="axg-mark">${logo}</div><h1>${r ? 'Create your account' : `Sign in to ${esc(SITE.site_title || 'Axdio')}`}</h1>`
-      + `<p>${r && reg === 'invite' ? 'You need an invite code from the server admin.' : 'This server is private. Sign in to start listening.'}</p>`
+      + `<p>${r && reg === 'invite' ? 'You need an invite code from the server admin.' : QuickSignIn.pending() ? 'Sign in here first, then approve the other device.' : 'This server is private. Sign in to start listening.'}</p>`
       + (reg !== 'closed' ? `<div class="axg-seg"><button type="button" class="${r ? '' : 'on'}" data-m="login">Log in</button><button type="button" class="${r ? 'on' : ''}" data-m="register">Sign up</button></div>` : '')
       + discordButton()
       + (r ? '<label>Display name<input name="name" autocomplete="nickname"></label>' : '')
@@ -3422,8 +3551,14 @@ function authGate() {
       + `<label>Password<input name="pass" type="password" autocomplete="${r ? 'new-password' : 'current-password'}" required></label>`
       + (r && reg === 'invite' ? `<label>Invite code<input name="invite" value="${esc(invite)}" autocapitalize="characters" spellcheck="false" placeholder="ABCD-1234"></label>` : '')
       + `<div class="axg-err" role="alert"></div><button class="axg-go" type="submit">${r ? 'Sign up' : 'Log in'}</button>`
+      + (r || QuickSignIn.pending() ? '' : QuickSignIn.button())
       + (reg === 'closed' ? '<p class="axg-note">Accounts are created by the server admin.</p>' : '') + '</form>';
     const form = gate.querySelector('form');
+    const qs = gate.querySelector('[data-qs-start]');
+    if (qs) qs.onclick = () => {
+      gate.innerHTML = `<div class="axg-card axg-center"><div class="axg-mark">${logo}</div><h1>Sign in with another device</h1><div class="axg-qs"></div></div>`;
+      QuickSignIn.wait(gate.querySelector('.axg-qs'), { back: draw, done: () => location.reload() });
+    };
     gate.querySelectorAll('[data-m]').forEach(b => { b.onclick = () => { mode = b.dataset.m; draw(); }; });
     form.onsubmit = async e => {
       e.preventDefault();
@@ -3470,6 +3605,23 @@ const CORE_CSS = `
 .ax-discord:hover{filter:brightness(1.08)}.ax-discord:active{transform:scale(.98)}.ax-discord svg{width:22px;height:22px;fill:currentColor}
 .ax-or{display:flex;align-items:center;gap:12px;color:#8a8a8a;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:4px 0}
 .ax-or::before,.ax-or::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.12)}
+.ax-qs-btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:none;color:inherit;font:700 15px var(--font,system-ui,sans-serif);cursor:pointer;transition:border-color .15s,transform .1s}
+.ax-qs-btn[hidden]{display:none}.ax-qs-btn:hover{border-color:rgba(255,255,255,.55)}.ax-qs-btn:active{transform:scale(.98)}.ax-qs-btn svg{width:20px;height:20px;fill:currentColor}
+.ax-qs{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.ax-qs-qr{width:200px;height:200px;border-radius:12px;overflow:hidden;background:#fff;transition:opacity .2s}.ax-qs-qr svg{display:block;width:100%;height:100%}.ax-qs-qr.off{opacity:.12}
+.ax-qs-how{color:#a3a3a3;font-size:14px;line-height:1.5;margin:0;max-width:340px}.ax-qs-how b,.ax-qs-ap b{color:#fff;font-weight:700}
+.ax-qs-code{font:700 30px/1 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.12em;padding:12px 18px;border-radius:10px;background:rgba(255,255,255,.07);color:#fff;user-select:all}
+.ax-qs-code.off{opacity:.3}
+.ax-qs-status{color:#a3a3a3;font-size:13px;font-variant-numeric:tabular-nums;min-height:1.3em}
+.ax-qs-err{color:#f87171;font-size:13px;min-height:1em}
+.ax-qs-link{background:none;border:0;padding:4px;color:#a3a3a3;font:600 13.5px var(--font,system-ui,sans-serif);cursor:pointer;text-decoration:underline;text-underline-offset:3px}.ax-qs-link:hover{color:#fff}
+.ax-qs-ap{display:flex;flex-direction:column;gap:12px}.ax-qs-ap p{margin:0;color:#b3b3b3;font-size:14px;line-height:1.5}
+.ax-qs-lbl{font-size:13px;font-weight:700;margin-bottom:-4px}
+.ax-qs-input{height:54px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:#121212;color:#fff;padding:0 14px;font:700 24px 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.14em;text-align:center;text-transform:uppercase;outline:0;width:100%;box-sizing:border-box}
+.ax-qs-input:focus{border-color:rgba(255,255,255,.45)}.ax-qs-input::placeholder{color:#4a4a4a}
+.ax-qs-dev{font-size:20px;font-weight:800;letter-spacing:-.01em;color:#fff}.ax-qs-muted{color:#a3a3a3;font-size:13px}.ax-qs-dev+.ax-qs-muted{margin-top:-8px}
+.ax-qs-btns{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+#ax-gate .axg-center{align-items:center;text-align:center}#ax-gate .ax-qs-how{margin:0}#ax-gate .ax-qs-code{font-size:28px}
 `;
 (() => { const st = document.createElement('style'); st.id = 'ax-core-css'; st.textContent = CORE_CSS; document.head.appendChild(st); })();
 
@@ -3602,7 +3754,7 @@ window.AX = {
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
-  U, api, signIn, signOut, finishSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
+  U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
   Smart, Radio, Book, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,

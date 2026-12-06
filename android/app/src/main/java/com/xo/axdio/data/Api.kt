@@ -61,7 +61,7 @@ class Prefs(context: Context) {
 
 class ApiException(message: String, val status: Int = 0) : IOException(message)
 
-data class ServerInfo(val url: String, val title: String, val accent: String, val requireLogin: Boolean, val registration: String)
+data class ServerInfo(val url: String, val title: String, val accent: String, val requireLogin: Boolean, val registration: String, val quickSignIn: Boolean = false)
 
 /**
  * Axdio's own HTTP API. Every request to the configured server carries the account token
@@ -118,6 +118,7 @@ class Api(private val prefs: Prefs) {
                     accent = s.optString("accent_color").ifEmpty { "#1ed760" },
                     requireLogin = s.optBoolean("require_login", false),
                     registration = s.optString("registration", "open"),
+                    quickSignIn = s.optJSONObject("features")?.optBoolean("quick_signin", false) ?: false,
                 )
             } catch (e: Exception) {
                 last = e
@@ -141,6 +142,14 @@ class Api(private val prefs: Prefs) {
 
     suspend fun login(base: String, username: String, password: String): JSONObject =
         postJson(url("/api/auth/login", base), JSONObject().put("username", username).put("password", password), withToken = false)
+
+    /** Sign in with another device: a code and QR code to show (see quickSignIn on ServerInfo). */
+    suspend fun deviceStart(base: String): JSONObject =
+        postJson(url("/api/auth/device/start", base), JSONObject().put("app", "Axdio for Android"), withToken = false)
+
+    /** "pending", "denied", or "approved" with a login token; an ApiException with status 410 once the code has expired. */
+    suspend fun devicePoll(base: String, id: String, poll: String): JSONObject =
+        postJson(url("/api/auth/device/poll", base), JSONObject().put("id", id).put("poll", poll), withToken = false)
 
     suspend fun register(base: String, username: String, password: String, invite: String): JSONObject =
         postJson(url("/api/auth/register", base), JSONObject().put("username", username).put("password", password).put("invite_code", invite), withToken = false)

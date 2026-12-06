@@ -174,6 +174,11 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     suspend fun signIn(info: ServerInfo, username: String, password: String, create: Boolean, invite: String) {
         val r = if (create) api.register(info.url, username.trim().lowercase(), password, invite.trim())
         else api.login(info.url, username.trim().lowercase(), password)
+        finishSignIn(info, r, username)
+    }
+
+    /** Signed in by the server's answer to a login (a password, or another device approving this one). */
+    fun finishSignIn(info: ServerInfo, r: org.json.JSONObject, username: String = "") {
         val token = r.optString("token").ifEmpty { throw ApiException("The server didn't sign you in") }
         prefs.server = info.url; prefs.token = token; prefs.username = r.optString("username", username)
         prefs.guest = false; prefs.accent = info.accent; prefs.siteTitle = info.title

@@ -4093,3 +4093,127 @@ class TestPartyExternal(Social):
             server._party_tidy(p)
             self.assertEqual(p["items"], {})
         self.assertEqual(self.c.get("/api/stream_path", query_string={"path": "@px/s1"}, headers=self.g).status_code, 403)
+
+
+class TestQuickSignIn(Social):
+    """Sign in with another device: a waiting device shows a code / QR code, a signed-in account approves it, and the
+    waiting device collects a login token once. Codes expire, are single-use and rate-limited."""
+    UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"}
+
+    def setUp(self):
+        super().setUp()
+        server._qs.clear(); server._qs_fails.clear()
+        for k in [k for k in server._rates if isinstance(k, tuple) and str(k[0]).startswith("qs-")]: server._rates.pop(k, None)
+        self.settings(quick_signin=True, maintenance_mode=False)
+        self.h = self.user("qsowner")
+        self.w = server.app.test_client()   # the device that isn't signed in
+
+    def tearDown(self):
+        self.settings(quick_signin=True, maintenance_mode=False)
+        with server.users_lock: server.users_data["qsowner"]["disabled"] = False
+
+    def start(self, **body):
+        r = self.w.post("/api/auth/device/start", json=body, headers=self.UA)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        return r.get_json()
+
+    def poll(self, s, poll=None):
+        return self.w.post("/api/auth/device/poll", json={"id": s["id"], "poll": poll or s["poll"]})
+
+    def test_code_approved_signs_the_waiting_device_in_once(self):
+        s = self.start()
+        self.assertRegex(s["code"], r"^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")
+        self.assertTrue(s["link"].endswith("/link#" + server._qs[s["id"]]["secret"]))
+        self.assertEqual(s["expires_in"], 300)
+        size = len(s["qr"])
+        self.assertTrue(size >= 21 and (size - 17) % 4 == 0 and all(len(r) == size for r in s["qr"]))
+        self.assertEqual(self.poll(s).get_json()["state"], "pending")
+        self.assertEqual(self.poll(s, "x" * 32).status_code, 410)          # someone else's poll key
+        f = self.c.post("/api/auth/device/find", json={"code": s["code"].lower().replace("-", " ")}, headers=self.h).get_json()
+        self.assertEqual(f["device"], "Firefox on Linux")
+        self.assertTrue(f["same_network"])
+        r = self.c.post("/api/auth/device/approve", json={"code": s["code"], "approve": True}, headers=self.h).get_json()
+        self.assertEqual(r, {"ok": True, "approved": True, "device": "Firefox on Linux"})
+        # The code is used up: it can't be approved again or found.
+        self.assertEqual(self.c.post("/api/auth/device/approve", json={"code": s["code"], "approve": True}, headers=self.h).status_code, 404)
+        d = self.poll(s).get_json()
+        self.assertEqual((d["state"], d["username"]), ("approved", "qsowner"))
+        tok = {"X-Auth-Token": d["token"]}
+        self.assertTrue(self.c.get("/api/user/sync", headers=tok).get_json()["authenticated"])
+        self.assertEqual(self.poll(s).status_code, 410)                    # collected once
+        self.assertTrue(self.w.get("/api/user/sync").get_json()["authenticated"])   # the waiting browser has a session too
+        devices = self.c.get("/api/user/sessions", headers=tok).get_json()["sessions"]
+        self.assertTrue(any(x["current"] for x in devices))
+        log = [e["msg"] for e in list(server._activity)[-5:] if e.get("who") == "qsowner"]
+        self.assertIn("Approved a sign-in on Firefox on Linux", log)
+        self.assertIn("Signed in on Firefox on Linux with another device", log)
+
+    def test_qr_secret_and_turning_it_down(self):
+        s = self.start(app="Axdio for Android")
+        self.assertEqual(s["device"], "Firefox on Linux")                  # a browser is named by its browser, not what it claims
+        secret = s["link"].split("#", 1)[1]
+        self.assertEqual(self.c.post("/api/auth/device/find", json={"secret": secret}, headers=self.h).status_code, 200)
+        self.assertEqual(self.c.post("/api/auth/device/find", json={"secret": secret[:-2] + "zz"}, headers=self.h).status_code, 404)
+        self.c.post("/api/auth/device/approve", json={"secret": secret, "approve": False}, headers=self.h)
+        d = self.poll(s).get_json()
+        self.assertEqual(d["state"], "denied")
+        self.assertNotIn("token", d)
+        self.assertEqual(self.poll(s).status_code, 410)
+        app = self.w.post("/api/auth/device/start", json={"app": "Axdio for Android<script>"}, headers={"User-Agent": "Axdio-Android/1.0"}).get_json()
+        self.assertEqual(app["device"], "Axdio for Androidscript")
+
+    def test_approving_needs_a_signed_in_working_account(self):
+        s = self.start()
+        for path in ("/api/auth/device/find", "/api/auth/device/approve"):
+            self.assertEqual(server.app.test_client().post(path, json={"code": s["code"], "approve": True}).status_code, 401)
+        with server.users_lock: server.users_data["qsowner"]["disabled"] = True
+        self.assertEqual(self.c.post("/api/auth/device/approve", json={"code": s["code"], "approve": True}, headers=self.h).status_code, 401)
+        with server.users_lock: server.users_data["qsowner"]["disabled"] = False
+        self.c.post("/api/auth/device/approve", json={"code": s["code"], "approve": True}, headers=self.h)
+        with server.users_lock: server.users_data["qsowner"]["disabled"] = True   # disabled between approval and collection
+        self.assertEqual(self.poll(s).status_code, 403)
+
+    def test_codes_expire(self):
+        s = self.start()
+        server._qs[s["id"]]["t"] -= 301
+        self.assertEqual(self.c.post("/api/auth/device/find", json={"code": s["code"]}, headers=self.h).status_code, 404)
+        self.assertEqual(self.poll(s).status_code, 410)
+        s = self.start()
+        self.c.post("/api/auth/device/approve", json={"code": s["code"], "approve": True}, headers=self.h)
+        server._qs[s["id"]]["t"] -= 301                                     # approved but never collected
+        self.assertEqual(self.poll(s).status_code, 410)
+
+    def test_rate_limits(self):
+        s = self.start()
+        for i in range(10):
+            self.assertEqual(self.c.post("/api/auth/device/find", json={"code": "ABCD-EFG" + "HJKLMNPQRS"[i]}, headers=self.h).status_code, 404)
+        self.assertEqual(self.c.post("/api/auth/device/find", json={"code": s["code"]}, headers=self.h).status_code, 429)
+        self.assertEqual(self.c.post("/api/auth/device/approve", json={"code": s["code"], "approve": True}, headers=self.h).status_code, 429)
+        for _ in range(11): self.w.post("/api/auth/device/start", json={}, headers=self.UA)
+        self.assertEqual(self.w.post("/api/auth/device/start", json={}, headers=self.UA).status_code, 429)
+
+    def test_switch_maintenance_and_private_server(self):
+        self.assertTrue(self.c.get("/api/branding").get_json()["settings"]["features"]["quick_signin"])
+        self.assertIn("quick_signin", [f["key"] for sec in server.ADMIN_SCHEMA for f in sec["fields"]])
+        self.settings(require_login=True)
+        try:
+            s = self.start()                                                # works on a private server (like the login form)
+            self.assertEqual(self.w.get("/link").status_code, 200)
+        finally: self.settings(require_login=False)
+        self.settings(maintenance_mode=True)
+        self.assertEqual(self.c.post("/api/auth/device/approve", json={"code": s["code"], "approve": True}, headers=self.h).status_code, 503)
+        self.settings(maintenance_mode=False)
+        self.settings(quick_signin=False)
+        self.assertFalse(self.c.get("/api/branding").get_json()["settings"]["features"]["quick_signin"])
+        for path in ("start", "poll", "find", "approve"):
+            self.assertEqual(self.w.post("/api/auth/device/" + path, json={}).status_code, 403)
+
+    def test_qr_matrix(self):
+        m = server.qr_matrix("https://music.example.com/link#" + "a" * 31)
+        self.assertEqual(len(m), 33)                                        # version 4
+        finder = ["1111111", "1000001", "1011101", "1011101", "1011101", "1000001", "1111111"]
+        self.assertEqual([r[:7] for r in m[:7]], finder)
+        self.assertEqual([r[-7:] for r in m[:7]], finder)
+        self.assertEqual([r[:7] for r in m[-7:]], finder)
+        self.assertEqual(m[6][8:-8], "10" * ((len(m) - 16) // 2) + "1")   # timing pattern
+        self.assertIsNone(server.qr_matrix("x" * 300))
