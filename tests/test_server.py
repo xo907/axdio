@@ -1532,6 +1532,155 @@ def register(api):
         v = a.post("/api/admin/v2/plugins/catalogs", json={"url": "https://plugins.example.com/list.json", "remove": True}).get_json()
         self.assertEqual((v["catalogs"], v["available"]), ([], []))
 
+    # --- The Plugin Store ---
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+
+    def store_setup(self):
+        """An official catalog in the new format (relative links) and another in the first format."""
+        self.real_official, server.OFFICIAL_CATALOG = server.OFFICIAL_CATALOG, "https://cat.example.com/axdio/plugins.json"
+        self.addCleanup(setattr, server, "OFFICIAL_CATALOG", self.real_official)
+        self.addCleanup(server.cfg_save, {"plugins_official_catalog": True})
+        with server._plugins_lock:
+            st = server.plugins_state(); st.pop("official", None); st["catalogs"] = []; server.plugins_save(st)
+        server._store_readmes.clear()
+        self.web.routes["https://cat.example.com/axdio/plugins.json"] = {"name": "Axdio plugins", "format": 2, "plugins": [
+            {"id": "midnight", "name": "Midnight", "description": "A theme.", "source": "packages/midnight.zip", "category": "themes",
+             "icon": "icons/midnight.png", "screenshots": ["shots/1.png", "javascript:alert(1)", "http://elsewhere.example.com/2.png"],
+             "readme": "../docs/midnight.md", "featured": True, "tags": ["Dark", ""], "added": "2026-09-26", "axdio": "2.12.0",
+             "sha256": "AB" * 32, "size": 1052, "adds": {"app": True, "share": True},
+             "versions": [{"version": "1.0.0", "date": "2026-09-26", "notes": "First."}, {"version": "1.1.0", "date": "2026-10-01", "sha256": "nope"}]},
+            {"id": "future", "name": "Future", "source": "https://github.com/someone/future", "category": "made-up", "axdio": "99.0.0"},
+            {"id": "old-api", "name": "Old API", "source": "https://github.com/someone/old-api", "api": 9},
+            {"id": "ceiling", "name": "Ceiling", "source": "https://github.com/someone/ceiling", "axdio_max": "2.0.0"},
+            {"name": "No source"}, {"id": "BAD ID", "name": "Bad id", "source": "someone/bad-id"}]}
+        self.web.routes["https://other.example.com/list.json"] = {"name": "Other list", "plugins": [
+            {"id": "midnight", "name": "Midnight copy", "source": "https://github.com/someone/midnight"},
+            {"id": "lyrics", "name": "Lyrics", "description": "Old format.", "source": "https://github.com/someone/lyrics"}]}
+
+    def test_store_lists_every_catalog_once_with_compatibility(self):
+        a = self.admin()
+        self.store_setup()
+        self.assertEqual(a.post("/api/admin/v2/plugins/catalogs", json={"url": "https://other.example.com/list.json"}).status_code, 200)
+        v = a.get("/api/admin/v2/plugins/store").get_json()
+        by = {p["key"]: p for p in v["plugins"]}
+        self.assertEqual(list(by), ["midnight", "future", "old-api", "ceiling", "bad-id", "lyrics"])
+        m = by["midnight"]
+        # Relative links are relative to the catalog; links that aren't https (or the catalog's own host) are dropped.
+        self.assertEqual(m["source"], "https://cat.example.com/axdio/packages/midnight.zip")
+        self.assertEqual(m["icon"], "https://cat.example.com/axdio/icons/midnight.png")
+        self.assertEqual(m["screenshots"], ["https://cat.example.com/axdio/shots/1.png"])
+        self.assertEqual(m["readme"], "https://cat.example.com/docs/midnight.md")
+        self.assertEqual((m["official"], m["catalog"], m["also_in"], m["featured"], m["tags"]), (True, "Axdio", ["Other list"], True, ["dark"]))
+        self.assertEqual((m["version"], m["updated"], m["sha256"], m["size"]), ("1.1.0", "2026-10-01", "ab" * 32, 1052))
+        self.assertEqual([x["version"] for x in m["versions"]], ["1.1.0", "1.0.0"])
+        self.assertEqual(m["versions"][0]["sha256"], "")
+        self.assertEqual(m["adds"]["share"], True); self.assertEqual(m["adds"]["server"], False)
+        self.assertEqual(m["compat"]["level"], "ok")
+        self.assertEqual(by["future"]["compat"]["level"], "block"); self.assertIn("99.0.0", by["future"]["compat"]["why"])
+        self.assertEqual(by["old-api"]["compat"]["level"], "block")
+        self.assertEqual(by["ceiling"]["compat"]["level"], "warn")
+        self.assertEqual(by["future"]["category"], "other")
+        self.assertEqual((by["bad-id"]["id"], by["bad-id"]["source"]), ("", "someone/bad-id"))
+        self.assertEqual((by["lyrics"]["official"], by["lyrics"]["category"], by["lyrics"]["adds"]), (False, "other", None))
+        self.assertEqual({c["id"]: c["count"] for c in v["categories"]}["themes"], 1)
+        self.assertEqual([(s["name"], s["count"], s["enabled"]) for s in v["sources"]], [("Axdio", 4 + 1, True), ("Other list", 2, True)])
+        # The old Plugins page list still works, with the first format.
+        self.assertIn("Lyrics", [p["name"] for p in a.get("/api/admin/v2/plugins").get_json()["available"]])
+        # The official catalog is looked at again only when it's old (or asked to).
+        n = len(self.web.calls)
+        a.get("/api/admin/v2/plugins/store")
+        self.assertEqual(len(self.web.calls), n)
+        a.get("/api/admin/v2/plugins/store?refresh=1")
+        self.assertGreater(len(self.web.calls), n)
+        # Each catalog can be turned off, the official one too (that's a setting).
+        v = a.post("/api/admin/v2/plugins/catalogs", json={"url": "https://other.example.com/list.json", "enabled": False}).get_json()
+        self.assertEqual([p["key"] for p in v["store"]["plugins"]], ["midnight", "future", "old-api", "ceiling", "bad-id"])
+        self.assertEqual(v["available"], [])
+        v = a.post("/api/admin/v2/plugins/catalogs", json={"official": True, "enabled": False}).get_json()
+        self.assertEqual(v["store"]["plugins"], [])
+        self.assertFalse(server.cfg()["plugins_official_catalog"])
+        self.assertEqual(a.post("/api/admin/v2/plugins/catalogs", json={"url": "https://nowhere.example.com/x.json", "enabled": True}).status_code, 404)
+        v = a.post("/api/admin/v2/plugins/catalogs", json={"url": "https://other.example.com/list.json", "enabled": True}).get_json()
+        self.assertEqual([p["key"] for p in v["store"]["plugins"]], ["midnight", "lyrics"])
+        self.assertEqual(v["store"]["plugins"][0]["name"], "Midnight copy")
+        # A catalog that can't be reached keeps what it had, and says why.
+        server.cfg_save({"plugins_official_catalog": True})
+        self.web.routes.pop("https://cat.example.com/axdio/plugins.json")
+        v = a.get("/api/admin/v2/plugins/store?refresh=1").get_json()
+        self.assertTrue(v["sources"][0]["error"]); self.assertEqual(v["sources"][0]["count"], 5)
+        # Listeners can't see any of it.
+        self.assertEqual(server.app.test_client().get("/api/admin/v2/plugins/store").status_code, 401)
+
+    def test_store_pictures_come_through_the_server_and_only_from_catalogs(self):
+        a = self.admin()
+        self.store_setup()
+        shutil.rmtree(server.STORE_IMAGES, ignore_errors=True)
+        a.get("/api/admin/v2/plugins/store")
+        icon = "https://cat.example.com/axdio/icons/midnight.png"
+        self.web.routes[icon] = self.PNG
+        r = a.get("/api/admin/v2/plugins/store/image", query_string={"u": icon})
+        self.assertEqual((r.status_code, r.mimetype, r.data), (200, "image/png", self.PNG))
+        self.assertIn("default-src 'none'", r.headers["Content-Security-Policy"])
+        n = len(self.web.calls)
+        self.assertEqual(a.get("/api/admin/v2/plugins/store/image", query_string={"u": icon}).status_code, 200)
+        self.assertEqual(len(self.web.calls), n)                    # kept
+        # Not a proxy for anything else, and only pictures (no SVG, which can carry scripts).
+        self.web.routes["https://evil.example.com/x.png"] = self.PNG
+        self.assertEqual(a.get("/api/admin/v2/plugins/store/image", query_string={"u": "https://evil.example.com/x.png"}).status_code, 404)
+        shot = "https://cat.example.com/axdio/shots/1.png"
+        self.web.routes[shot] = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        self.assertEqual(a.get("/api/admin/v2/plugins/store/image", query_string={"u": shot}).status_code, 404)
+        self.assertEqual(server.app.test_client().get("/api/admin/v2/plugins/store/image", query_string={"u": icon}).status_code, 401)
+
+    def test_store_readmes(self):
+        a = self.admin()
+        self.store_setup()
+        a.get("/api/admin/v2/plugins/store")
+        self.web.routes["https://cat.example.com/docs/midnight.md"] = b"# Midnight\n\nDeep blue."
+        r = a.get("/api/admin/v2/plugins/store/midnight/readme").get_json()
+        self.assertEqual((r["text"], r["links"]), ("# Midnight\n\nDeep blue.", "https://cat.example.com/docs/"))
+        # Without one in the catalog, a GitHub repository's README, with its links going to GitHub's pages.
+        self.web.routes["https://raw.githubusercontent.com/someone/future/HEAD/README.md"] = b"Hello"
+        r = a.get("/api/admin/v2/plugins/store/future/readme").get_json()
+        self.assertEqual((r["text"], r["links"]), ("Hello", "https://github.com/someone/future/blob/HEAD/"))
+        self.assertEqual(a.get("/api/admin/v2/plugins/store/old-api/readme").get_json()["text"], "")     # none there
+        self.assertEqual(a.get("/api/admin/v2/plugins/store/nothing/readme").status_code, 404)
+
+    def test_official_catalog_in_the_repository(self):
+        """catalog/plugins.json is current with the example plugins, and its packages install."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("catalog_build", ROOT / "catalog" / "build.py")
+        build = importlib.util.module_from_spec(spec); spec.loader.exec_module(build)
+        self.assertEqual(build.build(write=False), [], "run python3 catalog/build.py")
+        base = "https://raw.githubusercontent.com/xo907/axdio/main/catalog/plugins.json"
+        data = json.loads((ROOT / "catalog" / "plugins.json").read_text())
+        entries = [server.catalog_entry(p, base) for p in data["plugins"]]
+        self.assertTrue(entries and all(entries))
+        for e in entries:
+            self.assertTrue(e["icon"].startswith("https://raw.githubusercontent.com/xo907/axdio/main/catalog/icons/"))
+            self.assertTrue((ROOT / "catalog" / "icons" / e["icon"].rsplit("/", 1)[1]).is_file())
+            self.assertIn(e["category"], server.STORE_CATEGORIES)
+            self.assertEqual(e["readme"], f"https://raw.githubusercontent.com/xo907/axdio/main/examples/plugins/{e['id']}/README.md")
+            pkg = (ROOT / "catalog" / "packages" / f"{e['id']}.zip").read_bytes()
+            self.assertEqual(e["sha256"], hashlib.sha256(pkg).hexdigest())
+        # Installing one from the Store is installing its package.
+        a = self.admin()
+        mid = next(e for e in entries if e["id"] == "midnight")
+        self.web.routes[mid["source"]] = (ROOT / "catalog" / "packages" / "midnight.zip").read_bytes()
+        self.install(a, {"link": mid["source"]})
+        v = self.wait_job(a)
+        self.assertEqual([(p["id"], p["installed"]) for p in v["plugins"]], [("midnight", "1.0.0")])
+        self.real_official, server.OFFICIAL_CATALOG = server.OFFICIAL_CATALOG, base
+        self.addCleanup(setattr, server, "OFFICIAL_CATALOG", self.real_official)
+        self.web.routes[base] = data
+        with server._plugins_lock:
+            st = server.plugins_state(); st.pop("official", None); server.plugins_save(st)
+        s = {p["key"]: p for p in a.get("/api/admin/v2/plugins/store").get_json()["plugins"]}
+        self.assertEqual((s["midnight"]["installed"]["version"], s["midnight"]["installed"]["same_source"], s["midnight"]["installed"]["update"]), ("1.0.0", True, False))
+        self.assertIsNone(s["hello"]["installed"])
+        a.post("/api/admin/v2/plugins/midnight", json={"action": "remove"})
+        self.wait_job(a)
+
     def test_audit_repair_needs_a_plugin(self):
         rel = self.rel("Opening")
         with server.audit_lock: server.audit_db[rel] = {"status": "mismatch", "mtime": (MUSIC / rel).stat().st_mtime, "size": (MUSIC / rel).stat().st_size}

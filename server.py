@@ -4409,6 +4409,8 @@ ADMIN_SCHEMA = [
     {"id": "plugins", "title": "Plugins", "fields": [
         {"key": "plugins_check_hours", "type": "number", "label": "Check for plugin updates every (hours)", "default": 24, "min": 1, "max": 168,
          "help": "Plugins with automatic updates turned on install new versions when they're found, once nothing that uses them is running."},
+        {"key": "plugins_official_catalog", "type": "bool", "label": "Show plugins from Axdio's own catalog in the Plugin Store", "default": True,
+         "help": "The catalog in Axdio's repository on GitHub. The Store looks at it a few times a day; nothing is installed unless you install it."},
     ]},
     {"id": "updates", "title": "Updates", "fields": [
         {"key": "updates_check", "type": "bool", "label": "Check for new versions", "default": True,
@@ -11320,6 +11322,87 @@ def _admin_password_ok(pw):
 
 
 # --- Catalogs: lists of plugins that anyone can publish ---
+# Axdio's official catalog lives in its repository (catalog/plugins.json, served from GitHub); admins can add others.
+# Each one can be turned off. Catalogs are plain JSON: the first format had only who made a plugin and where it comes
+# from; format 2 (PLUGINS.md, "Publishing to the Store") adds what the Plugin Store shows: a category, tags, an icon,
+# screenshots, a README, versions with checksums, and the Axdio versions it works with. Links in a catalog may be
+# relative to the catalog.
+OFFICIAL_CATALOG = os.environ.get("AXDIO_PLUGIN_CATALOG", "https://raw.githubusercontent.com/xo907/axdio/main/catalog/plugins.json").strip()
+STORE_CATEGORIES = {"themes": "Themes", "player": "Player", "library": "Library tools", "social": "Listening together",
+                    "admin": "Admin tools", "integrations": "Integrations", "developer": "For plugin makers", "other": "Other"}
+STORE_STALE = 6 * 3600              # the Store looks at the catalogs again when they're older than this
+STORE_IMAGES = PLUGINS_DIR / "store-images"
+STORE_IMAGES_MAX = 80 << 20
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_store_readmes = {}                 # url -> (time, text)
+
+
+def _cat_link(base, value):
+    """A link in a catalog, made whole (relative ones are relative to the catalog). Only https, or the catalog's own
+    scheme and host (a catalog on localhost while making one). '' for anything else."""
+    v = str(value or "").strip()
+    if not v or len(v) > 500 or any(c in v for c in "\r\n\t\\"): return ""
+    u = urllib.parse.urljoin(base, v)
+    p, b = urllib.parse.urlsplit(u), urllib.parse.urlsplit(base)
+    try: host = p.hostname
+    except ValueError: return ""
+    if not host: return ""
+    if p.scheme == "https" or (p.scheme == b.scheme and host == b.hostname): return u
+    return ""
+
+def _cat_source(base, value):
+    """A plugin's source in a catalog: anything Add a plugin takes, or a .zip / .tar.gz relative to the catalog."""
+    s = str(value or "").strip()[:500]
+    if re.search(r"(?i)\.(zip|tar\.gz|tgz)$", urllib.parse.urlsplit(s).path) and not re.match(r"(?i)[a-z][a-z0-9+.-]*:", s):
+        s = _cat_link(base, s)
+    parse_source(s)                 # ValueError when it isn't a source
+    return s
+
+def _cat_str(v, n):
+    return re.sub(r"\s+", " ", str(v if v is not None else "")).strip()[:n]
+
+def _cat_version(v, base):
+    if not isinstance(v, dict) or not _cat_str(v.get("version"), 40): return None
+    out = {"version": _cat_str(v.get("version"), 40), "date": _cat_str(v.get("date"), 10) if _DATE_RE.fullmatch(_cat_str(v.get("date"), 10)) else "",
+           "notes": str(v.get("notes") or "").strip()[:2000], "axdio": _cat_str(v.get("axdio"), 20), "sha256": "", "size": 0, "source": ""}
+    if re.fullmatch(r"[0-9a-fA-F]{64}", str(v.get("sha256") or "")): out["sha256"] = str(v["sha256"]).lower()
+    if isinstance(v.get("size"), int) and v["size"] > 0: out["size"] = v["size"]
+    if v.get("source"):
+        try: out["source"] = _cat_source(base, v["source"])
+        except ValueError: pass
+    return out
+
+def catalog_entry(p, base):
+    """One plugin of a catalog, in either format, checked and trimmed; None when it can't be installed."""
+    if not isinstance(p, dict) or not p.get("source") or not p.get("name"): return None
+    try: source = _cat_source(base, p["source"])
+    except ValueError: return None
+    pid = _cat_str(p.get("id"), 40)
+    out = {"id": pid if PLUGIN_ID_RE.fullmatch(pid) else "", "name": _cat_str(p.get("name"), 60), "description": _cat_str(p.get("description"), 600),
+           "author": _cat_str(p.get("author"), 120), "license": _cat_str(p.get("license"), 80),
+           "homepage": _cat_link(base, p.get("homepage")), "source": source}
+    cat = _cat_str(p.get("category"), 30).lower()
+    out["category"] = cat if cat in STORE_CATEGORIES else "other"
+    out["tags"] = [t for t in (_cat_str(t, 30).lower() for t in (p.get("tags") if isinstance(p.get("tags"), list) else [])[:12]) if t]
+    out["icon"] = _cat_link(base, p.get("icon"))
+    out["screenshots"] = [u for u in (_cat_link(base, s) for s in (p.get("screenshots") if isinstance(p.get("screenshots"), list) else [])[:8]) if u]
+    out["readme"] = _cat_link(base, p.get("readme"))
+    out["featured"] = p.get("featured") is True
+    for k in ("added", "updated"): out[k] = _cat_str(p.get(k), 10) if _DATE_RE.fullmatch(_cat_str(p.get(k), 10)) else ""
+    out["version"] = _cat_str(p.get("version"), 40)
+    out["axdio"], out["axdio_max"] = _cat_str(p.get("axdio"), 20), _cat_str(p.get("axdio_max"), 20)
+    out["api"] = p["api"] if isinstance(p.get("api"), int) else None
+    out["size"] = p["size"] if isinstance(p.get("size"), int) and p["size"] > 0 else 0
+    out["sha256"] = str(p["sha256"]).lower() if re.fullmatch(r"[0-9a-fA-F]{64}", str(p.get("sha256") or "")) else ""
+    a = p.get("adds")
+    out["adds"] = ({k: bool(a.get(k)) for k in ("server", "app", "admin", "share", "settings", "jobs")} |
+                   {"requires": [_cat_str(r, 80) for r in (a.get("requires") if isinstance(a.get("requires"), list) else [])[:40]]}) if isinstance(a, dict) else None
+    out["versions"] = [v for v in (_cat_version(v, base) for v in (p.get("versions") if isinstance(p.get("versions"), list) else [])[:50]) if v]
+    out["versions"].sort(key=lambda v: _vtuple(v["version"]), reverse=True)
+    if not out["version"] and out["versions"]: out["version"] = out["versions"][0]["version"]
+    if not out["updated"] and out["versions"]: out["updated"] = out["versions"][0]["date"]
+    return out
+
 def fetch_catalog(url):
     """A catalog: JSON like {"name": "…", "plugins": [{"id", "name", "description", "author", "license", "homepage", "source"}]}."""
     src = parse_source(url)
@@ -11329,27 +11412,177 @@ def fetch_catalog(url):
     except ValueError: raise ValueError("That link isn't a catalog: it isn't JSON.")
     items = data.get("plugins") if isinstance(data, dict) else data
     if not isinstance(items, list): raise ValueError("That link isn't a catalog: it has no \"plugins\" list.")
-    out = []
-    for p in items[:500]:
-        if not isinstance(p, dict) or not p.get("source") or not p.get("name"): continue
-        try: parse_source(str(p["source"]))
-        except ValueError: continue
-        out.append({k: str(p.get(k) or "")[:n] for k, n in (("id", 40), ("name", 60), ("description", 600), ("author", 120),
-                                                            ("license", 80), ("homepage", 300), ("source", 300))})
+    out = [e for e in (catalog_entry(p, src["url"]) for p in items[:500]) if e]
     name = str(data.get("name") or urllib.parse.urlsplit(src["url"]).hostname or "Catalog")[:80] if isinstance(data, dict) else "Catalog"
     return {"url": src["url"], "name": name, "plugins": out, "checked": time.time(), "error": None}
 
+def _official_on():
+    return bool(OFFICIAL_CATALOG) and cfg().get("plugins_official_catalog", True) is not False
+
+def refresh_official():
+    """Look at the official catalog again (keeping what it had when it can't be reached)."""
+    if not _official_on(): return
+    try: fresh = fetch_catalog(OFFICIAL_CATALOG)
+    except Exception as ex: fresh = dict(plugins_state().get("official") or {"url": OFFICIAL_CATALOG, "plugins": []}, error=str(ex)[:200], checked=time.time())
+    fresh["name"] = "Axdio"
+    with _plugins_lock:
+        st = plugins_state()
+        st["official"] = fresh
+        plugins_save(st)
+
 def refresh_catalogs():
+    refresh_official()
     with _plugins_lock: cats = list(plugins_state()["catalogs"])
     fresh = []
     for c in cats:
+        if c.get("enabled") is False: continue
         try: fresh.append(fetch_catalog(c["url"]))
         except Exception as ex: fresh.append(dict(c, error=str(ex)[:200], checked=time.time()))
     with _plugins_lock:
         st = plugins_state()
-        urls = [c["url"] for c in st["catalogs"]]
-        st["catalogs"] = [c for c in fresh if c["url"] in urls]
+        new = {c["url"]: c for c in fresh}
+        st["catalogs"] = [dict(new[c["url"]], enabled=True) if c["url"] in new else c for c in st["catalogs"]]
         plugins_save(st)
+
+
+# --- The Plugin Store: every catalog's plugins in one place, to browse and install from the admin panel ---
+def store_sources(st=None):
+    """The catalogs the Store shows, in order: the official one first."""
+    st = st or plugins_state()
+    out = []
+    if OFFICIAL_CATALOG:
+        off = st.get("official") or {}
+        out.append({"key": "official", "name": "Axdio", "url": OFFICIAL_CATALOG, "official": True, "enabled": _official_on(),
+                    "plugins": off.get("plugins") or [], "checked": off.get("checked"), "error": off.get("error")})
+    for c in st["catalogs"]:
+        out.append({"key": hashlib.sha1(c["url"].encode()).hexdigest()[:10], "name": c.get("name") or c["url"], "url": c["url"], "official": False,
+                    "enabled": c.get("enabled") is not False, "plugins": c.get("plugins") or [], "checked": c.get("checked"), "error": c.get("error")})
+    return out
+
+def store_compat(p):
+    """Whether a plugin works with this server: {"level": "ok" | "warn" | "block", "why"}."""
+    have = _vtuple(AXDIO_VERSION)
+    if p.get("axdio") and _vtuple(p["axdio"]) > have:
+        return {"level": "block", "why": f"It needs Axdio {p['axdio']} or newer, and this server runs {AXDIO_VERSION}. Update Axdio first."}
+    if p.get("api") is not None and p["api"] not in PLUGIN_API_SUPPORTED:
+        return {"level": "block", "why": "It's made for a newer plugin interface than this server has. Update Axdio first."}
+    if p.get("axdio_max") and have > _vtuple(p["axdio_max"]):
+        return {"level": "warn", "why": f"Its maker says it works up to Axdio {p['axdio_max']}. It may not work with {AXDIO_VERSION}."}
+    return {"level": "ok", "why": ""}
+
+def _store_key(p):
+    return p.get("id") or re.sub(r"[^a-z0-9]+", "-", p["name"].lower()).strip("-")[:40] or "plugin"
+
+def store_entries(st=None):
+    """Every plugin the enabled catalogs list, once (the official catalog wins), with how it stands on this server."""
+    st = st or plugins_state()
+    installed, seen, out = installed_plugins(), {}, []
+    for s in store_sources(st):
+        if not s["enabled"]: continue
+        for p in s["plugins"]:
+            key = _store_key(p)
+            if key in seen:
+                if s["name"] not in seen[key]["also_in"] and s["name"] != seen[key]["catalog"]: seen[key]["also_in"].append(s["name"])
+                continue
+            e = dict(p, key=key, catalog=s["name"], catalog_key=s["key"], official=s["official"], also_in=[], compat=store_compat(p))
+            rec = installed.get(p.get("id")) if p.get("id") else None
+            if rec:
+                try: same = parse_source(p["source"]) == rec.get("source")
+                except ValueError: same = False
+                e["installed"] = {"version": rec.get("version") or "", "enabled": rec.get("enabled", True), "loaded": p["id"] in _plugin_loaded,
+                                  "error": _plugin_errors.get(p["id"]), "same_source": same, "source": source_label(rec.get("source")),
+                                  "update": bool(p.get("version") and rec.get("version") and _vtuple(p["version"]) > _vtuple(rec["version"]))}
+            else: e["installed"] = None
+            seen[key] = e
+            out.append(e)
+    return out
+
+def store_view(refresh=False):
+    st = plugins_state()
+    off = st.get("official") or {}
+    if _official_on() and (refresh or not off or time.time() - (off.get("checked") or 0) > STORE_STALE):
+        refresh_official()
+        st = plugins_state()
+    if refresh and st["catalogs"]:
+        refresh_catalogs()
+        st = plugins_state()
+    entries = store_entries(st)
+    counts = collections.Counter(e["category"] for e in entries)
+    return {"plugins": entries, "version": AXDIO_VERSION, "api": PLUGIN_API_VERSION, "safe_mode": SAFE_MODE, "busy": plugins_busy(),
+            "categories": [{"id": k, "label": v, "count": counts.get(k, 0)} for k, v in STORE_CATEGORIES.items()],
+            "sources": [{k: v for k, v in s.items() if k != "plugins"} | {"count": len(s["plugins"])} for s in store_sources(st)],
+            "job": {k: (list(v) if k == "log" else v) for k, v in _plugin_job.items() if k != "versions"}}
+
+def _store_image_urls():
+    return {u for e in store_entries() for u in [e.get("icon"), *e.get("screenshots", [])] if u}
+
+def _sniff_image(b):
+    if b[:8] == b"\x89PNG\r\n\x1a\n": return "image/png"
+    if b[:3] == b"\xff\xd8\xff": return "image/jpeg"
+    if b[:6] in (b"GIF87a", b"GIF89a"): return "image/gif"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP": return "image/webp"
+    return None                     # not SVG: an SVG can carry scripts
+
+def _prune_store_images():
+    try: files = sorted((f for f in STORE_IMAGES.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, reverse=True)
+    except OSError: return
+    total = 0
+    for f in files:
+        try: total += f.stat().st_size
+        except OSError: continue
+        if total > STORE_IMAGES_MAX: f.unlink(missing_ok=True)
+
+def store_image(url):
+    """An icon or screenshot from a catalog, through this server, so the admin's browser never asks the catalog's
+    servers for anything (and only pictures come back). Kept for a week. (mimetype, bytes) or None."""
+    f = STORE_IMAGES / hashlib.sha256(url.encode()).hexdigest()[:40]
+    try: cached = f.read_bytes() if f.is_file() else None
+    except OSError: cached = None
+    if cached and time.time() - f.stat().st_mtime < 7 * 86400 and _sniff_image(cached): return _sniff_image(cached), cached
+    try: _, data = _http(url, accept="image/*", max_bytes=4 << 20, timeout=15)
+    except Exception: data = None
+    if not data or not _sniff_image(data):
+        return (_sniff_image(cached), cached) if cached and _sniff_image(cached) else None
+    try:
+        STORE_IMAGES.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+        _prune_store_images()
+    except OSError: pass
+    return _sniff_image(data), data
+
+def _readme_url(e):
+    if e.get("readme"): return e["readme"]
+    try: src = parse_source(e["source"])
+    except ValueError: return ""
+    ref = src.get("branch") or "HEAD"
+    if src["type"] == "github": return f"https://raw.githubusercontent.com/{src['repo']}/{ref}/README.md"
+    if src["type"] == "gitlab": return f"https://gitlab.com/{src['repo']}/-/raw/{ref}/README.md"
+    return ""
+
+def _readme_bases(url):
+    """(where its relative links go, where its relative pictures are): files on GitHub open on GitHub's pages."""
+    folder = url.rsplit("/", 1)[0] + "/"
+    m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/(.+/)?[^/]*$", url)
+    if m: return f"https://github.com/{m[1]}/{m[2]}/blob/{m[3] or ''}", folder
+    m = re.match(r"https://gitlab\.com/(.+?)/-/raw/(.+/)?[^/]*$", url)
+    if m: return f"https://gitlab.com/{m[1]}/-/blob/{m[2] or ''}", folder
+    return folder, folder
+
+def store_readme(e):
+    url = _readme_url(e)
+    if not url: return {"text": "", "url": ""}
+    hit = _store_readmes.get(url)
+    if hit and time.time() - hit[0] < 3600: text = hit[1]
+    else:
+        try: _, body = _http(url, accept="text/plain, text/markdown", max_bytes=512 << 10, timeout=15)
+        except PluginSourceError as ex:
+            if ex.code == 404: return {"text": "", "url": ""}
+            raise
+        text = body.decode("utf-8", "replace")
+        if len(_store_readmes) > 60: _store_readmes.clear()
+        _store_readmes[url] = (time.time(), text)
+    links, images = _readme_bases(url)
+    return {"text": text, "url": url, "links": links, "images": images}
 
 
 # --- Library sources ---
@@ -12161,11 +12394,13 @@ def plugins_view():
     installed_ids = {p["id"] for p in out}
     available = []
     for c in st["catalogs"]:
+        if c.get("enabled") is False: continue
         for p in c.get("plugins") or []:
             if p.get("id") and p["id"] in installed_ids: continue
             available.append(dict(p, catalog=c.get("name")))
     return {"plugins": out, "available": available, "checked": st.get("checked"), "busy": plugins_busy(), "safe_mode": SAFE_MODE,
-            "catalogs": [{"url": c["url"], "name": c.get("name"), "count": len(c.get("plugins") or []), "checked": c.get("checked"), "error": c.get("error")} for c in st["catalogs"]],
+            "catalogs": [{"url": c["url"], "name": c.get("name"), "count": len(c.get("plugins") or []), "checked": c.get("checked"), "error": c.get("error"),
+                          "enabled": c.get("enabled") is not False} for c in st["catalogs"]],
             "job": {k: (list(v) if k == "log" else v) for k, v in _plugin_job.items() if k != "versions"},
             "check_hours": int(cfg().get("plugins_check_hours") or 24), "api": PLUGIN_API_VERSION}
 
@@ -12271,8 +12506,26 @@ def av2_plugins_install():
 
 @app.route("/api/admin/v2/plugins/catalogs", methods=["POST"])
 def av2_plugins_catalogs():
+    """Add a catalog ({url}), remove one ({url, remove}), or turn one on or off ({url, enabled}; the official one too)."""
     d = _json()
     url = str(d.get("url") or "").strip()
+    if "enabled" in d:
+        on = bool(d["enabled"])
+        if d.get("official") or (OFFICIAL_CATALOG and url == OFFICIAL_CATALOG):
+            cfg_save({"plugins_official_catalog": on})
+            if on: refresh_official()
+            name = "Axdio's catalog"
+        else:
+            with _plugins_lock:
+                st = plugins_state()
+                c = next((c for c in st["catalogs"] if c["url"] == url), None)
+                if not c: return jsonify({"error": "There's no catalog with that link."}), 404
+                c["enabled"] = on
+                plugins_save(st)
+                name = c.get("name") or url
+            if on: refresh_catalogs()
+        activity("plugins", f"{'Turned on' if on else 'Turned off'} the plugin catalog {name}", admin_name())
+        return jsonify(plugins_view() | {"store": store_view()})
     with _plugins_lock:
         st = plugins_state()
         if d.get("remove"):
@@ -12288,6 +12541,29 @@ def av2_plugins_catalogs():
         plugins_save(st)
     activity("plugins", f"Added the plugin catalog {cat['name']} ({cat['url']})", admin_name())
     return jsonify(plugins_view())
+
+@app.route("/api/admin/v2/plugins/store")
+def av2_plugins_store():
+    return jsonify(store_view(refresh=request.args.get("refresh") == "1"))
+
+@app.route("/api/admin/v2/plugins/store/image")
+def av2_plugins_store_image():
+    url = request.args.get("u", "")
+    if not url or url not in _store_image_urls(): abort(404)
+    got = store_image(url)
+    if not got: abort(404)
+    resp = Response(got[1], mimetype=got[0])
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    resp.headers["Content-Security-Policy"] = "default-src 'none'"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+@app.route("/api/admin/v2/plugins/store/<key>/readme")
+def av2_plugins_store_readme(key):
+    e = next((e for e in store_entries() if e["key"] == key), None)
+    if not e: return jsonify({"error": "That plugin isn't in the Store any more."}), 404
+    try: return jsonify(store_readme(e))
+    except (PluginSourceError, ValueError) as ex: return jsonify({"error": str(ex)}), 502
 
 @app.route("/api/admin/v2/plugins/<pid>", methods=["POST"])
 def av2_plugin(pid):

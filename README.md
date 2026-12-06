@@ -49,7 +49,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
   - Discord and webhook notifications;
   - scheduled backups and restore;
   - library sharing with other Axdio servers, one-way or both ways;
-  - plugins: install other people's additions from a link, a file or a folder, turn them off, update them automatically or remove them.
+  - plugins: browse the **Plugin Store** (Axdio's own catalog and any you add: categories, search, screenshots, READMEs, versions), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or remove them.
 - A library scanner for FLAC, MP3, M4A/M4B/AAC, OGG/Opus and WAV, with cover art extraction
 - Tools: a library audit that fingerprints songs against their tags and rewrites wrong ones, a fixer for titles and tags ("NERO - 2808" by NERO becomes "2808") that works on a folder, a song or chosen artists, a duplicate finder that keeps the best copy and moves it into its album, and fixers for metadata and lyrics. Whatever deletes or replaces files says so and asks first: Axdio keeps no copies, so its disk doesn't fill up
 - One small container: gunicorn, SQLite for accounts, a health check, and a non-root user
@@ -140,6 +140,7 @@ Almost everything is set in the admin panel. The container reads these environme
 | `ACCESS_LOG` | off | `true` to log every request |
 | `PLUGIN_PIP_ARGS` | none | Extra pip options for installing plugins, e.g. `--index-url https://pypi.example.com/simple` behind a mirror |
 | `AXDIO_SAFE_MODE` | off | `1` starts the server without loading any plugin (see [Plugins](#plugins)) |
+| `AXDIO_PLUGIN_CATALOG` | Axdio's catalog on GitHub | The Plugin Store's official catalog: another link (a mirror), or empty to leave it out |
 
 See `.env.example` for a copy you can fill in.
 
@@ -267,11 +268,18 @@ Opening a newly downloaded helper replaces the old one. `axdio-discord.py --run`
 ## Plugins
 
 Plugins add what Axdio doesn't come with. They can add pages, menu items, song actions and settings to the player,
-restyle it, add pages and tools to the admin panel, and run code of their own on the server. Axdio doesn't come with
-any, and they aren't part of it: anyone can make one and publish it anywhere, and nobody checks them. A plugin can do
+restyle it, add pages and tools to the admin panel, and run code of their own on the server. None is installed unless
+you install it, and they aren't part of Axdio: anyone can make one and publish it anywhere, and nobody checks them. A plugin can do
 anything on your server and in your listeners' browsers, so only install plugins from people you trust.
 
-An admin adds them on the **Plugins** page (**Add a plugin**) from:
+The **Plugin Store** in the admin panel lists plugins from Axdio's own catalog (kept in this repository, in
+[catalog/](catalog)) and from any catalog you add: featured ones, categories, search and filters (category, catalog,
+whether it runs code on the server, whether it works with your Axdio version), and a page for each plugin with its
+screenshots, README, versions, what it can do and where it comes from, with Install, Update, Turn off and Remove right
+there. Its pictures and READMEs are fetched by your server, so your browser never contacts the catalogs' servers. Each
+catalog can be turned off, Axdio's own included.
+
+An admin can also add them on the **Plugins** page (**Add a plugin**) from:
 - a link to a GitHub, GitLab or Codeberg repository, public or private (with an access token);
 - a link to a .zip or .tar.gz;
 - a file uploaded from your computer;
@@ -284,7 +292,7 @@ Plugins live in `config/plugins`, so they survive restarts and image updates. On
 - keep it up to date automatically (from its repository's release tags, checked every 24 hours by default), or update
   it by hand;
 - remove it, along with the Python packages only it needed, and what it saved if you want;
-- add **catalogs**: lists of plugins that anyone can publish, which then show up ready to install.
+- add **catalogs**: lists of plugins that anyone can publish, which then show up in the Plugin Store.
 
 A plugin can also add a **library source**: music from somewhere else that shows in the player's own search, artist
 and album pages and plays straight from there, until someone gets it into the library. Each source is on unless an

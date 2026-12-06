@@ -396,8 +396,11 @@ nothing that uses the plugin is running.
 
 ## Catalogs
 
-A catalog is a list of plugins that anyone can publish as a `.json` file. An admin adds it on the Plugins page, and its
-plugins are listed there, ready to install:
+A catalog is a list of plugins that anyone can publish as a `.json` file. An admin adds it under **Plugin Store →
+Catalogs**, and its plugins show up in the Store, ready to install. Axdio's own catalog is
+[catalog/plugins.json](catalog/plugins.json) in Axdio's repository; the Store shows it unless an admin turns it off.
+
+The smallest catalog:
 
 ```json
 {
@@ -409,8 +412,32 @@ plugins are listed there, ready to install:
 }
 ```
 
-`source` is what an admin would paste into **Add a plugin**. Installing from a catalog still shows what the plugin is,
-and asks for the admin's password.
+`source` is what an admin would paste into **Add a plugin**: a repository, a link to a .zip or .tar.gz, or
+`pypi:package-name`. Installing from a catalog still shows what the plugin is, and asks for the admin's password.
+
+The Store shows more when a catalog says more. All of these are optional:
+
+| Key | |
+|---|---|
+| `category` | One of `themes`, `player`, `library`, `social`, `admin`, `integrations`, `developer`, `other`. |
+| `tags` | A few words people may search for: `["lyrics", "translation"]`. |
+| `icon` | A square PNG, JPEG, WebP or GIF (256×256 is plenty). Not SVG. |
+| `screenshots` | Up to 8 pictures, in the order they're shown. 1280×800 works well. |
+| `readme` | A link to the plugin's README (Markdown). Without one, a GitHub or GitLab repository's own README.md is shown. |
+| `featured` | `true` puts it on the Store's front page. |
+| `version`, `added`, `updated` | Its newest version, and dates like `2026-12-05`. |
+| `axdio`, `axdio_max` | The oldest and newest Axdio it works with. Servers that are too old can't install it; newer ones than `axdio_max` are warned. |
+| `api` | The plugin interface it needs (`2`). |
+| `size`, `sha256` | The size in bytes and the SHA-256 checksum of the download in `source`. |
+| `adds` | What it adds, as in its manifest: `{"server": true, "app": true, "admin": false, "share": false, "settings": true, "jobs": false, "requires": ["requests>=2.31"]}`. Shown before it's installed. |
+| `versions` | Its versions, newest first or not: `[{"version": "1.2.0", "date": "2026-11-28", "notes": "- What changed", "axdio": "2.20.0", "sha256": "…", "size": 3502}]`. Notes can use `-` lists, `**bold**` and `` `code` ``. |
+
+Links can be relative to the catalog (`"icon": "icons/my-plugin.png"`, `"source": "packages/my-plugin.zip"`). Links
+must be `https://`. Pictures and READMEs are fetched by the Axdio server, not by the admin's browser; pictures only when
+they really are pictures, at most 4 MB each.
+
+Axdio's catalog holds the example plugins. `python3 catalog/build.py` packs them into `catalog/packages/` and fills in
+their version, size, checksum and `adds`; the tests check that it's current.
 
 ## Private plugins
 

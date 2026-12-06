@@ -1,0 +1,91 @@
+{
+  "name": "Axdio plugins",
+  "description": "The official catalog: plugins from Axdio's repository. Plugin makers can add theirs with a pull request (PLUGINS.md, \"Publishing to the Store\").",
+  "format": 2,
+  "plugins": [
+    {
+      "id": "midnight",
+      "name": "Midnight",
+      "description": "A deep blue theme for the player and shared pages. Listeners' own accent colours still apply on top. It's also an example of a plugin that is only a stylesheet.",
+      "author": "Axdio",
+      "license": "MIT",
+      "homepage": "https://github.com/xo907/axdio/tree/main/examples/plugins/midnight",
+      "source": "packages/midnight.zip",
+      "category": "themes",
+      "tags": [
+        "theme",
+        "dark",
+        "blue",
+        "example"
+      ],
+      "icon": "icons/midnight.png",
+      "screenshots": [],
+      "readme": "../examples/plugins/midnight/README.md",
+      "featured": true,
+      "added": "2026-09-26",
+      "updated": "2026-09-26",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-09-26",
+          "notes": "First version.",
+          "sha256": "06701efee3dbd70e989ce7041c1fb86a11a973731984a22d658de12ee66eafcc",
+          "size": 1052
+        }
+      ],
+      "version": "1.0.0",
+      "axdio": "2.12.0",
+      "size": 1052,
+      "sha256": "06701efee3dbd70e989ce7041c1fb86a11a973731984a22d658de12ee66eafcc",
+      "adds": {
+        "server": false,
+        "app": true,
+        "admin": false,
+        "share": true,
+        "settings": false,
+        "requires": []
+      }
+    },
+    {
+      "id": "hello",
+      "name": "Hello",
+      "description": "An example plugin to start yours from: a page in the player, a menu item, a song action, a home card, a player setting, an admin setting and a server route that counts plays.",
+      "author": "Axdio",
+      "license": "MIT",
+      "homepage": "https://github.com/xo907/axdio/tree/main/examples/plugins/hello",
+      "source": "packages/hello.zip",
+      "category": "developer",
+      "tags": [
+        "example",
+        "starter"
+      ],
+      "icon": "icons/hello.png",
+      "screenshots": [],
+      "readme": "../examples/plugins/hello/README.md",
+      "featured": true,
+      "added": "2026-09-26",
+      "updated": "2026-09-26",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-09-26",
+          "notes": "First version.",
+          "sha256": "a35f61f7052063fe3fa40503a9340f6d3c4590d34078c298ae1091ae9ce0de59",
+          "size": 3502
+        }
+      ],
+      "version": "1.0.0",
+      "axdio": "2.12.0",
+      "size": 3502,
+      "sha256": "a35f61f7052063fe3fa40503a9340f6d3c4590d34078c298ae1091ae9ce0de59",
+      "adds": {
+        "server": true,
+        "app": true,
+        "admin": false,
+        "share": false,
+        "settings": true,
+        "requires": []
+      }
+    }
+  ]
+}

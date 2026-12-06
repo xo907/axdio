@@ -305,13 +305,14 @@ const PAGES = [
   { id: 'sharing', title: 'Library sharing', icon: 'sharing', render: pageSharing },
   { group: 'System' },
   { id: 'plugins', title: 'Plugins', icon: 'plugins', render: pagePlugins },
+  { id: 'store', title: 'Plugin Store', icon: 'store', render: pageStore },
   { id: 'updates', title: 'Updates', icon: 'refresh', render: pageUpdates },
   { id: 'maintenance', title: 'Maintenance & backups', icon: 'maintenance', render: pageMaintenance },
   { id: 'activity', title: 'Activity', icon: 'activity', render: pageActivity },
   { id: 'logs', title: 'Server logs', icon: 'logs', render: pageLogs },
   { id: 'about', title: 'About', icon: 'about', render: pageAbout },
 ];
-const pageById = id => PAGES.find(p => p.id === id);
+const pageById = id => PAGES.find(p => p.id === String(id).split('/')[0]);   // 'store/<plugin>' is a page inside the Store
 
 function renderNav() {
   $('#nav-list').innerHTML = PAGES.map(p => p.group
@@ -649,10 +650,10 @@ document.addEventListener('change', e => {
 /* Plugins: additions to Axdio made by other people, which an admin installs from a link, a file or a folder */
 let PLUG = null, plugTimer = 0;
 async function pagePlugins(el) {
-  el.innerHTML = `<section class="card"><div class="card-h"><h2>Plugins</h2><div class="row" style="margin-left:auto;gap:8px"><button class="btn ghost sm" data-act="plug-check">${ic('refresh', 'sm')}Check for updates</button><button class="btn primary sm" data-act="plug-add">${ic('plus', 'sm')}Add a plugin</button></div></div>
+  el.innerHTML = `<section class="card"><div class="card-h"><h2>Plugins</h2><div class="row" style="margin-left:auto;gap:8px"><button class="btn ghost sm" data-act="plug-check">${ic('refresh', 'sm')}Check for updates</button><a class="btn ghost sm" href="#/store">${ic('store', 'sm')}Plugin Store</a><button class="btn primary sm" data-act="plug-add">${ic('plus', 'sm')}Add a plugin</button></div></div>
     <p class="desc">Plugins add what Axdio doesn't come with: pages and features in the player, themes, tools for this panel. Anyone can make one, and PLUGINS.md in Axdio's repository explains how. They aren't part of Axdio and nobody checks them. A plugin can do anything on this server, so only install plugins from people you trust, and check that using one is allowed where you are.</p>
     <div id="plug-safe"></div><p class="desc" id="plug-checked" style="padding-bottom:18px"></p></section>
-    <div id="plug-list" class="stack"></div><div id="plug-avail"></div><div id="plug-cats"></div>`
+    <div id="plug-list" class="stack"></div><div id="plug-avail"></div>`
     + settingsCard('plugins', { title: 'Updates' });
   await loadPlugins();
   if (PLUG.plugins.length && (!PLUG.checked || Date.now() / 1000 - PLUG.checked > 86400)) api('/api/admin/v2/plugins/check', {}).then(d => loadPlugins(d), () => {});
@@ -685,16 +686,9 @@ function drawPlugins() {
   }
   list.innerHTML = cards.join('') || `<section class="card"><div class="card-b"><div class="empty" style="padding:28px 0">No plugins yet. <button class="link" data-act="plug-add">Add one</button> from a link, a file or a folder.</div></div></section>`;
   list.querySelectorAll('.term').forEach(t => { t.scrollTop = t.scrollHeight; });
-  const avail = $('#plug-avail');
-  avail.innerHTML = d.available.length ? `<section class="card" style="margin-top:20px"><div class="card-h"><h2>From your catalogs</h2><span class="sub">${plural(d.available.length, 'plugin')}</span></div>
-    <div class="card-b flush list">${d.available.map((p, i) => `<div class="li"><div class="grow"><div class="t">${esc(p.name)}${p.author ? ` <span class="muted" style="font-weight:500">by ${esc(p.author)}</span>` : ''}</div>
-      <div class="s">${esc(p.description || '')}</div><div class="s dim" style="font-size:12px">${esc(p.source)} · in ${esc(p.catalog || 'a catalog')}${p.license ? ' · ' + esc(p.license) : ''}</div></div>
-      <button class="btn ghost sm" data-act="plug-avail" data-i="${i}"${running ? ' disabled' : ''}>Install…</button></div>`).join('')}</div></section>` : '';
-  $('#plug-cats').innerHTML = `<section class="card" style="margin-top:20px"><div class="card-h"><h2>Catalogs</h2><button class="btn ghost sm" data-act="plug-cat-add" style="margin-left:auto">${ic('plus', 'sm')}Add a catalog</button></div>
-    <p class="desc">A catalog is a list of plugins that someone publishes as a .json file. Add one, and its plugins show up here ready to install. Axdio doesn't come with any.</p>
-    ${d.catalogs.length ? `<div class="card-b flush list">${d.catalogs.map((c, i) => `<div class="li"><div class="grow"><div class="t">${esc(c.name || c.url)}</div>
-      <div class="s mono" style="font-size:12px">${esc(c.url)}</div><div class="s ${c.error ? '' : 'dim'}" style="font-size:12px${c.error ? ';color:#f87171' : ''}">${c.error ? esc(c.error) : `${plural(c.count, 'plugin')} · checked ${ago(c.checked)}`}</div></div>
-      <button class="icon-btn" data-act="plug-cat-rm" data-i="${i}" aria-label="Remove catalog">${ic('close')}</button></div>`).join('')}</div>` : ''}</section>`;
+  const n = d.available.length;
+  $('#plug-avail').innerHTML = `<section class="card" style="margin-top:20px"><div class="card-h"><h2>Find more plugins</h2><a class="btn ghost sm" href="#/store">${ic('store', 'sm')}Open the Plugin Store</a></div>
+    <p class="desc">The Plugin Store lists plugins from Axdio's own catalog${d.catalogs.length ? ` and ${plural(d.catalogs.length, 'catalog')} you added` : ' and any catalog you add'}, with what each one does, screenshots and versions.${n ? ` ${plural(n, 'plugin')} from your catalogs ${n === 1 ? "isn't" : "aren't"} installed yet.` : ''}</p></section>`;
 }
 function pluginCard(p, j, running, mine) {
   const dis = running ? ' disabled' : '';
@@ -765,11 +759,11 @@ async function tokenDialog(p) {
   catch (e) { fail(e); }
 }
 async function removePluginDialog(p) {
-  const addons = PLUG.plugins.filter(x => x.addon_of === p.name && x.installed).map(x => x.name);
+  const addons = PLUG ? PLUG.plugins.filter(x => x.addon_of === p.name && x.installed).map(x => x.name) : [];
   const v = await dialog({ title: `Remove ${p.name}?`, text: `Everything it adds to Axdio goes away until it's installed again.${addons.length ? ` ${addons.join(' and ')} ${addons.length > 1 ? 'are' : 'is'} removed with it.` : ''}`,
     fields: [{ name: 'data', type: 'check', label: `Also delete what it saved${p.data_bytes ? ` (${fmtBytes(p.data_bytes)})` : ''}, for good`, value: false }], ok: 'Remove', danger: true });
   if (!v) return;
-  api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { action: 'remove', delete_data: v.data }).then(loadPlugins, fail);
+  return api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { action: 'remove', delete_data: v.data }).then(d => (ST.page === 'plugins' ? loadPlugins(d) : (PLUG = d)), fail);
 }
 // Adding a plugin: where it comes from, then what it is, then the admin's password.
 function addPluginDialog(pre = {}) {
@@ -859,7 +853,8 @@ function addPluginDialog(pre = {}) {
       try {
         const d = await api('/api/admin/v2/plugins/install', Object.assign({ preview: preview.preview, password: pw }, form.elements.auto ? { auto_update: form.elements.auto.checked } : {}));
         close(true);
-        if (ST.page !== 'plugins') go('plugins'); else loadPlugins(d);
+        if (pre.stay && ST.page.split('/')[0] === 'store') { PLUG = d; loadStore().then(drawStore).catch(() => {}); }
+        else if (ST.page !== 'plugins') go('plugins'); else loadPlugins(d);
       } catch (ex) { btn.disabled = false; btn.textContent = 'Install'; err(ex.message); form.elements.password.select(); }
     });
     back.addEventListener('mousedown', e => { if (e.target === back) close(null); });
@@ -870,12 +865,300 @@ function addPluginDialog(pre = {}) {
   });
 }
 async function addCatalogDialog() {
-  const v = await dialog({ title: 'Add a plugin catalog', html: '<p>A link to a catalog\'s .json file. Its plugins show up on this page, ready to install. Anyone can publish a catalog, so add only ones from people you trust.</p>',
+  const v = await dialog({ title: 'Add a plugin catalog', html: '<p>A link to a catalog\'s .json file. Its plugins show up in the Plugin Store, ready to install. Anyone can publish a catalog, so add only ones from people you trust.</p>',
     fields: [{ name: 'url', label: 'Link', placeholder: 'https://example.com/axdio-plugins.json' }], ok: 'Add', validate: x => /^https?:\/\//.test(x.url.trim()) ? '' : 'Paste a link starting with https://' });
   if (!v) return;
-  try { loadPlugins(await api('/api/admin/v2/plugins/catalogs', { url: v.url.trim() })); toast('Catalog added'); }
+  try {
+    loadPlugins(await api('/api/admin/v2/plugins/catalogs', { url: v.url.trim() })); toast('Catalog added');
+    if (ST.page.split('/')[0] === 'store') { await loadStore(); drawStore(); }
+  }
   catch (e) { fail(e); }
 }
+
+/* Plugin Store: every catalog's plugins in one place (Axdio's own catalog first), to browse, read about and install */
+let STORE = null, STORE_AT = 0, storeTimer = 0;
+const SQ = { q: '', cat: '', src: '', kind: '', fits: false, sort: 'featured' };
+const STORE_SORTS = [['featured', 'Featured first'], ['new', 'Newest'], ['updated', 'Recently updated'], ['name', 'Name']];
+const storeImg = u => `/api/admin/v2/plugins/store/image?u=${encodeURIComponent(u)}`;
+const STORE_TINTS = ['#334155', '#3f3f46', '#1e3a5f', '#3b2f4a', '#2f3f2f', '#4a3426'];
+function storeIcon(p, size = 48) {
+  const tint = STORE_TINTS[[...p.name].reduce((a, c) => a + c.charCodeAt(0), 0) % STORE_TINTS.length];
+  const letter = `<span class="st-letter" style="background:${tint}">${esc((p.name.match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase())}</span>`;
+  return `<span class="st-ic" style="--s:${size}px">${p.icon ? `<img src="${esc(storeImg(p.icon))}" alt="" loading="lazy">` : ''}${letter}</span>`;
+}
+document.addEventListener('error', e => { const t = e.target; if (t.tagName === 'IMG' && t.closest('.st-ic')) t.remove(); else if (t.tagName === 'IMG' && t.closest('.store-shot')) t.closest('.store-shot').remove(); }, true);
+document.addEventListener('load', e => { const t = e.target; if (t.tagName === 'IMG' && t.closest('.st-ic')) t.closest('.st-ic').classList.add('has-img'); }, true);
+const storeCat = id => ((STORE && STORE.categories.find(c => c.id === id)) || { label: 'Other' }).label;
+const storeDate = d => { if (!d) return ''; const t = new Date(d + 'T12:00:00'); return isNaN(t) ? d : t.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); };
+function storeDoes(a) {
+  if (!a) return [];
+  return [a.server && 'Runs its own code on this server, with access to your music, accounts and settings',
+    a.app && 'Adds scripts or styles to the player, for every listener', a.admin && 'Adds pages or tools to this admin panel',
+    a.share && 'Changes shared song, album and artist pages', a.settings && 'Has settings', a.jobs && 'Runs jobs on a schedule',
+    a.requires && a.requires.length && `Installs ${plural(a.requires.length, 'Python package')}: ${a.requires.slice(0, 6).join(', ')}${a.requires.length > 6 ? '…' : ''}`].filter(Boolean);
+}
+async function loadStore(fresh) {
+  const was = STORE && STORE.job.state;
+  STORE = await api('/api/admin/v2/plugins/store' + (fresh ? '?refresh=1' : ''));
+  STORE_AT = Date.now();
+  clearTimeout(storeTimer);
+  if (STORE.job.state === 'running') storeTimer = setTimeout(() => { if (ST.page.split('/')[0] === 'store') loadStore().then(drawStore).catch(() => {}); }, 1500);
+  else if (was === 'running') {
+    if (STORE.job.message) toast(STORE.job.message, STORE.job.state === 'error');
+    await loadConfig().catch(() => {});
+    loadPluginPages().then(renderNav);
+  }
+  return STORE;
+}
+async function pageStore(el) {
+  $('#top-actions').innerHTML = `<a class="btn ghost sm" href="#/plugins">${ic('plugins', 'sm')}<span class="hide-sm">Installed plugins</span></a>`;
+  el.innerHTML = '<div id="store"><p class="muted" style="padding:20px 0">Loading the Store…</p></div>';
+  if (!STORE || Date.now() - STORE_AT > 60000) await loadStore();
+  drawStore();
+}
+function drawStore() {
+  const root = $('#store'); if (!root || !STORE) return;
+  const key = ST.page.split('/')[1];
+  if (key) return drawStoreDetail(root, decodeURIComponent(key));
+  const filtered = !!(SQ.q || SQ.cat || SQ.src || SQ.kind || SQ.fits);
+  const sel = (name, opts, val) => `<select class="select" data-sq="${name}" aria-label="${esc(opts[0][1])}">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === val ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const srcs = STORE.sources.filter(s => s.enabled);
+  root.innerHTML = `${STORE.safe_mode ? '<div class="callout bad" style="margin:0 0 16px"><span><b>Safe mode is on</b> (AXDIO_SAFE_MODE): plugins can be installed, but none is loaded until the server starts without it.</span></div>' : ''}
+    <div class="store-bar">
+      <input class="input" type="search" data-sq="q" placeholder="Search plugins" value="${esc(SQ.q)}" aria-label="Search plugins" autocomplete="off" spellcheck="false">
+      ${sel('cat', [['', 'All categories'], ...STORE.categories.filter(c => c.count).map(c => [c.id, c.label])], SQ.cat)}
+      ${srcs.length > 1 ? sel('src', [['', 'All catalogs'], ...srcs.map(s => [s.key, s.official ? "Axdio's catalog" : s.name])], SQ.src) : ''}
+      ${sel('kind', [['', 'Any kind'], ['server', 'Runs code on the server'], ['client', 'Player or panel only']], SQ.kind)}
+      ${sel('sort', STORE_SORTS, SQ.sort)}
+      <label class="check"><input type="checkbox" data-sq="fits"${SQ.fits ? ' checked' : ''}> Works with this server</label>
+    </div>
+    <div id="store-body"></div><div id="store-sources"></div>`;
+  drawStoreBody();
+  drawStoreSources();
+  if (filtered && SQ.q) { const i = $('[data-sq="q"]', root); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+function storeMatches() {
+  const words = SQ.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const rank = { featured: (a, b) => (b.featured - a.featured) || (b.official - a.official) || a.name.localeCompare(b.name),
+    new: (a, b) => (b.added || '').localeCompare(a.added || '') || a.name.localeCompare(b.name),
+    updated: (a, b) => (b.updated || '').localeCompare(a.updated || '') || a.name.localeCompare(b.name),
+    name: (a, b) => a.name.localeCompare(b.name) }[SQ.sort] || (() => 0);
+  return STORE.plugins.filter(p => {
+    if (SQ.cat && p.category !== SQ.cat) return false;
+    if (SQ.src && p.catalog_key !== SQ.src) return false;
+    if (SQ.kind === 'server' && !(p.adds && p.adds.server)) return false;
+    if (SQ.kind === 'client' && !(p.adds && !p.adds.server)) return false;
+    if (SQ.fits && p.compat.level === 'block') return false;
+    const hay = [p.name, p.description, p.author, p.id, storeCat(p.category), ...(p.tags || [])].join(' ').toLowerCase();
+    return words.every(w => hay.includes(w));
+  }).sort(rank);
+}
+function storeCard(p) {
+  const badge = p.installed ? (p.installed.update ? `<span class="badge info">Update: ${esc(p.version)}</span>` : `<span class="badge ok">Installed</span>`)
+    : p.compat.level === 'block' ? '<span class="badge warn">Needs a newer Axdio</span>' : '';
+  const meta = [storeCat(p.category), p.version, p.official ? '' : p.catalog].filter(Boolean).map(esc).join(' · ');
+  return `<a class="store-card" href="#/store/${encodeURIComponent(p.key)}">${storeIcon(p)}<span class="sc-b"><span class="sc-t">${esc(p.name)}</span>
+    ${p.author ? `<span class="sc-a">by ${esc(p.author)}</span>` : ''}<span class="sc-d">${esc(p.description || '')}</span>
+    <span class="sc-m"><span class="dim">${meta}</span>${badge}</span></span></a>`;
+}
+function drawStoreBody() {
+  const body = $('#store-body'); if (!body) return;
+  const filtered = !!(SQ.q || SQ.cat || SQ.src || SQ.kind || SQ.fits);
+  const errs = STORE.sources.filter(s => s.enabled && s.error).map(s => `<div class="callout" style="margin:0 0 16px"><span>Couldn't look at ${s.official ? "Axdio's catalog" : esc(s.name)} just now: ${esc(s.error)}${s.count ? ' The Store shows what it had last time.' : ''}</span></div>`).join('');
+  if (!STORE.plugins.length) {
+    const off = STORE.sources.find(s => s.official && !s.enabled);
+    body.innerHTML = errs + `<section class="card"><div class="empty" style="padding:40px 22px">There's nothing in the Store yet.${off ? ` <button class="link" data-act="store-src" data-key="official" data-on="1">Turn on Axdio's catalog</button> or add a catalog below.` : ' Add a catalog below.'}</div></section>`;
+    return;
+  }
+  const list = storeMatches();
+  if (filtered) {
+    body.innerHTML = errs + `<div class="store-h"><h2>${list.length ? plural(list.length, 'plugin') : 'No plugins match'}</h2><button class="link" data-act="store-clear">Clear search and filters</button></div>
+      ${list.length ? `<div class="store-grid">${list.map(storeCard).join('')}</div>` : '<section class="card"><div class="empty">Try other words, or another category.</div></section>'}`;
+    return;
+  }
+  const featured = STORE.plugins.filter(p => p.featured).slice(0, 6);
+  const cats = STORE.categories.filter(c => c.count);
+  body.innerHTML = errs
+    + (featured.length ? `<div class="store-h"><h2>Featured</h2></div><div class="store-grid">${featured.map(storeCard).join('')}</div>` : '')
+    + (cats.length > 1 ? `<div class="store-h"><h2>Categories</h2></div><div class="chips">${cats.map(c => `<button class="chip" data-act="store-cat" data-cat="${esc(c.id)}">${esc(c.label)} <span class="dim">${nf(c.count)}</span></button>`).join('')}</div>` : '')
+    + `<div class="store-h"><h2>All plugins</h2><span class="sub">${plural(list.length, 'plugin')}</span></div><div class="store-grid">${list.map(storeCard).join('')}</div>`;
+}
+function drawStoreSources() {
+  const box = $('#store-sources'); if (!box) return;
+  box.innerHTML = `<section class="card" style="margin-top:28px"><div class="card-h store-src-h"><h2>Catalogs</h2><button class="btn ghost sm" data-act="store-refresh">${ic('refresh', 'sm')}Look again</button><button class="btn ghost sm" data-act="plug-cat-add">${ic('plus', 'sm')}Add a catalog</button></div>
+    <p class="desc">Where the Store's plugins come from. Axdio's own catalog is kept in Axdio's repository on GitHub; anyone can publish a catalog of their own as a .json file. Nobody checks the plugins in them, Axdio's makers included, so install only what you trust.</p>
+    <div class="card-b flush list">${STORE.sources.map(s => `<div class="li"><div class="grow"><div class="t">${s.official ? "Axdio's catalog <span class=\"badge\">Official</span>" : esc(s.name)}</div>
+      <div class="s mono ell" style="font-size:12px">${esc(s.url)}</div>
+      <div class="s ${s.error && s.enabled ? '' : 'dim'}" style="font-size:12px${s.error && s.enabled ? ';color:#f87171' : ''}">${!s.enabled ? 'Turned off' : s.error ? esc(s.error) : s.checked ? `${plural(s.count, 'plugin')} · checked ${ago(s.checked)}` : 'Not looked at yet'}</div></div>
+      <label class="toggle" title="${s.enabled ? 'Turn off' : 'Turn on'}"><input type="checkbox" data-store-src="${esc(s.key)}"${s.enabled ? ' checked' : ''} aria-label="Show plugins from ${esc(s.official ? "Axdio's catalog" : s.name)}"><span></span></label>
+      ${s.official ? '' : `<button class="icon-btn" data-act="store-src-rm" data-key="${esc(s.key)}" aria-label="Remove catalog">${ic('close')}</button>`}</div>`).join('')}</div></section>`;
+}
+async function storeSourceSet(key, on) {
+  const s = STORE.sources.find(x => x.key === key); if (!s) return;
+  const d = await api('/api/admin/v2/plugins/catalogs', { url: s.url, official: s.official, enabled: on });
+  STORE = d.store; STORE_AT = Date.now();
+  if (!STORE.sources.some(x => x.key === SQ.src && x.enabled)) SQ.src = '';
+  drawStore();
+  toast(on ? 'Catalog turned on' : 'Catalog turned off');
+}
+document.addEventListener('change', e => {
+  const t = e.target.closest('[data-store-src]');
+  if (t) { storeSourceSet(t.dataset.storeSrc, t.checked).catch(e2 => { t.checked = !t.checked; fail(e2); }); return; }
+  const f = e.target.closest('select[data-sq], input[data-sq="fits"]');
+  if (f) { SQ[f.dataset.sq] = f.type === 'checkbox' ? f.checked : f.value; drawStoreBody(); }
+});
+document.addEventListener('input', e => {
+  const f = e.target.closest('input[data-sq="q"]'); if (!f) return;
+  SQ.q = f.value; drawStoreBody();
+});
+
+/* A plugin's page in the Store */
+function drawStoreDetail(root, key) {
+  const p = STORE.plugins.find(x => x.key === key);
+  if (!p) { root.innerHTML = `<a class="store-back" href="#/store">${ic('back', 'sm')}Plugin Store</a><section class="card"><div class="empty" style="padding:40px 22px">That plugin isn't in the Store any more. Its catalog may have dropped it, or been turned off.</div></section>`; return; }
+  const j = STORE.job, running = j.state === 'running', mine = p.id && j.plugin === p.id && (running || (j.state === 'error' && Date.now() / 1000 - j.started < 900));
+  const inst = p.installed, block = p.compat.level === 'block';
+  let btns;
+  if (running && mine) btns = `<span class="muted" style="font-size:13px">${esc(j.message)}</span>`;
+  else if (!inst) btns = `<button class="btn primary" data-act="store-install" data-key="${esc(p.key)}"${running || block ? ' disabled' : ''}>${ic('download', 'sm')}Install…</button>`;
+  else btns = `${inst.update ? `<button class="btn primary" data-act="store-update" data-key="${esc(p.key)}"${running || block ? ' disabled' : ''}>Update to ${esc(p.version)}</button>` : ''}
+    <button class="btn ghost" data-act="store-onoff" data-key="${esc(p.key)}"${running ? ' disabled' : ''}>${inst.enabled ? 'Turn off' : 'Turn on'}</button>
+    <button class="btn ghost danger" data-act="store-remove" data-key="${esc(p.key)}"${running ? ' disabled' : ''}>Remove…</button>`;
+  const state = inst ? (!inst.enabled ? `<span class="badge">Installed, turned off</span>` : inst.error ? '<span class="badge bad">Installed, not working</span>' : `<span class="badge ok">Installed ${esc(inst.version)}</span>`) : '';
+  const does = storeDoes(p.adds);
+  const home = p.homepage ? `<a class="link" href="${esc(p.homepage)}" target="_blank" rel="noopener noreferrer">${esc(p.homepage.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : '';
+  const srcLink = /^https?:\/\//.test(p.source) ? `<a class="link" href="${esc(p.source)}" target="_blank" rel="noopener noreferrer">${esc(p.source.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : `<span class="mono">${esc(p.source)}</span>`;
+  const works = p.axdio ? `Axdio ${esc(p.axdio)}${p.axdio_max ? ` to ${esc(p.axdio_max)}` : ' and newer'}` : p.axdio_max ? `Up to Axdio ${esc(p.axdio_max)}` : 'Not given';
+  const kv = [['Version', esc(p.version || '—')], p.updated && ['Updated', esc(storeDate(p.updated))], ['Category', `<button class="link" data-act="store-cat" data-cat="${esc(p.category)}">${esc(storeCat(p.category))}</button>`],
+    p.license && ['License', esc(p.license)], p.size && ['Download', fmtBytes(p.size)], ['Works with', `${works}${p.compat.level === 'ok' ? '' : ` <span class="badge ${block ? 'warn' : ''}">${block ? 'Not this server' : 'Maybe not this one'}</span>`}`],
+    ['Catalog', `${p.official ? "Axdio's catalog <span class=\"badge\">Official</span>" : esc(p.catalog)}${p.also_in.length ? `<div class="dim" style="font-size:12px">Also in ${p.also_in.map(esc).join(', ')}</div>` : ''}`],
+    home && ['Website', home], ['Installs from', srcLink], p.id && ['Id', `<span class="mono">${esc(p.id)}</span>`]].filter(Boolean);
+  const versions = p.versions.length ? p.versions : p.version ? [{ version: p.version, date: p.updated, notes: '' }] : [];
+  root.innerHTML = `<a class="store-back" href="#/store">${ic('back', 'sm')}Plugin Store</a>
+    <section class="card store-hero"><div class="store-head">${storeIcon(p, 72)}<div class="grow"><h2>${esc(p.name)}</h2>
+      <div class="muted" style="font-size:13px">${[p.author && `by ${esc(p.author)}`, esc(storeCat(p.category)), p.version && esc(p.version)].filter(Boolean).join(' · ')}</div>
+      ${state || (p.tags && p.tags.length) ? `<div class="row wrap" style="gap:6px;margin-top:8px">${state}${(p.tags || []).map(t => `<span class="badge">${esc(t)}</span>`).join('')}</div>` : ''}</div>
+      <div class="row wrap store-acts">${btns}</div></div>
+      ${p.description ? `<p class="desc" style="padding-bottom:0">${esc(p.description)}</p>` : ''}
+      <div class="card-b">
+        ${p.compat.level !== 'ok' ? `<div class="callout ${block ? 'bad' : ''}" style="margin:0 0 12px"><span>${esc(p.compat.why)}</span></div>` : ''}
+        ${inst && !inst.same_source ? `<p class="muted" style="font-size:13px;margin-bottom:8px">The installed copy came from ${esc(inst.source)}, not from this catalog.</p>` : ''}
+        ${inst && inst.error ? `<p class="plug-err">It's installed, but it couldn't be started: ${esc(inst.error)}</p>` : ''}
+        ${mine ? plugLog(j) : ''}${mine && j.state === 'error' ? `<p class="plug-err" style="margin-top:10px">${esc(j.message)}</p>` : ''}
+        ${inst ? `<a class="link" href="#/plugins" style="font-size:13px">Settings and updates are on the Plugins page</a>` : ''}
+      </div></section>
+    ${p.screenshots.length ? `<div class="store-shots">${p.screenshots.map((u, i) => `<button class="store-shot" data-act="store-shot" data-key="${esc(p.key)}" data-i="${i}" aria-label="Screenshot ${i + 1}"><img src="${esc(storeImg(u))}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
+    <div class="store-cols"><div class="stack">
+      <section class="card"><div class="card-h"><h2>About</h2><span class="sub" id="st-readme-link"></span></div><div class="card-b"><div class="md" id="st-readme"><p class="muted">Loading…</p></div></div></section>
+      ${versions.length ? `<section class="card"><div class="card-h"><h2>Versions</h2></div><div class="card-b flush list">${versions.map(v => `<div class="li" style="align-items:flex-start"><div class="grow">
+        <div class="t">${esc(v.version)}${v.version === p.version ? ' <span class="badge">Newest</span>' : ''}${inst && inst.version === v.version ? ' <span class="badge ok">Installed</span>' : ''}<span class="dim" style="font-weight:500;font-size:12.5px;margin-left:8px">${esc(storeDate(v.date))}</span></div>
+        ${v.notes ? `<div class="notes" style="margin-top:4px">${mdLite(v.notes)}</div>` : ''}${v.axdio ? `<div class="s dim">Needs Axdio ${esc(v.axdio)}</div>` : ''}</div></div>`).join('')}</div></section>` : ''}
+    </div><div class="stack">
+      <section class="card"><div class="card-h"><h2>Details</h2></div><div class="card-b"><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div></section>
+      <section class="card"><div class="card-h"><h2>What it can do</h2></div><div class="card-b">
+        ${does.length ? `<ul class="plug-does" style="margin-top:0">${does.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p class="muted" style="font-size:13px">${p.adds ? 'Nothing beyond what it shows.' : "Its catalog doesn't say. Axdio shows what it adds before it's installed."}</p>`}
+        <p class="dim" style="font-size:12.5px;margin-top:12px">Plugins run with full access to this server, and their scripts run in listeners' browsers. Install only plugins you trust.</p></div></section>
+    </div></div>`;
+  api(`/api/admin/v2/plugins/store/${encodeURIComponent(p.key)}/readme`).then(r => {
+    const box = $('#st-readme'); if (!box) return;
+    box.innerHTML = r.text ? mdSafe(r.text, r.links, p.name) : `<p class="muted">${esc(p.description || 'No README.')}</p>`;
+    if (r.text && r.url) $('#st-readme-link').innerHTML = `<a class="link" href="${esc(r.links + r.url.split('/').pop())}" target="_blank" rel="noopener noreferrer">README</a>`;
+  }, e => { const box = $('#st-readme'); if (box) box.innerHTML = `<p class="muted">${esc(p.description || '')}</p><p class="dim" style="font-size:12.5px">Couldn't load its README: ${esc(e.message)}</p>`; });
+}
+// READMEs are someone else's text: everything is escaped, then a small part of Markdown is drawn. No HTML from it is
+// kept, links open elsewhere, and pictures are links (they would come from someone else's server).
+function mdSafe(src, linkBase, title) {
+  const href = u => { try { const x = new URL(u, linkBase); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch (e) { return ''; } };
+  const inline = t => {
+    const code = [];
+    t = t.replace(/`([^`]+)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
+    t = t.replace(/<\/?[a-zA-Z][^>]*>/g, '');
+    t = esc(t);
+    t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, alt, u) => { const h = href(u.replace(/&amp;/g, '&')); return h ? `<a class="link" href="${esc(h)}" target="_blank" rel="noopener noreferrer">${alt || 'Picture'}</a>` : alt; });
+    t = t.replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_, txt, u) => { if (u.startsWith('#')) return txt; const h = href(u.replace(/&amp;/g, '&')); return h ? `<a class="link" href="${esc(h)}" target="_blank" rel="noopener noreferrer">${txt}</a>` : txt; });
+    t = t.replace(/&lt;(https?:\/\/[^\s&]+)&gt;/g, (_, u) => `<a class="link" href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+    t = t.replace(/\*\*(.+?)\*\*|__(.+?)__/g, (_, a, b) => `<b>${a || b}</b>`).replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\*)/g, '$1<i>$2</i>').replace(/(^|\W)_([^_\s][^_]*?)_(?!\w)/g, '$1<i>$2</i>');
+    return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(code[+i])}</code>`);
+  };
+  const lines = String(src).replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n');
+  const out = []; let para = [], list = null, i = 0;
+  const flush = () => { if (para.length) out.push(`<p>${inline(para.join(' '))}</p>`); para = []; if (list) { out.push(`<${list.tag}>${list.items.map(x => `<li>${inline(x)}</li>`).join('')}</${list.tag}>`); list = null; } };
+  while (i < lines.length) {
+    const l = lines[i];
+    const fence = l.match(/^\s*(```|~~~)/);
+    if (fence) { flush(); const buf = []; i++; while (i < lines.length && !lines[i].trim().startsWith(fence[1])) buf.push(lines[i++]); i++; out.push(`<pre class="code-block">${esc(buf.join('\n'))}</pre>`); continue; }
+    const h = l.match(/^(#{1,6})\s+(.*?)\s*#*$/);
+    if (h) { flush(); if (!(out.length === 0 && h[1].length === 1 && h[2].trim().toLowerCase().startsWith(String(title).toLowerCase()))) out.push(`<h${Math.min(6, h[1].length + 2)}>${inline(h[2])}</h${Math.min(6, h[1].length + 2)}>`); i++; continue; }
+    if (/^\s*\|/.test(l)) {
+      flush(); const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) { if (!/^\s*\|[\s:|-]+\|?\s*$/.test(lines[i])) rows.push(lines[i].trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())); i++; }
+      out.push(`<div class="table-wrap"><table>${rows.map((r, n) => `<tr>${r.map(c => n ? `<td>${inline(c)}</td>` : `<th>${inline(c)}</th>`).join('')}</tr>`).join('')}</table></div>`);
+      continue;
+    }
+    const li = l.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+    if (li) { const tag = /\d/.test(li[1]) ? 'ol' : 'ul'; if (para.length || (list && list.tag !== tag)) flush(); list = list || { tag, items: [] }; list.items.push(li[2]); i++; continue; }
+    if (list && /^\s{2,}\S/.test(l)) { list.items[list.items.length - 1] += ' ' + l.trim(); i++; continue; }
+    const q = l.match(/^\s*>\s?(.*)$/);
+    if (q) { flush(); const buf = []; while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, '')); out.push(`<blockquote>${inline(buf.join(' '))}</blockquote>`); continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); out.push('<hr>'); i++; continue; }
+    if (!l.trim()) { flush(); i++; continue; }
+    if (list) flush();
+    para.push(l.trim()); i++;
+  }
+  flush();
+  return out.join('') || '<p class="muted">No README.</p>';
+}
+function storeShot(p, i) {
+  const back = document.createElement('div');
+  back.className = 'modal-back store-lightbox';
+  back.innerHTML = `<div class="store-big" role="dialog" aria-modal="true" aria-label="Screenshot ${i + 1} of ${p.screenshots.length}"><img src="${esc(storeImg(p.screenshots[i]))}" alt="">
+    <div class="row" style="justify-content:center;margin-top:12px">${p.screenshots.length > 1 ? `<button class="btn ghost sm" data-d="-1">Previous</button><span class="muted" style="font-size:13px">${i + 1} of ${p.screenshots.length}</span><button class="btn ghost sm" data-d="1">Next</button>` : ''}<button class="btn ghost sm" data-x>Close</button></div></div>`;
+  const close = () => { back.remove(); document.removeEventListener('keydown', key, true); };
+  const step = d => { close(); storeShot(p, (i + d + p.screenshots.length) % p.screenshots.length); };
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'ArrowRight' && p.screenshots.length > 1) step(1); else if (e.key === 'ArrowLeft' && p.screenshots.length > 1) step(-1); };
+  back.addEventListener('click', e => { const d = e.target.closest('[data-d]'); if (d) step(+d.dataset.d); else if (e.target === back || e.target.closest('[data-x]')) close(); });
+  document.addEventListener('keydown', key, true);
+  $('#layer').appendChild(back);
+  back.querySelector('button').focus();
+}
+async function storeAction(act, b) {
+  const p = STORE && STORE.plugins.find(x => x.key === b.dataset.key);
+  switch (act) {
+    case 'store-cat': SQ.cat = b.dataset.cat; SQ.q = ''; if (ST.page !== 'store') go('store'); else drawStore(); break;
+    case 'store-clear': Object.assign(SQ, { q: '', cat: '', src: '', kind: '', fits: false }); drawStore(); break;
+    case 'store-refresh': b.disabled = true; try { await loadStore(true); drawStore(); toast('Catalogs looked at again'); } catch (e) { fail(e); b.disabled = false; } break;
+    case 'store-src': storeSourceSet(b.dataset.key, b.dataset.on === '1').catch(fail); break;
+    case 'store-src-rm': {
+      const s = STORE.sources.find(x => x.key === b.dataset.key); if (!s) break;
+      if (!(await confirmDlg(`Remove ${s.name || 'this catalog'}?`, 'Its plugins leave the Store. Plugins you installed from it stay installed.', 'Remove'))) break;
+      try { await api('/api/admin/v2/plugins/catalogs', { url: s.url, remove: true }); await loadStore(); drawStore(); toast('Catalog removed'); } catch (e) { fail(e); }
+      break;
+    }
+    case 'store-shot': if (p) storeShot(p, +b.dataset.i); break;
+    case 'store-install': if (p) addPluginDialog({ link: p.source, auto: true, stay: true }); break;
+    case 'store-update':
+      if (!p) break;
+      if (p.installed.same_source) api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { action: 'update' }).then(() => loadStore().then(drawStore), fail);
+      else addPluginDialog({ link: p.source, auto: true, stay: true });
+      break;
+    case 'store-onoff':
+      if (!p) break;
+      try {
+        await api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { enabled: !p.installed.enabled });
+        await loadConfig().catch(() => {}); loadPluginPages().then(renderNav);
+        await loadStore(); drawStore(); toast(p.installed.enabled ? 'Turned off' : 'Turned on');
+      } catch (e) { fail(e); }
+      break;
+    case 'store-remove':
+      if (p) { await removePluginDialog({ id: p.id, name: p.name, data_bytes: 0 }); setTimeout(() => loadStore().then(drawStore).catch(() => {}), 400); }
+      break;
+  }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act^="store-"]'); if (!b) return;
+  e.preventDefault();
+  storeAction(b.dataset.act, b);
+});
 
 /* Updates: new versions of Axdio, installed from here when the container can reach Docker */
 function mdLite(text) {
@@ -1504,14 +1787,7 @@ document.addEventListener('click', async e => {
       break;
     case 'plug-add': addPluginDialog(); break;
     case 'plug-more': pluginMenu(b); break;
-    case 'plug-avail': { const p = PLUG && PLUG.available[+b.dataset.i]; if (p) addPluginDialog({ link: p.source, auto: true }); break; }
     case 'plug-cat-add': addCatalogDialog(); break;
-    case 'plug-cat-rm': {
-      const c = PLUG && PLUG.catalogs[+b.dataset.i]; if (!c) break;
-      if (!(await confirmDlg(`Remove ${c.name || 'this catalog'}?`, 'Its plugins stop showing up here. Plugins you installed from it stay installed.', 'Remove'))) break;
-      api('/api/admin/v2/plugins/catalogs', { url: c.url, remove: true }).then(loadPlugins, fail);
-      break;
-    }
     case 'plug-do': {
       const p = PLUG && PLUG.plugins.find(x => x.id === b.dataset.id); if (!p) break;
       const a = b.dataset.a;
