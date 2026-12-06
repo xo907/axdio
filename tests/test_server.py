@@ -1751,6 +1751,49 @@ def register(api):
         self.assertEqual(e(self.gh_repo("a/b"), {"api": "9"}, [])["api"], 9)
         self.assertEqual(server.store_compat(e(self.gh_repo("a/b"), {"api": 9}, []))["level"], "block")
 
+    def test_versions_compare_like_people_read_them(self):
+        V = server._vtuple
+        self.assertEqual(V("1.2"), V("1.2.0")); self.assertEqual(V("v1.2.0"), V("1.2.0")); self.assertEqual(V("1.0.0+build.5"), V("1.0.0"))
+        self.assertGreater(V("1.10.0"), V("1.9.0")); self.assertGreater(V("2.33.0"), V("2.12.0"))
+        # A test version comes before its release, in the order they're made; after the release before it.
+        order = ["1.2.9", "2.0.0.dev1", "2.0.0a1", "2.0.0-beta.2", "2.0.0-beta.10", "2.0.0rc1", "2.0.0", "2.0.0.post1", "2.0.1"]
+        self.assertEqual(sorted(reversed(order), key=V), order)
+        self.assertLess(V(""), V("0.1")); self.assertLess(V("nightly"), V("1.0"))
+        self.assertTrue(server._test_version("2.0.0-rc.1")); self.assertFalse(server._test_version("2.0.0")); self.assertFalse(server._test_version("nightly"))
+        # Updates: a release after its release candidate is one; the same version written shorter isn't.
+        gh = {"source": {"type": "github"}}
+        self.assertTrue(server.has_update(dict(gh, version="2.0.0-rc.1"), {"version": "2.0.0"}))
+        self.assertFalse(server.has_update(dict(gh, version="1.2"), {"version": "1.2.0"}))
+        self.assertTrue(server.has_update({"source": {"type": "pypi"}, "version": "1.0.0rc1"}, {"version": "1.0.0"}))
+        self.assertFalse(server.has_update({"source": {"type": "pypi"}, "version": "1.0.0"}, {"version": "1.0.0rc1"}))
+
+    def test_catalog_entries_in_both_formats(self):
+        base = "https://cat.example.com/x/plugins.json"
+        # The first format: just what's needed to install it.
+        old = server.catalog_entry({"id": "lyrics", "name": "Lyrics", "description": "Old format.", "source": "https://github.com/someone/lyrics"}, base)
+        self.assertEqual((old["id"], old["version"], old["versions"], old["adds"], old["category"], old["sha256"], old["icon"]), ("lyrics", "", [], None, "other", "", ""))
+        self.assertEqual(server.store_compat(old)["level"], "ok")
+        for bad in ({"name": "No source"}, {"source": "https://github.com/a/b"}, {"name": "Bad", "source": "ftp://x"}, "junk", None):
+            self.assertIsNone(server.catalog_entry(bad, base), bad)
+        # The second: versions in version order (1.10 after 1.9); the newest release is its version, not a test version.
+        p = {"id": "b", "name": "B", "source": "b.zip", "axdio": "2.12.0", "versions": [
+            {"version": "2.0.0-beta.1", "date": "2026-12-01", "source": "b-2b1.zip"},
+            {"version": "1.9.0", "date": "2026-11-01", "source": "b-19.zip", "sha256": "9" * 64},
+            {"version": "1.10.0", "date": "2026-11-15", "source": "b.zip", "axdio": "99.0.0"},
+            {"date": "2026-01-01"}, "junk"]}
+        e = server.catalog_entry(p, base)
+        self.assertEqual([(v["version"], v["test"]) for v in e["versions"]], [("2.0.0-beta.1", True), ("1.10.0", False), ("1.9.0", False)])
+        self.assertEqual((e["version"], e["updated"]), ("1.10.0", "2026-11-15"))
+        self.assertEqual(e["versions"][2]["source"], "https://cat.example.com/x/b-19.zip")
+        # Installing: its newest needs a newer Axdio, so the newest that works here (never the test version).
+        src, sha, want, info = server.store_download(e)
+        self.assertEqual((src["url"], sha, want, info["version"], info["newest"]), ("https://cat.example.com/x/b-19.zip", "9" * 64, None, "1.9.0", False))
+        # The test version can still be picked by hand.
+        self.assertEqual(server.store_download(e, "2.0.0-beta.1")[3]["version"], "2.0.0-beta.1")
+        # Only test versions: the newest of them.
+        e = server.catalog_entry({"name": "C", "source": "c.zip", "versions": [{"version": "1.0.0-rc.1"}, {"version": "1.0.0-rc.2"}]}, base)
+        self.assertEqual(e["version"], "1.0.0-rc.2")
+
     def test_store_pictures_come_through_the_server_and_only_from_catalogs(self):
         a = self.admin()
         self.store_setup()
@@ -1825,7 +1868,19 @@ def register(api):
         self.assertEqual(self.wait_job(a)["job"]["state"], "done")
         self.assertEqual(server.plugin_record("hello")["version"], "1.0.0")
         st = {p["key"]: p for p in a.get("/api/admin/v2/plugins/store").get_json()["plugins"]}
-        self.assertEqual((st["hello"]["installed"]["version"], st["hello"]["installed"]["update"]), ("1.0.0", True))
+        self.assertEqual((st["hello"]["installed"]["version"], st["hello"]["installed"]["update"], st["hello"]["installed"]["same_source"]), ("1.0.0", True, True))
+        # The Plugins page and its update centre know of the newer version too (1.0.0's own download never changes),
+        # and Update takes the catalog's newest download, checked against its checksum.
+        server.plugins_check_latest()
+        pl = {p["id"]: p for p in a.get("/api/admin/v2/plugins").get_json()["plugins"]}["hello"]
+        self.assertEqual((pl["update"], pl["latest"], pl["update_info"]["to"], pl["update_info"]["checked"]), (True, "1.1.0", "1.1.0", True))
+        r = a.post("/api/admin/v2/plugins/hello", json={"action": "update"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(self.wait_job(a)["job"]["state"], "done")
+        rec = server.plugin_record("hello")
+        self.assertEqual((rec["version"], rec["source"]["url"]), ("1.1.0", base + "packages/hello.zip"))
+        server.plugins_check_latest()
+        self.assertFalse({p["id"]: p for p in a.get("/api/admin/v2/plugins").get_json()["plugins"]}["hello"]["update"])
         # A repository's older version comes from its tag, checked against that version's checksum.
         r = ins("repo-plug", version="1.0.0")
         self.assertEqual(r.status_code, 400); self.assertIn("checksum", r.get_json()["error"])

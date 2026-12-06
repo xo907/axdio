@@ -42,8 +42,29 @@ def add_plugin_paths():
     for d in plugin_site_dirs():
         if d not in sys.path: site.addsitedir(d)
 add_plugin_paths()
+_VPRE_RE = re.compile(r"[-_.]?(a|alpha|b|beta|c|rc|pre|preview|dev)[-_.]?(\d*)", re.I)
 def _vtuple(v):
-    return tuple(int(x) for x in re.findall(r"\d+", v or ""))
+    """A version as something to compare: "1.2" is "1.2.0" (and "v1.2.0"), a test version ("2.0.0-beta.2",
+    "2.0.0rc1") comes before its release, and build notes after "+" don't count."""
+    s = str(v or "").strip()
+    m = re.match(r"[vV]?(\d+(?:\.\d+)*)(.*)", s)
+    if not m:                       # no version at its start: its numbers, as before
+        return tuple(int(x) for x in re.findall(r"\d+", s))
+    nums = [int(x) for x in m.group(1).split(".")]
+    nums += [0] * (6 - len(nums))
+    rest = m.group(2).split("+", 1)[0].strip()
+    if not rest: return (*nums, 2)
+    post = re.fullmatch(r"[-_.]?(post|r|rev|p)[-_.]?(\d*)", rest, re.I)
+    if post: return (*nums, 3, int(post.group(2) or 0))
+    pre = _VPRE_RE.match(rest)
+    order = {"dev": 0, "a": 1, "alpha": 1, "pre": 1, "preview": 1, "b": 2, "beta": 2, "c": 3, "rc": 3}
+    if pre: return (*nums, 1, order[pre.group(1).lower()], int(pre.group(2) or 0), *(int(x) for x in re.findall(r"\d+", rest[pre.end():])))
+    return (*nums, 1, 4, *(int(x) for x in re.findall(r"\d+", rest)))     # another test version, like "-nightly"
+
+def _test_version(v):
+    """Whether a version is a test one (beta, release candidate…), not a release."""
+    t = _vtuple(v)
+    return len(t) > 6 and t[6] == 1 and bool(re.match(r"[vV]?\d", str(v or "").strip()))
 import queue
 
 # --- Plugin events and filters (the PLUGINS section near the end of this file has the rest) ---
@@ -10938,8 +10959,31 @@ def source_latest(rec):
         return {"version": v or None, "ref": _folder_signature(path)}
     return None
 
+def store_moved_on(pid, rec, entries=None):
+    """For a plugin installed from the download a catalog gives for one of its older versions (picked in the Store):
+    (its Store entry, store_download() of the newest version that works here) when that is newer, else None.
+    Its own link never changes, so without this it would never hear of a newer version."""
+    src = (rec or {}).get("source") or {}
+    if src.get("type") != "url" or not pid: return None
+    try: entries = store_entries() if entries is None else entries
+    except Exception: return None
+    for e in entries:
+        if e.get("id") != pid: continue
+        srcs = []
+        for v in e.get("versions") or []:
+            try: srcs.append(parse_source(v["source"])) if v.get("source") else None
+            except ValueError: pass
+        if src not in srcs: continue
+        try: dl = store_download(e)
+        except Exception: return None              # e.g. its newer versions need a newer Axdio
+        if dl[0] != src and _vtuple(dl[3]["version"]) > _vtuple(rec.get("version")): return e, dl
+        return None
+    return None
+
 def has_update(rec, latest):
     if not rec or not latest or not isinstance(latest, dict): return False
+    if latest.get("store") and latest.get("version"):           # see store_moved_on()
+        return _vtuple(latest["version"]) > _vtuple(rec.get("version"))
     if (rec.get("source") or {}).get("type") in REPO_SITES and not latest.get("branch") and latest.get("version"):
         return _vtuple(latest["version"]) > _vtuple(rec.get("version"))
     if (rec.get("source") or {}).get("type") == "pypi":
@@ -11156,9 +11200,14 @@ def _update_plugin(pid, reinstall=False):
         v = rec.get("version") if reinstall else None
         return _install_pypi(src, v)
     want = None
+    moved = None if reinstall else store_moved_on(pid, rec)
+    if moved:                       # installed from an older version's own download: the catalog's newest that works here
+        src, sha, want, _ = moved[1]
+        token = None
+        if src["type"] == "pypi": return _install_pypi(src, None)
     if src["type"] in REPO_SITES and reinstall and rec.get("ref"): want = {"ref": rec["ref"]}
     if src["type"] in REPO_SITES and not want and not src.get("branch"): want = repo_latest(src, token)
-    sha = update_checksum(pid, src, want)
+    if not moved: sha = update_checksum(pid, src, want)
     stage, root, ref = fetch_plugin(dict(src, id=pid), token, want, sha256=sha)
     try:
         info = inspect_plugin(root, pid)
@@ -11676,6 +11725,7 @@ def _cat_version(v, base):
     if not isinstance(v, dict) or not _cat_str(v.get("version"), 40): return None
     out = {"version": _cat_str(v.get("version"), 40), "date": _cat_str(v.get("date"), 10) if _DATE_RE.fullmatch(_cat_str(v.get("date"), 10)) else "",
            "notes": str(v.get("notes") or "").strip()[:2000], "axdio": _cat_str(v.get("axdio"), 20), "sha256": "", "size": 0, "source": ""}
+    out["test"] = _test_version(out["version"])
     if re.fullmatch(r"[0-9a-fA-F]{64}", str(v.get("sha256") or "")): out["sha256"] = str(v["sha256"]).lower()
     if isinstance(v.get("size"), int) and v["size"] > 0: out["size"] = v["size"]
     if v.get("source"):
@@ -11710,8 +11760,9 @@ def catalog_entry(p, base):
                    {"requires": [_cat_str(r, 80) for r in (a.get("requires") if isinstance(a.get("requires"), list) else [])[:40]]}) if isinstance(a, dict) else None
     out["versions"] = [v for v in (_cat_version(v, base) for v in (p.get("versions") if isinstance(p.get("versions"), list) else [])[:50]) if v]
     out["versions"].sort(key=lambda v: _vtuple(v["version"]), reverse=True)
-    if not out["version"] and out["versions"]: out["version"] = out["versions"][0]["version"]
-    if not out["updated"] and out["versions"]: out["updated"] = out["versions"][0]["date"]
+    if not out["version"] and out["versions"]:      # its newest release; a test version only when there's nothing else
+        out["version"] = next((v["version"] for v in out["versions"] if not _test_version(v["version"])), out["versions"][0]["version"])
+    if not out["updated"] and out["versions"]: out["updated"] = next(v["date"] for v in out["versions"] if v["version"] == out["version"]) or out["versions"][0]["date"]
     return out
 
 def fetch_catalog(url):
@@ -11955,8 +12006,10 @@ def store_entries(st=None):
             e = dict(p, key=key, catalog=s["name"], catalog_key=s["key"], official=s["official"], discovered=s["discovered"], also_in=[], compat=store_compat(p))
             rec = installed.get(p.get("id")) if p.get("id") else None
             if rec:
-                try: same = parse_source(p["source"]) == rec.get("source")
-                except ValueError: same = False
+                same = False                # its main download, or one of its versions' own downloads
+                for u in [p["source"], *(v.get("source") for v in p.get("versions") or [])]:
+                    try: same = same or bool(u) and parse_source(u) == rec.get("source")
+                    except ValueError: pass
                 e["installed"] = {"version": rec.get("version") or "", "enabled": rec.get("enabled", True), "loaded": p["id"] in _plugin_loaded,
                                   "error": _plugin_errors.get(p["id"]), "same_source": same, "source": source_label(rec.get("source")),
                                   "update": bool(p.get("version") and rec.get("version") and _vtuple(p["version"]) > _vtuple(rec["version"]))}
@@ -12001,8 +12054,9 @@ def store_download(e, version=""):
     vs = e.get("versions") or []
     newest = e.get("version") or (vs[0]["version"] if vs else "")
     if not version:                 # the newest version that works here, when the newest one needs a newer Axdio
-        fits = [x for x in vs if not (x.get("axdio") and _vtuple(x["axdio"]) > _vtuple(AXDIO_VERSION))]
-        version = fits[0]["version"] if fits and vs and vs[0]["version"] == newest and fits[0] is not vs[0] else newest
+        upto = [x for x in vs if _vtuple(x["version"]) <= _vtuple(newest) and (x["version"] == newest or not _test_version(x["version"]))]
+        fits = [x for x in upto if not (x.get("axdio") and _vtuple(x["axdio"]) > _vtuple(AXDIO_VERSION))]
+        version = fits[0]["version"] if fits and upto[0]["version"] == newest and fits[0] is not upto[0] else newest
     v = next((x for x in vs if x["version"] == version), None)
     if version != newest and not v: raise ValueError(f"Version {version} of {e['name']} isn't in the Store.")
     compat = store_compat({"axdio": (v or {}).get("axdio") or e.get("axdio"), "axdio_max": e.get("axdio_max"), "api": e.get("api")})
@@ -12841,7 +12895,9 @@ def plugins_check_latest():
     """Look up the newest version of every installed plugin and add-on (and refresh the catalogs)."""
     latest = {}
     for pid, rec in installed_plugins().items():
-        try: latest[pid] = source_latest(rec)
+        try:
+            moved = store_moved_on(pid, rec)
+            latest[pid] = {"version": moved[1][3]["version"], "ref": None, "store": True} if moved else source_latest(rec)
         except Exception as ex: _plugin_log(f"Couldn't check {rec.get('name') or pid}: {ex}")
     for pid, p in list(PLUGIN_CATALOG.items()):
         try: latest[pid] = pypi_latest(p["package"])
@@ -12948,12 +13004,15 @@ def plugin_update_info(view_plugins, st=None):
             compat = store_compat({"axdio": (nv or {}).get("axdio") or (e.get("axdio") if new == e.get("version") else None),
                                    "axdio_max": e.get("axdio_max"), "api": e.get("api")})
         sha = None
-        if rec.get("kind") in ("package", "folder") and src.get("type") in (*REPO_SITES, "url"):
+        moved = store_moved_on(p["id"], rec, entries) if isinstance(latest, dict) and latest.get("store") else None
+        if moved: sha = moved[1][1]
+        elif rec.get("kind") in ("package", "folder") and src.get("type") in (*REPO_SITES, "url"):
             want = latest if src.get("type") in REPO_SITES and isinstance(latest, dict) else None
             try: sha = update_checksum(p["id"], src, want, entries)
             except Exception: sha = None
-        out[p["id"]] = {"to": (e.get("version") or None) if e and same(e) and src.get("type") == "url" else None, "notes": notes[:10], "more_notes": max(0, len(notes) - 10), "checked": bool(sha), "compat": compat,
-                        "catalog": (e or {}).get("catalog") if e and same(e) else None}
+        out[p["id"]] = {"to": moved[1][3]["version"] if moved else (e.get("version") or None) if e and same(e) and src.get("type") == "url" else None,
+                        "notes": notes[:10], "more_notes": max(0, len(notes) - 10), "checked": bool(sha), "compat": compat,
+                        "catalog": moved[0].get("catalog") if moved else (e or {}).get("catalog") if e and same(e) else None}
     return out
 
 _plugin_queue = {"state": "idle", "ids": [], "results": [], "current": None, "stop": False, "started": 0, "who": None}
