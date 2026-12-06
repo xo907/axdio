@@ -1449,7 +1449,7 @@ const SMART_FIELDS = [
   ['played', 'Last played', 'date'], ['liked', 'Liked', 'bool'], ['duration', 'Length in minutes', 'number'], ['format', 'Format', 'format'],
 ];
 const SMART_OPS = {
-  text: [['is', 'is'], ['not', 'is not'], ['has', 'contains'], ['hasnot', "doesn't contain"]],
+  text: [['is', 'is'], ['not', 'is not'], ['has', 'contains'], ['hasnot', "doesn't contain"], ['starts', 'starts with']],
   number: [['is', 'is'], ['not', 'is not'], ['gt', 'more than'], ['lt', 'less than'], ['range', 'between']],
   year: [['is', 'is'], ['not', 'is not'], ['gt', 'after'], ['lt', 'before'], ['range', 'between']],
   decade: [['is', 'is'], ['not', 'is not'], ['gt', 'after'], ['lt', 'before']],
@@ -1556,7 +1556,7 @@ function smartRuleRow(r) {
   else if (kind === 'date') val = r.op === 'never' ? '' : `<span class="smart-unit"><input class="field" data-k="v" type="number" min="1" max="36500" inputmode="numeric" value="${esc(r.v ?? 30)}" aria-label="Days"><span>days</span></span>`;
   else if (kind === 'number') val = `<input class="field" data-k="v" type="number" step="any" inputmode="decimal" value="${esc(r.v ?? '')}" aria-label="Value">${r.op === 'range' ? `<span class="smart-and">and</span><input class="field" data-k="v2" type="number" step="any" inputmode="decimal" value="${esc(r.v2 ?? '')}" aria-label="Up to">` : ''}`;
   else val = `<input class="field" data-k="v" value="${esc(r.v ?? '')}" maxlength="200" aria-label="Value"${r.f === 'genre' ? ' list="sp-genres"' : ''} autocomplete="off">`;
-  return `<div class="smart-rule"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button></div>`;
+  return `<div class="smart-rule"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button><span class="smart-n"></span></div>`;
 }
 function smartRuleOf(row) {
   const g = k => { const e = row.querySelector(`[data-k="${k}"]`); return e ? e.value : ''; };
@@ -1584,7 +1584,11 @@ function smartFormInit(root, id) {
     if (bad) { out.textContent = ''; return; }
     try {
       const r = await Smart.preview(d);
-      if (mine === seq) out.textContent = r.count ? `${count(r.count, 'song')} match right now${r.external ? ` (${r.external} External)` : ''}${r.duration ? ` • ${fmtLong(r.duration)}` : ''}` : 'No songs match right now';
+      if (mine !== seq) return;
+      // With more than one rule, each says how many songs it lets through, so the one leaving songs out is easy to spot.
+      const rows = [...rules.querySelectorAll('.smart-rule')], per = r.per_rule || [];
+      rows.forEach((row, i) => { const n = row.querySelector('.smart-n'); if (n) n.textContent = rows.length > 1 && per[i] != null ? (per[i] ? `${count(per[i], 'song')} ${per[i] === 1 ? 'matches' : 'match'}` : 'No songs match') + ' this rule on its own' : ''; });
+      out.textContent = r.count ? `${count(r.count, 'song')} ${r.count === 1 ? 'matches' : 'match'} right now${r.external ? ` (${r.external} External)` : ''}${r.duration ? ` • ${fmtLong(r.duration)}` : ''}` : 'No songs match right now';
     } catch (e) { if (mine === seq) out.textContent = ''; }
   }, 350);
   const redraw = (row, keep) => {

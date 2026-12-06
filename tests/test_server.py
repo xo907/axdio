@@ -4211,6 +4211,108 @@ class TestSmartPlaylists(Social):
         self.assertFalse(any(p["name"] == "Nineties" for p in call("getPlaylists")["playlists"]["playlist"]))
 
 
+class TestSmartPlaylistRules(Social):
+    """Every rule against a small library with the tags real libraries have: featured artists, accents, punctuation,
+    hyphenated and multi-genre tags, songs without a year on an album that has one, lengths in minutes."""
+    SONGS = {
+        "st/get-lucky.mp3": dict(title="Get Lucky", artist="Daft Punk feat. Pharrell Williams", album="Random Access Memories",
+                                 genre="Electronic; Disco", date="2013-05-17", duration=248.0),
+        "st/formation.mp3": dict(title="Formation", artist="Beyoncé", album="Lemonade", genre="R&B", date="2016", duration=206.0),
+        "st/hells-bells.flac": dict(title="Hells Bells", artist="AC/DC", album="Back in Black", genre="Hard Rock", date="1980", duration=312.0),
+        "st/ms-jackson.mp3": dict(title="Ms. Jackson", artist="Outkast", album="Stankonia", genre="Hip-Hop", date="2000", duration=270.0),
+        "st/ms-fat-booty.mp3": dict(title="Ms. Fat Booty", artist="Mos Def", album="Black on Both Sides", genre=" hip  hop ", date="", duration=223.0),
+        "st/umi-says.mp3": dict(title="Umi Says", artist="Mos Def", album="Black on Both Sides", genre="Hip Hop", date="1999-10-12", duration=305.0),
+        "st/mrs-robinson.mp3": dict(title="Mrs. Robinson", artist="Simon & Garfunkel", album="Bookends", genre="", date="1968", duration=240.0),
+        "st/dont-stop.mp3": dict(title="Don’t Stop Me Now", artist="Queen", album="Jazz", genre="Rock", date="1978-01-26", duration=200.0),
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("ruler")
+        for rel, d in self.SONGS.items():
+            server.library_cache_data[rel] = dict(d, mtime=time.time() - 86400, track_number="1")
+        server.rebuild_in_memory_tree()
+
+    def tearDown(self):
+        for rel in self.SONGS: server.library_cache_data.pop(rel, None)
+        server.rebuild_in_memory_tree()
+
+    def got(self, *rules, match="all"):
+        pl, err = server.smart_clean({"name": "T", "rules": list(rules), "match": match, "ext": False})
+        self.assertIsNone(err, rules)
+        return {Path(x).stem for x in server.smart_songs("ruler", pl) if x in self.SONGS}
+
+    def test_rule_table(self):
+        T = lambda f, op, v, **x: dict(f=f, op=op, v=v, **x)
+        table = [
+            # featured and joint artists count as the song's artists, both ways
+            (T("artist", "is", "pharrell williams"), {"get-lucky"}),
+            (T("artist", "is", "Daft Punk"), {"get-lucky"}),
+            (T("artist", "is", "daft punk feat. pharrell williams"), {"get-lucky"}),
+            (T("artist", "not", "Pharrell Williams"), set(self.stems) - {"get-lucky"}),
+            (T("artist", "hasnot", "pharrell"), set(self.stems) - {"get-lucky"}),
+            (T("artist", "is", "Garfunkel"), {"mrs-robinson"}),
+            # accents, case, punctuation and spacing don't matter
+            (T("artist", "is", "beyonce"), {"formation"}),
+            (T("artist", "is", "ACDC"), {"hells-bells"}),
+            (T("artist", "is", "ac dc"), {"hells-bells"}),
+            (T("title", "is", "dont stop me now"), {"dont-stop"}),
+            (T("title", "has", "don't stop"), {"dont-stop"}),
+            (T("title", "is", "MS JACKSON"), {"ms-jackson"}),
+            # genres: spellings merged, lists split, empty genre is "not" anything
+            (T("genre", "is", "hip hop"), {"ms-jackson", "ms-fat-booty", "umi-says"}),
+            (T("genre", "is", "HipHop"), {"ms-jackson", "ms-fat-booty", "umi-says"}),
+            (T("genre", "not", "hip-hop"), set(self.stems) - {"ms-jackson", "ms-fat-booty", "umi-says"}),
+            (T("genre", "is", "r&b"), {"formation"}),
+            (T("genre", "is", "R and B"), {"formation"}),
+            (T("genre", "is", "disco"), {"get-lucky"}),
+            (T("genre", "has", "rock"), {"hells-bells", "dont-stop"}),
+            (T("genre", "hasnot", "rock"), set(self.stems) - {"hells-bells", "dont-stop"}),
+            (T("genre", "is", "rock"), {"dont-stop"}),
+            # starts with
+            (T("title", "starts", "ms."), {"ms-jackson", "ms-fat-booty"}),
+            (T("title", "starts", "mrs"), {"mrs-robinson"}),
+            (T("artist", "starts", "mos"), {"ms-fat-booty", "umi-says"}),
+            (T("album", "is", "back in black"), {"hells-bells"}),
+            (T("album", "has", "black"), {"hells-bells", "ms-fat-booty", "umi-says"}),
+            (T("album", "not", "jazz"), set(self.stems) - {"dont-stop"}),
+            # years: a song without one takes its album's
+            (T("year", "is", 1999), {"ms-fat-booty", "umi-says"}),
+            (T("decade", "is", 1990), {"ms-fat-booty", "umi-says"}),
+            (T("year", "lt", 1980), {"mrs-robinson", "dont-stop"}),
+            (T("year", "range", 2000, v2=2013), {"ms-jackson", "get-lucky"}),
+            # lengths in minutes: "is 4" is anything from 4:00 to 4:59
+            (T("duration", "is", 4), {"get-lucky", "mrs-robinson", "ms-jackson"}),
+            (T("duration", "not", 4), set(self.stems) - {"get-lucky", "mrs-robinson", "ms-jackson"}),
+            (T("duration", "gt", 5), {"hells-bells", "umi-says"}),
+            (T("duration", "lt", 3.5), {"formation", "dont-stop"}),
+            (T("duration", "range", 3.5, v2=4.1), {"ms-fat-booty", "mrs-robinson"}),
+            (T("format", "not", "mp3"), {"hells-bells"}),
+        ]
+        bad = [(rule, want, got) for rule, want in table for got in [self.got(rule)] if got != want]
+        self.assertEqual(bad, [], "\n".join(f"{r}: wanted {sorted(w)}, got {sorted(g)}" for r, w, g in bad))
+
+    def test_all_any_and_counts(self):
+        rules = [{"f": "genre", "op": "is", "v": "hip hop"}, {"f": "artist", "op": "not", "v": "mos def"}]
+        self.assertEqual(self.got(*rules), {"ms-jackson"})
+        self.assertEqual(self.got({"f": "genre", "op": "is", "v": "rock"}, {"f": "artist", "op": "is", "v": "beyonce"}, match="any"),
+                         {"dont-stop", "formation"})
+        # The editor shows how many songs each rule lets through, so it's clear which one leaves songs out.
+        d = self.c.post("/api/smart-playlists/preview", json={"rules": rules, "ext": False}, headers=self.h).get_json()
+        lib = len(server.ss_library()["songs"])
+        self.assertEqual(d["per_rule"], [3, lib - 2])
+        self.assertEqual(d["count"], 1)
+        # Saved rules come back as they were typed, and the playlist is what the preview said.
+        pl = self.c.post("/api/smart-playlists", json={"name": "Rap", "rules": rules + [{"f": "title", "op": "starts", "v": "Ms."}]}, headers=self.h).get_json()
+        self.assertEqual(pl["rules"][2], {"f": "title", "op": "starts", "v": "Ms."})
+        self.assertEqual({Path(r).stem for r in pl["rels"]}, {"ms-jackson"})
+        again = self.c.get(f"/api/smart-playlists/{pl['id']}", headers=self.h).get_json()
+        self.assertEqual(again["rules"], pl["rules"])
+
+    @property
+    def stems(self): return {Path(r).stem for r in self.SONGS}
+
+
 class FakeStation:
     """A tiny radio station on 127.0.0.1: an ICY stream with song titles, a playlist, a redirect, a web page and HLS."""
     def __init__(self):

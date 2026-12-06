@@ -14404,7 +14404,7 @@ def api_rewind():
 SMART_MAX, SMART_RULES_MAX, SMART_LIMIT_MAX = 100, 20, 5000
 SMART_FIELDS = {"genre": "text", "artist": "text", "album": "text", "title": "text", "year": "number", "decade": "number",
                 "added": "date", "plays": "number", "played": "date", "liked": "bool", "duration": "number", "format": "text"}
-SMART_OPS = {"text": ("is", "not", "has", "hasnot"), "number": ("is", "not", "gt", "lt", "range"),
+SMART_OPS = {"text": ("is", "not", "has", "hasnot", "starts"), "number": ("is", "not", "gt", "lt", "range"),
              "date": ("last", "notlast", "never"), "bool": ("is",)}
 SMART_SORTS = ("added", "title", "artist", "album", "year_new", "year_old", "plays", "played", "longest", "shortest", "random")
 
@@ -14458,37 +14458,70 @@ def _smart_listening(username):
         out[rel] = (max(p, int(n or 0)), max(last, ts or 0))
     return out
 
+# Text rules compare words the way people type them: case, accents, punctuation and spacing don't count ("beyonce" is
+# Beyoncé, "acdc" and "AC DC" are AC/DC, "hip hop" is Hip-Hop, "dont" is Don’t, "&" is "and"). A song's artists are
+# everyone it credits ("Daft Punk feat. Pharrell Williams" is by both), its genres each part of a list tag ("Rock; Pop").
+_SMART_ART_SPLIT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|x|&)\s+|\s*[/,;+]\s*", re.IGNORECASE)
+_SMART_YEAR = re.compile(r"(?<!\d)(1[0-9]{3}|20[0-9]{2})(?!\d)")
+
+def _smart_words(s):
+    s = unicodedata.normalize("NFKD", str(s or "")).casefold()
+    s = "".join(c for c in s if not unicodedata.combining(c)).replace("&", " and ")
+    return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"[’'`´]", "", s)).split())
+
 def _smart_text(f, t):
     rel = t.get("rel_path") or ""
-    if f == "artist": return [x for x in {(t.get("display_artist") or "").lower(), (t.get("artist") or "").lower()} if x]
+    if f == "artist":
+        names = [t.get("display_artist"), t.get("artist")]
+        for n in list(names): names += _SMART_ART_SPLIT.split(n) if n else []
+        return [x for x in dict.fromkeys(str(n or "").strip() for n in names) if x]
     if f == "genre":
-        g = (t.get("genre") or "").lower()
+        g = str(t.get("genre") or "").strip()
         return [g] + [x.strip() for x in re.split(r"[;,/|]", g) if x.strip()] if g else []
-    if f == "format": return [] if t.get("_item") else [Path(rel).suffix.lstrip(".").lower()]
-    return [(t.get(f) or "").lower()] if t.get(f) else []
+    if f == "format": return [] if t.get("_item") else [Path(rel).suffix.lstrip(".")]
+    return [str(t.get(f))] if t.get(f) else []
 
-def _smart_number(f, t, listen):
+def _smart_year(t, lib=None):
+    """A song's year, or its album's when the song has none (other songs on the album often do)."""
+    m = _SMART_YEAR.search(str(t.get("date") or ""))
+    if m: return int(m.group(1))
+    if lib is None or t.get("_item"): return None
+    if lib.get("_years_v") != lib["version"]:
+        years = {}
+        for al in lib["albums"].values():
+            c = Counter(y for sid in al["songs"] for y in [_smart_year(lib["songs"][sid]["t"])] if y)
+            if c: years[al["id"]] = c.most_common(1)[0][0]
+        lib["_years"], lib["_years_v"] = years, lib["version"]
+    sid = lib["by_rel"].get(t.get("rel_path"))
+    return lib["_years"].get(lib["songs"][sid]["albumId"]) if sid else None
+
+def _smart_number(f, t, listen, lib=None):
     if f in ("year", "decade"):
-        y = (t.get("date") or "")[:4]
-        if not y.isdigit(): return None
-        return int(y) if f == "year" else int(y) // 10 * 10
+        y = _smart_year(t, lib)
+        if y is None: return None
+        return y if f == "year" else y // 10 * 10
     if f == "plays": return listen.get(t["rel_path"], (0, 0))[0]
     if f == "duration": return float(t["duration"]) / 60 if t.get("duration") else None
     return None
 
-def _smart_match(rule, t, listen, liked, now):
+def _smart_match(rule, t, listen, liked, now, lib=None):
     f, op, v, kind = rule["f"], rule["op"], rule.get("v"), SMART_FIELDS[rule["f"]]
     if kind == "text":
-        vals, q = _smart_text(f, t), str(v).lower()
-        if f == "format": q = q.lstrip(".")
-        hit = any(x == q for x in vals) if op in ("is", "not") else any(q in x for x in vals)
+        vals, q = [_smart_words(x) for x in _smart_text(f, t)], _smart_words(v)
+        if op in ("is", "not"):
+            key = q.replace(" ", "")
+            hit = any(x == q or (key and x.replace(" ", "") == key) for x in vals)
+        elif op == "starts": hit = any(x.startswith(q) for x in vals)
+        else: hit = bool(q) and any(q in x for x in vals)
         return not hit if op in ("not", "hasnot") else hit
     if kind == "number":
-        x = _smart_number(f, t, listen)
+        x = _smart_number(f, t, listen, lib)
         if f == "decade" and op in ("is", "not"): v = int(v) // 10 * 10
         if x is None: return op == "not"
-        if op == "is": return round(x, 3) == v
-        if op == "not": return round(x, 3) != v
+        if f == "duration" and op in ("is", "not") and float(v).is_integer(): same = int(x) == v   # "4 minutes" is 4:00–4:59
+        else: same = round(x, 3) == v
+        if op == "is": return same
+        if op == "not": return not same
         if op == "gt": return x > v
         if op == "lt": return x < v
         lo, hi = sorted((v, rule.get("v2", v)))
@@ -14574,20 +14607,28 @@ def _smart_ext_song(it):
             "date": str(it.get("year") or it.get("date") or "")[:10], "genre": str(it.get("genre") or ""), "mtime": 0,
             "track_number": str(it.get("track") or ""), "_item": it}
 
-def smart_songs(username, pl, ext_out=None):
+def smart_songs(username, pl, ext_out=None, per_rule=None):
     """The songs in a smart playlist right now, as rel paths in its order: the library's, and External songs ("@<source>/<id>")
-    when the playlist takes them; those songs' items (as the sources gave them) go into `ext_out`."""
+    when the playlist takes them; those songs' items (as the sources gave them) go into `ext_out`. With a `per_rule` list,
+    how many songs each rule lets through on its own is counted into it (the editor shows it next to the rule)."""
     lib = ss_library()
     with users_lock: liked = set((users_data.get(username) or {}).get("liked_songs") or [])
     needs_listening = any(r["f"] in ("plays", "played") for r in pl["rules"]) or pl["sort"] in ("plays", "played")
     listen = _smart_listening(username) if needs_listening else {}
     now, test = time.time(), (all if pl.get("match") != "any" else any)
     seen, hits = set(), []
+    if per_rule is not None: per_rule[:] = [0] * len(pl["rules"])
+    def passes(t):
+        if not pl["rules"]: return True
+        if per_rule is None: return test(_smart_match(r, t, listen, liked, now, lib) for r in pl["rules"])
+        res = [_smart_match(r, t, listen, liked, now, lib) for r in pl["rules"]]
+        for i, ok in enumerate(res): per_rule[i] += ok
+        return test(res)
     for e in lib["songs"].values():
         t = e["t"]
         if t["rel_path"] in seen: continue
-        if not pl["rules"] or test(_smart_match(r, t, listen, liked, now) for r in pl["rules"]):
-            seen.add(t["rel_path"]); hits.append(t)
+        seen.add(t["rel_path"])
+        if passes(t): hits.append(t)
     srcs = smart_ext_sources(pl)
     if srcs:
         with users_lock: ext_liked = ((users_data.get(username) or {}).get("preferences") or {}).get("external_likes")
@@ -14598,7 +14639,7 @@ def smart_songs(username, pl, ext_out=None):
             if t["rel_path"] in seen or (it.get("rel") and it["rel"] in lib["by_rel"]): continue
             if (_norm(t["title"]), _norm(t["display_artist"])) in keys: continue
             seen.add(t["rel_path"])
-            if not pl["rules"] or test(_smart_match(r, t, listen, liked, now) for r in pl["rules"]): hits.append(t)
+            if passes(t): hits.append(t)
     s = pl.get("sort", "added")
     name = lambda t: (t.get("title") or "").lower()
     year = lambda t: (t.get("date") or "")[:10]
@@ -14617,9 +14658,9 @@ def smart_songs(username, pl, ext_out=None):
     if ext_out is not None: ext_out.update((t["rel_path"], t["_item"]) for t in hits if t.get("_item"))
     return [t["rel_path"] for t in hits]
 
-def smart_view(username, pl):
+def smart_view(username, pl, per_rule=None):
     ext = {}
-    rels = smart_songs(username, pl, ext)
+    rels = smart_songs(username, pl, ext, per_rule)
     lib = ss_library()
     secs = sum(float(lib["songs"][lib["by_rel"][r]]["t"].get("duration") or 0) for r in rels if r in lib["by_rel"])
     secs += sum(float(it.get("duration") or 0) for it in ext.values() if isinstance(it.get("duration"), (int, float)))
@@ -14652,8 +14693,10 @@ def smart_playlists_preview():
     u = _me()
     pl, err = smart_clean(dict(request.get_json(silent=True) or {}, name="Preview"), keep_id="preview")
     if err: return jsonify({"error": err}), 400
-    v = smart_view(u, pl)
-    return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50], "external": len(v["items"])})
+    per_rule = []
+    v = smart_view(u, pl, per_rule)
+    return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50], "external": len(v["items"]),
+                    "per_rule": per_rule})
 
 @app.route("/api/smart-playlists/<pid>", methods=["GET", "POST", "DELETE"])
 def smart_playlist_api(pid):
