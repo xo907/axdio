@@ -1,6 +1,6 @@
 // Runs in every page of the app's windows, apart from the page's own scripts.
 // On the server's player: tells the app what's playing (taskbar buttons, tray, mini player), and gives the player
-// what the app adds (window.axdioDesktop: the mini player and Discord status).
+// what the app adds (window.axdioApp: the mini player, switching servers and Discord status).
 // On the app's own pages (connecting to a server, offline, the mini player): gives them what they need from the app.
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -9,6 +9,8 @@ if (location.protocol === 'file:') {
     connect: address => ipcRenderer.invoke('axdio:connect', address),
     retry: () => ipcRenderer.invoke('axdio:retry'),
     info: () => ipcRenderer.invoke('axdio:info'),
+    servers: () => ipcRenderer.invoke('axdio:servers'),
+    forget: url => ipcRenderer.invoke('axdio:forget', String(url)),
     now: () => ipcRenderer.invoke('axdio:now'),
     onNow: fn => ipcRenderer.on('axdio:now', (e, n) => fn(n)),
     cmd: c => ipcRenderer.send('axdio:cmd', String(c)),
@@ -18,6 +20,7 @@ if (location.protocol === 'file:') {
   contextBridge.exposeInMainWorld('axdioApp', {
     app: 'windows',
     mini: () => ipcRenderer.send('axdio:cmd', 'mini'),
+    switchServer: () => ipcRenderer.send('axdio:cmd', 'switch-server'),
     discord: {
       get: () => ipcRenderer.invoke('axdio:discord-get'),
       set: on => ipcRenderer.invoke('axdio:discord-set', !!on),

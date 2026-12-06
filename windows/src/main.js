@@ -19,7 +19,7 @@ if (process.env.AXDIO_PROFILE) app.setPath('userData', path.resolve(process.env.
 
 // ---------- Settings (in %APPDATA%\Axdio\settings.json) ----------
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
-let settings = { server: '', bounds: null, maximized: false, closeToTray: true, trayNoticeShown: false, miniBounds: null, discord: null };
+let settings = { server: '', servers: [], bounds: null, maximized: false, closeToTray: true, trayNoticeShown: false, miniBounds: null, discord: null };
 try { settings = { ...settings, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8').replace(/^\uFEFF/, '')) }; } catch (e) { /* first run */ }
 let saveTimer = 0;
 function save() {
@@ -46,6 +46,41 @@ const now = { playing: false, hasTrack: false, title: '', artist: '', album: '',
 
 const origin = () => { try { return new URL(settings.server).origin; } catch (e) { return ''; } };
 const isServer = url => { try { return origin() && new URL(url).origin === origin(); } catch (e) { return false; } };
+
+// ---------- Recent servers ----------
+// Servers this app has connected to, newest first, so switching back is one click (the setup page, the tray menu).
+// Each has its address and the server's own name (its site title), looked up when connecting.
+const MAX_SERVERS = 8;
+if (!Array.isArray(settings.servers)) settings.servers = [];
+settings.servers = settings.servers.filter(x => x && typeof x.url === 'string' && /^https?:\/\//.test(x.url)).slice(0, MAX_SERVERS);
+if (settings.server && !settings.servers.some(x => x.url === settings.server)) settings.servers.unshift({ url: settings.server, name: '', at: Date.now() });
+async function serverName(url) {
+  try {
+    const r = await net.fetch(url + '/api/branding', { signal: AbortSignal.timeout(5000), cache: 'no-store' });
+    const d = await r.json();
+    return String((d && d.settings && d.settings.site_title) || '').trim().slice(0, 80);
+  } catch (e) { return ''; }
+}
+function rememberServer(url, name) {
+  const old = settings.servers.find(x => x.url === url);
+  settings.servers = [{ url, name: name || (old && old.name) || '', at: Date.now() }, ...settings.servers.filter(x => x.url !== url)].slice(0, MAX_SERVERS);
+  save();
+}
+function nameServer(url, name) {
+  const x = settings.servers.find(y => y.url === url);
+  if (x && name && x.name !== name) { x.name = name; save(); refreshTray(); }
+}
+function serverLabel(x) {
+  let host = x.url;
+  try { const u = new URL(x.url); host = u.host + u.pathname.replace(/\/$/, ''); } catch (e) { /* as it is */ }
+  return x.name && x.name.toLowerCase() !== host.toLowerCase() ? `${x.name} (${host})` : host;
+}
+// The setup page in "switch" mode: the recent servers, another address, and a way back to the player.
+function openSwitcher() {
+  if (!win || win.isDestroyed()) return;
+  closeMini(); showWindow();
+  showLocal('setup.html', { server: settings.server, switch: 1 });
+}
 
 // ---------- The window ----------
 function onScreen(b) {
@@ -121,6 +156,7 @@ function keys(e, input, wc) {
   else if (k === 'F11') { e.preventDefault(); win.setFullScreen(!win.isFullScreen()); }
   else if (ctrl && input.shift && k.toLowerCase() === 'i') { e.preventDefault(); wc.toggleDevTools(); }
   else if (ctrl && input.shift && k.toLowerCase() === 'm') { e.preventDefault(); toggleMini(); }
+  else if (ctrl && input.shift && k.toLowerCase() === 's') { e.preventDefault(); openSwitcher(); }
   else if (ctrl && (k === '=' || k === '+')) { e.preventDefault(); wc.setZoomLevel(Math.min(3, wc.getZoomLevel() + 0.5)); }
   else if (ctrl && k === '-') { e.preventDefault(); wc.setZoomLevel(Math.max(-3, wc.getZoomLevel() - 0.5)); }
   else if (ctrl && k === '0') { e.preventDefault(); wc.setZoomLevel(0); }
@@ -176,6 +212,7 @@ function runCommand(c) {
   if (c === 'mini') toggleMini();
   else if (c === 'close-mini') closeMini();
   else if (c === 'expand') { closeMini(); showWindow(); }
+  else if (c === 'switch-server') openSwitcher();
   else if (c.startsWith('seek:')) control.seek(c.slice(5));
   else if (control[c]) control[c]();
 }
@@ -330,12 +367,33 @@ function trayMenu() {
     { label: 'Keep playing when the window is closed', type: 'checkbox', checked: settings.closeToTray, click: m => { settings.closeToTray = m.checked; save(); } },
     { label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin,
       click: m => app.setLoginItemSettings({ openAtLogin: m.checked, args: ['--hidden'] }) },
-    { label: 'Change server…', click: () => { closeMini(); showWindow(); showLocal('setup.html', { server: settings.server }); } },
+    serverMenu(),
     { type: 'separator' },
     ...(updateReady ? [{ label: `Restart to update to Axdio ${updateReady}`, click: () => { quitting = true; updater.quitAndInstall(true, true); } }] : []),
     { label: `Axdio for Windows ${app.getVersion()}`, enabled: false },
     { label: 'Quit Axdio', click: () => { quitting = true; app.quit(); } },
   ]);
+}
+// Switch server: the recent servers (one click), or another one on the setup page. Also Ctrl+Shift+S in the window
+// and Settings → Axdio for Windows in the player.
+function serverMenu() {
+  const others = settings.servers.filter(x => x.url !== settings.server);
+  if (!others.length) return { label: 'Switch server…', accelerator: 'Ctrl+Shift+S', click: openSwitcher };
+  return { label: 'Switch server', submenu: [
+    ...settings.servers.map(x => ({ label: serverLabel(x).slice(0, 80), type: 'radio', checked: x.url === settings.server,
+      click: () => { if (x.url !== settings.server) switchTo(x.url); } })),
+    { type: 'separator' },
+    { label: 'Another server…', accelerator: 'Ctrl+Shift+S', click: openSwitcher },
+  ] };
+}
+async function switchTo(url) {
+  showWindow();
+  const r = await connect(url);
+  if (!r.ok) {
+    refreshTray();                                    // the menu ticks the server still in use again
+    if (tray) tray.displayBalloon({ title: 'Switch server', content: r.error, icon: asset('icon.png'), noSound: true });
+    openSwitcher();
+  }
 }
 let trayTimer = 0;
 function refreshTray() {
@@ -380,7 +438,8 @@ function normalize(input) {
   try { const u = new URL(s); return u.origin + u.pathname.replace(/\/+$/, ''); } catch (e) { return null; }
 }
 
-ipcMain.handle('axdio:connect', async (e, input) => {
+ipcMain.handle('axdio:connect', (e, input) => connect(input));
+async function connect(input) {
   const base = normalize(input);
   if (!base) return { ok: false, error: "That doesn't look like a server address." };
   const tries = /^https:/.test(base) && !/^https?:\/\//i.test(String(input).trim()) ? [base, base.replace(/^https:/, 'http:')] : [base];
@@ -390,18 +449,27 @@ ipcMain.handle('axdio:connect', async (e, input) => {
       const d = await r.json().catch(() => null);
       if (r.ok && d && d.status === 'ok') {
         if (url !== settings.server && presence) { presence.stop(); presence = null; }
+        if (url !== settings.server) log('switched server');
         settings.server = url; save();
+        closeMini();
         win.loadURL(url);
         startPresence();
+        rememberServer(url);
+        serverName(url).then(name => nameServer(url, name));
         refreshTray();
         return { ok: true, version: d.version };
       }
     } catch (err) { /* try the next, or say so below */ }
   }
   return { ok: false, error: "Couldn't reach an Axdio server there. Check the address, and that the server is running." };
-});
+}
 ipcMain.handle('axdio:retry', () => { if (settings.server) win.loadURL(settings.server); });
 ipcMain.handle('axdio:info', () => ({ server: settings.server, version: app.getVersion() }));
+ipcMain.handle('axdio:servers', () => ({ current: settings.server, list: settings.servers.map(x => ({ url: x.url, name: x.name, at: x.at })) }));
+ipcMain.handle('axdio:forget', (e, url) => {
+  if (url !== settings.server) { settings.servers = settings.servers.filter(x => x.url !== url); save(); refreshTray(); }
+  return settings.servers.map(x => ({ url: x.url, name: x.name, at: x.at }));
+});
 
 // ---------- Start ----------
 app.on('second-instance', (e, argv) => {
@@ -421,5 +489,7 @@ app.whenReady().then(() => {
   setJumpList();
   startPresence();
   setupUpdates();
+  // Servers remembered before names were kept get theirs, quietly.
+  settings.servers.filter(x => !x.name).slice(0, 3).forEach(x => serverName(x.url).then(name => nameServer(x.url, name)));
   log(`started ${app.getVersion()}`);
 });

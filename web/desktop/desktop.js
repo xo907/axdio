@@ -782,6 +782,13 @@ VIEWS.settings = el => {
         : featOn('discord_presence') ? setRow({ title: 'Show what I play on Discord', sub: U.presence ? 'On. Keep the helper running on the computer where Discord is open.' : 'Your Discord status shows the song, artist, album and artwork while you listen.',
           ctl: `<div style="display:flex;gap:8px"><button class="btn ghost sm" data-act="presence-setup">${U.presence ? 'Set up again' : 'Set up'}</button>${U.presence ? '<button class="btn ghost sm" data-act="presence-off">Turn off</button>' : ''}</div>` }) : '');
   }
+  // Inside Axdio for Windows: which server it's connected to, and switching to another (also Ctrl+Shift+S and the
+  // tray menu). Older apps don't have switching here.
+  if (DESKTOP && DESKTOP.switchServer) {
+    h += `<div class="set-sec">Axdio for Windows</div>`
+      + setRow({ title: 'Server', sub: `Connected to ${SITE.site_title && SITE.site_title.toLowerCase() !== location.host.toLowerCase() ? `${SITE.site_title} at ${location.host}` : location.host}. Switch to another Axdio server, or back to one you've used before. Also Ctrl+Shift+S, or Switch server in the Axdio icon's menu in the tray.`,
+        ctl: `<button class="btn ghost sm" data-act="switch-server">${ic('pc', 'sm')}Switch server</button>` });
+  }
   // The app, for people using the player in a browser.
   const app = appOffer();
   if (app && app.kind !== 'ios') {
@@ -1681,10 +1688,13 @@ function creditsDialog(t) {
     ['Track', t.no ? '#' + t.no : '—'], ['Your plays', nf(U.plays.get(t.rel) || 0)], ['Format', esc(fileExt(t.rel)) + (Off.set.has(t.rel) ? ' • downloaded to this device' : '')], ['File', `<span style="word-break:break-all">${esc(t.rel)}</span>`]];
   modal({ title: 'Credits', ok: 'Close', cancel: null, body: `<div class="kbd-grid" style="grid-template-columns:auto 1fr">${rows.map(([k, v]) => `<span class="muted">${k}</span><span>${v}</span>`).join('')}</div>` });
 }
+// Axdio for Windows: switching servers from the account menu.
+const appServerMenu = () => DESKTOP && DESKTOP.switchServer ? [{ label: 'Switch server', icon: 'pc', act: () => DESKTOP.switchServer() }] : [];
 function shortcutsDialog() {
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const rows = [['Play / pause', 'Space'], ['Next song', `${mod} →`], ['Previous song', `${mod} ←`], ['Volume up / down', `${mod} ↑ / ↓`], ['Search', `${mod} K  or  /`], ['Like the current song', 'Alt Shift B'],
-    ['Shuffle', 'Alt S'], ['Repeat', 'Alt R'], ['Queue', 'Alt Q'], ['Lyrics', 'Alt L'], ['Full screen', 'Alt F'], ['Visuals in full screen', 'Alt V'], ['New playlist', 'Alt N'], ['Select all songs in a list', `${mod} A`], ['Remove selected from playlist', 'Delete'], ['Go back / forward', 'Alt ← / →'], ['Show this list', '?']];
+    ['Shuffle', 'Alt S'], ['Repeat', 'Alt R'], ['Queue', 'Alt Q'], ['Lyrics', 'Alt L'], ['Full screen', 'Alt F'], ['Visuals in full screen', 'Alt V'], ['New playlist', 'Alt N'], ['Select all songs in a list', `${mod} A`], ['Remove selected from playlist', 'Delete'], ['Go back / forward', 'Alt ← / →'],
+    ...(DESKTOP && DESKTOP.switchServer ? [['Mini player', 'Ctrl Shift M'], ['Switch server', 'Ctrl Shift S']] : []), ['Show this list', '?']];
   modal({ title: 'Keyboard shortcuts', ok: 'Done', cancel: null, body: `<div class="kbd-grid">${rows.map(([a, b]) => `<span>${a}</span><span>${b.split('  or  ').map(k => k.split(' ').map(x => `<kbd>${esc(x)}</kbd>`).join('')).join(' or ')}</span>`).join('')}</div>` });
 }
 function editProfileDialog() {
@@ -2572,8 +2582,8 @@ const ACT = {
     collabOn() ? { label: 'Collaborative playlist', icon: 'people', act: () => newCollabDialog() } : null,
     (P.cur != null) ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(uniq([P.cur, ...P.queue, ...upcoming(100).map(u => u.id)]), 'My queue') } : null]),
   'me-menu': b => menuAt(b, U.token
-    ? [{ head: U.name || U.username }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
-    : [{ label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, { label: 'Settings', icon: 'gear', act: () => go('settings') }, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }]),
+    ? [{ head: U.name || U.username }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
+    : [{ label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, { label: 'Settings', icon: 'gear', act: () => go('settings') }, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }]),
   'toggle-np': () => setPanel('np'),
   'toggle-friends': () => setPanel('friends'),
   'party': () => { setPanel('party'); if (window.AX.Party && RP.mode === 'party') window.AX.Party.refresh(); },
@@ -2581,6 +2591,7 @@ const ACT = {
   'discord-link': () => discordLink(),
   'discord-unlink': async () => { if (await confirmDlg({ title: 'Disconnect Discord?', text: "You won't be able to sign in with Discord until you connect it again.", ok: 'Disconnect' })) { try { await discordUnlink(); toast('Discord disconnected'); render(view.scrollTop); } catch (e) { toast(e.message); } } },
   'presence-setup': () => presenceDialog(),
+  'switch-server': () => { if (DESKTOP && DESKTOP.switchServer) DESKTOP.switchServer(); },
   'desktop-discord': async () => {
     const on = !(DSK_DISCORD && DSK_DISCORD.on);
     const r = await DESKTOP.discord.set(on).catch(e => ({ error: e.message }));

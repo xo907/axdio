@@ -108,7 +108,8 @@ docker compose up -d --build
 [latest Windows release](https://github.com/xo907/axdio/releases/tag/windows-latest), run it, and enter your server's
 address. It has a mini player that stays on top, Discord status built in (no helper to install), media keys and the
 Windows media flyout, play/pause/next under the taskbar thumbnail, in the jump list and in the tray, and it keeps
-playing in the tray when the window is closed. It updates itself. It runs the server's own player, so it works with any
+playing in the tray when the window is closed. It updates itself. It remembers the servers you've used, so switching
+between them is one click (Settings → Axdio for Windows, the account menu, Ctrl+Shift+S or the tray menu). It runs the server's own player, so it works with any
 Axdio server and picks up new features when the server updates. Its source is in [`windows/`](windows/).
 
 ## Android app
