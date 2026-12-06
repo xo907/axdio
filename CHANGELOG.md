@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.31.0
 
 - **Go back to a plugin's previous version.** When a plugin updates (by itself or because you pressed **Update**) and the new version doesn't work as well, its menu on the **Plugins** page now has **Go back to** the version it had before, with one click and nothing to download: Axdio keeps a copy of the version each update replaces. Going back turns automatic updates off for that plugin so it stays put, and the newer version is kept in turn, so you can change your mind the same way. What the plugin saved stays as it is. This works for every plugin, wherever it came from, starting with its next update. The buttons at the top of the Plugins page also fit on a phone now.
 
