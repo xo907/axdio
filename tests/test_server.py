@@ -276,6 +276,22 @@ class TestStreaming(Base):
         self.assertEqual(r.status_code, 206)
         self.assertEqual(len(r.data), 100)
 
+    def test_ranges_past_the_end_and_suffix_ranges(self):
+        rel = self.rel("Opening")
+        whole = self.c.get("/api/stream_path", query_string={"path": rel}).data
+        size = len(whole)
+        get = lambda rng: self.c.get("/api/stream_path", query_string={"path": rel}, headers={"Range": rng})
+        r = get("bytes=10-99999999")                 # an end past the file is cut to it
+        self.assertEqual((r.status_code, r.headers["Content-Range"]), (206, f"bytes 10-{size - 1}/{size}"))
+        self.assertEqual((r.data, int(r.headers["Content-Length"])), (whole[10:], size - 10))
+        r = get("bytes=-50")                         # the last 50 bytes
+        self.assertEqual((r.status_code, r.data, r.headers["Content-Range"]), (206, whole[-50:], f"bytes {size - 50}-{size - 1}/{size}"))
+        r = get(f"bytes=-{size + 100}")              # more than the file: all of it
+        self.assertEqual(r.data, whole)
+        for rng in (f"bytes={size}-", f"bytes={size + 5}-{size + 9}", "bytes=20-10"):
+            r = get(rng)
+            self.assertEqual((r.status_code, r.headers["Content-Range"]), (416, f"bytes */{size}"), rng)
+
     def test_data_saver_size_is_exact(self):
         rel = self.rel("Second Song")
         r = self.c.get("/api/stream_path", query_string={"path": rel, "q": "low"})

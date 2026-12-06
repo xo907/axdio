@@ -811,14 +811,18 @@ def stream_file_response(file_path, rel_path, kbps=None):
         res.headers['Content-Length'] = str(file_size)
         return res
 
-    byte1, byte2 = 0, None
-    m = re.search(r'bytes=(\d+)-(\d*)', range_header)
-    if m:
-        g = m.groups()
-        byte1 = int(g[0])
-        if g[1]: byte2 = int(g[1])
-
-    if byte2 is None: byte2 = file_size - 1
+    # One range only (players never ask for more): "a-b", "a-" or the last n bytes "-n". An end past the file is
+    # cut to the file (else Content-Length promises bytes that never come and the player waits); a start past it is 416.
+    m = re.match(r'\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$', range_header)
+    if not m or not (m.group(1) or m.group(2)):
+        byte1, byte2 = 0, file_size - 1          # a range we don't understand: the whole file, as before
+    elif not m.group(1):
+        byte1, byte2 = max(0, file_size - int(m.group(2))), file_size - 1
+    else:
+        byte1 = int(m.group(1))
+        byte2 = min(int(m.group(2)), file_size - 1) if m.group(2) else file_size - 1
+    if byte1 >= file_size or byte1 > byte2:
+        return Response(status=416, headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"})
     length = byte2 - byte1 + 1
 
     def generate_chunks():

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: seeking or resuming near the end of a song could leave some players waiting forever. When a player asked for more of a song than the file holds, Axdio promised bytes it never sent; it now answers with what is there, understands requests for "the last part of the file", and says plainly when a request starts past the end.
+
 ## 2.37.0
 
 - **Fixed: smart playlist rules now find (and leave out) what you tell them.** Rules compare words the way people type them: capitals, accents, punctuation and spacing no longer matter, so "beyonce" finds Beyoncé, "acdc" finds AC/DC, "dont stop" finds "Don’t Stop Me Now", and "hip hop" finds songs tagged Hip-Hop, HipHop or "hip  hop". **Artist** rules now count everyone a song credits, so "artist is Pharrell Williams" finds "Daft Punk feat. Pharrell Williams", and "artist is not" leaves those songs out too. **Year** and **Decade** use the album's year for songs that have none of their own, and a year written inside a longer date is read too. **Length is 4** now means anything from 4:00 to 4:59 (before, only songs exactly 4 minutes long). There's a new **starts with** for text rules. With more than one rule, the editor shows under each rule how many songs it lets through on its own, so the rule that leaves songs out is easy to spot. The editor's count and the playlist always come from the same rules on the server, in the web player, the Windows app and Subsonic apps.
