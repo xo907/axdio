@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.32.0
 
 - **All plugin updates in one place.** When plugins have new versions, the top of the **Plugins** page now lists them together under **Updates**: each with the version you have and the one that comes, **What's new** in every version in between (from the plugin's catalog or its releases), whether the download will be checked against its catalog's checksum, and whether it updates itself. **Update all** updates them one after another, each checked the same way as when you press **Update**; if one doesn't update, the others still do, it stays on the version it had and its line says why, with **Try again**. You can stop after the one being updated, and the activity log says how the round went. A version made for a newer Axdio is left out and says so. Plugins downloaded from a link now show the version number their catalog gives instead of a code.
 
