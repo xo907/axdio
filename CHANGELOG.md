@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.34.0
 
 - **No more password to install a plugin.** Installing a plugin from the **Plugin Store**, a link, a file or a folder no longer asks for your admin password: the install screen still shows what the plugin is, where it comes from, what it will be able to do and whether its download matched its catalog's checksum, and nothing is installed until you press **Install**. If you'd rather type your password each time, turn on **Security → Ask for my password before installing plugins**. Updating and going back to an earlier version work as before.
 
