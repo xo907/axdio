@@ -302,7 +302,20 @@ td.act { text-align: right; white-space: nowrap; width: 1%; }
 }
 /* Plugins: add-ons sit under the plugin they belong to */
 .plug-addon { margin-left: 28px; }
-@media (max-width: 700px) { .plug-addon { margin-left: 12px; } }
+/* The update centre */
+.li.upd { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+.upd-to { font-weight: 500; font-size: 13px; color: var(--text-2); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.upd-notes { margin-top: 6px; font-size: 13px; }
+.upd-notes summary { cursor: pointer; color: var(--text-2); font-weight: 600; width: max-content; }
+.upd-v { margin: 10px 0 0 2px; padding-left: 12px; border-left: 2px solid var(--line); }
+.upd-v .t { font-size: 13px; }
+.upd-v .t .dim { font-weight: 500; font-size: 12.5px; margin-left: 8px; }
+.upd-v .notes p, .upd-v .notes ul { font-size: 13px; }
+@media (max-width: 700px) {
+  .plug-addon { margin-left: 12px; }
+  #plug-list .card-h, #plug-updates .card-h { flex-wrap: wrap; row-gap: 8px; }
+  #plug-list .card-h h2, #plug-updates .card-h h2 { flex: 0 0 auto; max-width: 100%; }
+}
 /* Choosing folders or artists for a job */
 .scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .scope-all { font-size: 13px; color: var(--text-2); font-weight: 600; }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **All plugin updates in one place.** When plugins have new versions, the top of the **Plugins** page now lists them together under **Updates**: each with the version you have and the one that comes, **What's new** in every version in between (from the plugin's catalog or its releases), whether the download will be checked against its catalog's checksum, and whether it updates itself. **Update all** updates them one after another, each checked the same way as when you press **Update**; if one doesn't update, the others still do, it stays on the version it had and its line says why, with **Try again**. You can stop after the one being updated, and the activity log says how the round went. A version made for a newer Axdio is left out and says so. Plugins downloaded from a link now show the version number their catalog gives instead of a code.
+
 ## 2.31.0
 
 - **Go back to a plugin's previous version.** When a plugin updates (by itself or because you pressed **Update**) and the new version doesn't work as well, its menu on the **Plugins** page now has **Go back to** the version it had before, with one click and nothing to download: Axdio keeps a copy of the version each update replaces. Going back turns automatic updates off for that plugin so it stays put, and the newer version is kept in turn, so you can change your mind the same way. What the plugin saved stays as it is. This works for every plugin, wherever it came from, starting with its next update. The buttons at the top of the Plugins page also fit on a phone now.

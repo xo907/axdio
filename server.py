@@ -11188,14 +11188,14 @@ def _rollback_plugin(pid):
             shutil.rmtree(stage, ignore_errors=True)
     return f"{name} is back to version {prev.get('version')}. Automatic updates are off for it, so it stays there."
 
-def update_checksum(pid, src, want=None):
+def update_checksum(pid, src, want=None, entries=None):
     """The checksum a catalog gives for the download an update of an installed plugin is about to fetch, or None.
     Only a catalog that lists this plugin from the same source counts, and only for the version that will come:
     the tag `want` of a repository, or the newest version for a link. Folders and PyPI can't be checked."""
     if src.get("type") not in REPO_SITES and src.get("type") != "url": return None
     if src.get("branch"): return None
     if src["type"] in REPO_SITES and not (want or {}).get("ref"): return None
-    for e in store_entries():
+    for e in store_entries() if entries is None else entries:
         if e.get("id") != pid: continue
         try:
             if parse_source(e["source"]) != src: continue
@@ -12695,7 +12695,9 @@ def plugins_view():
             "installed": rec.get("version") or "?", "kind": rec["kind"], "enabled": rec.get("enabled", True), "loaded": pid in _plugin_loaded,
             "source": source_label(src), "source_type": src.get("type"), "source_url": source_page(src), "private": bool(rec.get("token")),
             "can_token": src.get("type") in REPO_SITES or src.get("type") == "url",
-            "latest": (latest or {}).get("version") or ((latest or {}).get("ref") or "")[:7] if isinstance(latest, dict) else None,
+            # Only a version number: a link's update is known by its download changing, not by a number.
+            "latest": ((latest or {}).get("version") or (((latest or {}).get("ref") or "")[:7] if src.get("type") in REPO_SITES and src.get("branch") else None))
+                      if isinstance(latest, dict) else None,
             "update": has_update(rec, latest), "auto_update": bool(rec.get("auto_update")), "can_update": src.get("type") != "upload",
             "previous": (plugin_previous(pid, st) or {}).get("version"),
             "error": _plugin_errors.get(pid), "note": (_plugin_notes.get(pid) or {}).get("text"),
@@ -12720,11 +12722,110 @@ def plugins_view():
         for p in c.get("plugins") or []:
             if p.get("id") and p["id"] in installed_ids: continue
             available.append(dict(p, catalog=c.get("name")))
+    info = plugin_update_info(out, st)
+    for p in out:
+        if p["id"] in info:
+            p["update_info"] = info[p["id"]]
+            if not p.get("latest") and info[p["id"]].get("to"): p["latest"] = info[p["id"]]["to"]      # what its catalog says comes
     return {"plugins": out, "available": available, "checked": st.get("checked"), "busy": plugins_busy(), "safe_mode": SAFE_MODE,
+            "queue": plugins_queue_view(),
             "catalogs": [{"url": c["url"], "name": c.get("name"), "count": len(c.get("plugins") or []), "checked": c.get("checked"), "error": c.get("error"),
                           "enabled": c.get("enabled") is not False} for c in st["catalogs"]],
             "job": {k: (list(v) if k == "log" else v) for k, v in _plugin_job.items() if k != "versions"},
             "check_hours": int(cfg().get("plugins_check_hours") or 24), "api": PLUGIN_API_VERSION}
+
+# --- The update centre: every waiting update in one place, with what changed, and updating them all in a row ---
+def plugin_update_info(view_plugins, st=None):
+    """For each plugin with an update waiting: what changed in the versions between the installed one and the new one
+    (from the Store, newest first), whether the download will be checked against a catalog's checksum, and whether
+    the new version works with this Axdio. Nothing is downloaded: it's what the catalogs already said."""
+    st = st or plugins_state()
+    entries, out = None, {}
+    for p in view_plugins:
+        if not p.get("update"): continue
+        if entries is None:
+            try: entries = store_entries(st)
+            except Exception: entries = []
+        rec = st["plugins"].get(p["id"]) or {}
+        src, latest = rec.get("source") or {}, st["latest"].get(p["id"])
+        mine = [e for e in entries if p["id"] and e.get("id") == p["id"]]
+        def same(e):
+            try: return parse_source(e["source"]) == src
+            except (ValueError, KeyError): return False
+        e = next((e for e in mine if same(e)), None) or (mine[0] if mine else None)
+        new = (latest.get("version") if isinstance(latest, dict) else latest if isinstance(latest, str) else None) or (e or {}).get("version") or ""
+        have = p.get("installed") or ""
+        notes, compat = [], {"level": "ok", "why": ""}
+        if e:
+            for v in e.get("versions") or []:
+                try: newer = _vtuple(v["version"]) > _vtuple(have) and (not new or _vtuple(v["version"]) <= _vtuple(new))
+                except Exception: newer = False
+                if newer: notes.append({"version": v["version"], "date": v.get("date") or "", "notes": str(v.get("notes") or "").strip()[:2000]})
+            nv = next((v for v in e.get("versions") or [] if v.get("version") == new), None)
+            compat = store_compat({"axdio": (nv or {}).get("axdio") or (e.get("axdio") if new == e.get("version") else None),
+                                   "axdio_max": e.get("axdio_max"), "api": e.get("api")})
+        sha = None
+        if rec.get("kind") in ("package", "folder") and src.get("type") in (*REPO_SITES, "url"):
+            want = latest if src.get("type") in REPO_SITES and isinstance(latest, dict) else None
+            try: sha = update_checksum(p["id"], src, want, entries)
+            except Exception: sha = None
+        out[p["id"]] = {"to": (e.get("version") or None) if e and same(e) and src.get("type") == "url" else None, "notes": notes[:10], "more_notes": max(0, len(notes) - 10), "checked": bool(sha), "compat": compat,
+                        "catalog": (e or {}).get("catalog") if e and same(e) else None}
+    return out
+
+_plugin_queue = {"state": "idle", "ids": [], "results": [], "current": None, "stop": False, "started": 0, "who": None}
+
+def plugins_queue_view():
+    q = _plugin_queue
+    return {"state": q["state"], "ids": list(q["ids"]), "results": [dict(r) for r in q["results"]], "current": q["current"],
+            "stopping": bool(q["stop"]) and q["state"] == "running", "started": q["started"]}
+
+def start_update_all(ids, who=None):
+    """Update the given plugins one after another, in the background, the same way as pressing Update on each (with
+    their checksums checked). One that fails doesn't stop the others. ValueError when there's nothing to update or
+    something is already running."""
+    with _plugins_lock:
+        if _plugin_queue["state"] == "running": raise ValueError("The plugins are already being updated.")
+        if _plugin_job["state"] == "running": raise ValueError("Another plugin change is still running. Wait for it to finish.")
+        if plugins_busy(): raise ValueError("Something that uses the plugins is running, like a download or a repair. Try again when it's finished.")
+        _plugin_queue.update(state="running", ids=list(ids), results=[], current=None, stop=False, started=time.time(), who=who)
+
+    def wait_idle(limit):
+        end = time.time() + limit
+        while _plugin_job["state"] == "running" and time.time() < end: time.sleep(0.2)
+        return _plugin_job["state"] != "running"
+
+    def run():
+        ok = 0
+        try:
+            for pid in ids:
+                if _plugin_queue["stop"]: break
+                _plugin_queue["current"] = pid
+                name, res = plugin_name(pid), None
+                for _ in range(3):              # an automatic update may slip in between two of ours: wait for it
+                    if not wait_idle(3600): break
+                    try:
+                        start_plugin_job(pid, "update", who)
+                        res = "started"
+                        break
+                    except ValueError as ex:
+                        res = str(ex)
+                        if "still running" not in res: break
+                if res != "started":
+                    _plugin_queue["results"].append({"id": pid, "name": name, "ok": False, "message": res or "It didn't start."})
+                    continue
+                time.sleep(0.05)
+                wait_idle(4 * 3600)
+                good = _plugin_job["state"] == "done"
+                ok += good
+                _plugin_queue["results"].append({"id": pid, "name": name, "ok": good, "message": _plugin_job.get("message") or ""})
+        finally:
+            failed = len(_plugin_queue["results"]) - ok
+            left = len(ids) - len(_plugin_queue["results"])
+            msg = f"Updated {ok} of {len(ids)} plugin{'s' if len(ids) != 1 else ''}" + (f"; {failed} didn't update" if failed else "") + (f"; stopped before the last {left}" if left else "")
+            activity("plugins", msg, who, "warn" if failed else "info")
+            _plugin_queue.update(state="done", current=None)
+    threading.Thread(target=run, daemon=True, name="plugin-update-all").start()
 
 _auto_tried = {}     # plugin id -> (the version it was updated to, when): a failed automatic update waits a day
 
@@ -12767,7 +12868,7 @@ def plugins_loop():
             st = plugins_state()
             have = plugin_versions()
             for pid, rec in st["plugins"].items():
-                if not rec.get("auto_update") or plugins_busy() or _plugin_job["state"] == "running": continue
+                if not rec.get("auto_update") or plugins_busy() or _plugin_job["state"] == "running" or _plugin_queue["state"] == "running": continue
                 latest = st["latest"].get(pid)
                 due = has_update(rec, latest) if rec.get("kind") else _addon_update(pid, latest, have)
                 if due and not (rec.get("kind") and not rec.get("enabled", True)) and auto_update_due(pid, latest):
@@ -12789,6 +12890,30 @@ def av2_plugins():
 @app.route("/api/admin/v2/plugins/check", methods=["POST"])
 def av2_plugins_check():
     plugins_check_latest()
+    return jsonify(plugins_view())
+
+@app.route("/api/admin/v2/plugins/update-all", methods=["POST"])
+def av2_plugins_update_all():
+    """Update every plugin with an update waiting (or just {"ids"}), one after another; {"stop": true} stops after the
+    one being updated. Versions made for a newer Axdio are left out."""
+    d = _json()
+    if d.get("stop"):
+        if _plugin_queue["state"] == "running":
+            _plugin_queue["stop"] = True
+            activity("plugins", "Stopped updating the plugins after the one being updated", admin_name())
+        return jsonify(plugins_view())
+    if _plugin_queue["state"] == "running": return jsonify({"error": "The plugins are already being updated."}), 409
+    view = plugins_view()
+    waiting = [p for p in view["plugins"] if p.get("update") and p.get("installed") and p.get("can_update")
+               and (p.get("update_info") or {}).get("compat", {}).get("level") != "block"]
+    if isinstance(d.get("ids"), list):
+        want = {str(x) for x in d["ids"]}
+        waiting = [p for p in waiting if p["id"] in want]
+    if not waiting: return jsonify({"error": "There's nothing to update."}), 400
+    try: start_update_all([p["id"] for p in waiting], admin_name())
+    except ValueError as ex: return jsonify({"error": str(ex)}), 409
+    activity("plugins", f"Updating {', '.join(p['name'] for p in waiting)}", admin_name())
+    time.sleep(0.2)
     return jsonify(plugins_view())
 
 @app.route("/api/admin/v2/plugins/ui")

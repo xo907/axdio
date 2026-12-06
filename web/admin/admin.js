@@ -648,12 +648,12 @@ document.addEventListener('change', e => {
 });
 
 /* Plugins: additions to Axdio made by other people, which an admin installs from a link, a file or a folder */
-let PLUG = null, plugTimer = 0;
+let PLUG = null, plugTimer = 0, plugQueueWas = null;
 async function pagePlugins(el) {
   el.innerHTML = `<section class="card"><div class="card-h" style="flex-wrap:wrap"><h2>Plugins</h2><div class="row wrap" style="margin-left:auto;gap:8px"><button class="btn ghost sm" data-act="plug-check">${ic('refresh', 'sm')}Check for updates</button><a class="btn ghost sm" href="#/store">${ic('store', 'sm')}Plugin Store</a><button class="btn primary sm" data-act="plug-add">${ic('plus', 'sm')}Add a plugin</button></div></div>
     <p class="desc">Plugins add what Axdio doesn't come with: pages and features in the player, themes, tools for this panel. Anyone can make one, and PLUGINS.md in Axdio's repository explains how. They aren't part of Axdio and nobody checks them. A plugin can do anything on this server, so only install plugins from people you trust, and check that using one is allowed where you are.</p>
     <div id="plug-safe"></div><p class="desc" id="plug-checked" style="padding-bottom:18px"></p></section>
-    <div id="plug-list" class="stack"></div><div id="plug-avail"></div>`
+    <div id="plug-updates"></div><div id="plug-list" class="stack"></div><div id="plug-avail"></div>`
     + settingsCard('plugins', { title: 'Updates and the Store' });
   await loadPlugins();
   if (PLUG.plugins.length && (!PLUG.checked || Date.now() / 1000 - PLUG.checked > 86400)) api('/api/admin/v2/plugins/check', {}).then(d => loadPlugins(d), () => {});
@@ -663,8 +663,15 @@ async function loadPlugins(d) {
   const was = PLUG && PLUG.job.state;
   PLUG = d || await api('/api/admin/v2/plugins');
   clearTimeout(plugTimer);
-  if (PLUG.job.state === 'running') plugTimer = setTimeout(() => loadPlugins().catch(() => {}), 1500);
-  else if (was === 'running') {
+  const qWas = was === undefined ? null : plugQueueWas, qNow = PLUG.queue ? PLUG.queue.state : 'idle';
+  plugQueueWas = qNow;
+  if (PLUG.job.state === 'running' || qNow === 'running') plugTimer = setTimeout(() => loadPlugins().catch(() => {}), 1500);
+  if (qWas === 'running' && qNow !== 'running') {
+    const r = PLUG.queue.results, ok = r.filter(x => x.ok).length;
+    toast(ok === PLUG.queue.ids.length ? `Updated ${plural(ok, 'plugin')}` : `Updated ${ok} of ${plural(PLUG.queue.ids.length, 'plugin')}`, ok < r.length);
+    await loadConfig().catch(() => {});
+    loadPluginPages().then(renderNav);
+  } else if (PLUG.job.state !== 'running' && was === 'running' && qNow !== 'running') {
     if (PLUG.job.message) toast(PLUG.job.message, PLUG.job.state === 'error');
     await loadConfig().catch(() => {});          // a plugin's settings come and go with it
     loadPluginPages().then(renderNav);
@@ -677,6 +684,7 @@ function drawPlugins() {
   const j = d.job, running = j.state === 'running';
   $('#plug-checked').textContent = d.checked ? `Last looked for new versions ${ago(d.checked)}.` : '';
   $('#plug-safe').innerHTML = d.safe_mode ? `<div class="callout bad" style="margin:0 20px 14px"><span><b>Safe mode is on</b> (AXDIO_SAFE_MODE), so no plugin is loaded. You can still turn plugins off or remove them. Start the server without it to load them again.</span></div>` : '';
+  drawPlugUpdates(d);
   const recent = Date.now() / 1000 - j.started < 900;
   const mine = p => j.plugin === p.id && j.state !== 'idle' && (running || recent);
   const cards = d.plugins.map(p => p.addon_of ? addonCard(p, j, running, mine(p)) : pluginCard(p, j, running, mine(p)));
@@ -690,17 +698,52 @@ function drawPlugins() {
   $('#plug-avail').innerHTML = `<section class="card" style="margin-top:20px"><div class="card-h"><h2>Find more plugins</h2><a class="btn ghost sm" href="#/store">${ic('store', 'sm')}Open the Plugin Store</a></div>
     <p class="desc">The Plugin Store lists plugins from Axdio's own catalog${d.catalogs.length ? ` and ${plural(d.catalogs.length, 'catalog')} you added` : ' and any catalog you add'}, and plugins found on GitHub, with what each one does, screenshots and versions.${n ? ` ${plural(n, 'plugin')} from your catalogs ${n === 1 ? "isn't" : "aren't"} installed yet.` : ''}</p></section>`;
 }
+// The update centre: every waiting update in one place, what changed in it, and Update all.
+function drawPlugUpdates(d) {
+  const box = $('#plug-updates'); if (!box) return;
+  const q = d.queue || { state: 'idle', ids: [], results: [] }, qrun = q.state === 'running', busy = d.job.state === 'running' || qrun;
+  const ups = d.plugins.filter(p => p.update && p.installed && p.can_update);
+  const blocked = p => p.update_info && p.update_info.compat.level === 'block';
+  const fits = ups.filter(p => !blocked(p));
+  const lastRound = !qrun && q.state === 'done' && q.results.length && Date.now() / 1000 - q.started < 900 ? q.results : [];
+  if (!ups.length && !qrun && !lastRound.length) { box.innerHTML = ''; return; }
+  const dis = busy ? ' disabled' : '';
+  const done = q.results.length, at = qrun ? Math.min(done + 1, q.ids.length) : 0;
+  const head = qrun ? `<span class="muted" style="font-size:13px">Updating ${at} of ${q.ids.length}…</span>${q.stopping ? '' : '<button class="btn ghost sm" data-act="plug-upd-stop">Stop after this one</button>'}`
+    : fits.length > 1 ? `<button class="btn primary sm" data-act="plug-upd-all"${dis}>Update all</button>` : '';
+  const row = p => {
+    const u = p.update_info || { notes: [], checked: false, compat: { level: 'ok' } };
+    const res = q.results.find(r => r.id === p.id);
+    const facts = [p.addon_of ? `Add-on for ${esc(p.addon_of)}` : '',
+      p.source_type === 'pypi' || p.addon_of ? 'From PyPI' : u.checked ? `Checked against ${esc(u.catalog || 'its catalog')}'s checksum` : "No checksum to check it against",
+      p.auto_update ? 'Updates itself' : ''].filter(Boolean).join(' · ');
+    const notes = u.notes.length ? `<details class="upd-notes"${ups.length === 1 ? ' open' : ''}><summary>What's new</summary>${u.notes.map(n => `<div class="upd-v"><div class="t">${esc(n.version)}${n.date ? `<span class="dim">${esc(storeDate(n.date))}</span>` : ''}</div>${n.notes ? `<div class="notes">${mdLite(n.notes)}</div>` : '<div class="s dim">No notes for this version.</div>'}</div>`).join('')}${u.more_notes ? `<div class="s dim">And ${plural(u.more_notes, 'older version')}.</div>` : ''}</details>`
+      : `<div class="s dim">${p.kind === 'addon' || p.addon_of ? 'PyPI has what changed on the package\'s page.' : "Its catalog doesn't say what changed."}</div>`;
+    const btn = qrun && q.current === p.id ? '<span class="muted" style="font-size:13px">Updating…</span>'
+      : res && !res.ok ? `<button class="btn ghost sm" data-act="plug-do" data-id="${esc(p.id)}" data-a="update"${dis}>Try again</button>`
+      : blocked(p) ? '' : `<button class="btn ${fits.length > 1 ? 'ghost' : 'primary'} sm" data-act="plug-do" data-id="${esc(p.id)}" data-a="update"${dis || (qrun && q.ids.includes(p.id) ? ' disabled' : '')}>Update</button>`;
+    return `<div class="li upd"><div class="grow"><div class="t">${esc(p.name)} <span class="upd-to">${p.latest ? `${esc(p.installed)} → ${esc(p.latest)}` : `${esc(p.installed)} → a new version`}</span></div>
+      <div class="s">${facts}</div>
+      ${u.compat.level !== 'ok' && u.compat.why ? `<div class="${u.compat.level === 'block' ? 'plug-err' : 'plug-warn'}" style="margin:4px 0 0">${esc(u.compat.why)}${u.compat.level === 'block' ? ' Update Axdio first.' : ''}</div>` : ''}
+      ${res && !res.ok ? `<div class="plug-err" style="margin:4px 0 0">${esc(res.message)}</div>` : ''}
+      ${notes}</div>${btn}</div>`;
+  };
+  const okList = lastRound.filter(r => r.ok);
+  box.innerHTML = `<section class="card"><div class="card-h" style="flex-wrap:wrap"><h2>Updates</h2><span class="sub">${ups.length ? `${plural(ups.length, 'plugin')} ${ups.length === 1 ? 'has' : 'have'} a new version` : 'Everything is up to date'}</span><div class="row wrap" style="margin-left:auto;gap:8px">${head}</div></div>
+    ${ups.length ? `<div class="card-b flush list">${ups.map(row).join('')}</div>` : ''}
+    ${okList.length ? `<p class="desc" style="padding-bottom:16px">${ups.length ? 'Just updated: ' : 'Updated: '}${okList.map(r => esc(r.name)).join(', ')}.</p>` : ''}</section>`;
+}
 function pluginCard(p, j, running, mine) {
   const dis = running ? ' disabled' : '';
   const state = !p.enabled ? '<span class="badge">Off</span>' : p.error ? '<span class="badge bad">Not working</span>' : `<span class="badge ok">${esc(p.installed)}</span>`;
   const btns = running && j.plugin === p.id ? `<span class="muted" style="font-size:13px">${esc(j.message)}</span>`
-    : `${p.update ? `<button class="btn primary sm" data-act="plug-do" data-id="${p.id}" data-a="update"${dis}>Update to ${esc(p.latest)}</button>` : ''}<button class="icon-btn" data-act="plug-more" data-id="${p.id}" aria-label="More for ${esc(p.name)}"${dis}>${ic('more')}</button>`;
+    : `${p.update ? `<button class="btn primary sm" data-act="plug-do" data-id="${p.id}" data-a="update"${dis}>${p.latest ? `Update to ${esc(p.latest)}` : 'Update'}</button>` : ''}<button class="icon-btn" data-act="plug-more" data-id="${p.id}" aria-label="More for ${esc(p.name)}"${dis}>${ic('more')}</button>`;
   const adds = [p.adds.server && 'Runs code on the server', p.adds.app && 'Adds to the player', p.adds.pages.length ? `Admin ${p.adds.pages.length > 1 ? 'pages' : 'page'}: ${p.adds.pages.join(', ')}` : p.adds.admin && 'Adds to this panel',
     p.adds.share && 'Adds to shared pages', p.settings.length && 'Has settings', p.data_bytes && `Saved data: ${fmtBytes(p.data_bytes)}`].filter(Boolean);
   const source = `${p.private ? `${ic('lock', 'sm')} ` : ''}${p.source_url ? `<a class="link" href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.source)}</a>` : esc(p.source)}`;
   const meta = [p.author && `by ${esc(p.author)}`, p.license && `${esc(p.license)} license`, source, p.home && p.home !== p.source_url ? `<a class="link" href="${esc(p.home)}" target="_blank" rel="noopener">Website</a>` : '', p.previous ? `Version ${esc(p.previous)} is kept to go back to` : ''].filter(Boolean).join(' · ');
   const settings = p.settings.length && !p.has_page && p.enabled && !p.error ? p.settings.map(id => settingsCard(id, { title: `${p.name} settings` })).join('') : '';
-  return `<section class="card"><div class="card-h"><h2>${esc(p.name)}</h2>${state}${p.update ? `<span class="badge info">${esc(p.latest)} available</span>` : ''}<div class="row" style="margin-left:auto">${btns}</div></div>
+  return `<section class="card"><div class="card-h"><h2>${esc(p.name)}</h2>${state}${p.update ? `<span class="badge info">${p.latest ? `${esc(p.latest)} available` : 'New version'}</span>` : ''}<div class="row" style="margin-left:auto">${btns}</div></div>
     ${p.desc ? `<p class="desc">${esc(p.desc)}</p>` : ''}
     <div class="card-b" style="padding-top:6px">
       <div class="row wrap" style="gap:18px;margin-bottom:12px">
@@ -719,9 +762,9 @@ function addonCard(p, j, running, mine) {
   const dis = running ? ' disabled' : '';
   const state = p.installed ? `<span class="badge ok">${esc(p.installed)}</span>` : '<span class="badge">Not installed</span>';
   const btns = running && j.plugin === p.id ? `<span class="muted" style="font-size:13px">${esc(j.message)}</span>`
-    : p.installed ? `${p.update ? `<button class="btn primary sm" data-act="plug-do" data-id="${p.id}" data-a="update"${dis}>Update to ${esc(p.latest)}</button>` : ''}${p.part ? '' : `<button class="btn ghost sm" data-act="plug-do" data-id="${p.id}" data-a="remove"${dis || (p.needed_by.length ? ' disabled' : '')}>Remove</button>`}`
+    : p.installed ? `${p.update ? `<button class="btn primary sm" data-act="plug-do" data-id="${p.id}" data-a="update"${dis}>${p.latest ? `Update to ${esc(p.latest)}` : 'Update'}</button>` : ''}${p.part ? '' : `<button class="btn ghost sm" data-act="plug-do" data-id="${p.id}" data-a="remove"${dis || (p.needed_by.length ? ' disabled' : '')}>Remove</button>`}`
     : `<button class="btn primary sm" data-act="plug-do" data-id="${p.id}" data-a="install"${dis}>${ic('download', 'sm')}Install</button>`;
-  return `<section class="card plug-addon"><div class="card-h"><h2>${esc(p.name)}</h2><span class="sub">${p.part ? 'Comes with' : 'Add-on for'} ${esc(p.addon_of)}</span>${state}${p.update ? `<span class="badge info">${esc(p.latest)} available</span>` : ''}<div class="row" style="margin-left:auto">${btns}</div></div>
+  return `<section class="card plug-addon"><div class="card-h"><h2>${esc(p.name)}</h2><span class="sub">${p.part ? 'Comes with' : 'Add-on for'} ${esc(p.addon_of)}</span>${state}${p.update ? `<span class="badge info">${p.latest ? `${esc(p.latest)} available` : 'New version'}</span>` : ''}<div class="row" style="margin-left:auto">${btns}</div></div>
     <p class="desc">${esc(p.desc)}</p>
     <div class="card-b" style="padding-top:0">
       ${p.installed ? `<label class="check" style="margin-bottom:10px"><input type="checkbox" data-plug-auto="${p.id}"${p.auto_update ? ' checked' : ''}${dis}> Keep it up to date automatically</label>` : ''}
@@ -1816,6 +1859,13 @@ document.addEventListener('click', async e => {
       catch (e) { fail(e); }
       b.disabled = false;
       break;
+    case 'plug-upd-all': {
+      const n = PLUG ? PLUG.plugins.filter(p => p.update && p.installed && p.can_update && !(p.update_info && p.update_info.compat.level === 'block')).length : 0;
+      if (!(await confirmDlg(`Update ${plural(n, 'plugin')}?`, "They're updated one after another, each checked the same way as when you press Update. If one doesn't update, the others still do, and it stays on the version it has.", 'Update all'))) break;
+      api('/api/admin/v2/plugins/update-all', {}).then(loadPlugins, fail);
+      break;
+    }
+    case 'plug-upd-stop': api('/api/admin/v2/plugins/update-all', { stop: true }).then(d => { loadPlugins(d); toast('Stopping after this one'); }, fail); break;
     case 'plug-add': addPluginDialog(); break;
     case 'plug-more': pluginMenu(b); break;
     case 'plug-cat-add': addCatalogDialog(); break;

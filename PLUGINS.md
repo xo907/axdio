@@ -401,6 +401,11 @@ Put the plugin in a repository on GitHub, GitLab or Codeberg. Axdio installs fro
 Axdio looks for new versions once a day (adjustable on the Plugins page). An update is loaded without a restart, once
 nothing that uses the plugin is running.
 
+Waiting updates are listed together at the top of the Plugins page, with **Update all**. What each one says under
+**What's new** comes from the `notes` of its versions in a catalog (or its GitHub releases when it was found on GitHub),
+so write them for the admins who read them there: what changed, in a few lines. A link (.zip) has no version number of
+its own; when a catalog lists the plugin from the same link, its `version` is shown.
+
 ## Catalogs
 
 A catalog is a list of plugins that anyone can publish as a `.json` file. An admin adds it under **Plugin Store →

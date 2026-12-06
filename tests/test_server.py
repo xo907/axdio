@@ -1901,6 +1901,64 @@ def register(api):
         self.assertFalse((server.PLUGIN_PREV / "hello").exists())
         self.assertNotIn("hello", server.plugins_state().get("previous", {}))
 
+    def test_update_centre(self):
+        """Every waiting update with what changed and whether it's checked; Update all goes through them one by one."""
+        a = self.admin()
+        self.store_setup()
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        base = "https://cat.example.com/axdio/"
+        h10, h13 = zip_of(self.copy_example("hello", "1.0.0")), zip_of(self.copy_example("hello", "1.3.0"))
+        m10, m11 = zip_of(self.copy_example("midnight", "1.0.0")), zip_of(self.copy_example("midnight", "1.1.0"))
+        self.web.routes[base + "plugins.json"] = {"name": "Axdio plugins", "format": 2, "plugins": [
+            {"id": "hello", "name": "Hello", "source": "packages/hello.zip", "sha256": sha(h13), "versions": [
+                {"version": "1.3.0", "date": "2026-12-01", "notes": "Says hello louder."}, {"version": "1.2.0", "notes": "Fixes."},
+                {"version": "1.0.0", "notes": "First."}]},
+            {"id": "midnight", "name": "Midnight", "source": "packages/midnight.zip", "versions": [
+                {"version": "1.1.0", "axdio": "99.0.0", "notes": "Needs the future."}, {"version": "1.0.0"}]}]}
+        a.get("/api/admin/v2/plugins/store")
+        self.web.routes[base + "packages/hello.zip"], self.web.routes[base + "packages/midnight.zip"] = h10, m10
+        self.install(a, {"link": base + "packages/hello.zip"})
+        self.install(a, {"link": base + "packages/midnight.zip"})
+        self.addCleanup(lambda: server.plugin_record("hello") and self.remove(a, "hello"))
+        self.addCleanup(lambda: server.plugin_record("midnight") and self.remove(a, "midnight"))
+        self.assertEqual(a.post("/api/admin/v2/plugins/update-all", json={}).status_code, 400)       # nothing waiting yet
+        with server._plugins_lock:
+            st = server.plugins_state()
+            st["latest"].update(hello={"version": None, "ref": "new"}, midnight={"version": None, "ref": "new"}); server.plugins_save(st)
+        plugs = {p["id"]: p for p in a.get("/api/admin/v2/plugins").get_json()["plugins"]}
+        hi, mid = plugs["hello"]["update_info"], plugs["midnight"]["update_info"]
+        self.assertEqual([n["version"] for n in hi["notes"]], ["1.3.0", "1.2.0"])             # only what's newer than 1.0.0
+        self.assertEqual(hi["notes"][0]["notes"], "Says hello louder.")
+        self.assertTrue(hi["checked"]); self.assertEqual(hi["compat"]["level"], "ok"); self.assertEqual(hi["catalog"], "Axdio")
+        self.assertFalse(mid["checked"]); self.assertEqual(mid["compat"]["level"], "block")
+        # Update all leaves out the version made for a newer Axdio, and updates the rest one after another.
+        self.web.routes[base + "packages/hello.zip"], self.web.routes[base + "packages/midnight.zip"] = h13, m11
+        v = a.post("/api/admin/v2/plugins/update-all", json={}).get_json()
+        self.assertEqual(v["queue"]["ids"], ["hello"])
+        for _ in range(900):
+            v = a.get("/api/admin/v2/plugins").get_json()
+            if v["queue"]["state"] != "running": break
+            time.sleep(0.2)
+        self.wait_job(a)
+        self.assertEqual(v["queue"]["results"][0]["ok"], True, v["queue"])
+        self.assertEqual((server.plugin_record("hello")["version"], server.plugin_record("midnight")["version"]), ("1.3.0", "1.0.0"))
+        server._plugin_queue["state"] = "running"                          # one at a time
+        try: self.assertEqual(a.post("/api/admin/v2/plugins/update-all", json={}).status_code, 409)
+        finally: server._plugin_queue["state"] = "done"
+        # A download that doesn't match its checksum fails on its own without stopping the others.
+        with server._plugins_lock:
+            st = server.plugins_state(); st["latest"]["hello"] = {"version": None, "ref": "newer"}; server.plugins_save(st)
+        self.web.routes[base + "packages/hello.zip"] = zip_of(self.copy_example("hello", "1.3.0", description="Swapped."))
+        a.post("/api/admin/v2/plugins/update-all", json={"ids": ["hello", "midnight"]})
+        for _ in range(900):
+            v = a.get("/api/admin/v2/plugins").get_json()
+            if v["queue"]["state"] != "running": break
+            time.sleep(0.2)
+        self.wait_job(a)
+        self.assertEqual([(r["id"], r["ok"]) for r in v["queue"]["results"]], [("hello", False)])
+        self.assertIn("checksum", v["queue"]["results"][0]["message"])
+        self.assertTrue(any("Updated 0 of 1 plugin; 1 didn't update" in e["msg"] for e in list(server._activity)[-10:]))
+
     def test_store_readmes(self):
         a = self.admin()
         self.store_setup()
