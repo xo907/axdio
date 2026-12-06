@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.35.0
 
 - **Discover starts songs almost instantly.** Each card in **Discover** now plays a short clip cut ahead of time from the song's catchiest part, and the next few cards' clips are downloaded while you listen (just the next one on mobile data), so a swipe goes from the scroll to sound in about 0.3 seconds instead of loading the song and jumping into it. On a test server that was 0.7–0.9 seconds per swipe for lossless before and 1.8–2.5 seconds with data saver; both are now 0.3–0.37 seconds, including the scroll. **Play** still plays the whole song in your usual quality. Songs from a library source or another server play the way they did.
 
