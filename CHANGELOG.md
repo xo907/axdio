@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.30.0
 
 - **Safer installs from the Plugin Store, and any version you like.** When a catalog gives a checksum for a plugin's download (Axdio's own catalog does), the Store now checks the download against it before anything is unpacked, and refuses one that doesn't match, so a plugin that was swapped or changed after the catalog was made can't slip in. The install screen says whether the download matched or wasn't checked, along with what the plugin is and what it will add. Each plugin's **Versions** list now has **Install this** (or **Switch to this**) on older versions, so you can go back to one that worked better; automatic updates start turned off then, so it stays where you put it. When a plugin's newest version needs a newer Axdio than yours, **Install** offers the newest one that works on your server. Updates started from the Store go through the same check and install screen.
 
