@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Android 1.10.0
 
 - **Share to your Axdio chats from other apps (Android).** Axdio is now in Android's share menu. Share a photo, a video, an audio file or a link from your gallery, browser or any other app, choose **Axdio**, and a **Send to…** screen opens: your recent chats and group chats first, then friends you haven't chatted with yet, with a search when there are many. Pick one or several, add a message if you like, check the preview, and tap **Send**. Everything is encrypted on your phone exactly like photos and messages sent inside a chat, and the server's limits for chats apply (what it says when something is too big, too long or can't be sent). Audio files go as voice messages, up to 5 minutes. Your latest chats also show up directly in the share menu with your friend's picture, so one tap picks the chat (turn this off under **Settings → Recent chats in the share menu**), and holding the app icon opens them. If you aren't signed in, or messages are locked on this phone, the screen asks you to sign in or unlock first and then carries on. A text sent while offline goes out when you're back online. Secret chats can be picked only on the phone they belong to. Comes with Axdio for Android 1.10.0.
 
