@@ -3859,6 +3859,26 @@ class TestAudiobooks(Social):
         self.assertIn(b"<html", r.data.lower())
 
 
+class TestExternalBadge(Base):
+    """The External label on songs from library sources: an admin setting, off by default."""
+    def test_setting(self):
+        feats = lambda: self.c.get("/api/branding").get_json()["settings"]["features"]
+        self.assertFalse(feats()["ext_badge"])                      # off unless an admin turns it on
+        admin = self.admin()
+        conf = admin.get("/api/admin/v2/config").get_json()
+        lib = next(s for s in conf["schema"] if s["id"] == "library")
+        field = next(f for f in lib["fields"] if f["key"] == "external_badge")
+        self.assertEqual((field["type"], field["default"]), ("bool", False))
+        self.assertFalse(conf["values"]["external_badge"])
+        try:
+            r = admin.post("/api/admin/v2/config", json={"values": {"external_badge": True}})
+            self.assertEqual(r.get_json()["changed"], ["external_badge"])
+            self.assertTrue(feats()["ext_badge"])
+        finally:
+            self.settings(external_badge=False)
+        self.assertFalse(feats()["ext_badge"])
+
+
 class TestSmartExternal(Social):
     """Smart playlists take in External music (a library source's songs) when the source is on and the listener may
     use it: liked External songs and what the source has for the names the rules ask for, checked against every rule;

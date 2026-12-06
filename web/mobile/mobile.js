@@ -250,7 +250,7 @@ function trackRow(t, i, o = {}) {
   const lead = o.num ? `<div class="num"><span class="num-n">${i + 1}</span>${EQB}</div>` : o.noArt ? '' : `<div class="row-art">${img(coverUrl(t.rel, 96))}${EQB}</div>`;
   const tail = o.tail != null ? o.tail : t.ext ? srcRowTail(t)
     : `<button class="row-act${liked ? ' liked' : ''}" data-act="like" data-t="${t.id}" aria-label="${liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}">${ic(liked ? 'heart-f' : 'heart', 'md')}</button><button class="row-act" data-act="more" data-t="${t.id}" aria-label="More options for ${esc(t.title)}">${ic('more-v', 'md')}</button>`;
-  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext ? '<span class="src-badge">External</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
+  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
 }
 function srcRowTail(t) {
   const lk = Src.liked(t);
@@ -1673,7 +1673,7 @@ function trackSheet(t, o = {}) {
 // A song from a source (not in the library yet): queue it, get it, or go to where it's from.
 function srcTrackSheet(t, o) {
   const al = albumOf(t), ar = artistOf(t), can = Src.canGet(t.ext) && !Src.wasAsked(t.item);
-  openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, `${t.artist} • External`) + '<div class="sheet-body">'
+  openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, featOn('ext_badge') ? `${t.artist} • External` : t.artist) + '<div class="sheet-body">'
     + (can ? si('get', 'dl', 'Get it into the library') : '')
     + si('queue', 'queue', 'Add to queue') + si('next', 'next', 'Play next')
     + si('album', 'album', 'View album') + si('artist', 'person', 'View artist')
@@ -1692,7 +1692,7 @@ function ctxSheet(k, id) {
   const ex = k === 'album' ? L.albums[+id] : k === 'artist' ? L.artists[+id] : null;
   if (ex && ex.ext) {
     const can = ex.item.id && Src.canGet(ex.ext) && !Src.wasAsked(ex.item);
-    openSheet(sheetHead(img(coverUrl(ex.cover, 96)), ex.title || ex.name, 'External') + '<div class="sheet-body">'
+    openSheet(sheetHead(img(coverUrl(ex.cover, 96)), ex.title || ex.name, featOn('ext_badge') ? 'External' : k === 'artist' ? 'Artist' : `${ex.type} • ${albumArtist(ex)}`) + '<div class="sheet-body">'
       + (can ? si('get', 'dl', k === 'artist' ? 'Get everything' : 'Get') : '') + si('open', k === 'artist' ? 'person' : 'album', 'Open') + '</div>', {
       get: (b, close) => { close(); Src.get(ex.item); },
       open: thenNav(() => openItem(k, id)),

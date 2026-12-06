@@ -287,7 +287,8 @@ Plugins live in `config/plugins`, so they survive restarts and image updates. On
 
 A plugin can also add a **library source**: music from somewhere else that shows in the player's own search, artist
 and album pages and plays straight from there, until someone gets it into the library. Each source is on unless an
-admin turns it off (on the Maintenance page, under Library scanning).
+admin turns it off (on the Maintenance page, under Library scanning). Its songs look like any other song;
+**Mark External songs** in the same place gives them a small External label.
 
 If a plugin keeps the server from starting, set `AXDIO_SAFE_MODE=1` once: no plugin is loaded, and you can turn it off
 or remove it.

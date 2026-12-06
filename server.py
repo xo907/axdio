@@ -4441,6 +4441,8 @@ ADMIN_SCHEMA = [
          "help": "Each scan checks every file in the music folder, so remote or network storage is happier with longer gaps. Downloads made here appear straight away."},
         {"key": "start_cache_mb", "type": "number", "label": "Start cache (MB)", "default": 1500, "min": 0, "max": 100000,
          "help": "The first seconds of songs played lately, and of songs likely to play next, are kept on this server's own disk (config/cache/starts), so they start at once even when the music folder is a network share or a drive that sleeps. About 2 MB a song. 0 turns it off."},
+        {"key": "external_badge", "type": "bool", "label": "Mark External songs", "default": False,
+         "help": "Songs from library sources (such as the Downloader's) that aren't in the library yet get a small External label in song lists and menus. Off, they look like any other song."},
     ]},
     {"id": "backups", "title": "Automatic backups", "fields": [
         {"key": "backup_schedule", "type": "select", "label": "Back up automatically", "default": "daily",
@@ -5005,7 +5007,8 @@ def get_public_settings():
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
-                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on())
+                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
+                           ext_badge=bool(c.get("external_badge", False)))
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
