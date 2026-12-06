@@ -429,7 +429,7 @@ The Store shows more when a catalog says more. All of these are optional:
 | `version`, `added`, `updated` | Its newest version, and dates like `2026-12-05`. |
 | `axdio`, `axdio_max` | The oldest and newest Axdio it works with. Servers that are too old can't install it; newer ones than `axdio_max` are warned. |
 | `api` | The plugin interface it needs (`2`). |
-| `size`, `sha256` | The size in bytes and the SHA-256 checksum of the download in `source`. When `sha256` is given, the Store checks the download against it and won't install one that doesn't match. |
+| `size`, `sha256` | The size in bytes and the SHA-256 checksum of the download in `source`. When `sha256` is given, the Store checks the download against it and won't install one that doesn't match. Updates of a plugin installed from the same `source` (automatic ones too) are checked against it as well: for a repository, the checksum of the version whose tag is downloaded; for a link, the newest version's. |
 | `adds` | What it adds, as in its manifest: `{"server": true, "app": true, "admin": false, "share": false, "settings": true, "jobs": false, "requires": ["requests>=2.31"]}`. Shown before it's installed. |
 | `versions` | Its versions, newest first or not: `[{"version": "1.2.0", "date": "2026-11-28", "notes": "- What changed", "axdio": "2.20.0", "source": "packages/my-plugin-1.2.0.zip", "sha256": "…", "size": 3502}]`. Notes can use `-` lists, `**bold**` and `` `code` ``. A version's `source` and `sha256` are its own download and its checksum. |
 

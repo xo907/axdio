@@ -1820,6 +1820,54 @@ def register(api):
         self.assertIsNone(server.preview_plugin({"type": "upload", "name": "h.zip"}, upload=h10)["checksum"])
         self.assertEqual(server.app.test_client().post("/api/admin/v2/plugins/store/hello/inspect", json={}).status_code, 401)
 
+    def test_updates_check_their_catalogs_checksum(self):
+        a = self.admin()
+        self.store_setup()
+        h10, h11 = zip_of(self.copy_example("hello", "1.0.0")), zip_of(self.copy_example("hello", "1.1.0"))
+        swapped = zip_of(self.copy_example("hello", "1.1.0", description="Changed after the catalog was made."))
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        base = "https://cat.example.com/axdio/"
+        link = base + "packages/hello.zip"
+        self.web.routes[base + "plugins.json"] = {"name": "Axdio plugins", "format": 2, "plugins": [
+            {"id": "hello", "name": "Hello", "source": "packages/hello.zip", "sha256": sha(h11), "versions": [{"version": "1.1.0"}]},
+            {"id": "repo-plug", "name": "Repo plug", "source": "https://github.com/someone/repo-plug", "versions": [
+                {"version": "1.2.0", "sha256": "2" * 64}, {"version": "1.1.0"},
+                {"version": "1.0.0", "source": "https://elsewhere.example.com/r.zip", "sha256": "1" * 64}]}]}
+        a.get("/api/admin/v2/plugins/store")
+        self.web.routes[link] = h10
+        self.install(a, {"link": link})
+        self.wait_job(a)
+        self.addCleanup(lambda: server.plugin_record("hello") and self.remove(a, "hello"))
+        # An update from the same source as the catalog's entry is checked against the catalog's checksum.
+        self.web.routes[link] = h11
+        self.assertEqual(a.post("/api/admin/v2/plugins/hello", json={"action": "update"}).status_code, 200)
+        job = self.wait_job(a)["job"]
+        self.assertEqual(job["state"], "done", job)
+        self.assertIn("matched its catalog's checksum", job["message"])
+        self.assertEqual(server.plugin_record("hello")["version"], "1.1.0")
+        # A download that was changed after the catalog was made isn't installed.
+        self.web.routes[link] = swapped
+        a.post("/api/admin/v2/plugins/hello", json={"action": "update"})
+        job = self.wait_job(a)["job"]
+        self.assertEqual(job["state"], "error"); self.assertIn("checksum", job["message"])
+        self.assertNotEqual(server.plugin_record("hello")["description"], "Changed after the catalog was made.")
+        # Repositories: the checksum of the version tag that will be downloaded, only from the same source.
+        src = server.parse_source("https://github.com/someone/repo-plug")
+        self.assertEqual(server.update_checksum("repo-plug", src, {"version": "1.2.0", "ref": "v1.2.0"}), "2" * 64)
+        self.assertIsNone(server.update_checksum("repo-plug", src, {"version": "1.1.0", "ref": "v1.1.0"}))      # none given
+        self.assertIsNone(server.update_checksum("repo-plug", src, {"version": "1.0.0", "ref": "v1.0.0"}))      # comes from elsewhere
+        self.assertIsNone(server.update_checksum("repo-plug", src, {"version": "1.3.0", "ref": "v1.3.0"}))      # newer than the catalog
+        self.assertIsNone(server.update_checksum("repo-plug", server.parse_source("https://github.com/other/repo-plug"), {"version": "1.2.0", "ref": "v1.2.0"}))
+        self.assertIsNone(server.update_checksum("repo-plug", dict(src, branch="main"), {"ref": "abc"}))
+        # A failing automatic update is tried again for the same version only after a day.
+        server._auto_tried.clear(); self.addCleanup(server._auto_tried.clear)
+        latest = {"version": "1.2.0", "ref": "v1.2.0"}
+        self.assertTrue(server.auto_update_due("hello", latest))
+        server._auto_tried["hello"] = (json.dumps(latest, sort_keys=True), time.time())
+        self.assertFalse(server.auto_update_due("hello", latest))
+        self.assertTrue(server.auto_update_due("hello", {"version": "1.3.0", "ref": "v1.3.0"}))
+        self.assertTrue(server.auto_update_due("hello", latest, now=time.time() + 86401))
+
     def test_store_readmes(self):
         a = self.admin()
         self.store_setup()

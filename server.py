@@ -11109,15 +11109,42 @@ def _update_plugin(pid, reinstall=False):
         return _install_pypi(src, v)
     want = None
     if src["type"] in REPO_SITES and reinstall and rec.get("ref"): want = {"ref": rec["ref"]}
-    stage, root, ref = fetch_plugin(dict(src, id=pid), token, want)
+    if src["type"] in REPO_SITES and not want and not src.get("branch"): want = repo_latest(src, token)
+    sha = update_checksum(pid, src, want)
+    stage, root, ref = fetch_plugin(dict(src, id=pid), token, want, sha256=sha)
     try:
         info = inspect_plugin(root, pid)
         if info["id"] != pid: raise ValueError(f"The new version is a different plugin (its id is \"{info['id']}\", not \"{pid}\").")
         if not reinstall and src["type"] in REPO_SITES and not src.get("branch") and _vtuple(info["version"]) < _vtuple(rec.get("version")):
             raise ValueError(f"The newest version tag holds {info['version']}, which is older than the installed {rec['version']}.")
-        return _install_from(info, root, src, token, ref)
+        msg = _install_from(info, root, src, token, ref)
+        return msg + (" The download matched its catalog's checksum." if sha else "")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+def update_checksum(pid, src, want=None):
+    """The checksum a catalog gives for the download an update of an installed plugin is about to fetch, or None.
+    Only a catalog that lists this plugin from the same source counts, and only for the version that will come:
+    the tag `want` of a repository, or the newest version for a link. Folders and PyPI can't be checked."""
+    if src.get("type") not in REPO_SITES and src.get("type") != "url": return None
+    if src.get("branch"): return None
+    if src["type"] in REPO_SITES and not (want or {}).get("ref"): return None
+    for e in store_entries():
+        if e.get("id") != pid: continue
+        try:
+            if parse_source(e["source"]) != src: continue
+        except ValueError: continue
+        newest = e.get("version") or ""
+        version = (want or {}).get("version") or str((want or {}).get("ref") or "").lstrip("v") if src["type"] in REPO_SITES else newest
+        if not version: return None
+        v = next((x for x in e.get("versions") or [] if x.get("version") == version), None)
+        if v and v.get("source"):
+            try:
+                if parse_source(v["source"]) != src: return None     # that version downloads from elsewhere
+            except ValueError: return None
+        sha = (v or {}).get("sha256") or (e.get("sha256") if version == newest else None)
+        return str(sha).lower() if sha and re.fullmatch(r"[0-9a-fA-F]{64}", str(sha)) else None
+    return None
 
 def _dist_roots():
     """(name, extras) of every package the installed plugins and add-ons need directly, or None when that can't be told."""
@@ -12627,6 +12654,16 @@ def plugins_view():
             "job": {k: (list(v) if k == "log" else v) for k, v in _plugin_job.items() if k != "versions"},
             "check_hours": int(cfg().get("plugins_check_hours") or 24), "api": PLUGIN_API_VERSION}
 
+_auto_tried = {}     # plugin id -> (the version it was updated to, when): a failed automatic update waits a day
+
+def auto_update_due(pid, latest, now=None):
+    """Whether an automatic update to `latest` may start: the same version is tried at most once a day, so one that
+    keeps failing (say, its download doesn't match its catalog's checksum) doesn't fill the activity log."""
+    now = time.time() if now is None else now
+    key = json.dumps(latest, sort_keys=True, default=str)
+    last = _auto_tried.get(pid)
+    return not (last and last[0] == key and now - last[1] < 86400)
+
 def plugins_loop():
     """Look for new versions now and then, and install them for plugins that keep themselves up to date."""
     time.sleep(20)
@@ -12661,8 +12698,10 @@ def plugins_loop():
                 if not rec.get("auto_update") or plugins_busy() or _plugin_job["state"] == "running": continue
                 latest = st["latest"].get(pid)
                 due = has_update(rec, latest) if rec.get("kind") else _addon_update(pid, latest, have)
-                if due and not (rec.get("kind") and not rec.get("enabled", True)):
-                    try: start_plugin_job(pid, "update")
+                if due and not (rec.get("kind") and not rec.get("enabled", True)) and auto_update_due(pid, latest):
+                    try:
+                        start_plugin_job(pid, "update")
+                        _auto_tried[pid] = (json.dumps(latest, sort_keys=True, default=str), time.time())
                     except ValueError: pass
                     break   # one at a time; the next one goes on a later round
         except Exception as ex:

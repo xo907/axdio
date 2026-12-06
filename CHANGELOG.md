@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Plugin updates are checked too.** When a plugin you installed has a newer version and its catalog gives a checksum for that download, the update is now checked against it before anything is unpacked, whether you press **Update** or the plugin updates itself, and a download that doesn't match isn't installed. The activity log says when an update matched. An automatic update that fails is tried again once a day instead of every few minutes, so it doesn't fill the activity log.
+
 ## 2.30.0
 
 - **Safer installs from the Plugin Store, and any version you like.** When a catalog gives a checksum for a plugin's download (Axdio's own catalog does), the Store now checks the download against it before anything is unpacked, and refuses one that doesn't match, so a plugin that was swapped or changed after the catalog was made can't slip in. The install screen says whether the download matched or wasn't checked, along with what the plugin is and what it will add. Each plugin's **Versions** list now has **Install this** (or **Switch to this**) on older versions, so you can go back to one that worked better; automatic updates start turned off then, so it stays where you put it. When a plugin's newest version needs a newer Axdio than yours, **Install** offers the newest one that works on your server. Updates started from the Store go through the same check and install screen.
