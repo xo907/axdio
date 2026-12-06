@@ -36,8 +36,12 @@ class AxdioApp : Application(), SingletonImageLoader.Factory {
             chat.signOut()                           // this phone's message keys for the account, too
             getSharedPreferences("resume", MODE_PRIVATE).edit().clear().apply()
             com.xo.axdio.widget.Widget.clear()
+            com.xo.axdio.share.ShareShortcuts.clear(this)   // recent chats in the share sheet
         }
         repo.start()
+        // Files shared from other apps are copied here while they're being sent; a fresh start has nothing sending.
+        runCatching { cacheDir.resolve("share").deleteRecursively() }
+        com.xo.axdio.share.ShareShortcuts.watch(this, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
         com.xo.axdio.widget.Widget.watchLikes()
     }
 

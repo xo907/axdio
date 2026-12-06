@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Direct Share: recent chats (published by share/ShareShortcuts.kt with this category) appear in the share sheet. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="com.xo.axdio.share.ShareActivity">
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <data android:mimeType="text/plain" />
+        <category android:name="com.xo.axdio.category.CHAT_SHARE" />
+    </share-target>
+</shortcuts>

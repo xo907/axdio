@@ -536,6 +536,7 @@ fun SettingsScreen() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var showUpdate by remember { mutableStateOf(false) }
     var autoUpd by remember { mutableStateOf(app.updater.autoCheck) }
+    var shareChats by remember { mutableStateOf(com.xo.axdio.share.ShareShortcuts.enabled(ctx)) }
     if (showUpdate) UpdateDialog { showUpdate = false }
     SubPage("Settings") {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -578,6 +579,20 @@ fun SettingsScreen() {
                     runCatching { ctx.cacheDir.resolve("covers").deleteRecursively() }
                     runCatching { com.xo.axdio.AxdioApp.instance.downloads.streamCache.let { c -> c.keys.toList().forEach { k -> c.removeResource(k) } } }
                     app.repo.toast("Cache cleared")
+                }
+            }
+            if (!prefs.guest) {
+                item { Header("Sharing") }
+                item {
+                    Row(Modifier.fillMaxWidth().clickable { shareChats = !shareChats; com.xo.axdio.share.ShareShortcuts.setEnabled(ctx, shareChats) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Recent chats in the share menu", style = MaterialTheme.typography.bodyLarge)
+                            Text("When you share a photo, video, audio file or link from another app, your latest chats show up there so one tap picks them. Turn off to keep their names out of the share menu.",
+                                style = MaterialTheme.typography.bodySmall, color = TextMid)
+                        }
+                        androidx.compose.material3.Switch(shareChats, { shareChats = it; com.xo.axdio.share.ShareShortcuts.setEnabled(ctx, it) })
+                    }
                 }
             }
             item { Header("About") }

@@ -91,6 +91,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private lateinit var player: PlayerConnection
     private val openPlayer = androidx.compose.runtime.mutableStateOf(false)   // opened from the widget: show the player
+    private val openChat = androidx.compose.runtime.mutableStateOf("")        // opened from a chat shortcut: show that chat
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,13 +104,16 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(Manifest.permission.POST_NOTIFICATIONS)
 
-        if (savedInstanceState == null) openPlayer.value = intent?.getBooleanExtra(OPEN_PLAYER, false) == true
+        if (savedInstanceState == null) {
+            openPlayer.value = intent?.getBooleanExtra(OPEN_PLAYER, false) == true
+            openChat.value = chatOf(intent)
+        }
 
         setContent {
             val signedIn by app.repo.signedIn.collectAsState()
             AxdioTheme(parseAccent(app.prefs.accent)) {
                 Box(Modifier.fillMaxSize().background(Bg)) {
-                    if (!signedIn) SetupScreen(app.repo) else AxdioRoot(player, openPlayer)
+                    if (!signedIn) SetupScreen(app.repo) else AxdioRoot(player, openPlayer, openChat)
                 }
             }
         }
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(OPEN_PLAYER, false)) openPlayer.value = true
+        chatOf(intent).takeIf { it.isNotEmpty() }?.let { openChat.value = it }
     }
 
     override fun onDestroy() {
@@ -127,6 +132,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val OPEN_PLAYER = "com.xo.axdio.OPEN_PLAYER"
+        const val OPEN_CHAT = "com.xo.axdio.OPEN_CHAT"
+        private val CID = Regex("^[A-Za-z0-9_-]{1,80}$")
+        private fun chatOf(i: android.content.Intent?): String = i?.getStringExtra(OPEN_CHAT)?.takeIf { CID.matches(it) }.orEmpty()
     }
 }
 
@@ -140,7 +148,7 @@ private val TABS = listOf(
 )
 
 @Composable
-private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.runtime.MutableState<Boolean>) {
+private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.runtime.MutableState<Boolean>, openChat: androidx.compose.runtime.MutableState<String>) {
     val ctx = LocalContext.current
     val repo = (ctx.applicationContext as AxdioApp).repo
     val nav = rememberNavController()
@@ -149,6 +157,7 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
     // Only whether something's playing (for the mini player): the whole app isn't redrawn on every player event.
     val hasSong by remember(player) { player.state.map { it.current != null }.distinctUntilChanged() }.collectAsState(player.state.value.current != null)
     LaunchedEffect(openPlayer.value, hasSong) { if (openPlayer.value && hasSong) { app.playerOpen = true; openPlayer.value = false } }
+    LaunchedEffect(openChat.value) { openChat.value.takeIf { it.isNotEmpty() }?.let { cid -> openChat.value = ""; app.go("chat/$cid") } }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     // The tab whose pages are showing (an album opened from Home is still Home), so its button stays lit and tapping it

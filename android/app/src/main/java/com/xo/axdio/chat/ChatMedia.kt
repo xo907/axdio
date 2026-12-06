@@ -125,7 +125,7 @@ class ChatMedia(private val context: Context, private val api: Api, private val 
     /* ---- Sending ---- */
 
     /** Encrypts and uploads [out] in the background, then sends the message carrying its key (with [caption] as its text). */
-    fun send(cid: String, out: Outgoing, caption: String = ""): String? {
+    fun send(cid: String, out: Outgoing, caption: String = "", onStart: (String) -> Unit = {}): String? {
         val l = store.mediaLimits
         val c = store.conv(cid)
         val problem = when {
@@ -139,6 +139,7 @@ class ChatMedia(private val context: Context, private val api: Api, private val 
         if (problem.isNotEmpty()) { out.cleanup(); return problem }
         val lid = "u" + seq.incrementAndGet()
         _uploads.value = _uploads.value + Upload(lid, cid, out.kind, out.thumb, out.w.coerceAtLeast(1), out.h.coerceAtLeast(1))
+        onStart(lid)
         jobs[lid] = scope.launch {
             try {
                 val ref = upload(cid, out, l!!) { p -> update(lid) { it.copy(progress = p) } }
@@ -305,6 +306,24 @@ class ChatMedia(private val context: Context, private val api: Api, private val 
         } catch (_: Exception) { /* a format this phone can't preview: send it without a poster */ }
         finally { runCatching { r.release() } }
         Outgoing("video", mime, size, { cr.openInputStream(uri) ?: throw IOException("That video can't be opened here") }, w, h, dur, thumb, name = name)
+    }
+
+    /** An audio file shared from another app, sent as a voice message: up to 5 minutes long, in a type the apps play. */
+    suspend fun prepAudio(uri: Uri, typeHint: String = ""): Outgoing = withContext(Dispatchers.IO) {
+        val cr = context.contentResolver
+        val (name, size0) = info(uri)
+        val size = if (size0 > 0) size0 else runCatching { cr.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+        if (size <= 0) throw ApiException("That audio file can't be opened here")
+        val mime = ShareRules.audioMime(cr.getType(uri)) ?: ShareRules.audioMime(typeHint) ?: throw ApiException("That kind of audio file can't be sent in a chat")
+        var dur = 0.0
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, uri)
+            dur = (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+        } catch (_: Exception) { /* no length known: the player works it out */ }
+        finally { runCatching { r.release() } }
+        ShareRules.audioProblem(dur).takeIf { it.isNotEmpty() }?.let { throw ApiException(it) }
+        Outgoing("voice", mime, size, { cr.openInputStream(uri) ?: throw IOException("That audio file can't be opened here") }, dur = dur, name = name)
     }
 
     private fun decode(raw: ByteArray, maxSide: Int): Bitmap? {

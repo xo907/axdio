@@ -17,7 +17,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Share links for songs, albums and artists that show the title, artist and artwork in Discord, iMessage, Slack and other apps, and open a page where anyone can listen (after signing in, on a private server)
 - Profile photos
 - Friends: add people on your server, see what they're playing in Friend Activity, and visit their profiles (everyone can hide their listening or stay out of search)
-- Private messages: end-to-end encrypted chats and group chats between friends, with photos, videos and voice messages (encrypted on your device before upload), disappearing messages, songs, albums and artists you can play right from the conversation, reactions and read receipts
+- Private messages: end-to-end encrypted chats and group chats between friends, with photos, videos and voice messages (encrypted on your device before upload), disappearing messages, songs, albums and artists you can play right from the conversation, reactions and read receipts; on Android, share photos, videos, audio and links into a chat from any app
 - Blend: see how well your taste matches a friend's, and play a mix of the music you both love
 - Collaborative playlists: invite friends to add, remove and reorder songs together
 - Listening parties: friends listen together in sync, with a shared queue (External music from library sources too), live reactions and end-to-end encrypted party chat
@@ -124,7 +124,10 @@ phone can approve your new devices for messages). Download
 from the [latest Android release](https://github.com/xo907/axdio/releases/tag/android-latest)), open it on your phone
 and enter your server's address; it installs over an earlier version and keeps your sign-in and downloads. From 1.9.0
 it updates itself: **Settings → App version** checks for a newer version, shows what's new and installs it when you tap
-**Update** (it also checks once a day, which you can turn off there). Its source
+**Update** (it also checks once a day, which you can turn off there). From 1.10.0 you can share photos, videos,
+audio files and links from other apps straight into your chats: choose **Axdio** in the share menu (or one of your
+recent chats shown there), pick one or more chats, add a message and send; it's encrypted on the phone like anything
+sent inside a chat. Its source
 is in [`android/`](android); each version's notes and earlier builds are on the
 [releases page](https://github.com/xo907/axdio/releases).
 

@@ -169,16 +169,16 @@ private fun ChatTop(title: String, sub: String = "", action: (@Composable () -> 
 }
 
 @Composable
-private fun Avatar(p: Person?, size: Int = 48) {
-    val app = LocalApp.current
+internal fun Avatar(p: Person?, size: Int = 48) {
+    val api = AxdioApp.instance.api   // also used by the share screen, which has no LocalApp
     Box(Modifier.size(size.dp).clip(CircleShape).background(Surface3), contentAlignment = Alignment.Center) {
-        if (p != null && p.avatar.isNotEmpty()) AsyncImage(app.api.artUrl(p.avatar), null, Modifier.fillMaxSize())
+        if (p != null && p.avatar.isNotEmpty()) AsyncImage(api.artUrl(p.avatar), null, Modifier.fillMaxSize())
         else Text((p?.name ?: "?").take(1).uppercase(), color = TextHi, fontWeight = FontWeight.Bold, fontSize = (size / 2.6).sp)
     }
 }
 
 @Composable
-private fun ConvAvatar(c: Conv, size: Int = 48) {
+internal fun ConvAvatar(c: Conv, size: Int = 48) {
     val me = chat.user
     if (c.kind == "dm") Avatar(c.person(c.peer(me)), size)
     else Box(Modifier.size(size.dp)) {
@@ -214,7 +214,7 @@ private fun ConvRow(c: Conv, onClick: () -> Unit) {
     }
 }
 
-private fun ago(ms: Long): String {
+internal fun ago(ms: Long): String {
     val s = (System.currentTimeMillis() - ms) / 1000
     return when {
         s < 60 -> "now"
@@ -311,7 +311,7 @@ private fun Gate(title: String, body: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SetupGate() {
+internal fun SetupGate() {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
@@ -340,7 +340,7 @@ private fun RecoveryKeyDialog(rk: String, onDone: () -> Unit) {
 }
 
 @Composable
-private fun UnlockGate() {
+internal fun UnlockGate() {
     val scope = rememberCoroutineScope()
     var mode by rememberSaveable { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
