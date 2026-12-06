@@ -151,8 +151,10 @@ fun HomeScreen() {
     }
     val quick = (recentAlbums.ifEmpty { lib.recentlyAdded }).take(if (app.repo.prefs.guest) 5 else 4)
 
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(Unit) { app.reselect.collect { if (it == "home") list.animateScrollToItem(0) } }
     PullToRefreshBox(refreshing, { scope.launch { refreshing = true; app.repo.refresh(force = true); refreshing = false } }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item { PageTitle(greeting) { IconButton(onClick = { app.go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") } } }
             if (!online) item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(Surface2)
@@ -224,6 +226,9 @@ fun SearchScreen() {
     var srcRes by remember { mutableStateOf<List<com.xo.axdio.data.SrcResult>?>(null) }
     var srcBusy by remember { mutableStateOf(false) }
     var showAllSongs by remember(q) { mutableStateOf(false) }
+    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val results = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(Unit) { app.reselect.collect { if (it == "search") { launch { grid.animateScrollToItem(0) }; launch { results.animateScrollToItem(0) } } } }
     // What the search is doing, step by step and live.
     val steps = remember { com.xo.axdio.data.Steps() }
     val stepList by steps.flow.collectAsState()
@@ -276,7 +281,7 @@ fun SearchScreen() {
         if (q.isBlank()) {
             if (lib.tracks.isEmpty()) { LibraryLoading(); return@Column }
             Text("Browse artists", style = SectionTitle, modifier = Modifier.padding(16.dp))
-            LazyVerticalGrid(GridCells.Adaptive(104.dp), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp),
+            LazyVerticalGrid(GridCells.Adaptive(104.dp), state = grid, contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(lib.artists, key = { it.name }) { ArtistCard(it, Modifier.fillMaxWidth()) }
             }
@@ -299,7 +304,7 @@ fun SearchScreen() {
             else if (m.isEmpty && !srcBusy) EmptyState(Icons.Rounded.SearchOff, "No results for \"$q\"", "Check the spelling, or try fewer words.")
             else if (m.isEmpty) Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 com.xo.axdio.ui.components.StatusSteps(stepList, title = "Searching for \"${q.trim()}\"")
-            } else LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+            } else LazyColumn(state = results, contentPadding = PaddingValues(bottom = 24.dp)) {
                 m.top?.let { top -> item { TopResult(top) } }
                 if (canLook) item { lookHint() }
                 if (srcBusy || stepList.any { it.state == com.xo.axdio.data.StepState.FAILED }) item {
@@ -414,6 +419,9 @@ fun LibraryScreen() {
     val dl by app.downloads.states.collectAsState()
     val extLikes by app.repo.sources.likes.collectAsState()
     val guest = app.repo.prefs.guest
+    val playlists = androidx.compose.foundation.lazy.rememberLazyListState()
+    val artists = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(Unit) { app.reselect.collect { if (it == "library") { launch { playlists.animateScrollToItem(0) }; launch { artists.animateScrollToItem(0) } } } }
     Column(Modifier.fillMaxSize()) {
         PageTitle("Your Library") { if (!guest) IconButton(onClick = { app.createPlaylist = emptyList() }) { Icon(Icons.Rounded.Add, "New playlist") } }
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -424,7 +432,7 @@ fun LibraryScreen() {
             }
         }
         when (tab) {
-            LibTab.PLAYLISTS -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+            LibTab.PLAYLISTS -> LazyColumn(state = playlists, contentPadding = PaddingValues(vertical = 8.dp)) {
                 item {
                     val n = dl.values.count { it == com.xo.axdio.playback.DlState.Done }
                     LibRow("Downloads", "${plural(n, "song")} on this phone", { GradientTile(Collection.DOWNLOADS, Modifier.size(56.dp)) }) { app.go("downloads") }
@@ -445,7 +453,7 @@ fun LibraryScreen() {
                 }
             }
             LibTab.ALBUMS -> AlbumGrid(lib.albums.sortedBy { it.title.lowercase() })
-            LibTab.ARTISTS -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+            LibTab.ARTISTS -> LazyColumn(state = artists, contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(lib.artists, key = { it.name }) { a ->
                     LibRow(a.name, "Artist · ${plural(a.tracks.size, "song")}", { Cover(a.cover.rel, Modifier.size(56.dp), CircleShape, Icons.Rounded.Person) }) { app.openArtist(a.name) }
                 }

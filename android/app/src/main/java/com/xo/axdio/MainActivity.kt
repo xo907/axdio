@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -147,6 +148,10 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
     LaunchedEffect(openPlayer.value, hasSong) { if (openPlayer.value && hasSong) { app.playerOpen = true; openPlayer.value = false } }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    // The tab whose pages are showing (an album opened from Home is still Home), so its button stays lit and tapping it
+    // goes back to the tab's first page.
+    var currentTab by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("home") }
+    LaunchedEffect(route) { if (TABS.any { it.route == route }) currentTab = route!! }
 
     LaunchedEffect(Unit) { repo.messages.collect { launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(it) } } }
     // Coming back to the app picks up library changes made elsewhere (new music, likes on another device).
@@ -183,14 +188,22 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                         if (hasSong) MiniPlayer(Modifier.padding(top = 4.dp, bottom = 2.dp))
                         NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.navigationBarsPadding(), windowInsets = androidx.compose.foundation.layout.WindowInsets(0)) {
                             TABS.forEach { tab ->
-                                val sel = route == tab.route
+                                val sel = currentTab == tab.route
                                 NavigationBarItem(
                                     selected = sel,
                                     onClick = {
                                         app.playerOpen = false
-                                        nav.navigate(tab.route) {
-                                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                            launchSingleTop = true; restoreState = true
+                                        when {
+                                            // Its own tab: back to the tab's first page, or to the top when already there.
+                                            sel && route == tab.route -> app.reselect.tryEmit(tab.route)
+                                            sel && nav.popBackStack(tab.route, inclusive = false) -> Unit
+                                            else -> {
+                                                currentTab = tab.route
+                                                nav.navigate(tab.route) {
+                                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                                    launchSingleTop = true; restoreState = true
+                                                }
+                                            }
                                         }
                                     },
                                     icon = { Icon(if (sel) tab.selected else tab.icon, null) },

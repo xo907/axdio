@@ -158,6 +158,9 @@ function switchTab(tab) {
     let n = 0;
     for (let i = H.st.length - 1; i >= 0 && H.st[i].kind === 'page' && H.st[i].tab === tab; i--) n++;
     if (n) { H.pop(n); return; }
+    // Pages of this tab that history no longer holds (opened before switching tabs and back): close them all the same.
+    const st = T.stacks[tab];
+    if (st.length > 1) { while (st.length > 1) popPage(tab, st.length === 2); return; }
     const pg = curPage();
     if (pg.el.scrollTop > 0) pg.el.scrollTo({ top: 0, behavior: 'smooth' });
     else if (tab === 'search') openPage('find');

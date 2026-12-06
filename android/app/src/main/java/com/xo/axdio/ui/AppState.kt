@@ -20,6 +20,8 @@ class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavH
     var trackMenu by mutableStateOf<TrackMenuRequest?>(null)
     var addToPlaylist by mutableStateOf<List<String>?>(null)   // song paths waiting for a playlist choice
     var createPlaylist by mutableStateOf<List<String>?>(null)  // song paths for a new playlist (may be empty)
+    /** A tab's button tapped while its first page shows: that page scrolls back to the top. */
+    val reselect = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     val api get() = repo.api
     val downloads get() = com.xo.axdio.AxdioApp.instance.downloads
