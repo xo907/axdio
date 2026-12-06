@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The Plugin Store finds plugins on GitHub.** Plugin makers no longer need a catalog to be found: when they give their plugin's GitHub repository the topic `axdio-plugin`, it shows up in the Store, marked **Found on GitHub**, with what its repository says about it: its name and description, its icon and screenshots if it has them, its README, its releases as versions with their notes, and what it will add to your server. Its page says plainly that it isn't in any catalog and nobody has looked at it. Installing works as for any plugin (you see what it is and give your admin password first). The Store looks on GitHub at most twice a day (or when you press **Look again**), only reads again what changed, and waits when GitHub asks it to. You can turn it off under **Plugin Store → Catalogs**, and add a GitHub access token under **Plugins → Updates and the Store** if you'd like it to look more often. PLUGINS.md ("Found on GitHub") explains it for plugin makers.
+
 ## Android 1.8.0
 
 - **Secret chats and linking new devices from the Android app.** In a chat with a friend, the three-dot menu now has **Start a secret chat**: a chat that only this phone and the one device your friend opens it on can read, not your other devices or theirs. When a friend starts a secret chat with you, open it and tap **Open here** to make the phone its home on your side; a line at the top of a secret chat says which two devices it lives on. Signing out of the app ends the phone's secret chats, as in the web player. And when you set up private messages on a new computer or browser, your phone can now let it in: a **Link a new device?** question pops up in the app with the device's name and a code; check the code matches the one on the new device and tap **Approve** (or **Decline**).

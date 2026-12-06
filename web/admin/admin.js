@@ -654,7 +654,7 @@ async function pagePlugins(el) {
     <p class="desc">Plugins add what Axdio doesn't come with: pages and features in the player, themes, tools for this panel. Anyone can make one, and PLUGINS.md in Axdio's repository explains how. They aren't part of Axdio and nobody checks them. A plugin can do anything on this server, so only install plugins from people you trust, and check that using one is allowed where you are.</p>
     <div id="plug-safe"></div><p class="desc" id="plug-checked" style="padding-bottom:18px"></p></section>
     <div id="plug-list" class="stack"></div><div id="plug-avail"></div>`
-    + settingsCard('plugins', { title: 'Updates' });
+    + settingsCard('plugins', { title: 'Updates and the Store' });
   await loadPlugins();
   if (PLUG.plugins.length && (!PLUG.checked || Date.now() / 1000 - PLUG.checked > 86400)) api('/api/admin/v2/plugins/check', {}).then(d => loadPlugins(d), () => {});
   every(() => { if (!document.hidden && !$('.modal-back') && PLUG && PLUG.job.state !== 'running') loadPlugins().catch(() => {}); }, 30000);
@@ -688,7 +688,7 @@ function drawPlugins() {
   list.querySelectorAll('.term').forEach(t => { t.scrollTop = t.scrollHeight; });
   const n = d.available.length;
   $('#plug-avail').innerHTML = `<section class="card" style="margin-top:20px"><div class="card-h"><h2>Find more plugins</h2><a class="btn ghost sm" href="#/store">${ic('store', 'sm')}Open the Plugin Store</a></div>
-    <p class="desc">The Plugin Store lists plugins from Axdio's own catalog${d.catalogs.length ? ` and ${plural(d.catalogs.length, 'catalog')} you added` : ' and any catalog you add'}, with what each one does, screenshots and versions.${n ? ` ${plural(n, 'plugin')} from your catalogs ${n === 1 ? "isn't" : "aren't"} installed yet.` : ''}</p></section>`;
+    <p class="desc">The Plugin Store lists plugins from Axdio's own catalog${d.catalogs.length ? ` and ${plural(d.catalogs.length, 'catalog')} you added` : ' and any catalog you add'}, and plugins found on GitHub, with what each one does, screenshots and versions.${n ? ` ${plural(n, 'plugin')} from your catalogs ${n === 1 ? "isn't" : "aren't"} installed yet.` : ''}</p></section>`;
 }
 function pluginCard(p, j, running, mine) {
   const dis = running ? ' disabled' : '';
@@ -890,6 +890,11 @@ document.addEventListener('error', e => { const t = e.target; if (t.tagName === 
 document.addEventListener('load', e => { const t = e.target; if (t.tagName === 'IMG' && t.closest('.st-ic')) t.closest('.st-ic').classList.add('has-img'); }, true);
 const storeCat = id => ((STORE && STORE.categories.find(c => c.id === id)) || { label: 'Other' }).label;
 const storeDate = d => { if (!d) return ''; const t = new Date(d + 'T12:00:00'); return isNaN(t) ? d : t.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); };
+function storeTime(t) {
+  const d = new Date(t * 1000), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? hm : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${hm}`;
+}
+function storeSrcName(s) { return s.official ? "Axdio's catalog" : s.discovered ? 'Found on GitHub' : s.name; }
 function storeDoes(a) {
   if (!a) return [];
   return [a.server && 'Runs its own code on this server, with access to your music, accounts and settings',
@@ -927,7 +932,7 @@ function drawStore() {
     <div class="store-bar">
       <input class="input" type="search" data-sq="q" placeholder="Search plugins" value="${esc(SQ.q)}" aria-label="Search plugins" autocomplete="off" spellcheck="false">
       ${sel('cat', [['', 'All categories'], ...STORE.categories.filter(c => c.count).map(c => [c.id, c.label])], SQ.cat)}
-      ${srcs.length > 1 ? sel('src', [['', 'All catalogs'], ...srcs.map(s => [s.key, s.official ? "Axdio's catalog" : s.name])], SQ.src) : ''}
+      ${srcs.length > 1 ? sel('src', [['', 'All catalogs'], ...srcs.map(s => [s.key, storeSrcName(s)])], SQ.src) : ''}
       ${sel('kind', [['', 'Any kind'], ['server', 'Runs code on the server'], ['client', 'Player or panel only']], SQ.kind)}
       ${sel('sort', STORE_SORTS, SQ.sort)}
       <label class="check"><input type="checkbox" data-sq="fits"${SQ.fits ? ' checked' : ''}> Works with this server</label>
@@ -956,7 +961,7 @@ function storeMatches() {
 function storeCard(p) {
   const badge = p.installed ? (p.installed.update ? `<span class="badge info">Update: ${esc(p.version)}</span>` : `<span class="badge ok">Installed</span>`)
     : p.compat.level === 'block' ? '<span class="badge warn">Needs a newer Axdio</span>' : '';
-  const meta = [storeCat(p.category), p.version, p.official ? '' : p.catalog].filter(Boolean).map(esc).join(' · ');
+  const meta = [storeCat(p.category), p.version, p.official ? '' : p.discovered ? 'Found on GitHub' : p.catalog].filter(Boolean).map(esc).join(' · ');
   return `<a class="store-card" href="#/store/${encodeURIComponent(p.key)}">${storeIcon(p)}<span class="sc-b"><span class="sc-t">${esc(p.name)}</span>
     ${p.author ? `<span class="sc-a">by ${esc(p.author)}</span>` : ''}<span class="sc-d">${esc(p.description || '')}</span>
     <span class="sc-m"><span class="dim">${meta}</span>${badge}</span></span></a>`;
@@ -964,7 +969,7 @@ function storeCard(p) {
 function drawStoreBody() {
   const body = $('#store-body'); if (!body) return;
   const filtered = !!(SQ.q || SQ.cat || SQ.src || SQ.kind || SQ.fits);
-  const errs = STORE.sources.filter(s => s.enabled && s.error).map(s => `<div class="callout" style="margin:0 0 16px"><span>Couldn't look at ${s.official ? "Axdio's catalog" : esc(s.name)} just now: ${esc(s.error)}${s.count ? ' The Store shows what it had last time.' : ''}</span></div>`).join('');
+  const errs = STORE.sources.filter(s => s.enabled && s.error).map(s => `<div class="callout" style="margin:0 0 16px"><span>Couldn't look ${s.discovered ? 'on GitHub' : `at ${esc(storeSrcName(s))}`} just now: ${esc(s.error)}${s.wait_until ? ` It looks again after ${storeTime(s.wait_until)}.` : ''}${s.count ? ' The Store shows what it had last time.' : ''}</span></div>`).join('');
   if (!STORE.plugins.length) {
     const off = STORE.sources.find(s => s.official && !s.enabled);
     body.innerHTML = errs + `<section class="card"><div class="empty" style="padding:40px 22px">There's nothing in the Store yet.${off ? ` <button class="link" data-act="store-src" data-key="official" data-on="1">Turn on Axdio's catalog</button> or add a catalog below.` : ' Add a catalog below.'}</div></section>`;
@@ -986,20 +991,21 @@ function drawStoreBody() {
 function drawStoreSources() {
   const box = $('#store-sources'); if (!box) return;
   box.innerHTML = `<section class="card" style="margin-top:28px"><div class="card-h store-src-h"><h2>Catalogs</h2><button class="btn ghost sm" data-act="store-refresh">${ic('refresh', 'sm')}Look again</button><button class="btn ghost sm" data-act="plug-cat-add">${ic('plus', 'sm')}Add a catalog</button></div>
-    <p class="desc">Where the Store's plugins come from. Axdio's own catalog is kept in Axdio's repository on GitHub; anyone can publish a catalog of their own as a .json file. Nobody checks the plugins in them, Axdio's makers included, so install only what you trust.</p>
-    <div class="card-b flush list">${STORE.sources.map(s => `<div class="li"><div class="grow"><div class="t">${s.official ? "Axdio's catalog <span class=\"badge\">Official</span>" : esc(s.name)}</div>
-      <div class="s mono ell" style="font-size:12px">${esc(s.url)}</div>
-      <div class="s ${s.error && s.enabled ? '' : 'dim'}" style="font-size:12px${s.error && s.enabled ? ';color:#f87171' : ''}">${!s.enabled ? 'Turned off' : s.error ? esc(s.error) : s.checked ? `${plural(s.count, 'plugin')} · checked ${ago(s.checked)}` : 'Not looked at yet'}</div></div>
-      <label class="toggle" title="${s.enabled ? 'Turn off' : 'Turn on'}"><input type="checkbox" data-store-src="${esc(s.key)}"${s.enabled ? ' checked' : ''} aria-label="Show plugins from ${esc(s.official ? "Axdio's catalog" : s.name)}"><span></span></label>
-      ${s.official ? '' : `<button class="icon-btn" data-act="store-src-rm" data-key="${esc(s.key)}" aria-label="Remove catalog">${ic('close')}</button>`}</div>`).join('')}</div></section>`;
+    <p class="desc">Where the Store's plugins come from. Axdio's own catalog is kept in Axdio's repository on GitHub; anyone can publish a catalog of their own as a .json file, and plugin makers can mark their GitHub repositories with the topic axdio-plugin to be found without one. Nobody checks any of these plugins, Axdio's makers included, so install only what you trust.</p>
+    <div class="card-b flush list">${STORE.sources.map(s => `<div class="li"><div class="grow"><div class="t">${esc(storeSrcName(s))}${s.official ? ' <span class="badge">Official</span>' : s.discovered ? ' <span class="badge">Not a catalog</span>' : ''}</div>
+      <div class="s ${s.discovered ? '' : 'mono '}ell" style="font-size:12px">${s.discovered ? `Repositories with the topic <a class="link" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">axdio-plugin</a>` : esc(s.url)}</div>
+      <div class="s ${s.error && s.enabled ? '' : 'dim'}" style="font-size:12px${s.error && s.enabled ? ';color:#f87171' : ''}">${!s.enabled ? 'Turned off' : s.error ? esc(s.error) + (s.wait_until ? ` Looks again after ${storeTime(s.wait_until)}.` : '') : s.checked ? `${plural(s.count, 'plugin')} · checked ${ago(s.checked)}` : 'Not looked at yet'}</div>
+      ${s.discovered && s.enabled && !s.token ? `<div class="s dim" style="font-size:12px">Without an access token GitHub answers 60 requests an hour. <a class="link" href="#/plugins">Add a token</a> under Updates and the Store.</div>` : ''}</div>
+      <label class="toggle" title="${s.enabled ? 'Turn off' : 'Turn on'}"><input type="checkbox" data-store-src="${esc(s.key)}"${s.enabled ? ' checked' : ''} aria-label="Show plugins ${s.discovered ? 'found on GitHub' : `from ${esc(storeSrcName(s))}`}"><span></span></label>
+      ${s.official || s.discovered ? '' : `<button class="icon-btn" data-act="store-src-rm" data-key="${esc(s.key)}" aria-label="Remove catalog">${ic('close')}</button>`}</div>`).join('')}</div></section>`;
 }
 async function storeSourceSet(key, on) {
   const s = STORE.sources.find(x => x.key === key); if (!s) return;
-  const d = await api('/api/admin/v2/plugins/catalogs', { url: s.url, official: s.official, enabled: on });
+  const d = await api('/api/admin/v2/plugins/catalogs', { url: s.url, official: s.official, discovered: s.discovered, enabled: on });
   STORE = d.store; STORE_AT = Date.now();
   if (!STORE.sources.some(x => x.key === SQ.src && x.enabled)) SQ.src = '';
   drawStore();
-  toast(on ? 'Catalog turned on' : 'Catalog turned off');
+  toast(s.discovered ? (on ? 'Showing plugins found on GitHub' : 'Not showing plugins found on GitHub') : on ? 'Catalog turned on' : 'Catalog turned off');
 }
 document.addEventListener('change', e => {
   const t = e.target.closest('[data-store-src]');
@@ -1031,7 +1037,8 @@ function drawStoreDetail(root, key) {
   const works = p.axdio ? `Axdio ${esc(p.axdio)}${p.axdio_max ? ` to ${esc(p.axdio_max)}` : ' and newer'}` : p.axdio_max ? `Up to Axdio ${esc(p.axdio_max)}` : 'Not given';
   const kv = [['Version', esc(p.version || '—')], p.updated && ['Updated', esc(storeDate(p.updated))], ['Category', `<button class="link" data-act="store-cat" data-cat="${esc(p.category)}">${esc(storeCat(p.category))}</button>`],
     p.license && ['License', esc(p.license)], p.size && ['Download', fmtBytes(p.size)], ['Works with', `${works}${p.compat.level === 'ok' ? '' : ` <span class="badge ${block ? 'warn' : ''}">${block ? 'Not this server' : 'Maybe not this one'}</span>`}`],
-    ['Catalog', `${p.official ? "Axdio's catalog <span class=\"badge\">Official</span>" : esc(p.catalog)}${p.also_in.length ? `<div class="dim" style="font-size:12px">Also in ${p.also_in.map(esc).join(', ')}</div>` : ''}`],
+    p.discovered ? ['Found', `On GitHub, not in a catalog${p.stars ? `<div class="dim" style="font-size:12px">${plural(p.stars, 'star')} on GitHub</div>` : ''}`]
+    : ['Catalog', `${p.official ? "Axdio's catalog <span class=\"badge\">Official</span>" : esc(p.catalog)}${p.also_in.length ? `<div class="dim" style="font-size:12px">Also in ${p.also_in.map(esc).join(', ')}</div>` : ''}`],
     home && ['Website', home], ['Installs from', srcLink], p.id && ['Id', `<span class="mono">${esc(p.id)}</span>`]].filter(Boolean);
   const versions = p.versions.length ? p.versions : p.version ? [{ version: p.version, date: p.updated, notes: '' }] : [];
   root.innerHTML = `<a class="store-back" href="#/store">${ic('back', 'sm')}Plugin Store</a>
@@ -1041,6 +1048,7 @@ function drawStoreDetail(root, key) {
       <div class="row wrap store-acts">${btns}</div></div>
       ${p.description ? `<p class="desc" style="padding-bottom:0">${esc(p.description)}</p>` : ''}
       <div class="card-b">
+        ${p.discovered ? `<div class="callout" style="margin:0 0 12px"><span>Found on GitHub, where its maker gave the repository the topic axdio-plugin. It isn't in any catalog: what this page says comes from the repository itself, and nobody has looked at it. Install it only if you trust who made it.</span></div>` : ''}
         ${p.compat.level !== 'ok' ? `<div class="callout ${block ? 'bad' : ''}" style="margin:0 0 12px"><span>${esc(p.compat.why)}</span></div>` : ''}
         ${inst && !inst.same_source ? `<p class="muted" style="font-size:13px;margin-bottom:8px">The installed copy came from ${esc(inst.source)}, not from this catalog.</p>` : ''}
         ${inst && inst.error ? `<p class="plug-err">It's installed, but it couldn't be started: ${esc(inst.error)}</p>` : ''}

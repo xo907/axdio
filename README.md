@@ -49,7 +49,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
   - Discord and webhook notifications;
   - scheduled backups and restore;
   - library sharing with other Axdio servers, one-way or both ways;
-  - plugins: browse the **Plugin Store** (Axdio's own catalog and any you add: categories, search, screenshots, READMEs, versions), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or remove them.
+  - plugins: browse the **Plugin Store** (Axdio's own catalog, any you add, and plugins found on GitHub: categories, search, screenshots, READMEs, versions), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or remove them.
 - A library scanner for FLAC, MP3, M4A/M4B/AAC, OGG/Opus and WAV, with cover art extraction
 - Tools: a library audit that fingerprints songs against their tags and rewrites wrong ones, a fixer for titles and tags ("NERO - 2808" by NERO becomes "2808") that works on a folder, a song or chosen artists, a duplicate finder that keeps the best copy and moves it into its album, and fixers for metadata and lyrics. Whatever deletes or replaces files says so and asks first: Axdio keeps no copies, so its disk doesn't fill up
 - One small container: gunicorn, SQLite for accounts, a health check, and a non-root user
@@ -279,8 +279,9 @@ The **Plugin Store** in the admin panel lists plugins from Axdio's own catalog (
 [catalog/](catalog)) and from any catalog you add: featured ones, categories, search and filters (category, catalog,
 whether it runs code on the server, whether it works with your Axdio version), and a page for each plugin with its
 screenshots, README, versions, what it can do and where it comes from, with Install, Update, Turn off and Remove right
-there. Its pictures and READMEs are fetched by your server, so your browser never contacts the catalogs' servers. Each
-catalog can be turned off, Axdio's own included.
+there. It also finds plugins on GitHub whose makers gave their repository the topic `axdio-plugin`, marked as found on
+GitHub rather than listed in a catalog. Its pictures and READMEs are fetched by your server, so your browser never
+contacts the catalogs' servers. Each catalog can be turned off, Axdio's own included, and so can looking on GitHub.
 
 An admin can also add them on the **Plugins** page (**Add a plugin**) from:
 - a link to a GitHub, GitLab or Codeberg repository, public or private (with an access token);
@@ -352,6 +353,7 @@ Axdio sends no telemetry, and the apps load nothing from other sites (fonts are 
 | Deezer and iTunes | An admin runs the library audit or metadata fixer, or the duplicate finder moves a song into its album and looks up its track number there |
 | GitHub (ghcr.io, raw.githubusercontent.com) | Checking for new versions of Axdio and reading what's new (turn off under **Updates**) |
 | Where a plugin comes from (GitHub, GitLab, Codeberg, PyPI, a link, a catalog) | An admin installs or updates a plugin, adds a catalog, or looks for new versions; with plugins installed, Axdio looks every 24 hours (adjustable) |
+| GitHub's API (api.github.com) | An admin opens the Plugin Store: it looks for plugins with the topic axdio-plugin at most twice a day, or on **Look again** (turn off under **Plugins → Updates and the Store**) |
 | Other Axdio servers | You share libraries with them (songs, artwork and the song list travel between the two servers) |
 | Discord | Someone signs in with Discord. The Discord status helper runs on the listener's computer and talks to your server and their Discord app |
 | ListenBrainz, Last.fm | A listener connected their account |

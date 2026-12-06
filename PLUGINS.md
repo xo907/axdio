@@ -19,6 +19,7 @@ plugins, and why installing one asks for the admin's password again.
 - [Plugins that are Python packages](#plugins-that-are-python-packages)
 - [Publishing and updates](#publishing-and-updates)
 - [Catalogs](#catalogs)
+- [Found on GitHub](#found-on-github)
 - [Private plugins](#private-plugins)
 - [Safe mode and troubleshooting](#safe-mode-and-troubleshooting)
 - [Compatibility](#compatibility)
@@ -438,6 +439,29 @@ they really are pictures, at most 4 MB each.
 
 Axdio's catalog holds the example plugins. `python3 catalog/build.py` packs them into `catalog/packages/` and fills in
 their version, size, checksum and `adds`; the tests check that it's current.
+
+## Found on GitHub
+
+A plugin doesn't need a catalog to be in the Store. Give its GitHub repository the topic `axdio-plugin` (on the
+repository's page, the gear next to **About**), and Stores find it on their own, marked **Found on GitHub**. They look
+twice a day, or when an admin presses **Look again**. What the Store shows comes from the repository:
+
+- From `axdio-plugin.json` on its default branch: `id`, `name`, `description`, `author`, `license`, `homepage`, `axdio`,
+  `api`, and what it adds (server code, player and admin scripts, settings, Python packages). Without a manifest (a
+  plugin that's a Python package), the repository's name, description, owner and license.
+- These keys only the Store reads, in the manifest too: `category` (as for catalogs), `tags`, `icon`, `screenshots` and
+  `readme` (paths in the repository, like `"icon": "store/icon.png"`), and `axdio_max`. A topic like `axdio-themes` or
+  `themes` can give the category instead. Other topics become its tags.
+- Its versions are its GitHub releases whose tag is a version number (`v1.2.0`), with their notes; drafts and
+  pre-releases are left out. Installing it installs the newest version tag, as **Add a plugin** does.
+
+Forks, archived and private repositories aren't listed. When a catalog lists the same plugin (the same `id`), the
+catalog's entry is shown. Nobody checks plugins found this way.
+
+Without an access token, GitHub answers 60 requests an hour from a server. So the Store asks GitHub once for the list
+and once for each repository's releases, reads only repositories that changed since it last looked, leaves requests
+over for installing and updating plugins, and waits when GitHub asks it to. An admin can add a token under
+**Plugins → Updates and the Store** (a fine-grained one without any permissions is enough), or turn the search off.
 
 ## Private plugins
 

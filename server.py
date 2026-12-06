@@ -4411,6 +4411,10 @@ ADMIN_SCHEMA = [
          "help": "Plugins with automatic updates turned on install new versions when they're found, once nothing that uses them is running."},
         {"key": "plugins_official_catalog", "type": "bool", "label": "Show plugins from Axdio's own catalog in the Plugin Store", "default": True,
          "help": "The catalog in Axdio's repository on GitHub. The Store looks at it a few times a day; nothing is installed unless you install it."},
+        {"key": "plugins_github_discovery", "type": "bool", "label": "Show plugins found on GitHub in the Plugin Store", "default": True,
+         "help": "Repositories on GitHub with the topic axdio-plugin. They aren't in any catalog and nobody has checked them. The Store looks for them twice a day."},
+        {"key": "plugins_github_token", "type": "secret-text", "label": "GitHub access token (optional)", "default": "", "max": 255,
+         "help": "Without one, GitHub answers only 60 requests an hour from this server, shared by finding plugins and by installing and updating plugins from GitHub. A fine-grained token without any permissions is enough for public repositories (GitHub → Settings → Developer settings → Personal access tokens). It's only sent to GitHub's API."},
     ]},
     {"id": "updates", "title": "Updates", "fields": [
         {"key": "updates_check", "type": "bool", "label": "Check for new versions", "default": True,
@@ -10382,10 +10386,12 @@ _plugin_jobs = []                   # scheduled jobs (api.every)
 
 
 class PluginSourceError(ValueError):
-    """A download that didn't work, said the way an admin can act on. `code` is the HTTP status, when there was one."""
-    def __init__(self, message, code=None):
+    """A download that didn't work, said the way an admin can act on. `code` is the HTTP status, when there was one, and
+    `headers` the answer's headers (GitHub says there how long to wait when it limits how often it's asked)."""
+    def __init__(self, message, code=None, headers=None):
         super().__init__(message)
         self.code = code
+        self.headers = headers
 
 
 def _norm_dist(name):
@@ -10718,13 +10724,14 @@ def _http(url, token=None, token_kind="bearer", accept=None, max_bytes=5 << 20, 
             return r.headers, data
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            raise PluginSourceError("Not found. Check the link" + (", and that the access token can read this repository." if token
-                                    else ". If it's a private repository, add an access token."), 404)
-        if e.code == 401: raise PluginSourceError("The access token was refused. Check that it's right and hasn't expired.", 401)
-        if e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0":
-            raise PluginSourceError(f"{host} limits how often it can be asked without an access token. Try again in an hour, or add a token.", 403)
-        if e.code == 403: raise PluginSourceError(f"{host} refused access (403)." + ("" if token else " If it's private, add an access token."), 403)
-        raise PluginSourceError(f"{host} answered with an error ({e.code}).", e.code)
+            msg = "Not found. Check the link" + (", and that the access token can read this repository." if token
+                                                 else ". If it's a private repository, add an access token.")
+        elif e.code == 401: msg = "The access token was refused. Check that it's right and hasn't expired."
+        elif e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0":
+            msg = f"{host} limits how often it can be asked without an access token. Try again in an hour, or add a token."
+        elif e.code == 403: msg = f"{host} refused access (403)." + ("" if token else " If it's private, add an access token.")
+        else: msg = f"{host} answered with an error ({e.code})."
+        raise PluginSourceError(msg, e.code, e.headers) from None
     except urllib.error.URLError as e:
         raise PluginSourceError(f"Couldn't reach {host}: {getattr(e, 'reason', e)}.")
     except (TimeoutError, OSError) as e:
@@ -11445,6 +11452,158 @@ def refresh_catalogs():
         plugins_save(st)
 
 
+# --- Found on GitHub: plugins whose repositories carry the topic "axdio-plugin" ---
+# They aren't in any catalog. The Store finds them with one search on GitHub's API, reads each one's axdio-plugin.json
+# from raw.githubusercontent.com (which GitHub doesn't count against its limits) and its releases (which it does:
+# without an access token GitHub answers 60 requests an hour, shared with installing and updating plugins from GitHub).
+# So only repositories that changed since the last look are read again, the look stops while requests are left over,
+# what was found is kept for hours, and when GitHub says to wait, the Store waits. An admin can turn it off, or add a
+# token (any fine-grained one, without permissions, is enough for public repositories).
+import concurrent.futures
+GITHUB_TOPIC = "axdio-plugin"
+GITHUB_API = "https://api.github.com"
+GITHUB_STALE = 12 * 3600            # the Store looks on GitHub again when what it found is older than this
+GITHUB_MIN_GAP = 60                 # "Look again" asks GitHub at most this often
+GITHUB_MAX_REPOS = 100
+GITHUB_SPARE = 10                   # requests the look leaves over for installs and updates
+GITHUB_RELEASES_NO_TOKEN = 30       # repositories whose releases are read in one look without a token
+
+def _github_on():
+    return cfg().get("plugins_github_discovery", True) is not False
+
+def _github_token():
+    return str(cfg().get("plugins_github_token") or "").strip() or None
+
+def _github_wait(ex):
+    """The time GitHub asked to wait until before it's asked again (rate limits), or None when it didn't."""
+    code, h = getattr(ex, "code", None), getattr(ex, "headers", None) or {}
+    if code not in (403, 429): return None
+    now = time.time()
+    try:
+        if h.get("Retry-After"): return now + min(max(int(h["Retry-After"]), 1), 86400)
+        if h.get("X-RateLimit-Remaining") == "0" and h.get("X-RateLimit-Reset"): return min(max(float(h["X-RateLimit-Reset"]), now + 1), now + 86400)
+    except (TypeError, ValueError): pass
+    return now + 3600 if code == 429 or h.get("X-RateLimit-Remaining") == "0" else None
+
+def _github_api(path, token):
+    """(JSON, how many requests GitHub has left for this hour, or None)."""
+    h, body = _http(GITHUB_API + path, token, accept="application/vnd.github+json", headers={"X-GitHub-Api-Version": "2022-11-28"},
+                    max_bytes=4 << 20, timeout=20)
+    try: left = int((h or {}).get("X-RateLimit-Remaining"))
+    except (TypeError, ValueError): left = None
+    return json.loads(body or b"null"), left
+
+def _github_manifest(full, branch):
+    """A repository's axdio-plugin.json, or {} when it has none (a plugin that's a Python package may not)."""
+    url = f"https://raw.githubusercontent.com/{full}/{urllib.parse.quote(branch)}/axdio-plugin.json"
+    try: _, body = _http(url, accept="application/json", max_bytes=256 << 10, timeout=15)
+    except PluginSourceError as ex:
+        if ex.code == 404: return {}
+        raise
+    try: m = json.loads(body)
+    except ValueError: return {}
+    return m if isinstance(m, dict) else {}
+
+def _github_versions(releases):
+    """Releases with a version number for a tag, as catalog versions (no drafts or pre-releases)."""
+    out = []
+    for r in releases if isinstance(releases, list) else []:
+        if not isinstance(r, dict) or r.get("draft") or r.get("prerelease"): continue
+        tag = str(r.get("tag_name") or "")
+        if re.fullmatch(r"v?\d+(\.\d+)*", tag):
+            out.append({"version": tag.lstrip("v"), "date": str(r.get("published_at") or "")[:10], "notes": str(r.get("body") or "")})
+    return out
+
+def github_entry(repo, manifest, versions):
+    """A repository GitHub found, as a Store entry like a catalog's: what its axdio-plugin.json says, filled in from the
+    repository (name, description, owner, license, topics). None for what can't be installed."""
+    full = str((repo or {}).get("full_name") or "")
+    if not re.fullmatch(r"[\w-]+/[\w.-]+", full) or any(repo.get(k) for k in ("private", "archived", "disabled", "fork")): return None
+    branch = str(repo.get("default_branch") or "main")
+    m = manifest if isinstance(manifest, dict) else {}
+    def text(k):
+        v = m.get(k)
+        return str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) and str(v).strip() else None
+    topics = [t for t in (repo.get("topics") or []) if isinstance(t, str)]
+    cat = (text("category") or "").lower()
+    if cat not in STORE_CATEGORIES:
+        cat = next((c for c in STORE_CATEGORIES if c in topics or f"axdio-{c}" in topics), "other")
+    lic = (repo.get("license") or {}).get("spdx_id") if isinstance(repo.get("license"), dict) else None
+    try: api = int(m["api"]) if m.get("api") is not None else None
+    except (TypeError, ValueError): api = None
+    p = {"id": text("id") or "", "name": text("name") or repo.get("name"), "description": text("description") or repo.get("description") or "",
+         "author": text("author") or (repo.get("owner") or {}).get("login") or "", "license": text("license") or (lic if lic and lic != "NOASSERTION" else ""),
+         "homepage": text("homepage") or repo.get("homepage") or f"https://github.com/{full}", "source": f"https://github.com/{full}",
+         "category": cat, "tags": m["tags"] if isinstance(m.get("tags"), list) else [t for t in topics if t != GITHUB_TOPIC and not t.startswith("axdio")],
+         "icon": text("icon"), "screenshots": m.get("screenshots"), "readme": text("readme"),
+         "version": versions[0]["version"] if versions else text("version") or "",
+         "added": str(repo.get("created_at") or "")[:10], "updated": str(repo.get("pushed_at") or "")[:10],
+         "axdio": text("axdio"), "axdio_max": text("axdio_max"), "api": api, "versions": versions,
+         "adds": {"server": bool(m.get("server") or m.get("module")), "app": bool(m.get("app")), "admin": bool(m.get("admin") or m.get("admin_pages")),
+                  "share": bool(m.get("share")), "settings": bool(m.get("settings")), "requires": m.get("requires")} if m else None}
+    e = catalog_entry(p, f"https://raw.githubusercontent.com/{full}/{urllib.parse.quote(branch)}/")
+    if not e: return None
+    if versions: e["version"] = max((v["version"] for v in e["versions"]), key=_vtuple, default=e["version"])
+    e["repo"], e["stars"] = full, repo["stargazers_count"] if isinstance(repo.get("stargazers_count"), int) else 0
+    return e
+
+def refresh_github(force=False):
+    """Look on GitHub for plugins (when what was found is old, or `force`; never while GitHub asked to wait). Keeps
+    what it found before when GitHub can't be reached."""
+    if not _github_on(): return
+    with _plugins_lock: old = dict(plugins_state().get("github") or {})
+    now = time.time()
+    if (old.get("wait_until") or 0) > now: return
+    if now - (old.get("checked") or 0) < (GITHUB_MIN_GAP if force else GITHUB_STALE): return
+    token = _github_token()
+    out = {"plugins": old.get("plugins") or [], "repos": old.get("repos") or {}, "checked": now, "error": None, "wait_until": None}
+    try:
+        q = urllib.parse.quote(f"topic:{GITHUB_TOPIC} fork:false archived:false")
+        found, _ = _github_api(f"/search/repositories?q={q}&sort=updated&order=desc&per_page={GITHUB_MAX_REPOS}", token)
+        items = found.get("items") if isinstance(found, dict) else None
+        if not isinstance(items, list): raise PluginSourceError("GitHub's answer didn't look like a list of repositories.")
+    except (PluginSourceError, ValueError) as ex:
+        wait = _github_wait(ex)
+        out["wait_until"] = wait
+        out["error"] = ("GitHub limits how often it can be asked without an access token, and asked to wait for now." if wait else str(ex))[:200]
+        with _plugins_lock:
+            st = plugins_state(); st["github"] = out; plugins_save(st)
+        return
+    before = {e.get("repo"): e for e in out["plugins"]}
+    lock, budget = threading.Lock(), {"releases": 10 ** 6 if token else GITHUB_RELEASES_NO_TOKEN, "left": None, "stop": False}
+
+    def look(repo):
+        """(entry, the stamp it was read at); the stamp stays the old one when the releases couldn't be read."""
+        full = str(repo.get("full_name") or "")
+        stamp = f"{repo.get('pushed_at')}|{repo.get('updated_at')}"
+        if out["repos"].get(full) == stamp and full in before: return before[full], stamp
+        try: manifest = _github_manifest(full, str(repo.get("default_branch") or "main"))
+        except PluginSourceError: return before.get(full), out["repos"].get(full)
+        with lock:
+            ask = not budget["stop"] and budget["releases"] > 0 and (budget["left"] is None or budget["left"] > GITHUB_SPARE)
+            if ask: budget["releases"] -= 1
+        versions, got = [], False
+        if ask:
+            try:
+                rel, left = _github_api(f"/repos/{full}/releases?per_page=20", token)
+                versions, got = _github_versions(rel), True
+                if left is not None:
+                    with lock: budget["left"] = left if budget["left"] is None else min(budget["left"], left)
+            except (PluginSourceError, ValueError) as ex:
+                if _github_wait(ex):
+                    with lock: budget["stop"] = True
+        if not got and full in before: versions = before[full].get("versions") or []
+        return github_entry(repo, manifest, versions), stamp if got else ""
+
+    repos = [r for r in items[:GITHUB_MAX_REPOS] if isinstance(r, dict) and r.get("full_name")
+             and not any(r.get(k) for k in ("private", "archived", "disabled", "fork"))]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(look, repos))
+    out["plugins"] = [e for e, _ in results if e]
+    out["repos"] = {e["repo"]: stamp for e, stamp in results if e and stamp}
+    with _plugins_lock:
+        st = plugins_state(); st["github"] = out; plugins_save(st)
+
 # --- The Plugin Store: every catalog's plugins in one place, to browse and install from the admin panel ---
 def store_sources(st=None):
     """The catalogs the Store shows, in order: the official one first."""
@@ -11453,10 +11612,15 @@ def store_sources(st=None):
     if OFFICIAL_CATALOG:
         off = st.get("official") or {}
         out.append({"key": "official", "name": "Axdio", "url": OFFICIAL_CATALOG, "official": True, "enabled": _official_on(),
-                    "plugins": off.get("plugins") or [], "checked": off.get("checked"), "error": off.get("error")})
+                    "plugins": off.get("plugins") or [], "checked": off.get("checked"), "error": off.get("error"), "discovered": False})
     for c in st["catalogs"]:
         out.append({"key": hashlib.sha1(c["url"].encode()).hexdigest()[:10], "name": c.get("name") or c["url"], "url": c["url"], "official": False,
-                    "enabled": c.get("enabled") is not False, "plugins": c.get("plugins") or [], "checked": c.get("checked"), "error": c.get("error")})
+                    "enabled": c.get("enabled") is not False, "plugins": c.get("plugins") or [], "checked": c.get("checked"), "error": c.get("error"),
+                    "discovered": False})
+    gh = st.get("github") or {}         # last, so a catalog's entry for the same plugin wins
+    out.append({"key": "github", "name": "GitHub", "url": f"https://github.com/topics/{GITHUB_TOPIC}", "official": False, "discovered": True,
+                "enabled": _github_on(), "plugins": gh.get("plugins") or [], "checked": gh.get("checked"), "error": gh.get("error"),
+                "wait_until": gh.get("wait_until") if (gh.get("wait_until") or 0) > time.time() else None, "token": bool(_github_token())})
     return out
 
 def store_compat(p):
@@ -11484,7 +11648,7 @@ def store_entries(st=None):
             if key in seen:
                 if s["name"] not in seen[key]["also_in"] and s["name"] != seen[key]["catalog"]: seen[key]["also_in"].append(s["name"])
                 continue
-            e = dict(p, key=key, catalog=s["name"], catalog_key=s["key"], official=s["official"], also_in=[], compat=store_compat(p))
+            e = dict(p, key=key, catalog=s["name"], catalog_key=s["key"], official=s["official"], discovered=s["discovered"], also_in=[], compat=store_compat(p))
             rec = installed.get(p.get("id")) if p.get("id") else None
             if rec:
                 try: same = parse_source(p["source"]) == rec.get("source")
@@ -11505,6 +11669,9 @@ def store_view(refresh=False):
         st = plugins_state()
     if refresh and st["catalogs"]:
         refresh_catalogs()
+        st = plugins_state()
+    if _github_on():
+        refresh_github(force=refresh)
         st = plugins_state()
     entries = store_entries(st)
     counts = collections.Counter(e["category"] for e in entries)
@@ -12511,7 +12678,11 @@ def av2_plugins_catalogs():
     url = str(d.get("url") or "").strip()
     if "enabled" in d:
         on = bool(d["enabled"])
-        if d.get("official") or (OFFICIAL_CATALOG and url == OFFICIAL_CATALOG):
+        if d.get("discovered") or url == f"https://github.com/topics/{GITHUB_TOPIC}":
+            cfg_save({"plugins_github_discovery": on})
+            if on: refresh_github()
+            name = None
+        elif d.get("official") or (OFFICIAL_CATALOG and url == OFFICIAL_CATALOG):
             cfg_save({"plugins_official_catalog": on})
             if on: refresh_official()
             name = "Axdio's catalog"
@@ -12524,7 +12695,7 @@ def av2_plugins_catalogs():
                 plugins_save(st)
                 name = c.get("name") or url
             if on: refresh_catalogs()
-        activity("plugins", f"{'Turned on' if on else 'Turned off'} the plugin catalog {name}", admin_name())
+        activity("plugins", f"{'Turned on' if on else 'Turned off'} " + (f"the plugin catalog {name}" if name else "plugins found on GitHub"), admin_name())
         return jsonify(plugins_view() | {"store": store_view()})
     with _plugins_lock:
         st = plugins_state()

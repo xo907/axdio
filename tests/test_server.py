@@ -1539,9 +1539,10 @@ def register(api):
         """An official catalog in the new format (relative links) and another in the first format."""
         self.real_official, server.OFFICIAL_CATALOG = server.OFFICIAL_CATALOG, "https://cat.example.com/axdio/plugins.json"
         self.addCleanup(setattr, server, "OFFICIAL_CATALOG", self.real_official)
-        self.addCleanup(server.cfg_save, {"plugins_official_catalog": True})
+        self.addCleanup(server.cfg_save, {"plugins_official_catalog": True, "plugins_github_discovery": True, "plugins_github_token": ""})
+        server.cfg_save({"plugins_github_discovery": False})
         with server._plugins_lock:
-            st = server.plugins_state(); st.pop("official", None); st["catalogs"] = []; server.plugins_save(st)
+            st = server.plugins_state(); st.pop("official", None); st.pop("github", None); st["catalogs"] = []; server.plugins_save(st)
         server._store_readmes.clear()
         self.web.routes["https://cat.example.com/axdio/plugins.json"] = {"name": "Axdio plugins", "format": 2, "plugins": [
             {"id": "midnight", "name": "Midnight", "description": "A theme.", "source": "packages/midnight.zip", "category": "themes",
@@ -1583,7 +1584,7 @@ def register(api):
         self.assertEqual((by["bad-id"]["id"], by["bad-id"]["source"]), ("", "someone/bad-id"))
         self.assertEqual((by["lyrics"]["official"], by["lyrics"]["category"], by["lyrics"]["adds"]), (False, "other", None))
         self.assertEqual({c["id"]: c["count"] for c in v["categories"]}["themes"], 1)
-        self.assertEqual([(s["name"], s["count"], s["enabled"]) for s in v["sources"]], [("Axdio", 4 + 1, True), ("Other list", 2, True)])
+        self.assertEqual([(s["name"], s["count"], s["enabled"]) for s in v["sources"]], [("Axdio", 4 + 1, True), ("Other list", 2, True), ("GitHub", 0, False)])
         # The old Plugins page list still works, with the first format.
         self.assertIn("Lyrics", [p["name"] for p in a.get("/api/admin/v2/plugins").get_json()["available"]])
         # The official catalog is looked at again only when it's old (or asked to).
@@ -1610,6 +1611,131 @@ def register(api):
         self.assertTrue(v["sources"][0]["error"]); self.assertEqual(v["sources"][0]["count"], 5)
         # Listeners can't see any of it.
         self.assertEqual(server.app.test_client().get("/api/admin/v2/plugins/store").status_code, 401)
+
+    GH_SEARCH = "https://api.github.com/search/repositories?q=" + urllib.parse.quote("topic:axdio-plugin fork:false archived:false") + "&sort=updated&order=desc&per_page=100"
+
+    def gh_repo(self, full, **kw):
+        return {"full_name": full, "name": full.split("/")[1], "owner": {"login": full.split("/")[0]}, "default_branch": "main",
+                "description": f"{full} on GitHub", "html_url": f"https://github.com/{full}", "stargazers_count": 3, "topics": ["axdio-plugin"],
+                "created_at": "2026-10-01T10:00:00Z", "pushed_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:00:00Z", **kw}
+
+    def gh_setup(self):
+        self.store_setup()
+        server.cfg_save({"plugins_github_discovery": True})
+        self.repos = [self.gh_repo("someone/lyrics-plus", stargazers_count=42), self.gh_repo("other/no-manifest", license={"spdx_id": "MIT"}, topics=["axdio-plugin", "themes", "dark"]),
+                      self.gh_repo("someone/a-fork", fork=True), self.gh_repo("copycat/midnight")]
+        self.web.routes[self.GH_SEARCH] = lambda token: ({"total_count": 4, "items": self.repos}, {"X-RateLimit-Remaining": "9"})
+        raw = "https://raw.githubusercontent.com"
+        self.web.routes[f"{raw}/someone/lyrics-plus/main/axdio-plugin.json"] = {
+            "id": "lyrics-plus", "name": "Lyrics Plus", "description": "Better lyrics.", "version": "1.0.0", "axdio": "2.12.0", "category": "player",
+            "icon": "store/icon.png", "screenshots": ["store/1.png"], "server": "plugin.py", "app": {"scripts": ["app.js"]}, "requires": ["requests>=2"]}
+        self.web.routes[f"{raw}/copycat/midnight/main/axdio-plugin.json"] = {"id": "midnight", "name": "Midnight (copy)"}
+        rel = "https://api.github.com/repos/{}/releases?per_page=20"
+        self.web.routes[rel.format("someone/lyrics-plus")] = ([
+            {"tag_name": "v1.2.0", "published_at": "2026-11-18T09:00:00Z", "body": "- Faster"}, {"tag_name": "v1.3.0-beta", "prerelease": True},
+            {"tag_name": "v2.0.0", "draft": True}, {"tag_name": "nightly"}, {"tag_name": "v1.1.0", "published_at": "2026-11-01T09:00:00Z"}], {"X-RateLimit-Remaining": "50"})
+        self.web.routes[rel.format("other/no-manifest")] = []
+        self.web.routes[rel.format("copycat/midnight")] = []
+
+    def gh_calls(self, since):
+        return sorted(u for u, _, _ in self.web.calls[since:] if "github" in u)
+
+    def gh_age(self, seconds):
+        with server._plugins_lock:
+            st = server.plugins_state(); st["github"]["checked"] -= seconds; server.plugins_save(st)
+
+    def test_store_finds_plugins_on_github(self):
+        a = self.admin()
+        self.gh_setup()
+        v = a.get("/api/admin/v2/plugins/store").get_json()
+        by = {p["key"]: p for p in v["plugins"]}
+        self.assertEqual([k for k in by if by[k]["discovered"]], ["lyrics-plus", "no-manifest"])     # not forks; a catalog's entry wins
+        self.assertEqual((by["midnight"]["catalog"], by["midnight"]["also_in"]), ("Axdio", ["GitHub"]))
+        lp = by["lyrics-plus"]
+        self.assertEqual((lp["name"], lp["catalog"], lp["catalog_key"], lp["official"], lp["source"], lp["repo"], lp["stars"]),
+                         ("Lyrics Plus", "GitHub", "github", False, "https://github.com/someone/lyrics-plus", "someone/lyrics-plus", 42))
+        # The newest release is its version (not drafts or pre-releases), with the release notes; links are relative to the repository.
+        self.assertEqual((lp["version"], [x["version"] for x in lp["versions"]], lp["versions"][0]["notes"], lp["updated"]), ("1.2.0", ["1.2.0", "1.1.0"], "- Faster", "2026-11-20"))
+        self.assertEqual(lp["icon"], "https://raw.githubusercontent.com/someone/lyrics-plus/main/store/icon.png")
+        self.assertEqual((lp["category"], lp["adds"]["server"], lp["adds"]["app"], lp["adds"]["requires"], lp["compat"]["level"]), ("player", True, True, ["requests>=2"], "ok"))
+        # Without a manifest, what the repository says (a plugin that's a Python package); a topic can be its category.
+        nm = by["no-manifest"]
+        self.assertEqual((nm["name"], nm["author"], nm["license"], nm["category"], nm["tags"], nm["adds"], nm["homepage"], nm["id"]),
+                         ("no-manifest", "other", "MIT", "themes", ["themes", "dark"], None, "https://github.com/other/no-manifest", ""))
+        src = v["sources"][-1]
+        self.assertEqual((src["key"], src["discovered"], src["count"], src["enabled"], src["token"], src["error"]), ("github", True, 3, True, False, None))
+        # Kept: the Store doesn't ask GitHub again for hours, and "Look again" at most once a minute.
+        n = len(self.web.calls)
+        a.get("/api/admin/v2/plugins/store"); a.get("/api/admin/v2/plugins/store?refresh=1")
+        self.assertEqual(self.gh_calls(n), [])
+        # When it looks again, only repositories that changed are read again.
+        self.gh_age(61)
+        self.repos[1] = dict(self.repos[1], pushed_at="2026-12-01T10:00:00Z")
+        n = len(self.web.calls)
+        a.get("/api/admin/v2/plugins/store?refresh=1")
+        self.assertEqual(self.gh_calls(n), sorted([self.GH_SEARCH, "https://api.github.com/repos/other/no-manifest/releases?per_page=20",
+                                                   "https://raw.githubusercontent.com/other/no-manifest/main/axdio-plugin.json"]))
+        # When GitHub says to wait, the Store keeps what it found and waits.
+        def limited(token):
+            raise server.PluginSourceError("limited", 403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(time.time()) + 1800)})
+        self.web.routes[self.GH_SEARCH] = limited
+        self.gh_age(server.GITHUB_STALE + 1)
+        v = a.get("/api/admin/v2/plugins/store").get_json()
+        src = v["sources"][-1]
+        self.assertEqual(src["count"], 3); self.assertIn("wait", src["error"])
+        self.assertAlmostEqual(src["wait_until"], time.time() + 1800, delta=60)
+        self.assertIn("lyrics-plus", [p["key"] for p in v["plugins"]])
+        self.gh_age(server.GITHUB_STALE + 1)
+        n = len(self.web.calls)
+        a.get("/api/admin/v2/plugins/store?refresh=1")
+        self.assertEqual(self.gh_calls(n), [])
+        # It can be turned off (a setting), and back on.
+        v = a.post("/api/admin/v2/plugins/catalogs", json={"discovered": True, "enabled": False}).get_json()
+        self.assertFalse(server.cfg()["plugins_github_discovery"])
+        self.assertEqual([p["key"] for p in v["store"]["plugins"] if p["discovered"]], [])
+        self.assertFalse(v["store"]["sources"][-1]["enabled"])
+        n = len(self.web.calls)
+        a.get("/api/admin/v2/plugins/store?refresh=1")
+        self.assertEqual(self.gh_calls(n), [])
+        server.cfg_save({"plugins_github_discovery": True})
+        # Its README is the repository's.
+        self.web.routes["https://raw.githubusercontent.com/someone/lyrics-plus/HEAD/README.md"] = b"# Lyrics Plus"
+        self.assertEqual(a.get("/api/admin/v2/plugins/store/lyrics-plus/readme").get_json()["text"], "# Lyrics Plus")
+
+    def test_github_discovery_saves_requests(self):
+        """Without a token the look reads a limited number of repositories' releases (the rest wait for the next look),
+        and a token, when there is one, goes only to GitHub's API."""
+        a = self.admin()
+        self.gh_setup()
+        real, server.GITHUB_RELEASES_NO_TOKEN = server.GITHUB_RELEASES_NO_TOKEN, 0
+        self.addCleanup(setattr, server, "GITHUB_RELEASES_NO_TOKEN", real)
+        v = a.get("/api/admin/v2/plugins/store").get_json()
+        lp = next(p for p in v["plugins"] if p["key"] == "lyrics-plus")
+        self.assertEqual((lp["version"], lp["versions"]), ("1.0.0", []))           # the manifest's, until its releases are read
+        self.assertFalse([u for u, _, _ in self.web.calls if "/releases" in u])
+        server.cfg_save({"plugins_github_token": "ghp_TestToken123"})
+        self.gh_age(61)
+        n = len(self.web.calls)
+        v = a.get("/api/admin/v2/plugins/store?refresh=1").get_json()
+        lp = next(p for p in v["plugins"] if p["key"] == "lyrics-plus")
+        self.assertEqual(lp["version"], "1.2.0")
+        self.assertTrue(v["sources"][-1]["token"])
+        calls = self.web.calls[n:]
+        self.assertTrue([u for u, _, _ in calls if "/releases" in u])
+        for u, token, _ in calls:
+            if "github" in u: self.assertEqual(token, "ghp_TestToken123" if u.startswith("https://api.github.com/") else None, u)
+        # Nothing about GitHub is shown to listeners, and the token isn't in the Store's answer.
+        self.assertNotIn("ghp_TestToken123", json.dumps(v))
+
+    def test_github_entries_are_checked(self):
+        e = server.github_entry
+        self.assertIsNone(e({"full_name": "../etc"}, {}, []))
+        self.assertIsNone(e(self.gh_repo("a/b", private=True), {}, []))
+        self.assertIsNone(e(self.gh_repo("a/b", archived=True), {}, []))
+        x = e(self.gh_repo("a/b"), {"id": "BAD ID", "name": ["not", "text"], "icon": "javascript:alert(1)", "screenshots": "nope", "api": "x", "category": "weird"}, [])
+        self.assertEqual((x["id"], x["name"], x["icon"], x["screenshots"], x["api"], x["category"]), ("", "b", "", [], None, "other"))
+        self.assertEqual(e(self.gh_repo("a/b"), {"api": "9"}, [])["api"], 9)
+        self.assertEqual(server.store_compat(e(self.gh_repo("a/b"), {"api": 9}, []))["level"], "block")
 
     def test_store_pictures_come_through_the_server_and_only_from_catalogs(self):
         a = self.admin()
