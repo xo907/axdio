@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
  *  locked: set up, but not on this phone · ready */
 enum class E2State { OFF, LOADING, NONE, LOCKED, READY }
 
+data class Safety(val number: String, val verified: Boolean, val changed: Boolean)
 data class Person(val username: String, val name: String, val avatar: String, val gone: Boolean = false)
 
 /** One message as the screens show it. [body] is the decrypted content ({ t: text, a: shared music, f: attachment, re: reaction }). */
@@ -202,8 +203,37 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         val p = pins[name]
         if (keys == null) return p
         val next = Pins.update(p, keys, System.currentTimeMillis())
-        if (next !== p) { pins[name] = next; runCatching { vault?.savePins(pins) } }
+        if (next !== p) { pins[name] = next; runCatching { vault?.savePins(pins) }; _pinsVer.value++ }
         return next
+    }
+    /** Bumped whenever someone's pin changes here, so screens showing security codes redraw. */
+    private val _pinsVer = MutableStateFlow(0)
+    val pinsVersion: StateFlow<Int> = _pinsVer
+    private fun setPin(name: String, patch: Map<String, Any?>) {
+        val p = pins[name] ?: return
+        pins[name] = LinkedHashMap(p).apply { patch.forEach { (k, v) -> if (v == null) remove(k) else put(k, v) } }
+        runCatching { vault?.savePins(pins) }
+        _pinsVer.value++
+    }
+    /** The 60-digit security code both people see, or null when either side has no keys yet (web: E2EE.safetyNumber). */
+    fun safety(name: String): Safety? {
+        val mine = me ?: return null
+        val p = pins[name] ?: return null
+        val fp = p.str("fp") ?: return null
+        @Suppress("UNCHECKED_CAST") val ch = p["changed"] as? Map<String, Any?>
+        return Safety(E2ee.safetyNumber(user, mine.pub.fp, name, fp), p["verified"] == true, ch != null && ch["seen"] != true)
+    }
+    /** Mark as verified (also settles a changed code, like the web) or clear it. */
+    fun setVerified(name: String, on: Boolean) {
+        val p = pins[name] ?: return
+        @Suppress("UNCHECKED_CAST") val ch = p["changed"] as? Map<String, Any?>
+        if (on) setPin(name, mapOf("verified" to true, "changed" to ch?.let { LinkedHashMap(it).apply { put("ok", true); put("seen", true) } }))
+        else setPin(name, mapOf("verified" to false))
+    }
+    /** "Got it" on a changed-code notice without verifying (web: code-seen). Sending stays held if they had been verified. */
+    fun codeSeen(name: String) {
+        @Suppress("UNCHECKED_CAST") val ch = pins[name]?.get("changed") as? Map<String, Any?> ?: return
+        setPin(name, mapOf("changed" to LinkedHashMap(ch).apply { put("seen", true) }))
     }
     private fun check(name: String, sig: String?, data: String): String = Pins.check(pins[name], sig, data)
     private fun trusted(name: String, dev: Map<String, Any?>?): Boolean =
@@ -325,7 +355,7 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         val missing = c.st.members.filter { it != user && c.raw.map("people")?.map(it)?.map("keys") == null }
         if (missing.isNotEmpty()) return "Waiting for ${missing.joinToString(", ") { c.person(it).name }} to turn on private messages."
         val held = c.st.members.firstOrNull { it != user && Pins.blocked(pins[it]) }
-        if (held != null) return "${c.person(held).name}'s security code changed. Check it on the web player before you send anything."
+        if (held != null) return "${c.person(held).name}'s security code changed. Check it before you send anything."
         return ""
     }
 

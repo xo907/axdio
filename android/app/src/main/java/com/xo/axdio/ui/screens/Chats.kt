@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,13 +127,14 @@ fun ChatsScreen() {
 }
 
 @Composable
-private fun ChatTop(title: String, sub: String = "", onBack: () -> Unit) {
+private fun ChatTop(title: String, sub: String = "", action: (@Composable () -> Unit)? = null, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = TextMid, maxLines = 1)
         }
+        action?.invoke()
     }
 }
 
@@ -313,6 +315,8 @@ fun ThreadScreen(cid: String) {
     val out by chat.outbox(cid).collectAsState()
     val me = chat.user
     var menu by remember { mutableStateOf<Msg?>(null) }
+    var verify by remember { mutableStateOf<String?>(null) }
+    val pinsVer by chat.pinsVersion.collectAsState()
     var text by rememberSaveable { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     LaunchedEffect(cid, state) {
@@ -328,7 +332,11 @@ fun ThreadScreen(cid: String) {
     LaunchedEffect(list.firstVisibleItemIndex, shown.size) { if (th.more && th.loaded && shown.isNotEmpty() && list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1) runCatching { chat.older(cid) } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        ChatTop(c?.title(me) ?: "Messages", if (c == null) "" else if (c.secret) "Secret chat" else if (c.kind == "group") "${c.st.members.size} people" else "") { app.nav.popBackStack() }
+        val peer = if (c != null && c.kind == "dm") c.peer(me) else ""
+        ChatTop(c?.title(me) ?: "Messages", if (c == null) "" else if (c.secret) "Secret chat" else if (c.kind == "group") "${c.st.members.size} people" else "",
+            action = if (peer.isEmpty() || state != E2State.READY) null else { {
+                IconButton(onClick = { verify = peer }, modifier = Modifier.padding(end = 4.dp)) { Icon(Icons.Rounded.Shield, "Verify security code", tint = TextMid) }
+            } }) { app.nav.popBackStack() }
         Box(Modifier.weight(1f)) {
             if (c == null || !th.loaded) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (err.isNotEmpty()) Text(err, color = TextMid, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center) else CircularProgressIndicator()
@@ -366,7 +374,17 @@ fun ThreadScreen(cid: String) {
                 }
             }
         }
-        val problem = if (c == null) "" else chat.sendProblem(c)
+        val changed = remember(c, pinsVer, state) { if (c == null || state != E2State.READY) emptyList() else c.others(me).filter { chat.safety(it)?.changed == true } }
+        changed.forEach { u ->
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).clip(RoundedCornerShape(12.dp)).background(Surface2).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Shield, null, Modifier.size(18.dp), tint = TextMid)
+                Spacer(Modifier.width(10.dp))
+                Text("${c!!.person(u).name}'s security code changed.", style = MaterialTheme.typography.bodyMedium, color = TextHi, modifier = Modifier.weight(1f))
+                TextButton(onClick = { verify = u }) { Text("Check") }
+            }
+        }
+        val problem = if (c == null) "" else remember(c, pinsVer, state) { chat.sendProblem(c) }
         if (problem.isNotEmpty()) Note(problem, Modifier.padding(12.dp))
         else if (c != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(text, { if (it.length <= 4000) text = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 5, shape = RoundedCornerShape(22.dp),
@@ -379,6 +397,8 @@ fun ThreadScreen(cid: String) {
             }
         }
     }
+
+    verify?.let { u -> if (c != null) SafetySheet(u, c.person(u).name, pinsVer) { verify = null } }
 
     menu?.let { m ->
         val clip = LocalClipboardManager.current
@@ -398,6 +418,40 @@ fun ThreadScreen(cid: String) {
             Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.ts)), style = MaterialTheme.typography.labelSmall, color = TextLo,
                 modifier = Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** Compare the security code with the other person (web: safetySheet). Opening it counts as having seen a changed code. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SafetySheet(user: String, name: String, ver: Int, onClose: () -> Unit) {
+    val app = LocalApp.current
+    val sn = remember(user, ver) { chat.safety(user) }
+    LaunchedEffect(user) { if (sn == null) { app.repo.toast("$name hasn't turned on private messages yet"); onClose() } }
+    if (sn == null) return
+    ModalBottomSheet(onDismissRequest = { if (sn.changed) chat.codeSeen(user); onClose() }, containerColor = Surface1) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+            Text("Verify security code", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            Text("Compare these numbers with $name's screen, in person or on a call. If they match, nobody has swapped the keys protecting your chats.",
+                style = MaterialTheme.typography.bodyMedium, color = TextMid)
+            Spacer(Modifier.height(18.dp))
+            val g = sn.number.split(" ")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Surface2).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                for (r in 0 until 4) Row(horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                    g.drop(r * 3).take(3).forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 20.sp, color = TextHi, letterSpacing = 1.sp) }
+                }
+            }
+            if (sn.verified) Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Shield, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text("Verified", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(18.dp))
+            if (sn.verified) OutlinedButton(onClick = { chat.setVerified(user, false); app.repo.toast("Verification cleared"); onClose() }, Modifier.fillMaxWidth()) { Text("Clear verification") }
+            else Button(onClick = { chat.setVerified(user, true); app.repo.toast("$name is verified"); onClose() }, Modifier.fillMaxWidth()) { Text("Mark as verified") }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
