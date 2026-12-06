@@ -10357,6 +10357,8 @@ PLUGINS_FILE = PLUGINS_DIR / "plugins.json"
 PLUGIN_LOCAL = PLUGINS_DIR / "local"        # plugins that are a folder, one folder each
 PLUGIN_DATA = PLUGINS_DIR / "data"          # what plugins save (api.data_dir); kept when a plugin is removed unless asked
 PLUGIN_STAGE = PLUGINS_DIR / "incoming"     # downloads being looked at before they're installed
+PLUGIN_PREV = PLUGINS_DIR / "previous"       # the version each plugin had before its last update, to go back to
+PLUGIN_SRC = PLUGINS_DIR / "source"          # the files a package plugin was installed from (they become its previous version)
 # Extra pip options for servers behind a mirror or proxy, e.g. "--index-url https://pypi.example.com/simple".
 PLUGIN_PIP_ARGS = shlex.split(os.environ.get("PLUGIN_PIP_ARGS", ""))
 # For working on a plugin: PLUGIN_SOURCES="myplugin=/src/myplugin" updates that installed plugin from the folder.
@@ -11034,13 +11036,55 @@ def _install_folder(root, info):
     new.rename(dest)
     shutil.rmtree(old, ignore_errors=True)
 
+def _stash_previous(pid, old, version):
+    """Before a plugin is replaced by another version, copy the one that's there aside (or, from PyPI, just its
+    version number) so it can be gone back to. Returns what _keep_previous needs, or None when there's nothing."""
+    if not old.get("kind") or str(old.get("version") or "") == str(version or ""): return None
+    if (old.get("source") or {}).get("type") == "pypi": return {"rec": old, "files": None}
+    tree = PLUGIN_LOCAL / pid if old["kind"] == "folder" else PLUGIN_SRC / pid
+    if not tree.is_dir(): return None          # installed before Axdio kept versions: nothing to go back to
+    stage = _new_stage()
+    shutil.copytree(tree, stage / "p", ignore=_COPY_SKIP)
+    return {"rec": old, "files": stage}
+
+def _keep_previous(pid, kept):
+    """The new version is in: what _stash_previous set aside becomes the plugin's previous version (only one is kept)."""
+    if not kept: return
+    dest = PLUGIN_PREV / pid
+    shutil.rmtree(dest, ignore_errors=True)
+    if kept["files"]:
+        PLUGIN_PREV.mkdir(parents=True, exist_ok=True)
+        (kept["files"] / "p").rename(dest)
+        shutil.rmtree(kept["files"], ignore_errors=True)
+    with _plugins_lock:
+        st = plugins_state()
+        st.setdefault("previous", {})[pid] = {k: v for k, v in kept["rec"].items() if k != "latest"}
+        plugins_save(st)
+
+def plugin_previous(pid, st=None):
+    """The version a plugin had before its last update, if it can be gone back to."""
+    prev = ((st or plugins_state()).get("previous") or {}).get(pid)
+    if not isinstance(prev, dict): return None
+    if (prev.get("source") or {}).get("type") != "pypi" and not (PLUGIN_PREV / pid).is_dir(): return None
+    return prev
+
 def _install_from(info, root, src, token, ref, auto_update=None):
     """Install (or replace) a plugin from its unpacked folder, and remember where it came from."""
     pid = info["id"]
     with _plugins_lock: old = dict(plugins_state()["plugins"].get(pid) or {})
     _plugin_job["message"] = f"{'Updating' if old.get('kind') else 'Installing'} {info['name']}…"
-    package = _install_package(root, info) if info["kind"] == "package" else None
-    if info["kind"] == "folder": _install_folder(root, info)
+    kept = _stash_previous(pid, old, info["version"])
+    try:
+        package = _install_package(root, info) if info["kind"] == "package" else None
+        if info["kind"] == "folder": _install_folder(root, info)
+    except BaseException:
+        if kept and kept["files"]: shutil.rmtree(kept["files"], ignore_errors=True)
+        raise
+    _keep_previous(pid, kept)
+    shutil.rmtree(PLUGIN_SRC / pid, ignore_errors=True)
+    if package:
+        PLUGIN_SRC.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(root, PLUGIN_SRC / pid, ignore=_COPY_SKIP)
     same_source = old.get("source") == src
     rec = {"kind": info["kind"], "name": info["name"], "version": info["version"], "ref": ref, "source": src,
            "installed": old.get("installed") or time.time(), "updated": time.time(),
@@ -11078,6 +11122,8 @@ def _install_pypi(src, version=None, auto_update=None):
     if not PLUGIN_ID_RE.fullmatch(pid) or pid in PLUGIN_RESERVED: raise ValueError(f"Its plugin id \"{ep.name}\" can't be used.")
     meta = d.metadata
     with _plugins_lock: old = dict(plugins_state()["plugins"].get(pid) or {})
+    _keep_previous(pid, _stash_previous(pid, old, d.version))
+    shutil.rmtree(PLUGIN_SRC / pid, ignore_errors=True)
     rec = {"kind": "package", "name": _pretty(meta["Name"]), "version": d.version, "ref": d.version, "source": src,
            "installed": old.get("installed") or time.time(), "updated": time.time(), "package": _norm_dist(meta["Name"]),
            "module": ep.value.split(":")[0].strip(), "auto_update": bool(old.get("auto_update")) if auto_update is None else bool(auto_update),
@@ -11121,6 +11167,26 @@ def _update_plugin(pid, reinstall=False):
         return msg + (" The download matched its catalog's checksum." if sha else "")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+def _rollback_plugin(pid):
+    """Go back to the version a plugin had before its last update, from the files kept then (or PyPI's copy).
+    The version being left becomes the previous one, so this can be undone the same way."""
+    rec, prev = plugin_record(pid), plugin_previous(pid)
+    if not rec or not prev: raise ValueError("There's no earlier version of that plugin to go back to.")
+    src, name = prev.get("source") or {}, rec.get("name") or pid
+    _plugin_job["message"] = f"Going back to {name} {prev.get('version')}…"
+    if src.get("type") == "pypi": _install_pypi(src, prev.get("version"), auto_update=False)
+    else:
+        stage = _new_stage()
+        try:
+            root = stage / "p"
+            shutil.copytree(PLUGIN_PREV / pid, root)
+            info = inspect_plugin(root, pid)
+            if info["id"] != pid: raise ValueError(f"The kept files are a different plugin (its id is \"{info['id']}\").")
+            _install_from(info, root, src, prev.get("token"), prev.get("ref"), auto_update=False)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+    return f"{name} is back to version {prev.get('version')}. Automatic updates are off for it, so it stays there."
 
 def update_checksum(pid, src, want=None):
     """The checksum a catalog gives for the download an update of an installed plugin is about to fetch, or None.
@@ -11214,8 +11280,10 @@ def _plugin_remove(pid, delete_data=False):
     with _plugins_lock:
         st = plugins_state()
         for q in [pid] + addons: st["plugins"].pop(q, None); st["latest"].pop(q, None)
+        st.get("previous", {}).pop(pid, None)
         plugins_save(st)
     if rec.get("kind") == "folder": shutil.rmtree(PLUGIN_LOCAL / pid, ignore_errors=True)
+    shutil.rmtree(PLUGIN_PREV / pid, ignore_errors=True); shutil.rmtree(PLUGIN_SRC / pid, ignore_errors=True)
     if p and not rec.get("kind") and plugin_env_ok():
         # The add-on itself goes even if something else still asks for it: an admin chose to remove it.
         try: _pip(["uninstall", "-y", p["package"]])
@@ -11277,6 +11345,8 @@ def start_plugin_job(pid, action, who=None, **kw):
         raise ValueError("There's no plugin by that name.")
     if action in ("update", "reinstall", "remove") and not is_plugin and pid not in PLUGIN_CATALOG and not rec:
         raise ValueError("That plugin isn't installed.")
+    if action == "rollback" and not (is_plugin and plugin_previous(pid)):
+        raise ValueError("There's no earlier version of that plugin to go back to.")
     p = PLUGIN_CATALOG.get(pid) or {}
     name = (kw.get("preview") or {}).get("info", {}).get("name") or plugin_name(pid)
     with _plugins_lock:
@@ -11286,7 +11356,7 @@ def start_plugin_job(pid, action, who=None, **kw):
             if p.get("part"): raise ValueError(f"{p['name']} comes with {plugin_name(_plugin_owner.get(pid))}. Remove that instead.")
             users = _needed_by(pid, installed)
             if users: raise ValueError(f"{', '.join(plugin_name(q) for q in users)} needs {name}. Remove that first.")
-        if action in ("update", "reinstall", "remove") and plugins_busy():
+        if action in ("update", "reinstall", "remove", "rollback") and plugins_busy():
             raise ValueError("Something that uses the plugins is running, like a download or a repair. Try again when it's finished.")
         _plugin_job.update(state="running", plugin=pid, action=action, message="Starting…", started=time.time(), versions=plugin_versions())
         _plugin_job["log"].clear()
@@ -11294,6 +11364,7 @@ def start_plugin_job(pid, action, who=None, **kw):
     def run():
         try:
             if action == "remove": msg = _plugin_remove(pid, bool(kw.get("delete_data")))
+            elif action == "rollback": msg = _rollback_plugin(pid)
             elif kw.get("preview"):
                 pv = kw["preview"]
                 try:
@@ -12626,6 +12697,7 @@ def plugins_view():
             "can_token": src.get("type") in REPO_SITES or src.get("type") == "url",
             "latest": (latest or {}).get("version") or ((latest or {}).get("ref") or "")[:7] if isinstance(latest, dict) else None,
             "update": has_update(rec, latest), "auto_update": bool(rec.get("auto_update")), "can_update": src.get("type") != "upload",
+            "previous": (plugin_previous(pid, st) or {}).get("version"),
             "error": _plugin_errors.get(pid), "note": (_plugin_notes.get(pid) or {}).get("text"),
             "adds": {"server": bool(_record_module(pid, rec)), "app": bool(client.get("app")), "admin": bool(client.get("admin")) or bool(ui_pages.get(pid)),
                      "share": bool(client.get("share")), "pages": ui_pages.get(pid, [])},
@@ -12876,7 +12948,7 @@ def av2_plugin(pid):
         activity("plugins", msg, admin_name())
         return jsonify(plugins_view())
     action = d.get("action")
-    if action not in ("install", "update", "reinstall", "remove"): return jsonify({"error": "Choose install, update, reinstall or remove."}), 400
+    if action not in ("install", "update", "reinstall", "remove", "rollback"): return jsonify({"error": "Choose install, update, reinstall, roll back or remove."}), 400
     try: start_plugin_job(pid, action, admin_name(), delete_data=bool(d.get("delete_data")))
     except ValueError as ex: return jsonify({"error": str(ex)}), 409
     time.sleep(0.2)

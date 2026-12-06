@@ -650,7 +650,7 @@ document.addEventListener('change', e => {
 /* Plugins: additions to Axdio made by other people, which an admin installs from a link, a file or a folder */
 let PLUG = null, plugTimer = 0;
 async function pagePlugins(el) {
-  el.innerHTML = `<section class="card"><div class="card-h"><h2>Plugins</h2><div class="row" style="margin-left:auto;gap:8px"><button class="btn ghost sm" data-act="plug-check">${ic('refresh', 'sm')}Check for updates</button><a class="btn ghost sm" href="#/store">${ic('store', 'sm')}Plugin Store</a><button class="btn primary sm" data-act="plug-add">${ic('plus', 'sm')}Add a plugin</button></div></div>
+  el.innerHTML = `<section class="card"><div class="card-h" style="flex-wrap:wrap"><h2>Plugins</h2><div class="row wrap" style="margin-left:auto;gap:8px"><button class="btn ghost sm" data-act="plug-check">${ic('refresh', 'sm')}Check for updates</button><a class="btn ghost sm" href="#/store">${ic('store', 'sm')}Plugin Store</a><button class="btn primary sm" data-act="plug-add">${ic('plus', 'sm')}Add a plugin</button></div></div>
     <p class="desc">Plugins add what Axdio doesn't come with: pages and features in the player, themes, tools for this panel. Anyone can make one, and PLUGINS.md in Axdio's repository explains how. They aren't part of Axdio and nobody checks them. A plugin can do anything on this server, so only install plugins from people you trust, and check that using one is allowed where you are.</p>
     <div id="plug-safe"></div><p class="desc" id="plug-checked" style="padding-bottom:18px"></p></section>
     <div id="plug-list" class="stack"></div><div id="plug-avail"></div>`
@@ -698,7 +698,7 @@ function pluginCard(p, j, running, mine) {
   const adds = [p.adds.server && 'Runs code on the server', p.adds.app && 'Adds to the player', p.adds.pages.length ? `Admin ${p.adds.pages.length > 1 ? 'pages' : 'page'}: ${p.adds.pages.join(', ')}` : p.adds.admin && 'Adds to this panel',
     p.adds.share && 'Adds to shared pages', p.settings.length && 'Has settings', p.data_bytes && `Saved data: ${fmtBytes(p.data_bytes)}`].filter(Boolean);
   const source = `${p.private ? `${ic('lock', 'sm')} ` : ''}${p.source_url ? `<a class="link" href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.source)}</a>` : esc(p.source)}`;
-  const meta = [p.author && `by ${esc(p.author)}`, p.license && `${esc(p.license)} license`, source, p.home && p.home !== p.source_url ? `<a class="link" href="${esc(p.home)}" target="_blank" rel="noopener">Website</a>` : ''].filter(Boolean).join(' · ');
+  const meta = [p.author && `by ${esc(p.author)}`, p.license && `${esc(p.license)} license`, source, p.home && p.home !== p.source_url ? `<a class="link" href="${esc(p.home)}" target="_blank" rel="noopener">Website</a>` : '', p.previous ? `Version ${esc(p.previous)} is kept to go back to` : ''].filter(Boolean).join(' · ');
   const settings = p.settings.length && !p.has_page && p.enabled && !p.error ? p.settings.map(id => settingsCard(id, { title: `${p.name} settings` })).join('') : '';
   return `<section class="card"><div class="card-h"><h2>${esc(p.name)}</h2>${state}${p.update ? `<span class="badge info">${esc(p.latest)} available</span>` : ''}<div class="row" style="margin-left:auto">${btns}</div></div>
     ${p.desc ? `<p class="desc">${esc(p.desc)}</p>` : ''}
@@ -744,11 +744,18 @@ function pluginMenu(btn) {
   openMenu(btn, [
     p.has_page ? { label: 'Open its page', act: () => { const pg = PAGES.find(x => x.plugin === p.id); if (pg) go(pg.id); } } : null,
     p.can_update ? { label: 'Reinstall', act: () => api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { action: 'reinstall' }).then(loadPlugins, fail) } : null,
+    p.previous ? { label: `Go back to ${p.previous}…`, act: () => rollbackDialog(p) } : null,
     p.can_update ? null : { label: 'Update from a file…', act: () => addPluginDialog({ tab: 'file' }) },
     p.can_token ? { label: p.private ? 'Change the access token…' : 'Add an access token…', act: () => tokenDialog(p) } : null,
     '-',
     { label: 'Remove…', danger: true, act: () => removePluginDialog(p) },
   ].filter(Boolean));
+}
+async function rollbackDialog(p) {
+  const ok = await dialog({ title: `Go back to ${p.name} ${p.previous}?`, ok: `Go back to ${p.previous}`,
+    text: `${p.name} ${p.installed} is replaced by ${p.previous}, the version it had before its last update, from the copy Axdio kept then. Automatic updates are turned off for it so it stays there, and you can come back to ${p.installed} the same way. What it saved stays as it is.` });
+  if (!ok) return;
+  return api(`/api/admin/v2/plugins/${encodeURIComponent(p.id)}`, { action: 'rollback' }).then(loadPlugins, fail);
 }
 async function tokenDialog(p) {
   const v = await dialog({ title: p.private ? `Access token for ${p.name}` : `Add an access token for ${p.name}`,

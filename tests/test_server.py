@@ -1868,6 +1868,39 @@ def register(api):
         self.assertTrue(server.auto_update_due("hello", {"version": "1.3.0", "ref": "v1.3.0"}))
         self.assertTrue(server.auto_update_due("hello", latest, now=time.time() + 86401))
 
+    def test_going_back_to_the_previous_version(self):
+        a = self.admin()
+        link = "https://plugs.example.com/hello.zip"
+        self.web.routes[link] = zip_of(self.copy_example("hello", "1.0.0"))
+        self.install(a, {"link": link}, auto_update=True)
+        self.addCleanup(lambda: server.plugin_record("hello") and self.remove(a, "hello"))
+        plugs = {p["id"]: p for p in self.wait_job(a)["plugins"]}
+        self.assertIsNone(plugs["hello"]["previous"])                       # nothing to go back to yet
+        self.assertEqual(a.post("/api/admin/v2/plugins/hello", json={"action": "rollback"}).status_code, 409)
+        self.web.routes[link] = zip_of(self.copy_example("hello", "1.1.0", description="The new one."))
+        a.post("/api/admin/v2/plugins/hello", json={"action": "update"})
+        v = self.wait_job(a)
+        self.assertEqual(v["job"]["state"], "done", v["job"])
+        plugs = {p["id"]: p for p in v["plugins"]}
+        self.assertEqual((plugs["hello"]["installed"], plugs["hello"]["previous"]), ("1.1.0", "1.0.0"))
+        # Going back puts the kept files in place, turns automatic updates off, and keeps the newer one to come back to.
+        self.web.routes.clear()                                             # no download needed
+        self.assertEqual(a.post("/api/admin/v2/plugins/hello", json={"action": "rollback"}).status_code, 200)
+        v = self.wait_job(a)
+        self.assertEqual(v["job"]["state"], "done", v["job"]); self.assertIn("back to version 1.0.0", v["job"]["message"])
+        plugs = {p["id"]: p for p in v["plugins"]}
+        self.assertEqual((plugs["hello"]["installed"], plugs["hello"]["previous"], plugs["hello"]["auto_update"]), ("1.0.0", "1.1.0", False))
+        self.assertEqual(json.loads((server.PLUGIN_LOCAL / "hello" / "axdio-plugin.json").read_text())["version"], "1.0.0")
+        self.assertEqual(json.loads((server.PLUGIN_PREV / "hello" / "axdio-plugin.json").read_text())["description"], "The new one.")
+        self.assertEqual(server.plugin_record("hello")["source"], {"type": "url", "url": link})
+        # And forward again.
+        a.post("/api/admin/v2/plugins/hello", json={"action": "rollback"})
+        self.assertEqual(server.plugin_record("hello")["version"] if self.wait_job(a)["job"]["state"] == "done" else None, "1.1.0")
+        # Removing the plugin removes the kept version too.
+        self.remove(a, "hello")
+        self.assertFalse((server.PLUGIN_PREV / "hello").exists())
+        self.assertNotIn("hello", server.plugins_state().get("previous", {}))
+
     def test_store_readmes(self):
         a = self.admin()
         self.store_setup()

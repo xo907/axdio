@@ -83,6 +83,12 @@ To try it, zip the folder. Then on the admin panel's **Plugins** page, choose **
 working on it, **From a folder** installs it from a folder inside Axdio's container (mount one in with `-v`). After you
 change files, choose **Reinstall** in the plugin's menu. The Plugins page then also says an update is available.
 
+When a plugin is updated to another version, Axdio keeps a copy of the version it replaced (only the last one; for a
+plugin from PyPI just its version number). **Go back to …** in the plugin's menu puts it back without downloading
+anything and turns automatic updates off for it; the version it left is kept in turn, so the same item goes forward
+again. What the plugin saved (`api.data_dir`, its stored values) isn't touched, so a version you go back to has to cope
+with what a newer one saved. Removing the plugin removes the kept copy too.
+
 ## axdio-plugin.json
 
 | Key | |
