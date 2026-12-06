@@ -27,6 +27,11 @@ import java.util.concurrent.ConcurrentHashMap
  *  locked: set up, but not on this phone · ready */
 enum class E2State { OFF, LOADING, NONE, LOCKED, READY }
 
+/** chat_media from the server's public settings: which kinds may be sent, the largest file and the chunk size. */
+data class MediaLimits(val image: Boolean, val video: Boolean, val voice: Boolean, val max: Long, val chunk: Int) {
+    fun allows(kind: String) = when (kind) { "image" -> image; "video" -> video; "voice" -> voice; else -> false }
+}
+
 data class Safety(val number: String, val verified: Boolean, val changed: Boolean)
 data class Person(val username: String, val name: String, val avatar: String, val gone: Boolean = false)
 
@@ -100,6 +105,10 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
     private var forUser = ""
     private var pulseC = -1L
     var pending: LinkRequest? = null; private set
+    /** What this server lets people send in messages (photos, videos, voice), or null when it allows none. */
+    @Volatile var mediaLimits: MediaLimits? = null; private set
+    /** Photos, videos and voice messages: encrypted upload, download into memory, and what's on its way out. */
+    val media: ChatMedia by lazy { ChatMedia(context, api, this) }
 
     val user: String get() = prefs.username
     fun thread(cid: String): StateFlow<Thread> = threads.getOrPut(cid) { MutableStateFlow(Thread()) }
@@ -118,7 +127,10 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         if (forUser != prefs.server + "|" + prefs.username) { reset(); forUser = prefs.server + "|" + prefs.username }
         if (_state.value == E2State.OFF) _state.value = E2State.LOADING
         val on = runCatching { Json.obj(api.rawJson("GET", "/api/branding")) }.getOrNull()?.let { b ->
-            val f = (b.map("settings") ?: b).map("features")
+            val s = b.map("settings") ?: b
+            val f = s.map("features")
+            mediaLimits = s.map("chat_media")?.let { m -> MediaLimits(m["image"] == true, m["video"] == true, m["voice"] == true, m.long("max") ?: 0, (m.long("chunk") ?: 0).toInt()) }
+                ?.takeIf { it.chunk > 0 && it.max > 0 }
             f?.get("social") != false && f?.get("chat") == true
         } ?: return@withContext   // offline: keep what we had
         if (!on) { _state.value = E2State.OFF; return@withContext }
@@ -134,7 +146,7 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
 
     private fun reset() {
         me = null; vault = null; device = null; pins = mutableMapOf(); pending = null; pulseC = -1
-        keys.clear(); threads.clear(); queue.clear(); queued.clear()
+        keys.clear(); threads.clear(); queue.clear(); queued.clear(); mediaLimits = null; media.clear()
         _convs.value = emptyList(); _ready.value = false; _unread.value = 0; _friends.value = emptyList()
     }
 
@@ -490,12 +502,16 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         scope.launch { runCatching { withContext(Dispatchers.IO) { post("/api/chat/$cid/read", mapOf("seq" to top)) } } }
     }
 
-    private suspend fun postBody(cid: String, body: Map<String, Any?>, attempt: Int = 0): Map<String, Any?> {
+    /** Sends a message carrying encrypted attachments ([files]: their ids, so the server removes them with it). */
+    internal suspend fun postWithFiles(cid: String, body: Map<String, Any?>, files: List<String>): Map<String, Any?> = postBody(cid, body, 0, files)
+
+    private suspend fun postBody(cid: String, body: Map<String, Any?>, attempt: Int = 0, files: List<String> = emptyList()): Map<String, Any?> {
         val c = conv(cid) ?: throw ApiException("That conversation is gone.")
         val id = me ?: throw ApiException("Unlock private messages on this phone first.")
         return try {
             val (v, k) = sendKey(c)
             val out = E2ee.encryptMessage(k, cid, user, v, id, body)
+            if (files.isNotEmpty()) out["files"] = files
             val m = withContext(Dispatchers.IO) { post("/api/chat/$cid/messages", out) }.map("message") ?: throw ApiException("The server sent something unexpected")
             val now = conv(cid) ?: c
             withContext(Dispatchers.Default) { add(now, flowOf(cid), listOf(m), false) }
@@ -505,9 +521,9 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
             }
             m
         } catch (e: ApiException) {
-            if (e.status == 409 && attempt < 2) {
+            if (e.status == 409 && attempt < 2 && !(e.message ?: "").contains("attachment")) {
                 merge(withContext(Dispatchers.IO) { get("/api/chat/$cid") })
-                postBody(cid, body, attempt + 1)
+                postBody(cid, body, attempt + 1, files)
             } else throw e
         }
     }

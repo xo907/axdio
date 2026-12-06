@@ -1,6 +1,19 @@
 package com.xo.axdio.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.xo.axdio.chat.ChatMedia
+import com.xo.axdio.chat.FileRef
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -404,11 +417,43 @@ fun ThreadScreen(cid: String) {
     var verify by remember { mutableStateOf<String?>(null) }
     var ttlOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var viewing by remember { mutableStateOf<FileRef?>(null) }
+    val allUploads by chat.media.uploads.collectAsState()
+    val uploads = remember(allUploads, cid) { allUploads.filter { it.cid == cid } }
+    var recorder by remember { mutableStateOf<ChatMedia.Recorder?>(null) }
+    val ctx = LocalContext.current
+    // Leaving the chat stops a voice message, and throws away a recording that wasn't sent.
+    DisposableEffect(cid) { onDispose { VoicePlayer.stop(); recorder?.let { runCatching { it.stop(false) } }; recorder = null; Duck.release("rec", app.player) } }
+    fun sendPicked(uris: List<Uri>, caption: String) = scope.launch {
+        uris.take(10).forEachIndexed { i, u ->
+            val problem = runCatching {
+                val o = when (chat.media.kindOf(u)) { "image" -> chat.media.prepImage(u); "video" -> chat.media.prepVideo(u); else -> null }
+                if (o == null) "Only photos, videos and voice messages can be sent" else chat.media.send(cid, o, if (i == 0) caption else "")
+            }.getOrElse { it.message ?: "Couldn't send that" }
+            if (problem != null) app.repo.toast(problem)
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        if (uris.isNotEmpty()) { val cap = text; text = ""; sendPicked(uris, cap) }
+    }
+    fun startRecording() {
+        val r = chat.media.Recorder()
+        runCatching { r.start() }.onSuccess { Duck.hold("rec", app.player); recorder = r }.onFailure { app.repo.toast(it.message ?: "Couldn't start the microphone") }
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) startRecording() else app.repo.toast("Allow the microphone to record a voice message")
+    }
+    fun finishRecording(keep: Boolean) {
+        val r = recorder ?: return
+        recorder = null
+        Duck.release("rec", app.player)
+        runCatching { r.stop(keep) }.onSuccess { o -> if (o != null) chat.media.send(cid, o)?.let { app.repo.toast(it) } }.onFailure { app.repo.toast(it.message ?: "Couldn't record that") }
+    }
     // Disappearing messages drop out of view once their time is up, like the web's 10-second sweep.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
     val pinsVer by chat.pinsVersion.collectAsState()
-    var text by rememberSaveable { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     LaunchedEffect(cid, state) {
         if (state != E2State.READY) chat.init()
@@ -437,6 +482,7 @@ fun ThreadScreen(cid: String) {
                 if (err.isNotEmpty()) Text(err, color = TextMid, modifier = Modifier.padding(24.dp), textAlign = TextAlign.Center) else CircularProgressIndicator()
             } else LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
                 val rev = shown.asReversed()
+                items(uploads.asReversed(), key = { it.lid }) { u -> UploadRow(u) }
                 if (c.kind == "dm") {
                     val peer = c.peer(me)
                     val last = shown.lastOrNull()
@@ -453,7 +499,7 @@ fun ThreadScreen(cid: String) {
                         if (newDay || gap) Text(if (newDay) dayLabel(m.ts) + " • " + timeLabel(m.ts) else timeLabel(m.ts), style = MaterialTheme.typography.labelSmall, color = TextLo,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), textAlign = TextAlign.Center)
                         MessageRow(c, m, grouped, th.reacts[m.id], onLong = { if (!m.deleted && m.err.isEmpty() && !m.pending) menu = m },
-                            onRetry = { if (m.pending) chat.retry(cid, m.id) }, onDiscard = { chat.discard(cid, m.id) }, app = app)
+                            onRetry = { if (m.pending) chat.retry(cid, m.id) }, onDiscard = { chat.discard(cid, m.id) }, app = app, onOpen = { viewing = it })
                     }
                 }
                 if (lost > 0) item(key = "lost") { Note("${lost} earlier ${if (lost == 1) "message" else "messages"} can't be read on this phone") }
@@ -490,18 +536,31 @@ fun ThreadScreen(cid: String) {
         }
         val problem = if (c == null) "" else remember(c, pinsVer, state) { chat.sendProblem(c) }
         if (problem.isNotEmpty()) Note(problem, Modifier.padding(12.dp))
+        else if (c != null && recorder != null) RecordingBar(recorder!!) { finishRecording(it) }
         else if (c != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val lim = chat.mediaLimits
+            if (lim != null && (lim.image || lim.video)) {
+                IconButton(onClick = {
+                    picker.launch(PickVisualMediaRequest(when { lim.image && lim.video -> ActivityResultContracts.PickVisualMedia.ImageAndVideo; lim.image -> ActivityResultContracts.PickVisualMedia.ImageOnly; else -> ActivityResultContracts.PickVisualMedia.VideoOnly }))
+                }) { Icon(Icons.Rounded.Image, "Send a photo or video", tint = TextMid) }
+                Spacer(Modifier.width(2.dp))
+            }
             TextField(text, { if (it.length <= 4000) text = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 5, shape = RoundedCornerShape(22.dp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 colors = TextFieldDefaults.colors(focusedContainerColor = Surface2, unfocusedContainerColor = Surface2, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = { chat.send(cid, text); text = "" }, enabled = text.isNotBlank(),
+            if (text.isBlank() && lim != null && lim.voice) IconButton(onClick = {
+                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
+                else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }, modifier = Modifier.size(48.dp).clip(CircleShape).background(Surface2)) { Icon(Icons.Rounded.Mic, "Record a voice message", tint = TextHi) }
+            else IconButton(onClick = { chat.send(cid, text); text = "" }, enabled = text.isNotBlank(),
                 modifier = Modifier.size(48.dp).clip(CircleShape).background(if (text.isNotBlank()) MaterialTheme.colorScheme.primary else Surface2)) {
                 Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = if (text.isNotBlank()) onAccent(MaterialTheme.colorScheme.primary) else TextLo)
             }
         }
     }
 
+    viewing?.let { f -> MediaViewer(cid, f) { viewing = null } }
     verify?.let { u -> if (c != null) SafetySheet(u, c.person(u).name, pinsVer) { verify = null } }
     if (ttlOpen && c != null) TtlSheet(c, scope) { ttlOpen = false }
     if (infoOpen && c != null) ChatInfo(c, scope, onVerify = { verify = it }, onGone = { app.nav.popBackStack() }) { infoOpen = false }
@@ -722,7 +781,7 @@ private fun Note(text: String, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageRow(c: Conv, m: Msg, grouped: Boolean, reacts: Map<String, String>?, onLong: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit, app: AppState) {
+private fun MessageRow(c: Conv, m: Msg, grouped: Boolean, reacts: Map<String, String>?, onLong: () -> Unit, onRetry: () -> Unit, onDiscard: () -> Unit, app: AppState, onOpen: (FileRef) -> Unit = {}) {
     val who = c.person(m.from)
     val accent = MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().padding(top = if (grouped) 2.dp else 8.dp), horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
@@ -735,8 +794,7 @@ private fun MessageRow(c: Conv, m: Msg, grouped: Boolean, reacts: Map<String, St
                 m.err.isNotEmpty() && !m.pending -> Text("This message can't be decrypted", color = TextLo, modifier = bubble.background(Surface1).padding(horizontal = 14.dp, vertical = 9.dp))
                 else -> {
                     m.body?.map("a")?.let { a -> SharedMusic(a, app) }
-                    if (m.body?.map("f") != null) Text(when (m.body.map("f")?.str("kind")) { "voice" -> "Voice message"; "video" -> "Video"; else -> "Photo" } + " (open the web player to see it)",
-                        color = TextMid, modifier = bubble.background(Surface2).padding(horizontal = 14.dp, vertical = 9.dp))
+                    m.body?.map("f")?.let { f -> Attachment(c.id, f, m.mine, onOpen, onLong) }
                     if (m.text.isNotEmpty()) Text(m.text, color = if (m.mine) onAccent(accent) else TextHi,
                         modifier = bubble.background(if (m.mine) accent.copy(alpha = if (m.pending) 0.6f else 1f) else Surface2).padding(horizontal = 14.dp, vertical = 9.dp))
                 }
