@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,9 +50,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -316,6 +319,10 @@ fun ThreadScreen(cid: String) {
     val me = chat.user
     var menu by remember { mutableStateOf<Msg?>(null) }
     var verify by remember { mutableStateOf<String?>(null) }
+    var ttlOpen by remember { mutableStateOf(false) }
+    // Disappearing messages drop out of view once their time is up, like the web's 10-second sweep.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
     val pinsVer by chat.pinsVersion.collectAsState()
     var text by rememberSaveable { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
@@ -326,7 +333,7 @@ fun ThreadScreen(cid: String) {
         while (true) { delay(3_000); chat.pulse(cid) }
     }
     val list = rememberLazyListState()
-    val shown = remember(th, out) { th.msgs.filter { it.err != "keys" && (it.expires == 0L || it.expires > System.currentTimeMillis()) } + out }
+    val shown = remember(th, out, now) { th.msgs.filter { it.err != "keys" && (it.expires == 0L || it.expires > now) } + out }
     val lost = remember(th) { th.msgs.count { it.err == "keys" } }
     LaunchedEffect(shown.size) { if (shown.isNotEmpty()) list.animateScrollToItem(0) }
     LaunchedEffect(list.firstVisibleItemIndex, shown.size) { if (th.more && th.loaded && shown.isNotEmpty() && list.layoutInfo.visibleItemsInfo.lastOrNull()?.index == list.layoutInfo.totalItemsCount - 1) runCatching { chat.older(cid) } }
@@ -334,8 +341,11 @@ fun ThreadScreen(cid: String) {
     Column(Modifier.fillMaxSize().imePadding()) {
         val peer = if (c != null && c.kind == "dm") c.peer(me) else ""
         ChatTop(c?.title(me) ?: "Messages", if (c == null) "" else if (c.secret) "Secret chat" else if (c.kind == "group") "${c.st.members.size} people" else "",
-            action = if (peer.isEmpty() || state != E2State.READY) null else { {
-                IconButton(onClick = { verify = peer }, modifier = Modifier.padding(end = 4.dp)) { Icon(Icons.Rounded.Shield, "Verify security code", tint = TextMid) }
+            action = if (c == null || state != E2State.READY) null else { {
+                Row(Modifier.padding(end = 4.dp)) {
+                    IconButton(onClick = { ttlOpen = true }) { Icon(Icons.Rounded.Timer, "Disappearing messages", tint = if (c.ttl > 0) MaterialTheme.colorScheme.primary else TextMid) }
+                    if (peer.isNotEmpty()) IconButton(onClick = { verify = peer }) { Icon(Icons.Rounded.Shield, "Verify security code", tint = TextMid) }
+                }
             } }) { app.nav.popBackStack() }
         Box(Modifier.weight(1f)) {
             if (c == null || !th.loaded) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -374,6 +384,15 @@ fun ThreadScreen(cid: String) {
                 }
             }
         }
+        if (c != null && c.ttl > 0) {
+            val by = if (c.ttlBy.isEmpty()) "" else if (c.ttlBy == me) "you" else c.person(c.ttlBy).name
+            Row(Modifier.fillMaxWidth().clickable { ttlOpen = true }.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Timer, null, Modifier.size(15.dp), tint = TextMid)
+                Spacer(Modifier.width(6.dp))
+                Text("Messages disappear after ${ChatStore.ttlName(c.ttl)}" + if (by.isNotEmpty()) " · set by $by" else "",
+                    style = MaterialTheme.typography.labelMedium, color = TextMid, textAlign = TextAlign.Center)
+            }
+        }
         val changed = remember(c, pinsVer, state) { if (c == null || state != E2State.READY) emptyList() else c.others(me).filter { chat.safety(it)?.changed == true } }
         changed.forEach { u ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).clip(RoundedCornerShape(12.dp)).background(Surface2).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -399,6 +418,7 @@ fun ThreadScreen(cid: String) {
     }
 
     verify?.let { u -> if (c != null) SafetySheet(u, c.person(u).name, pinsVer) { verify = null } }
+    if (ttlOpen && c != null) TtlSheet(c, scope) { ttlOpen = false }
 
     menu?.let { m ->
         val clip = LocalClipboardManager.current
@@ -418,6 +438,40 @@ fun ThreadScreen(cid: String) {
             Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.ts)), style = MaterialTheme.typography.labelSmall, color = TextLo,
                 modifier = Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center)
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** Disappearing messages (web: ttlDialog). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TtlSheet(c: Conv, scope: kotlinx.coroutines.CoroutineScope, onClose: () -> Unit) {
+    val app = LocalApp.current
+    var pick by remember { mutableLongStateOf(c.ttl) }
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = Surface1) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+            Text("Disappearing messages", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            Text("New messages in this chat disappear for everyone once they're this old, photos and videos included. Anyone in the chat can change this.",
+                style = MaterialTheme.typography.bodyMedium, color = TextMid)
+            Spacer(Modifier.height(8.dp))
+            ChatStore.TTLS.forEach { (s, name) ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { pick = s }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = pick == s, onClick = { pick = s })
+                    Text(name, style = MaterialTheme.typography.bodyLarge, color = TextHi)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = {
+                val v = pick
+                onClose()
+                if (v != c.ttl) scope.launch {
+                    runCatching { chat.setTtl(c.id, v) }
+                        .onSuccess { app.repo.toast(if (v > 0) "Messages now disappear after " + ChatStore.ttlName(v).replace(Regex("^1 "), "a ").replace(Regex("^a hour"), "an hour") else "Disappearing messages are off") }
+                        .onFailure { app.repo.toast(it.message ?: "Couldn't change it") }
+                }
+            }, Modifier.fillMaxWidth()) { Text("Save") }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

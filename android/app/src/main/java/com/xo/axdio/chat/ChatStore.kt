@@ -57,6 +57,8 @@ class Conv(val raw: Map<String, Any?>, val st: ConvState, val people: Map<String
     @Suppress("UNCHECKED_CAST") val devices: Map<String, Map<String, Any?>> = (raw.map("devices") ?: emptyMap()).mapValues { it.value as? Map<String, Any?> ?: emptyMap() }
     val reads: Map<String, Long> = (raw.map("reads") ?: emptyMap()).mapValues { (it.value as? Number)?.toLong() ?: 0L }
     val ttl: Long = raw.long("ttl") ?: 0
+    /** Who last changed the disappearing-messages time (web: ttl_log). */
+    val ttlBy: String = (raw.list("ttl_log")?.lastOrNull() as? Map<*, *>)?.get("by") as? String ?: ""
     fun person(name: String): Person = people[name] ?: Person(name, if (name.isEmpty()) "Someone" else "Deleted account", "", gone = true)
     fun peer(me: String): String = if (kind == "dm") members.firstOrNull { it != me }.orEmpty() else ""
     fun others(me: String): List<String> = st.members.filter { it != me }
@@ -553,10 +555,16 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         f.value = f.value.copy(msgs = f.value.msgs.map { if (it.id == msgId) it.copy(deleted = true, body = null) else it })
     }
 
+    /** Disappearing messages: new messages vanish for everyone once they're [ttl] seconds old (0 = off). Anyone in the chat may change it. */
+    suspend fun setTtl(cid: String, ttl: Long) { merge(withContext(Dispatchers.IO) { post("/api/chat/$cid/ttl", mapOf("ttl" to ttl)) }) }
+
     /** Opens (or makes) the conversation with a friend. */
     suspend fun dm(username: String): Conv = merge(withContext(Dispatchers.IO) { post("/api/chat/dm", mapOf("username" to username)) })
 
     companion object {
+        /** The times the server accepts (TTL_CHOICES), as the web lists them. */
+        val TTLS = listOf(0L to "Off", 3600L to "1 hour", 86400L to "1 day", 604800L to "1 week", 2419200L to "4 weeks")
+        fun ttlName(s: Long): String = TTLS.firstOrNull { it.first == s }?.second ?: "Off"
         val REACTIONS = listOf("❤️", "🔥", "😂", "😮", "😢", "👍")
 
         /** The line under a conversation's name in the list (previewText in social.js). */
