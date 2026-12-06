@@ -1093,3 +1093,7 @@ body.book .seek .wv { opacity: 0; }
 .hero-title.l { font-size: min(56px, var(--fit)); } .hero-title.m { font-size: min(44px, var(--fit)); } .hero-title.s { font-size: min(34px, var(--fit)); }
 @media (max-width: 1100px) { .hero-title { font-size: min(48px, var(--fit)); } .hero-title.l { font-size: min(40px, var(--fit)); } }
 .pb-ctrl .book-only .i, .fs-ctrl .book-only .i { width: 22px; height: 22px; }
+.smart-ext { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; cursor: pointer; }
+.smart-ext input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
+.smart-ext b { display: block; font-size: 14px; }
+.smart-ext small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); }

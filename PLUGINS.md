@@ -186,7 +186,7 @@ works.
 - `@api.web(path, methods=("GET",), access="public")` adds a page of the plugin's own at `/plugins/<id>/<path>`, outside
   the player. Files in `static/` are served when no handler matches. A `"user"` page sends visitors who aren't signed in
   to sign in first. An `"admin"` page is for signed-in admins only.
-- `api.user()` is the signed-in listener's username in a route, or `None`. `api.is_admin()` says whether the request
+- `api.user()` is the signed-in listener's username in a route (also in a Subsonic app's request, so a source's `ready()` sees who's asking there), or `None`. `api.is_admin()` says whether the request
   comes from a signed-in admin.
 
 Handlers are Flask views: use `flask.request`, and return `jsonify(...)`, a dict, a string or a `Response`. An error in

@@ -1747,7 +1747,7 @@ function ctxSheet(k, id) {
     h.leave = async (b, close) => { await close(); if (await confirmDlg({ title: `Leave ${pl.name}?`, text: "It won't be in your library anymore.", ok: 'Leave', danger: true })) { await Collab.op(id, { op: 'leave' }).catch(() => {}); const pg = curPage(); if (pg && pg.view === 'cpl') goBack(); } };
   } else if (k === 'spl') {
     const pl = Smart.get(id); if (!pl) return;
-    cover = plCover(pl.rels); title = pl.name; sub = `Smart playlist • ${count(pl.rels.length, 'song')}`; ids = Smart.ids(id);
+    cover = Smart.cover(pl); title = pl.name; sub = `Smart playlist • ${count(pl.rels.length, 'song')}`; ids = Smart.ids(id);
     items = si('edit', 'tune', 'Edit rules') + (ids.length ? si('copy', 'add', 'Save a copy as a playlist') : '') + si('delete', 'trash', 'Delete smart playlist', { danger: true });
     h.edit = (b, close) => close().then(() => smartSheet(id));
     h.copy = (b, close) => close().then(() => createPlaylist(ids.slice(), pl.name));

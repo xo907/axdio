@@ -3857,3 +3857,104 @@ class TestAudiobooks(Social):
         r = self.c.get("/books")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"<html", r.data.lower())
+
+
+class TestSmartExternal(Social):
+    """Smart playlists take in External music (a library source's songs) when the source is on and the listener may
+    use it: liked External songs and what the source has for the names the rules ask for, checked against every rule;
+    not songs the library has; not when the playlist says no; in the apps and in Subsonic apps."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("extfan")
+        self.no = self.user("extnot")
+        self.one, self.two = self.rel("Opening"), self.rel("Second Song")
+        song = lambda i, title, artist="Test Artist", **k: dict({"id": i, "title": title, "artists": [artist], "album": "Far Album", "duration": 180}, **k)
+        api = self.api = server.PluginAPI("extplug", {"name": "Ext Plugin"})
+        self.asked = []
+        def search(q):
+            self.asked.append(q)
+            return {"songs": [song("ft1", "Far Tune"), song("op1", "Opening"), song("st1", "Stranger", "Someone Else")],
+                    "artists": [{"id": "UCta", "name": "Test Artist"}], "albums": []}
+        api.source("far", "Far Away", search=search, stream=lambda i: server.Response(b"audio of " + i.encode(), mimetype="audio/mp4"),
+                   cover=lambda i: server.Response(b"art", mimetype="image/jpeg"),
+                   artist=lambda i: {"artist": {"name": "Test Artist"}, "songs": [song("dc1", "Deep Cut")], "albums": [{"id": "MPREta", "title": "Ext Album"}]},
+                   album=lambda i: {"album": {"title": "Ext Album"}, "songs": [song("at1", "Album Track", year="1995")]},
+                   ready=lambda: (True, "") if api.user() == "extfan" else (False, "Only for some."))
+        self.settings(library_source_far=True)
+        server._source_cache.clear()
+
+    def tearDown(self):
+        server._plugin_unregister("extplug")
+        self.settings(library_source_far=False)
+
+    def make(self, h=None, **d):
+        r = self.c.post("/api/smart-playlists", json={"name": "Test", **d}, headers=h or self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        return r.get_json()
+
+    def test_rules_take_in_external_songs(self):
+        lists = self.c.get("/api/smart-playlists", headers=self.h).get_json()
+        self.assertEqual(lists["external"], ["Far Away"])
+        pl = self.make(rules=[{"f": "artist", "op": "is", "v": "Test Artist"}], sort="title")
+        self.assertTrue(pl["ext"])                                                   # on unless it's turned off
+        self.assertEqual(set(pl["rels"]), {self.one, self.two, "@far/ft1", "@far/dc1", "@far/at1"})   # not the library's Opening, nor Someone Else
+        self.assertEqual(pl["items"]["@far/at1"]["title"], "Album Track")
+        self.assertEqual(pl["items"]["@far/ft1"]["src"], "far")
+        self.assertEqual(pl["duration"], round(3 * 180 + sum(server.library_cache_data[r].get("duration") or 0 for r in (self.one, self.two))))
+        self.assertEqual(self.make(rules=[{"f": "artist", "op": "is", "v": "Test Artist"}, {"f": "year", "op": "is", "v": 1995}])["rels"], ["@far/at1"])
+        self.assertEqual(self.make(rules=[{"f": "title", "op": "has", "v": "tune"}, {"f": "title", "op": "has", "v": "cut"}], match="any")["rels"], ["@far/ft1"])
+        prev = self.c.post("/api/smart-playlists/preview", json={"rules": [{"f": "artist", "op": "is", "v": "Test Artist"}]}, headers=self.h).get_json()
+        self.assertEqual((prev["count"], prev["external"]), (5, 3))
+        # Turned off for this playlist: the library's only, and the sources aren't asked.
+        self.asked.clear()
+        off = self.make(rules=[{"f": "artist", "op": "is", "v": "Something"}], ext=False)
+        self.assertEqual((off["ext"], off["items"], self.asked), (False, {}, []))
+        self.assertFalse(server.smart_get("extfan", off["id"])["ext"])
+        # Rules that name nothing look at liked External songs only.
+        self.assertEqual(self.make(rules=[{"f": "genre", "op": "is", "v": "Jazz"}])["items"], {})
+
+    def test_liked_external_songs(self):
+        art = "/api/sources/far/art?u=x&s=y"
+        likes = {"@far/lk1": {"id": "lk1", "kind": "song", "src": "far", "path": "@far/lk1", "title": "Loved One", "artists": ["Elsewhere"], "duration": 100, "cover": art},
+                 "@gone/zz1": {"id": "zz1", "title": "From a source that isn't here"}}
+        self.assertEqual(self.c.post("/api/user/profile", json={"preferences": {"external_likes": likes}}, headers=self.h).status_code, 200)
+        pl = self.make(rules=[{"f": "liked", "op": "is", "v": True}])
+        self.assertEqual(pl["rels"], ["@far/lk1"])
+        self.assertEqual((pl["items"]["@far/lk1"]["title"], pl["items"]["@far/lk1"]["cover"]), ("Loved One", art))
+        self.assertNotIn("@far/lk1", self.make(rules=[{"f": "liked", "op": "is", "v": False}, {"f": "artist", "op": "is", "v": "Test Artist"}])["rels"])
+        self.assertEqual(self.make(rules=[{"f": "played", "op": "never"}, {"f": "artist", "op": "is", "v": "Elsewhere"}])["rels"], ["@far/lk1"])
+        self.assertEqual(self.make(rules=[{"f": "format", "op": "is", "v": "flac"}, {"f": "liked", "op": "is", "v": True}])["rels"], [])
+
+    def test_only_for_listeners_the_source_lets_in(self):
+        self.assertEqual(self.c.get("/api/smart-playlists", headers=self.no).get_json()["external"], [])
+        pl = self.make(h=self.no, rules=[{"f": "artist", "op": "is", "v": "Test Artist"}])
+        self.assertEqual((set(pl["rels"]), pl["items"]), ({self.one, self.two}, {}))
+        self.settings(library_source_far=False)
+        pl = self.make(rules=[{"f": "artist", "op": "is", "v": "Test Artist"}])
+        self.assertEqual(set(pl["rels"]), {self.one, self.two})
+        self.assertEqual(self.c.get("/api/smart-playlists", headers=self.h).get_json()["external"], [])
+
+    def test_subsonic(self):
+        self.make(name="Ext", rules=[{"f": "artist", "op": "is", "v": "Test Artist"}], sort="title")
+        def caller(user, h):
+            pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=h).get_json()["password"]
+            q = lambda m, **p: {"u": user, "p": pw, "v": "1.16.1", "c": "t", "f": "json", **p}
+            return (lambda m, **p: self.c.get(f"/rest/{m}", query_string=q(m, **p)).get_json()["subsonic-response"]), (lambda m, **p: self.c.get(f"/rest/{m}", query_string=q(m, **p)))
+        call, raw = caller("extfan", self.h)
+        sp = next(p for p in call("getPlaylists")["playlists"]["playlist"] if p["name"] == "Ext")
+        self.assertEqual(sp["songCount"], 5)
+        entries = call("getPlaylist", id=sp["id"])["playlist"]["entry"]
+        ids = [e["id"] for e in entries]
+        self.assertEqual(ids, ["ex-far-at1", "ex-far-dc1", "ex-far-ft1"] + [e["id"] for e in entries if not e["id"].startswith("ex-")])
+        tune = next(e for e in entries if e["id"] == "ex-far-ft1")
+        self.assertEqual((tune["title"], tune["artist"], tune["duration"], tune["coverArt"]), ("Far Tune", "Test Artist", 180, "ex-far-ft1"))
+        self.assertEqual(raw("stream", id="ex-far-ft1").data, b"audio of ft1")
+        self.assertEqual(raw("getCoverArt", id="ex-far-ft1").data, b"art")
+        self.assertEqual(call("stream", id="ex-far-../x")["error"]["code"], 70)
+        self.assertEqual(call("scrobble", id="ex-far-ft1")["status"], "ok")
+        # Someone the source doesn't play for: the library's songs only, and its songs don't stream for them.
+        self.make(h=self.no, name="Ext", rules=[{"f": "artist", "op": "is", "v": "Test Artist"}])
+        call2, raw2 = caller("extnot", self.no)
+        sp2 = next(p for p in call2("getPlaylists")["playlists"]["playlist"] if p["name"] == "Ext")
+        self.assertEqual(sp2["songCount"], 2)
+        self.assertEqual(call2("stream", id="ex-far-ft1")["error"]["code"], 50)

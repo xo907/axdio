@@ -1436,7 +1436,9 @@ const Collab = {
 };
 
 /* Smart playlists: rules ("genre is Jazz", "added in the last 30 days") the server fills with songs whenever it's asked,
-   so they keep up with the library and your listening. Each comes with its songs (rels) as they were last fetched. */
+   so they keep up with the library and your listening. Each comes with its songs (rels) as they were last fetched, and
+   with a library source turned on (the Downloader's), External songs that match too: their items come along (items),
+   and they become tracks of the player when the playlist is shown or played. */
 const SMART_FIELDS = [
   ['genre', 'Genre', 'text'], ['artist', 'Artist', 'text'], ['album', 'Album', 'text'], ['title', 'Title', 'text'],
   ['year', 'Year', 'number'], ['decade', 'Decade', 'decade'], ['added', 'Added', 'date'], ['plays', 'Your plays', 'number'],
@@ -1483,14 +1485,14 @@ function smartSummary(p) {
   return s;
 }
 const Smart = {
-  list: [], byId: new Map(), genres: [],
+  list: [], byId: new Map(), genres: [], ext: [],
   set(arr, quiet) {
     this.list = Array.isArray(arr) ? arr : [];
     this.byId = new Map(this.list.map(p => [p.id, p]));
-    if (U.token) LS.set(K.smart, { list: this.list, genres: this.genres });
+    if (U.token) LS.set(K.smart, { list: this.list, genres: this.genres, ext: this.ext });
     if (!quiet) UI.dirty(['library', 'spl', 'home', 'profile'], true);
   },
-  loadCached() { const c = U.token ? LS.get(K.smart, {}) : {}; this.genres = c.genres || []; this.set(c.list || [], true); },
+  loadCached() { const c = U.token ? LS.get(K.smart, {}) : {}; this.genres = c.genres || []; this.ext = c.ext || []; this.set(c.list || [], true); },
   on() { return !!U.token && feat('smartpl'); },
   at: 0,
   // Plays and likes move smart playlists: opening one catches up when the last look is more than a few seconds old.
@@ -1500,14 +1502,19 @@ const Smart = {
     this.at = now();
     try {
       const d = await api('/api/smart-playlists');
-      this.genres = d.genres || [];
+      this.genres = d.genres || []; this.ext = d.external || [];
       const before = JSON.stringify(this.list), after = d.playlists || [];
       if (JSON.stringify(after) !== before) this.set(after);
     } catch (e) { /* offline: keep the cached copy */ }
   },
   get(id) { return this.byId.get(id) || null; },
   rels(id) { const p = this.byId.get(id); return p ? p.rels : []; },
-  ids(id) { return this.rels(id).map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id); },
+  ids(id) {
+    const p = this.byId.get(id), items = (p && p.items) || {};
+    return uniq(this.rels(id).map(r => L.byRel.get(r) || (items[r] ? Src.track(items[r]) : null)).filter(Boolean).map(t => t.id));
+  },
+  // Its cover: the first albums' artwork, External songs' included.
+  cover(p) { this.ids(p.id); return plCover(p.rels); },
   async save(def, id) {
     const p = id ? await api(`/api/smart-playlists/${encodeURIComponent(id)}`, def) : await api('/api/smart-playlists', def);
     this.set(id ? this.list.map(x => x.id === id ? p : x) : [...this.list, p]);
@@ -1532,6 +1539,7 @@ function smartForm(p) {
     <button type="button" class="btn ghost sm smart-add" data-sp="add">${ic('plus', 'sm')}Add rule</button>
     <div class="smart-row2"><label><span class="lbl">Order</span><select class="field" id="sp-sort">${opt(SMART_SORTS, d.sort)}</select></label>
     <label><span class="lbl">Most songs</span><input class="field" id="sp-limit" type="number" min="0" max="5000" inputmode="numeric" value="${d.limit || ''}" placeholder="No limit"></label></div>
+    ${Smart.ext.length ? `<label class="smart-ext"><input type="checkbox" id="sp-ext"${d.ext === false ? '' : ' checked'}><span><b>Include External music</b><small>Songs from ${esc(Smart.ext.join(' and '))} that match, also ones that aren't in the library yet</small></span></label>` : ''}
     <datalist id="sp-genres">${Smart.genres.slice(0, 300).map(g => `<option value="${esc(g)}">`).join('')}</datalist>
     <div class="smart-count" id="sp-count" aria-live="polite"></div><div class="form-err" id="sp-err" role="alert"></div></div>`;
 }
@@ -1557,7 +1565,7 @@ function smartRuleOf(row) {
 }
 function smartFormInit(root, id) {
   const q = s => root.querySelector(s), rules = q('#sp-rules'), out = q('#sp-count'), err = q('#sp-err');
-  const read = () => ({ name: q('#sp-name').value.trim(), match: q('#sp-match').value, sort: q('#sp-sort').value,
+  const read = () => ({ name: q('#sp-name').value.trim(), match: q('#sp-match').value, sort: q('#sp-sort').value, ext: q('#sp-ext') ? q('#sp-ext').checked : (Smart.get(id) || {}).ext,   // no source on right now: as it was
     limit: Math.max(0, Math.min(5000, parseInt(q('#sp-limit').value, 10) || 0)), rules: [...rules.querySelectorAll('.smart-rule')].map(smartRuleOf) });
   const problem = d => {
     for (const r of d.rules) {
@@ -1572,7 +1580,7 @@ function smartFormInit(root, id) {
     if (bad) { out.textContent = ''; return; }
     try {
       const r = await Smart.preview(d);
-      if (mine === seq) out.textContent = r.count ? `${count(r.count, 'song')} match right now${r.duration ? ` • ${fmtLong(r.duration)}` : ''}` : 'No songs match right now';
+      if (mine === seq) out.textContent = r.count ? `${count(r.count, 'song')} match right now${r.external ? ` (${r.external} External)` : ''}${r.duration ? ` • ${fmtLong(r.duration)}` : ''}` : 'No songs match right now';
     } catch (e) { if (mine === seq) out.textContent = ''; }
   }, 350);
   const redraw = (row, keep) => {
@@ -1592,7 +1600,7 @@ function smartFormInit(root, id) {
     const b = e.target.closest('[data-sp], [data-sp-preset]'); if (!b) return;
     if (b.dataset.spPreset != null) {
       const p = SMART_PRESETS[+b.dataset.spPreset];
-      q('#sp-name').value = p.name; q('#sp-match').value = 'all'; q('#sp-sort').value = p.sort; q('#sp-limit').value = p.limit || '';
+      q('#sp-name').value = p.name; q('#sp-match').value = 'all'; if (q('#sp-ext')) q('#sp-ext').checked = true; q('#sp-sort').value = p.sort; q('#sp-limit').value = p.limit || '';
       rules.innerHTML = p.rules.map(smartRuleRow).join('');
     } else if (b.dataset.sp === 'add') {
       rules.insertAdjacentHTML('beforeend', smartRuleRow({ f: 'genre', op: 'is', v: '' }));
@@ -3176,7 +3184,7 @@ function itCollab(p) {
     cover: plCover(rels), ck: 'cpl:' + p.id, ts: 0, collab: true };
 }
 function itSmart(p) {
-  return { k: 'spl', id: p.id, title: p.name, sub: `Smart playlist • ${count(p.rels.length, 'song')}`, cover: plCover(p.rels), ck: 'spl:' + p.id, ts: (p.created || 0), smart: true };
+  return { k: 'spl', id: p.id, title: p.name, sub: `Smart playlist • ${count(p.rels.length, 'song')}`, cover: Smart.cover(p), ck: 'spl:' + p.id, ts: (p.created || 0), smart: true };
 }
 // Search results list playlists as { k, name } / { k, id }.
 function itSearchPl(x) {

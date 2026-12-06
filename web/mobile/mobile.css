@@ -922,3 +922,7 @@ body.book .seek .wv { opacity: 0; }
 .book-acts { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px 16px 16px; }
 .row-bar { flex: none; width: 100%; margin-top: 7px; }
 .pill-btn .i.sm { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+.smart-ext { display: flex; align-items: flex-start; gap: 12px; margin-top: 18px; }
+.smart-ext input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
+.smart-ext b { display: block; font-size: 15px; }
+.smart-ext small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); }

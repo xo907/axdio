@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Smart playlists take in External music too.** When the server has a library source turned on (the Downloader's, say) and you're allowed to use it, a smart playlist also picks up matching songs that aren't in the library yet: your liked External songs, and what the source has for the artists, albums and titles your rules name. "Artist is Neon Coast" brings in that artist's songs and albums from the source, next to the ones you have. They play straight away, with their artwork and the usual **External** label and **Get** button, and songs the library already has show only once. While you edit, the count says how many of the matches are External. Each playlist has an **Include External music** switch (on by default) in its rules, for playlists that should stay with the library.
+- **Subsonic apps get those songs too**, playing and showing artwork through the server, for listeners the source plays for. A source's "who can use it" setting now also applies in Subsonic apps.
+
 ## 2.25.0
 
 - **Audiobooks.** Books and other long recordings get a player of their own. Put them in a folder called Audiobooks (or give them the genre Audiobook; .m4b files always count) and they play in order, start where you stopped, also on your other devices, and never crossfade or shuffle. While a book plays, the player has back 15 and forward 30 seconds instead of shuffle and repeat, a speed button (0.75× to 3×, kept for books only) and the book's chapters, read from the file itself or from a .cue sheet next to it: next and previous move between chapters, and the sleep timer can stop at the end of the chapter. **Audiobooks** in Your Library (and under Search on phones) shows the books you're in the middle of with how much is left, then the rest; Home has a **Continue listening** row. A book's menu can start it over or mark it finished. Admins choose which folders and genres are books, or turn them off: **Features → Audiobooks**.

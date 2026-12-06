@@ -15,7 +15,7 @@ from functools import wraps
 from collections import Counter
 import zlib
 
-from flask import Flask, render_template, request, jsonify, Response, send_file, abort, redirect, session, url_for
+from flask import Flask, render_template, request, jsonify, Response, send_file, abort, redirect, session, url_for, g
 
 try:
     from mutagen.flac import FLAC
@@ -6290,6 +6290,7 @@ def subsonic_api(method):
     fn, need_auth = h
     try:
         user = ss_auth() if need_auth else None
+        g.ss_user = user                 # so a library source's ready() knows who's asking
         return fn(user)
     except SSError as ex:
         return ss_error(ex.code, ex.message)
@@ -6551,12 +6552,35 @@ def ss_playlist(user, name, lib, ctx, entries=False):
     return out
 
 # Smart playlists show up as ordinary (read-only) playlists, with their songs as they are right now.
+# External songs in them (a library source's) have ids of their own, "ex-<source>-<id>", that stream and show artwork
+# through the source, for listeners the source lets use it.
+def ss_ext_id(it): return f"ex-{it['src']}-{it['id']}"
+
+def ss_ext_rel(sid):
+    """The path ("@<source>/<id>") of an External song's id, or None."""
+    m = re.fullmatch(r"ex-([a-z][a-z0-9]{1,15})-(.+)", sid or "")
+    return f"@{m.group(1)}/{m.group(2)}" if m and SOURCE_ITEM_RE.fullmatch(m.group(2)) else None
+
+def ss_ext_song(it, ctx):
+    sid = ss_ext_id(it)
+    arts = [str(a) for a in it.get("artists") or [] if a]
+    out = {"id": sid, "isDir": False, "title": it.get("title") or "", "album": str(it.get("album") or ""),
+           "artist": ", ".join(arts), "coverArt": sid, "type": "music", "mediaType": "song", "isVideo": False}
+    if isinstance(it.get("duration"), (int, float)): out["duration"] = int(round(it["duration"]))
+    if str(it.get("track") or "").isdigit(): out["track"] = int(it["track"])
+    if str(it.get("year") or "")[:4].isdigit(): out["year"] = int(str(it["year"])[:4])
+    return out
+
 def ss_smart_playlist(user, pl, lib, ctx, entries=False):
-    sids = [lib["by_rel"][r] for r in smart_songs(user, pl) if r in lib["by_rel"]]
+    items = {}
+    rels = [r for r in smart_songs(user, pl, items) if r in lib["by_rel"] or r in items]
+    dur = lambda r: int(lib["songs"][lib["by_rel"][r]]["t"].get("duration") or 0) if r in lib["by_rel"] else int(items[r].get("duration") or 0)
+    first = rels[0] if rels else None
     out = {"id": "spl-" + pl["id"], "name": pl["name"], "owner": user, "public": False, "readonly": True, "comment": "Smart playlist",
-           "songCount": len(sids), "duration": sum(int(lib["songs"][s]["t"].get("duration") or 0) for s in sids),
-           "created": _iso(pl.get("created") or SERVER_START_TIME), "changed": _iso(time.time()), "coverArt": sids[0] if sids else None}
-    if entries: out["entry"] = [ss_song(s, lib, ctx) for s in sids]
+           "songCount": len(rels), "duration": sum(dur(r) for r in rels),
+           "created": _iso(pl.get("created") or SERVER_START_TIME), "changed": _iso(time.time()),
+           "coverArt": (lib["by_rel"][first] if first in lib["by_rel"] else ss_ext_id(items[first])) if first else None}
+    if entries: out["entry"] = [ss_song(lib["by_rel"][r], lib, ctx) if r in lib["by_rel"] else ss_ext_song(items[r], ctx) for r in rels]
     return out
 
 def _ss_smart(user, pid):
@@ -6634,8 +6658,19 @@ def _song_file(sid):
     if not fp: raise SSError(70, "The file for this song is missing.")
     return rel, fp
 
+def ss_ext_response(sid, what):
+    """An External song's audio or artwork for a Subsonic app, through its source (if the listener may use it)."""
+    rel = ss_ext_rel(sid)
+    src, _ = source_of(rel)
+    ok, why = source_usable(src)
+    if not ok: raise SSError(70 if not src else 50, why)
+    r = source_stream(rel) if what == "stream" else source_cover(rel)
+    if isinstance(r, tuple): raise SSError(70, "Couldn't play it from " + src["name"] + ".")
+    return r
+
 @ss("stream")
 def ss_stream(user):
+    if ss_ext_rel(_need("id")): return ss_ext_response(_need("id"), "stream")
     rel, fp = _song_file(_need("id"))
     fmt = (_p("format") or "").lower()
     max_kbps = _pint("maxBitRate", 0, 0, 10000)
@@ -6659,6 +6694,7 @@ def ss_download(user):
 @ss("getCoverArt")
 def ss_cover(user):
     sid = _need("id"); lib = ss_library()
+    if ss_ext_rel(sid): return ss_ext_response(sid, "cover")
     if sid in lib["albums"]: sid = lib["albums"][sid]["cover"]
     elif sid in lib["artists"]:
         ar = lib["artists"][sid]
@@ -11499,8 +11535,8 @@ class PluginAPI:
 
     # The request being handled
     def user(self):
-        """The signed-in listener's username in a route, or None."""
-        try: return get_current_user()
+        """The signed-in listener's username in a route (also a Subsonic app's, signed in with its app password), or None."""
+        try: return get_current_user() or g.get("ss_user")
         except RuntimeError: return None
 
     def is_admin(self):
@@ -13019,7 +13055,7 @@ def smart_clean(d, keep_id=None):
     try: limit = max(0, min(SMART_LIMIT_MAX, int(d.get("limit") or 0)))
     except (TypeError, ValueError): limit = 0
     return {"id": keep_id or "sp" + secrets.token_hex(6), "name": name, "match": "any" if d.get("match") == "any" else "all",
-            "rules": rules, "sort": sort if sort in SMART_SORTS else "added", "limit": limit}, None
+            "rules": rules, "sort": sort if sort in SMART_SORTS else "added", "limit": limit, "ext": d.get("ext") is not False}, None
 
 def _smart_listening(username):
     """{rel: (plays, last played as a timestamp)} for an account, from its history and the listening log."""
@@ -13041,7 +13077,7 @@ def _smart_text(f, t):
     if f == "genre":
         g = (t.get("genre") or "").lower()
         return [g] + [x.strip() for x in re.split(r"[;,/|]", g) if x.strip()] if g else []
-    if f == "format": return [Path(rel).suffix.lstrip(".").lower()]
+    if f == "format": return [] if t.get("_item") else [Path(rel).suffix.lstrip(".").lower()]
     return [(t.get(f) or "").lower()] if t.get(f) else []
 
 def _smart_number(f, t, listen):
@@ -13077,8 +13113,83 @@ def _smart_match(rule, t, listen, liked, now):
         return recent if op == "last" else not recent
     return (t["rel_path"] in liked) == bool(v)
 
-def smart_songs(username, pl):
-    """The library songs in a smart playlist right now, as rel paths in its order."""
+# External music: with a library source turned on (the Downloader's, say) and usable by the listener, a smart playlist
+# also takes in songs that aren't in the library yet, unless it's told not to ("ext": false). They're the listener's
+# liked External songs, and what the sources have for the names its rules ask for ("artist is Radiohead" looks up
+# Radiohead), each checked against every rule like a library song. Sources' answers are kept a while for everyone
+# (_source_call), so a playlist doesn't ask them again on every look. Songs the library has are the library's.
+SMART_EXT_TERMS, SMART_EXT_ALBUMS = 3, 3     # names looked up per playlist; an artist's albums read per source
+
+def smart_ext_sources(pl=None):
+    """The library sources a smart playlist (or any, without one) takes External songs from, for whoever is asking."""
+    if pl is not None and pl.get("ext") is False: return []
+    return usable_sources()
+
+def _smart_ext_terms(pl):
+    """What to look up for a playlist: (field, name) of its artist, album and title rules that say "is" or "contains".
+    When songs must match all rules, one name is enough (every song has to match it anyway): the artist's, if any."""
+    order = ("artist", "album", "title")
+    terms = [(r["f"], str(r.get("v") or "")) for r in pl["rules"]
+             if r["f"] in order and r["op"] in ("is", "has") and len(str(r.get("v") or "").strip()) >= 2]
+    if pl.get("match") != "any": terms = sorted(terms, key=lambda x: order.index(x[0]))[:1]
+    return terms[:SMART_EXT_TERMS]
+
+def _smart_ext_items(username, pl, srcs):
+    """Candidate External songs for a playlist: [source song item], liked ones first."""
+    by_src = {s["id"]: s for s in srcs}
+    with users_lock: likes = ((users_data.get(username) or {}).get("preferences") or {}).get("external_likes")
+    out = []
+    for path, it in (likes.items() if isinstance(likes, dict) else []):
+        m = SOURCE_PATH_RE.match(str(path))
+        if m and m.group(1) in by_src and isinstance(it, dict):
+            item = _source_item(by_src[m.group(1)], "song", dict(it, id=m.group(2)))
+            if not item: continue
+            if str(it.get("cover") or "").startswith(f"/api/sources/{m.group(1)}/art?"): item["cover"] = it["cover"]  # signed already
+            out.append(item)
+    for f, name in _smart_ext_terms(pl):
+        want = _norm(name)
+        for src in srcs:
+            d, _ = _source_call(src, src["search"], name, ttl=900)
+            d = d if isinstance(d, dict) else {}
+            out += _source_list(src, "song", d.get("songs"), 50)
+            if f == "artist" and src.get("artist"):
+                for ar in _source_list(src, "artist", d.get("artists"), 5):
+                    if _norm(ar.get("name")) != want: continue
+                    page, _ = _source_call(src, src["artist"], ar["id"], ttl=3600)
+                    page = page if isinstance(page, dict) else {}
+                    out += _source_list(src, "song", page.get("songs"))
+                    if src.get("album"):
+                        for al in _source_list(src, "album", (page.get("albums") or []) + (page.get("singles") or []))[:SMART_EXT_ALBUMS]:
+                            a, _ = _source_call(src, src["album"], al["id"], ttl=3600)
+                            out += _source_list(src, "song", (a or {}).get("songs") if isinstance(a, dict) else None)
+                    break
+            elif f == "album" and src.get("album"):
+                for al in _source_list(src, "album", d.get("albums"), 5):
+                    if _norm(al.get("title")) != want: continue
+                    a, _ = _source_call(src, src["album"], al["id"], ttl=3600)
+                    out += _source_list(src, "song", (a or {}).get("songs") if isinstance(a, dict) else None)
+                    break
+    return out
+
+def _smart_lib_keys(lib):
+    """(title, artist) of every library song, to tell which External songs the library has already."""
+    if lib.get("_keys_v") != lib["version"]:
+        lib["_keys"] = {(_norm(e["t"].get("title")), _norm(e["t"].get("display_artist") or e["t"].get("artist")))
+                        for e in lib["songs"].values()}
+        lib["_keys_v"] = lib["version"]
+    return lib["_keys"]
+
+def _smart_ext_song(it):
+    """A source's song in the shape the rules read."""
+    arts = [str(a) for a in it.get("artists") or [] if a]
+    return {"rel_path": it["path"], "title": it.get("title") or "", "artist": ", ".join(arts), "display_artist": arts[0] if arts else "",
+            "album": str(it.get("album") or ""), "duration": it.get("duration") if isinstance(it.get("duration"), (int, float)) else 0,
+            "date": str(it.get("year") or it.get("date") or "")[:10], "genre": str(it.get("genre") or ""), "mtime": 0,
+            "track_number": str(it.get("track") or ""), "_item": it}
+
+def smart_songs(username, pl, ext_out=None):
+    """The songs in a smart playlist right now, as rel paths in its order: the library's, and External songs ("@<source>/<id>")
+    when the playlist takes them; those songs' items (as the sources gave them) go into `ext_out`."""
     lib = ss_library()
     with users_lock: liked = set((users_data.get(username) or {}).get("liked_songs") or [])
     needs_listening = any(r["f"] in ("plays", "played") for r in pl["rules"]) or pl["sort"] in ("plays", "played")
@@ -13090,6 +13201,17 @@ def smart_songs(username, pl):
         if t["rel_path"] in seen: continue
         if not pl["rules"] or test(_smart_match(r, t, listen, liked, now) for r in pl["rules"]):
             seen.add(t["rel_path"]); hits.append(t)
+    srcs = smart_ext_sources(pl)
+    if srcs:
+        with users_lock: ext_liked = ((users_data.get(username) or {}).get("preferences") or {}).get("external_likes")
+        liked |= set(ext_liked) if isinstance(ext_liked, dict) else set()
+        keys = _smart_lib_keys(lib)
+        for it in _smart_ext_items(username, pl, srcs):
+            t = _smart_ext_song(it)
+            if t["rel_path"] in seen or (it.get("rel") and it["rel"] in lib["by_rel"]): continue
+            if (_norm(t["title"]), _norm(t["display_artist"])) in keys: continue
+            seen.add(t["rel_path"])
+            if not pl["rules"] or test(_smart_match(r, t, listen, liked, now) for r in pl["rules"]): hits.append(t)
     s = pl.get("sort", "added")
     name = lambda t: (t.get("title") or "").lower()
     year = lambda t: (t.get("date") or "")[:10]
@@ -13105,13 +13227,16 @@ def smart_songs(username, pl):
     elif s in ("longest", "shortest"): hits.sort(key=lambda t: float(t.get("duration") or 0), reverse=s == "longest")
     else: hits.sort(key=lambda t: (-(t.get("mtime") or 0), (t.get("album") or "").lower(), (_track_no(t) or 999)))
     if pl.get("limit"): hits = hits[:pl["limit"]]
+    if ext_out is not None: ext_out.update((t["rel_path"], t["_item"]) for t in hits if t.get("_item"))
     return [t["rel_path"] for t in hits]
 
 def smart_view(username, pl):
-    rels = smart_songs(username, pl)
+    ext = {}
+    rels = smart_songs(username, pl, ext)
     lib = ss_library()
     secs = sum(float(lib["songs"][lib["by_rel"][r]]["t"].get("duration") or 0) for r in rels if r in lib["by_rel"])
-    return dict(pl, rels=rels, duration=round(secs))
+    secs += sum(float(it.get("duration") or 0) for it in ext.values() if isinstance(it.get("duration"), (int, float)))
+    return dict(pl, ext=pl.get("ext") is not False, rels=rels, duration=round(secs), items=ext)
 
 def smart_list(username):
     with users_lock: return [dict(p) for p in (users_data.get(username) or {}).get("smart_playlists") or [] if isinstance(p, dict)]
@@ -13123,7 +13248,8 @@ def smart_get(username, pid):
 def smart_playlists_api():
     u = _me()
     if request.method == "GET":
-        return jsonify({"playlists": [smart_view(u, p) for p in smart_list(u)], "genres": smart_genres()})
+        return jsonify({"playlists": [smart_view(u, p) for p in smart_list(u)], "genres": smart_genres(),
+                        "external": [s["name"] for s in smart_ext_sources()]})
     pl, err = smart_clean(request.get_json(silent=True))
     if err: return jsonify({"error": err}), 400
     with users_lock:
@@ -13140,7 +13266,7 @@ def smart_playlists_preview():
     pl, err = smart_clean(dict(request.get_json(silent=True) or {}, name="Preview"), keep_id="preview")
     if err: return jsonify({"error": err}), 400
     v = smart_view(u, pl)
-    return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50]})
+    return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50], "external": len(v["items"])})
 
 @app.route("/api/smart-playlists/<pid>", methods=["GET", "POST", "DELETE"])
 def smart_playlist_api(pid):
