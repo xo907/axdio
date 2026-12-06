@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.28.0
 
 - **A Plugin Store in the admin panel.** **Plugin Store** (under Plugins) lists plugins you can add to Axdio, with featured ones up front, categories (themes, player, library tools, listening together and more), search, and filters for the category, the catalog, whether a plugin runs code on the server, and whether it works with your Axdio version. Each plugin has a page of its own with its screenshots (tap one to see it large), its README, its versions and what changed in each, what it will be able to do on your server, its license, website and where it's downloaded from, and Install, Update, Turn off and Remove buttons right there. Installing still shows what the plugin is and asks for your admin password first. Plugins that need a newer Axdio say so and can't be installed until you update.
 - **Axdio's own plugin catalog.** The Store starts with Axdio's catalog, kept in Axdio's repository on GitHub, with the Midnight theme and the Hello example to begin with. Catalogs you add show up next to it, and each one (Axdio's too) can be turned off under **Plugin Store → Catalogs**. Plugin makers can now give their catalog entries a category, tags, an icon, screenshots, a README, version notes and the Axdio versions they work with (PLUGINS.md, "Catalogs"); catalogs in the old format keep working.
