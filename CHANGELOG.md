@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.37.1
 
 - Fixed: a smart playlist rule like "added in the last 1e999 days", an absurdly large number in an admin setting, or a Subsonic app saving a bookmark at an impossible position made the server fail with an error. Now you get the same plain "use a number" message as for any other wrong value.
 - Fixed: seeking or resuming near the end of a song could leave some players waiting forever. When a player asked for more of a song than the file holds, Axdio promised bytes it never sent; it now answers with what is there, understands requests for "the last part of the file", and says plainly when a request starts past the end.
