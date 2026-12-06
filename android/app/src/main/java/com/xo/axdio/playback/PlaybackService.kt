@@ -14,7 +14,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -31,6 +34,8 @@ import com.xo.axdio.data.Prefs
 import com.xo.axdio.data.Quality
 import com.xo.axdio.data.Track
 import java.util.concurrent.Executors
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** A song as a playable item. The stream URL is filled in by the service (see [resolve]). */
 fun Track.toMediaItem(api: Api): MediaItem = MediaItem.Builder()
@@ -71,7 +76,14 @@ class PlaybackService : MediaSessionService() {
         val upstream = app.downloads.http
         val dataSource = app.downloads.playbackDataSource()
 
-        player = ExoPlayer.Builder(this)
+        // Settings → Sound: the equalizer, boost and normalization run inside the player (see Sound.kt).
+        val fx = SoundProcessor(app.sound)
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(fx))
+                    .setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()
+        }
+        player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             // Start once a second of audio is in (instead of 2.5 s; 2 s instead of 5 after running dry), still reading
             // up to 50 s ahead.
@@ -90,6 +102,7 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 if (item != null && player.playWhenReady) app.repo.recordPlay(item.mediaId)   // counts in History, Rewind and charts
+                matchVolume()
                 // The next songs up, when they're from a source: the next one saved by the server ahead of time (it then
                 // starts at once, seeking included), the one after that looked up.
                 val tl = player.currentTimeline
@@ -130,8 +143,38 @@ class PlaybackService : MediaSessionService() {
             player.repeatMode = resume.getInt("repeat", Player.REPEAT_MODE_OFF)
         }
         main.postDelayed(keepPosition, 15_000)
+        scope.launch { app.sound.settings.collect { matchVolume() } }   // turning it on or off applies at once
         com.xo.axdio.widget.Widget.attach(player)   // the home screen widget
         Connect.start(player, ::resolve)          // the account's other devices see this phone, and can control it
+    }
+
+    // --- Match volume between songs (Settings → Sound): loud masters come down to about -14 LUFS, as on the web ---
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private val asked = HashMap<String, Long>()
+
+    private fun matchVolume() {
+        if (!::player.isInitialized) return
+        val sound = app.sound
+        if (!sound.now.matchVol) { player.volume = 1f; return }
+        val cur = player.currentMediaItem?.mediaId
+        player.volume = cur?.let { Sound.levelFor(sound.loudness(it)) } ?: 1f
+        // This song and the next few, measured by the server once (songs from other sources aren't).
+        val want = ArrayList<String>()
+        var i = player.currentMediaItemIndex
+        val tl = player.currentTimeline
+        while (i != C.INDEX_UNSET && want.size < 4 && !tl.isEmpty) {
+            val id = player.getMediaItemAt(i).mediaId
+            val t = System.currentTimeMillis()
+            if (!id.startsWith("@") && sound.loudness(id) == null && t - (asked[id] ?: 0L) > 60_000) { want += id; asked[id] = t }
+            i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+        }
+        if (want.isEmpty()) return
+        scope.launch {
+            val d = runCatching { app.api.getPath("/api/analysis?" + want.joinToString("&") { "rel=" + Uri.encode(it) }) }.getOrNull() ?: return@launch
+            val a = d.optJSONObject("analysis") ?: return@launch
+            want.forEach { r -> a.optJSONObject(r)?.let { o -> if (o.has("lufs") && !o.optBoolean("failed")) sound.rememberLoudness(r, o.optDouble("lufs").toFloat()) } }
+            if (sound.now.matchVol) player.currentMediaItem?.mediaId?.let { player.volume = Sound.levelFor(sound.loudness(it)) }
+        }
     }
 
     // --- The queue, kept for next time ---
@@ -193,6 +236,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         Connect.stop()
+        scope.cancel()
         com.xo.axdio.widget.Widget.detach()
         main.removeCallbacks(keepPosition)
         if (player.mediaItemCount > 0) saveQueue()

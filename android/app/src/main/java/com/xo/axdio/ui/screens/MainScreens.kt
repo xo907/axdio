@@ -489,7 +489,7 @@ private fun AlbumGrid(albums: List<Album>) {
 }
 
 @Composable
-private fun SubPage(title: String, content: @Composable () -> Unit) {
+internal fun SubPage(title: String, content: @Composable () -> Unit) {
     val app = LocalApp.current
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -556,6 +556,13 @@ fun SettingsScreen() {
             item { SettingRow("Streaming on Wi-Fi", qWifi.label) { pick = true } }
             item { SettingRow("Streaming on mobile data", qCell.label) { pick = false } }
             item { Text("Lower qualities are converted to MP3 by your server and use less data. Changes apply from the next song.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+            item { Header("Sound") }
+            item {
+                val fx by com.xo.axdio.AxdioApp.instance.sound.settings.collectAsState()
+                val on = listOfNotNull(if (fx.eqOn) "Equalizer: ${fx.label}" else null, if (fx.boost > 1f) "Boost ${(fx.boost * 100).toInt()}%" else null,
+                    if (fx.normalize) "Normalization" else null, if (fx.matchVol) "Matched volume" else null)
+                SettingRow("Equalizer and volume", on.joinToString(" · ").ifEmpty { "Presets, your own curve, volume boost and normalization" }) { app.go("sound") }
+            }
             item { Header("Downloads") }
             item { SettingRow("Download quality", qDl.label) { pickDl = true } }
             item {

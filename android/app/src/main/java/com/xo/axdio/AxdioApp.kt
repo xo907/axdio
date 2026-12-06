@@ -21,11 +21,13 @@ class AxdioApp : Application(), SingletonImageLoader.Factory {
     lateinit var downloads: Downloads; private set
     lateinit var chat: com.xo.axdio.chat.ChatStore; private set
     lateinit var updater: com.xo.axdio.update.Updater; private set
+    lateinit var sound: com.xo.axdio.playback.Sound; private set
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         prefs = Prefs(this)
+        sound = com.xo.axdio.playback.Sound(this)
         api = Api(prefs)
         repo = Repository(this, prefs, api)
         downloads = Downloads(this, api, prefs)
