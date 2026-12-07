@@ -1479,6 +1479,7 @@ const smartKind = f => (SMART_FIELDS.find(x => x[0] === f) || [])[2] || 'text';
 const smartOps = f => SMART_OPS[f === 'year' || f === 'played' ? f : smartKind(f)] || SMART_OPS.text;
 // A rule in words: "genre is Jazz", "added in the last 30 days", "never played".
 function smartRuleText(r) {
+  if (r.f === 'group') { const parts = (r.rules || []).map(smartRuleText).filter(Boolean); return parts.length ? `(${parts.join(r.match === 'all' ? ' and ' : ' or ')})` : ''; }
   const f = SMART_FIELDS.find(x => x[0] === r.f); if (!f) return '';
   const op = (smartOps(r.f).find(o => o[0] === r.op) || [, r.op])[1];
   if (r.f === 'played' && r.op === 'never') return 'never played';
@@ -1549,14 +1550,16 @@ function smartForm(p) {
   return `<div class="smart-form">${p ? '' : `<div class="smart-presets"><span class="muted">Start from</span>${SMART_PRESETS.map((x, i) => `<button type="button" class="chip" data-sp-preset="${i}">${esc(x.name)}</button>`).join('')}</div>`}
     <label class="lbl" for="sp-name">Name</label><input class="field" id="sp-name" maxlength="100" value="${esc(d.name)}" placeholder="My smart playlist">
     <div class="smart-match">Songs that match <select class="field sm" id="sp-match" aria-label="Match">${opt([['all', 'all'], ['any', 'any']], d.match)}</select> of these rules</div>
-    <div class="smart-rules" id="sp-rules">${(d.rules || []).map(smartRuleRow).join('')}</div>
-    <button type="button" class="btn ghost sm smart-add" data-sp="add">${ic('plus', 'sm')}Add rule</button>
+    <div class="smart-rules" id="sp-rules">${(d.rules || []).map(smartRuleItem).join('')}</div>
+    <div class="smart-adds"><button type="button" class="btn ghost sm smart-add" data-sp="add">${ic('plus', 'sm')}Add rule</button><button type="button" class="btn ghost sm smart-add" data-sp="group" title="Rules of which any one is enough (or all must match), inside the others: “genre is Synthwave or Darkwave, and not played this month”">${ic('plus', 'sm')}Add group</button></div>
     <div class="smart-row2"><label><span class="lbl">Order</span><select class="field" id="sp-sort">${opt(SMART_SORTS, d.sort)}</select></label>
     <label><span class="lbl">Most songs</span><input class="field" id="sp-limit" type="number" min="0" max="5000" inputmode="numeric" value="${d.limit || ''}" placeholder="No limit"></label></div>
     ${Smart.ext.length ? `<label class="smart-ext"><input type="checkbox" id="sp-ext"${d.ext === false ? '' : ' checked'}><span><b>Include External music</b><small>Songs from ${esc(Smart.ext.join(' and '))} that match, also ones that aren't in the library yet</small></span></label>` : ''}
     <datalist id="sp-artists">${[...new Set(L.artists.filter(a => a.trackIds.length).map(a => a.name))].slice(0, 3000).map(a => `<option value="${esc(a)}">`).join('')}</datalist>
     <datalist id="sp-genres">${Smart.genres.slice(0, 300).concat(Smart.more).map(g => `<option value="${esc(g)}">`).join('')}</datalist>
-    <div class="smart-count" id="sp-count" aria-live="polite"></div><div class="form-err" id="sp-err" role="alert"></div></div>`;
+    <div class="smart-count" id="sp-count" aria-live="polite"></div><div class="smart-songs" id="sp-songs"></div>
+    <div class="smart-find"><input class="field" id="sp-find" type="search" maxlength="100" autocomplete="off" placeholder="Why isn't a song here? Find it" aria-label="Find a song to see why it isn't in the playlist"><div class="smart-found" id="sp-found"></div></div>
+    <div class="form-err" id="sp-err" role="alert"></div></div>`;
 }
 function smartRuleRow(r) {
   const kind = smartKind(r.f), opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join('');
@@ -1573,6 +1576,29 @@ function smartRuleRow(r) {
   const more = kind === 'similar' ? `<span class="smart-opts"><select class="field sm" data-k="n" aria-label="How similar">${opt(SMART_SIMILAR_N, r.n || 25)}</select>${r.op === 'not' ? '' : `<label class="smart-check"><input type="checkbox" data-k="self"${r.self === false ? '' : ' checked'}>Include these artists</label><label class="smart-check" title="Band members' other bands and solo work: Deftones brings Crosses, Team Sleep and Palms"><input type="checkbox" data-k="side"${r.side ? ' checked' : ''}>Side projects too</label>`}</span>` : sub;
   return `<div class="smart-rule${kind === 'similar' ? ' smart-similar' : ''}"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button>${more}<span class="smart-n"></span></div>`;
 }
+// A group of rules inside the others: "any of these" (or "all of these"), one level deep.
+function smartGroupBox(g) {
+  const opt = [['any', 'Any'], ['all', 'All']].map(([v, l]) => `<option value="${v}"${(g.match || 'any') === v ? ' selected' : ''}>${l}</option>`).join('');
+  return `<div class="smart-group"><div class="smart-ghead"><select class="field sm" data-k="gm" aria-label="Group matches">${opt}</select><span>of these</span><span class="smart-gn"></span><button type="button" class="icon-btn smart-x" data-sp="rmg" aria-label="Remove group">${ic('close', 'sm')}</button></div>
+    <div class="smart-grules">${(g.rules || []).map(smartRuleRow).join('')}</div><button type="button" class="btn ghost sm smart-add" data-sp="gadd">${ic('plus', 'sm')}Add rule to group</button></div>`;
+}
+const smartRuleItem = r => r.f === 'group' ? smartGroupBox(r) : smartRuleRow(r);
+// The rules as the form has them: rows, and groups of rows.
+function smartRulesOf(box) {
+  return [...box.children].map(el => el.classList.contains('smart-group')
+    ? { f: 'group', match: el.querySelector('[data-k="gm"]').value, rules: [...el.querySelectorAll('.smart-rule')].map(smartRuleOf) }
+    : el.classList.contains('smart-rule') ? smartRuleOf(el) : null).filter(Boolean);
+}
+const smartFlat = rules => rules.flatMap(r => r.f === 'group' ? r.rules : [r]);
+// Why a song is in a playlist being edited, or why not: each rule, whether the song passes it and what it has for it.
+function smartWhyHtml(d, def) {
+  const line = (x, r) => r.f === 'group'
+    ? `<li><span class="${x.ok ? 'smart-yes' : 'smart-no'}">${x.ok ? 'Matches' : "Doesn't match"}</span><span>${x.match === 'all' ? 'All' : 'Any'} of these:<ul>${x.rules.map((y, j) => line(y, r.rules[j])).join('')}</ul></span></li>`
+    : `<li><span class="${x.ok ? 'smart-yes' : 'smart-no'}">${x.ok ? 'Matches' : "Doesn't match"}</span><span>${esc(smartRuleText(r))}${x.has && norm(x.has) !== norm(smartRuleText(r)) ? `<small>${esc(x.has)}</small>` : ''}</span></li>`;
+  const head = d.in ? 'In the playlist' : d.limited ? `It matches, but the playlist stops at ${count(def.limit, 'song')} (Most songs) before it` : d.passes ? 'It matches, but it isn’t in the playlist' : def.match === 'any' ? 'Not in the playlist: it matches none of the rules' : 'Not in the playlist';
+  return `<div class="smart-why"><b>${esc(head)}</b>${d.rules.length ? `<ul>${d.rules.map((x, i) => line(x, def.rules[i])).join('')}</ul>` : ''}</div>`;
+}
+const smartSongBtn = t => `<button type="button" class="smart-song" data-why="${esc(t.rel)}" aria-expanded="false">${img(coverUrl(t.rel, 96))}<span><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span><span class="smart-wl">Why?</span></button>`;
 function smartRuleOf(row) {
   const g = k => { const e = row.querySelector(`[data-k="${k}"]`); return e ? e.value : ''; };
   const r = { f: g('f'), op: g('op') }, kind = smartKind(r.f);
@@ -1586,9 +1612,10 @@ function smartRuleOf(row) {
 function smartFormInit(root, id) {
   const q = s => root.querySelector(s), rules = q('#sp-rules'), out = q('#sp-count'), err = q('#sp-err');
   const read = () => ({ name: q('#sp-name').value.trim(), match: q('#sp-match').value, sort: q('#sp-sort').value, ext: q('#sp-ext') ? q('#sp-ext').checked : (Smart.get(id) || {}).ext,   // no source on right now: as it was
-    limit: Math.max(0, Math.min(5000, parseInt(q('#sp-limit').value, 10) || 0)), rules: [...rules.querySelectorAll('.smart-rule')].map(smartRuleOf) });
+    limit: Math.max(0, Math.min(5000, parseInt(q('#sp-limit').value, 10) || 0)), rules: smartRulesOf(rules) });
+  const songs = q('#sp-songs'), found = q('#sp-found'), find = q('#sp-find');
   const problem = d => {
-    for (const r of d.rules) {
+    for (const r of smartFlat(d.rules)) {
       if ((smartKind(r.f) === 'text' || smartKind(r.f) === 'similar') && !r.v) return 'Fill in every rule, or take out the empty ones.';
       if (Number.isNaN(r.v) || Number.isNaN(r.v2)) return 'Use a number in every number rule.';
     }
@@ -1597,20 +1624,47 @@ function smartFormInit(root, id) {
   let seq = 0;
   const preview = debounce(async () => {
     const d = read(), bad = problem(d), mine = ++seq;
-    if (bad) { out.textContent = ''; return; }
+    if (bad) { out.textContent = ''; songs.innerHTML = ''; return; }
     try {
       const r = await Smart.preview(d);
       if (mine !== seq) return;
       // With more than one rule, each says how many songs it lets through, so the one leaving songs out is easy to spot.
-      const rows = [...rules.querySelectorAll('.smart-rule')], per = r.per_rule || [];
-      rows.forEach((row, i) => {
-        const n = row.querySelector('.smart-n'); if (!n) return;
-        const own = rows.length > 1 && per[i] != null ? (per[i] ? `${count(per[i], 'song')} ${per[i] === 1 ? 'matches' : 'match'}` : 'No songs match') + ' this rule on its own' : '';
-        n.textContent = [smartWho((r.similar || {})[i]), own].filter(Boolean).join('. ');
+      // A group says how many it lets through, and its rules how many each does.
+      const per = r.per_rule || [], sim = r.similar || {}, many = smartFlat(d.rules).length > 1;
+      const own = (n, what) => (n ? `${count(n, 'song')} ${n === 1 ? 'matches' : 'match'}` : 'No songs match') + ` this ${what} on its own`;
+      const say = (row, n, key) => { const el = row.querySelector('.smart-n'); if (el) el.textContent = [smartWho(sim[key]), many && n != null ? own(n, 'rule') : ''].filter(Boolean).join('. '); };
+      [...rules.children].forEach((el, i) => {
+        if (el.classList.contains('smart-group')) {
+          const g = Array.isArray(per[i]) ? per[i] : [null, []];
+          el.querySelector('.smart-gn').textContent = g[0] != null ? (g[0] ? `${count(g[0], 'song')}` : 'no songs') : '';
+          el.querySelectorAll('.smart-rule').forEach((row, j) => say(row, g[1][j], `${i}.${j}`));
+        } else say(el, per[i], String(i));
       });
       out.textContent = r.count ? `${count(r.count, 'song')} ${r.count === 1 ? 'matches' : 'match'} right now${r.external ? ` (${r.external} External)` : ''}${r.duration ? ` • ${fmtLong(r.duration)}` : ''}` : 'No songs match right now';
-    } catch (e) { if (mine === seq) out.textContent = ''; }
+      // The first songs, as the playlist will have them: tap one to see why it's in.
+      const items = r.items || {}, first = (r.rels || []).map(x => L.byRel.get(x) || (items[x] ? Src.track(items[x]) : null)).filter(Boolean).slice(0, 8);
+      songs.innerHTML = first.length ? `<div class="smart-sh">First songs${r.count > first.length ? ` of ${nf(r.count)}` : ''}</div>${first.map(smartSongBtn).join('')}` : '';
+    } catch (e) { if (mine === seq) { out.textContent = ''; songs.innerHTML = ''; } }
   }, 350);
+  // "Why?" on a song: asks the server, shown under it; a second tap closes it.
+  const why = async b => {
+    const open = b.nextElementSibling && b.nextElementSibling.classList.contains('smart-why');
+    root.querySelectorAll('.smart-why').forEach(x => x.remove()); root.querySelectorAll('[data-why]').forEach(x => x.setAttribute('aria-expanded', 'false'));
+    if (open) return;
+    const d = read(); if (problem(d)) return;
+    try {
+      const r = await api('/api/smart-playlists/explain', { ...d, rel: b.dataset.why });
+      b.insertAdjacentHTML('afterend', smartWhyHtml(r, d)); b.setAttribute('aria-expanded', 'true');
+    } catch (e) { err.textContent = e.message; }
+  };
+  // Why not: find a song of the library by its title or artist.
+  const search = debounce(() => {
+    const k = norm(find.value.trim());
+    if (k.length < 2) { found.innerHTML = ''; return; }
+    const hits = [];
+    for (const t of L.tracks) { if (norm(t.title + ' ' + t.artist).includes(k) || norm(t.artist + ' ' + t.title).includes(k)) { hits.push(t); if (hits.length >= 6) break; } }
+    found.innerHTML = hits.length ? hits.map(smartSongBtn).join('') : '<div class="smart-sh">No song in the library by that name</div>';
+  }, 200);
   const redraw = (row, keep) => {
     const r = smartRuleOf(row), ops = smartOps(r.f).map(o => o[0]);
     if (!keep || !ops.includes(r.op)) r.op = ops[0];
@@ -1625,17 +1679,35 @@ function smartFormInit(root, id) {
   });
   // A similar artists rule looks names up on the server: only once the name is typed (on leaving the field, Enter or a
   // pick from the list), not for every letter.
-  root.addEventListener('input', e => { err.textContent = ''; if (!e.target.closest('.smart-similar')) preview(); });
+  root.addEventListener('input', e => {
+    if (e.target === find) { search(); return; }
+    err.textContent = ''; if (!e.target.closest('.smart-similar')) preview();
+  });
+  find.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
   root.addEventListener('click', e => {
+    const w = e.target.closest('[data-why]'); if (w) { why(w); return; }
     const b = e.target.closest('[data-sp], [data-sp-preset]'); if (!b) return;
     if (b.dataset.spPreset != null) {
       const p = SMART_PRESETS[+b.dataset.spPreset];
       q('#sp-name').value = p.name; q('#sp-match').value = 'all'; if (q('#sp-ext')) q('#sp-ext').checked = true; q('#sp-sort').value = p.sort; q('#sp-limit').value = p.limit || '';
-      rules.innerHTML = p.rules.map(smartRuleRow).join('');
+      rules.innerHTML = p.rules.map(smartRuleItem).join('');
     } else if (b.dataset.sp === 'add') {
       rules.insertAdjacentHTML('beforeend', smartRuleRow({ f: 'genre', op: 'is', v: '' }));
       const last = rules.lastElementChild.querySelector('[data-k="v"]'); if (last) last.focus();
-    } else if (b.dataset.sp === 'rm') b.closest('.smart-rule').remove();
+    } else if (b.dataset.sp === 'group') {
+      // Starts as "any of" two rules (or "all of" when the playlist wants any): the usual "this or that, and the rest".
+      rules.insertAdjacentHTML('beforeend', smartGroupBox({ match: q('#sp-match').value === 'any' ? 'all' : 'any', rules: [{ f: 'genre', op: 'is', v: '' }, { f: 'genre', op: 'is', v: '' }] }));
+      const first = rules.lastElementChild.querySelector('[data-k="v"]'); if (first) first.focus();
+    } else if (b.dataset.sp === 'gadd') {
+      const box = b.closest('.smart-group').querySelector('.smart-grules');
+      if (smartFlat(read().rules).length >= 20) { err.textContent = 'A smart playlist can have up to 20 rules.'; return; }
+      box.insertAdjacentHTML('beforeend', smartRuleRow({ f: 'genre', op: 'is', v: '' }));
+      const last = box.lastElementChild.querySelector('[data-k="v"]'); if (last) last.focus();
+    } else if (b.dataset.sp === 'rmg') b.closest('.smart-group').remove();
+    else if (b.dataset.sp === 'rm') {
+      const g = b.closest('.smart-group'); b.closest('.smart-rule').remove();
+      if (g && !g.querySelector('.smart-rule')) g.remove();     // its last rule gone: so is the group
+    }
     preview();
   });
   preview();

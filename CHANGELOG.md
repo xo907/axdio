@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Smart playlists: rule groups.** A smart playlist can now say "this or that, and the rest": **Add group** puts in a box of rules of which **any** one is enough (or **all** must match), next to the other rules. "Never played, and genre is Synthwave or artist is Kavinsky" or "liked, and any of: Shoegaze, Dream Pop, Slowcore" are one playlist now instead of several. Each group says how many songs it lets through, and each of its rules how many it does on its own. With External music on, every artist in an "any of" group is looked up.
+- **See the songs while you edit.** The smart playlist editor shows the first songs of the playlist as you change the rules, not only how many there are.
+- **Why is this song here, or why isn't it?** Tap a song in the editor's preview to see each rule, whether the song matches it and what the song has for it ("Genre: Alternative Metal", "Last played 12 days ago", "Year: 1968"). To find out why a song is missing, type its name under **Why isn't a song here?** and tap it: it says which rule leaves it out, or that the playlist's **Most songs** limit stops before it. Works on a computer and on a phone.
+
 ## 2.39.0
 
 - **Smart playlists: side projects.** The **Similar artists like** rule has a new option, **Side projects too**: it also takes in the other bands of the named band's members and their solo work, or the bands a named person plays in. "Like Deftones, side projects too" brings Crosses, Team Sleep and Palms through Chino Moreno. While you edit, the rule says which side projects have songs in your library. The band members come from MusicBrainz (only the artist names in the rule are sent) and are kept for a month.

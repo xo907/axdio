@@ -4369,6 +4369,57 @@ class TestSmartPlaylistRules(Social):
         for rel in self.SONGS: server.library_cache_data.pop(rel, None)
         server.rebuild_in_memory_tree()
 
+    def test_rule_groups(self):
+        G = lambda match, *rules: {"f": "group", "match": match, "rules": list(rules)}
+        rock, hiphop = {"f": "genre", "op": "is", "v": "rock"}, {"f": "genre", "op": "is", "v": "hip hop"}
+        old = {"f": "year", "op": "lt", "v": 2000}
+        # all of (any of rock / hip hop), before 2000: Queen, Umi Says (Ms. Fat Booty takes its album's 1999); Hard Rock
+        # isn't Rock without "subgenres" and Ms. Jackson is from 2000
+        self.assertEqual(self.got(G("any", rock, hiphop), old), {"dont-stop", "umi-says", "ms-fat-booty"})
+        # any of (all of hip hop / Mos Def), Beyoncé
+        self.assertEqual(self.got(G("all", hiphop, {"f": "artist", "op": "is", "v": "mos def"}), {"f": "artist", "op": "is", "v": "beyonce"}, match="any"),
+                         {"umi-says", "ms-fat-booty", "formation"})
+        pl, _ = server.smart_clean({"name": "T", "rules": [G("whatever", rock), G("any")]})
+        self.assertEqual(pl["rules"], [{"f": "group", "match": "any", "rules": [dict(rock, sub=False)]}])     # empty group left out
+        _, err = server.smart_clean({"name": "T", "rules": [G("any", G("any", rock))]})
+        self.assertEqual(err, "One of the rules isn't something Axdio knows.")     # one level deep
+        _, err = server.smart_clean({"name": "T", "rules": [G("any", *[rock] * 11), G("any", *[rock] * 10)]})
+        self.assertIn("up to 20 rules", err)                                             # rules in groups count
+        # The editor's counts: a group's own and each of its rules'.
+        d = self.c.post("/api/smart-playlists/preview", json={"rules": [G("any", rock, hiphop), old], "ext": False}, headers=self.h).get_json()
+        self.assertEqual(d["per_rule"][0], [4, [1, 3]])
+        self.assertEqual(d["count"], 3)
+        # External music: an "any of" group of artists looks each of them up; "all of" needs only one name.
+        A = lambda v, f="artist": {"f": f, "op": "is", "v": v}
+        terms = server._smart_ext_terms
+        self.assertEqual(terms({"match": "all", "rules": [G("any", A("Burial"), A("Deftones")), old]}), [("artist", "Burial"), ("artist", "Deftones")])
+        self.assertEqual(terms({"match": "all", "rules": [G("all", A("Untrue", "album"), A("Burial")), A("Archangel", "title")]}), [("title", "Archangel")])
+        self.assertEqual(terms({"match": "all", "rules": [G("all", A("Untrue", "album"), A("Burial"))]}), [("artist", "Burial")])
+        self.assertEqual(server._smart_ext_genres({"rules": [G("any", A("Shoegaze", "genre"), A("Dream Pop", "genre"))]}), ["Shoegaze", "Dream Pop"])
+
+    def test_why_and_why_not(self):
+        rel = lambda stem: next(r for r in self.SONGS if Path(r).stem == stem)
+        rules = [{"f": "genre", "op": "is", "v": "hip hop"}, {"f": "artist", "op": "not", "v": "mos def"},
+                 {"f": "group", "match": "any", "rules": [{"f": "year", "op": "gt", "v": 1990}, {"f": "liked", "op": "is", "v": True}]}]
+        ask = lambda stem, **x: self.c.post("/api/smart-playlists/explain", json={"rules": rules, "ext": False, "rel": rel(stem), **x}, headers=self.h)
+        d = ask("ms-jackson").get_json()
+        self.assertEqual((d["in"], d["passes"], d["limited"], d["title"]), (True, True, False, "Ms. Jackson"))
+        self.assertEqual([r["ok"] for r in d["rules"]], [True, True, True])
+        self.assertEqual(d["rules"][0]["has"], "Genre: Hip-Hop")
+        self.assertEqual([(x["ok"], x["has"]) for x in d["rules"][2]["rules"]], [(True, "Year: 2000"), (False, "Not liked")])
+        d = ask("umi-says").get_json()
+        self.assertEqual((d["in"], d["passes"], [r["ok"] for r in d["rules"]]), (False, False, [True, False, True]))
+        self.assertTrue(d["rules"][1]["has"].startswith("Artist: Mos Def"))
+        d = ask("mrs-robinson").get_json()
+        self.assertEqual(d["rules"][0]["has"], "No genre tag")
+        self.assertEqual(d["rules"][2]["rules"][0]["has"], "Year: 1968")
+        # It matches, but the playlist stops before it.
+        rules[1:] = []
+        d = ask("umi-says", limit=1, sort="title").get_json()
+        self.assertEqual((d["in"], d["passes"], d["limited"]), (False, True, True))
+        self.assertEqual(self.c.post("/api/smart-playlists/explain", json={"rules": rules, "rel": "no/such.mp3"}, headers=self.h).status_code, 404)
+        self.assertEqual(server.app.test_client().post("/api/smart-playlists/explain", json={"rules": rules, "rel": rel("umi-says")}).status_code, 401)
+
     def test_huge_numbers_are_refused_plainly(self):
         for v in (1e999, float("nan"), "9" * 400):
             for f, op in (("added", "last"), ("year", "gt"), ("duration", "range")):

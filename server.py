@@ -14921,10 +14921,31 @@ def smart_clean(d, keep_id=None):
     if not isinstance(d, dict): return None, "That isn't a smart playlist."
     name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:100]
     if not name: return None, "Give the playlist a name."
+    rules, err = _smart_clean_rules(d.get("rules"))
+    if err: return None, err
+    if _smart_rule_count(rules) > SMART_RULES_MAX: return None, f"A smart playlist can have up to {SMART_RULES_MAX} rules."
+    sort = str(d.get("sort") or "added")
+    try: limit = max(0, min(SMART_LIMIT_MAX, int(d.get("limit") or 0)))
+    except (TypeError, ValueError): limit = 0
+    return {"id": keep_id or "sp" + secrets.token_hex(6), "name": name, "match": "any" if d.get("match") == "any" else "all",
+            "rules": rules, "sort": sort if sort in SMART_SORTS else "added", "limit": limit, "ext": d.get("ext") is not False}, None
+
+def _smart_rule_count(rules):
+    return sum(_smart_rule_count(r["rules"]) if r["f"] == "group" else 1 for r in rules)
+
+def _smart_clean_rules(raw, inner=False):
+    """A list of rules from the apps, checked: (rules, None) or (None, the problem). A rule can be a group ("any of these",
+    or "all of these", inside a playlist that wants the other), one level deep."""
     rules = []
-    for r in (d.get("rules") if isinstance(d.get("rules"), list) else [])[:SMART_RULES_MAX + 1]:
+    for r in (raw if isinstance(raw, list) else [])[:SMART_RULES_MAX + 1]:
         if not isinstance(r, dict): continue
         f, op = str(r.get("f") or ""), str(r.get("op") or "")
+        if f == "group" and not inner:
+            sub, err = _smart_clean_rules(r.get("rules"), True)
+            if err: return None, err
+            if not sub: continue                                  # an empty group says nothing: left out
+            rules.append({"f": "group", "match": "all" if r.get("match") == "all" else "any", "rules": sub})
+            continue
         kind = SMART_FIELDS.get(f)
         if not kind or op not in SMART_OPS[kind]: return None, "One of the rules isn't something Axdio knows."
         rule = {"f": f, "op": op}
@@ -14951,12 +14972,7 @@ def smart_clean(d, keep_id=None):
             else: rule["v"] = bool(r.get("v"))
         except (TypeError, ValueError, OverflowError): return None, "Use a number in every number rule."
         rules.append(rule)
-    if len(rules) > SMART_RULES_MAX: return None, f"A smart playlist can have up to {SMART_RULES_MAX} rules."
-    sort = str(d.get("sort") or "added")
-    try: limit = max(0, min(SMART_LIMIT_MAX, int(d.get("limit") or 0)))
-    except (TypeError, ValueError): limit = 0
-    return {"id": keep_id or "sp" + secrets.token_hex(6), "name": name, "match": "any" if d.get("match") == "any" else "all",
-            "rules": rules, "sort": sort if sort in SMART_SORTS else "added", "limit": limit, "ext": d.get("ext") is not False}, None
+    return rules, None
 
 def _smart_listening(username):
     """{rel: (plays, last played as a timestamp)} for an account, from its history and the listening log."""
@@ -15239,7 +15255,15 @@ def _artist_genres_work():
             try: _save_json_file(ARTIST_GENRES_FILE, store)
             except Exception as ex: logging.warning("Couldn't save artist genres: %s", ex)
 
+def _smart_leaves(rules):
+    """Every rule of a playlist, the ones inside groups too."""
+    for r in rules:
+        if r["f"] == "group": yield from r["rules"]
+        else: yield r
+
 def _smart_match(rule, t, listen, liked, now, lib=None):
+    if rule["f"] == "group":
+        return (all if rule.get("match") == "all" else any)(_smart_match(r, t, listen, liked, now, lib) for r in rule["rules"])
     f, op, v, kind = rule["f"], rule["op"], rule.get("v"), SMART_FIELDS[rule["f"]]
     if kind == "text":
         vals, q = [_smart_words(x) for x in _smart_text(f, t)], _smart_words(v)
@@ -15493,18 +15517,22 @@ def smart_ext_sources(pl=None):
     if pl is not None and pl.get("ext") is False: return []
     return usable_sources()
 
-def _smart_ext_terms(pl):
+def _smart_ext_terms(pl, rules=None, match=None):
     """What to look up for a playlist: (field, name) of its artist, album and title rules that say "is" or "contains".
-    When songs must match all rules, one name is enough (every song has to match it anyway): the artist's, if any."""
+    When songs must match all rules, one name is enough (every song has to match it anyway): the artist's, if any. A group
+    of rules counts the same way: "any of" needs all its names, "all of" one."""
     order = ("artist", "album", "title")
-    terms = [(r["f"], str(r.get("v") or "")) for r in pl["rules"]
+    rules, match = (pl["rules"], pl.get("match")) if rules is None else (rules, match)
+    terms = [(r["f"], str(r.get("v") or "")) for r in rules
              if r["f"] in order and r["op"] in ("is", "has") and len(str(r.get("v") or "").strip()) >= 2]
-    if pl.get("match") != "any": terms = sorted(terms, key=lambda x: order.index(x[0]))[:1]
-    return terms[:SMART_EXT_TERMS]
+    if match != "any" and terms: return sorted(terms, key=lambda x: order.index(x[0]))[:1]
+    groups = [x for x in (_smart_ext_terms(None, g["rules"], g.get("match")) for g in rules if g["f"] == "group") if x]
+    if match != "any": return groups[0][:SMART_EXT_TERMS] if groups else []     # every group has to match: one is enough
+    return (terms + [x for g in groups for x in g])[:SMART_EXT_TERMS]
 
 def _smart_ext_similar(pl):
     """The artists whose songs a playlist's "similar to" rules bring in from the sources: the most alike first, a few."""
-    lists = [r.get("_list") or [] for r in pl["rules"] if r["f"] == "similar" and r["op"] == "is"]
+    lists = [r.get("_list") or [] for r in _smart_leaves(pl["rules"]) if r["f"] == "similar" and r["op"] == "is"]
     names, seen = [], set()
     for i in range(max([len(x) for x in lists] or [0])):
         for x in lists:
@@ -15514,7 +15542,7 @@ def _smart_ext_similar(pl):
 def _smart_ext_genres(pl):
     """The genres a playlist's rules ask for ("genre is Shoegaze", "genre contains phonk"), to search the sources for when
     nothing more particular (an artist, album or title, similar artists) says what to look up."""
-    out = [str(r.get("v") or "").strip() for r in pl["rules"] if r["f"] == "genre" and r["op"] in ("is", "has", "starts")]
+    out = [str(r.get("v") or "").strip() for r in _smart_leaves(pl["rules"]) if r["f"] == "genre" and r["op"] in ("is", "has", "starts")]
     return list(dict.fromkeys(g for g in out if len(g) >= 2))[:SMART_EXT_GENRES]
 
 def _smart_ext_items(username, pl, srcs, hints=None):
@@ -15597,17 +15625,20 @@ def _smart_ext_song(it):
 
 def smart_resolved(pl, similar_out=None):
     """The playlist with each "similar to" rule's artists worked out (as "_names", a copy: the saved rules stay as they
-    are); with `similar_out`, {rule's place: {"artists": [...], "from": ...}} for the editor."""
-    if not any(r["f"] == "similar" for r in pl["rules"]) or pl.get("_resolved"): return pl
-    rules = []
-    for i, r in enumerate(pl["rules"]):
-        if r["f"] == "similar":
-            side = []
-            names, src = smart_similar_resolve(r, side)
-            r = dict(r, _names=frozenset(_smart_words(x) for x in names), _list=names)
-            if similar_out is not None: similar_out[i] = {"artists": names, "from": src, "named": smart_similar_artists(r.get("v")), "side": side}
-        rules.append(r)
-    return dict(pl, rules=rules, _resolved=True)
+    are); with `similar_out`, {rule's place ("2", or "2.1" inside a group): {"artists": [...], "from": ...}} for the editor."""
+    if not any(r["f"] == "similar" for r in _smart_leaves(pl["rules"])) or pl.get("_resolved"): return pl
+    def resolve(rules, at=""):
+        out = []
+        for i, r in enumerate(rules):
+            if r["f"] == "group": r = dict(r, rules=resolve(r["rules"], f"{i}."))
+            elif r["f"] == "similar":
+                side = []
+                names, src = smart_similar_resolve(r, side)
+                r = dict(r, _names=frozenset(_smart_words(x) for x in names), _list=names)
+                if similar_out is not None: similar_out[f"{at}{i}"] = {"artists": names, "from": src, "named": smart_similar_artists(r.get("v")), "side": side}
+            out.append(r)
+        return out
+    return dict(pl, rules=resolve(pl["rules"]), _resolved=True)
 
 def smart_songs(username, pl, ext_out=None, per_rule=None, similar_out=None):
     """The songs in a smart playlist right now, as rel paths in its order: the library's, and External songs ("@<source>/<id>")
@@ -15615,17 +15646,27 @@ def smart_songs(username, pl, ext_out=None, per_rule=None, similar_out=None):
     how many songs each rule lets through on its own is counted into it (the editor shows it next to the rule)."""
     lib = ss_library()
     with users_lock: liked = set((users_data.get(username) or {}).get("liked_songs") or [])
-    needs_listening = any(r["f"] in ("plays", "played") for r in pl["rules"]) or pl["sort"] in ("plays", "played")
+    needs_listening = any(r["f"] in ("plays", "played") for r in _smart_leaves(pl["rules"])) or pl["sort"] in ("plays", "played")
     listen = _smart_listening(username) if needs_listening else {}
     now, test = time.time(), (all if pl.get("match") != "any" else any)
     pl = smart_resolved(pl, similar_out)
     seen, hits = set(), []
-    if per_rule is not None: per_rule[:] = [0] * len(pl["rules"])
+    # per_rule: a number per rule; a group's is [songs the group lets through, [its rules' own numbers]].
+    if per_rule is not None: per_rule[:] = [[0, [0] * len(r["rules"])] if r["f"] == "group" else 0 for r in pl["rules"]]
     def passes(t):
         if not pl["rules"]: return True
         if per_rule is None: return test(_smart_match(r, t, listen, liked, now, lib) for r in pl["rules"])
-        res = [_smart_match(r, t, listen, liked, now, lib) for r in pl["rules"]]
-        for i, ok in enumerate(res): per_rule[i] += ok
+        res = []
+        for i, r in enumerate(pl["rules"]):
+            if r["f"] == "group":
+                sub = [_smart_match(x, t, listen, liked, now, lib) for x in r["rules"]]
+                ok = (all if r.get("match") == "all" else any)(sub)
+                per_rule[i][0] += ok
+                for j, y in enumerate(sub): per_rule[i][1][j] += y
+            else:
+                ok = _smart_match(r, t, listen, liked, now, lib)
+                per_rule[i] += ok
+            res.append(ok)
         return test(res)
     for e in lib["songs"].values():
         t = e["t"]
@@ -15713,7 +15754,78 @@ def smart_playlists_preview():
                        "others": [a for a in x["artists"] if _smart_words(a) not in have | side | named][:12]}
         if x.get("side"): sim[str(i)]["side"] = [a for a in x["side"] if _smart_words(a) in have and _smart_words(a) not in named][:12]
     return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50], "external": len(v["items"]),
-                    "per_rule": per_rule, "similar": sim})
+                    "per_rule": per_rule, "similar": sim,
+                    "items": {r: v["items"][r] for r in v["rels"][:50] if r in v["items"]}})
+
+def _smart_ago(ts, now):
+    d = int((now - ts) // 86400)
+    return "today" if d < 1 else "yesterday" if d == 1 else f"{d} days ago"
+
+def _smart_fact(rule, t, listen, liked, now, lib):
+    """What a song has for a rule, in words, so "why (not)" can say it: "Genre: Synthwave", "Last played 3 days ago"."""
+    f = rule["f"]
+    if f == "genre":
+        g = _smart_text("genre", t)[:1]
+        if g: return f"Genre: {g[0]}"
+        art = smart_artist_genres(t, lib)
+        return f"No genre tag; its artist's: {', '.join(art[:3])}" if art else "No genre tag"
+    if f in ("artist", "album", "title"):
+        v = _smart_text(f, t)
+        return f"{f.capitalize()}: {', '.join(v[:4])}" if v else f"No {f}"
+    if f == "format":
+        v = _smart_text("format", t)
+        return f"Format: {v[0].upper()}" if v else "External song (no file format)"
+    if f in ("year", "decade"):
+        y = _smart_year(t, lib)
+        return "No year" if y is None else f"Year: {y}"
+    if f == "plays":
+        n = listen.get(t["rel_path"], (0, 0))[0]
+        return f"You've played it {n} time{'' if n == 1 else 's'}"
+    if f == "played":
+        ts = listen.get(t["rel_path"], (0, 0))[1]
+        return f"Last played {_smart_ago(ts, now)}" if ts else "Never played"
+    if f == "added":
+        ts = t.get("mtime") or 0
+        return f"Added {_smart_ago(ts, now)}" if ts else "No date added"
+    if f == "liked": return "Liked" if t["rel_path"] in liked else "Not liked"
+    if f == "duration":
+        d = float(t.get("duration") or 0)
+        return f"Length: {int(d // 60)}:{int(d % 60):02d}" if d else "No length"
+    if f == "similar":
+        names = rule.get("_names") or ()
+        who = next((a for a in _smart_text("artist", t) if _smart_words(a) in names), None)
+        return f"{who} is among the {len(rule.get('_list') or [])} artists this rule found" if who else \
+            f"Not by one of the {len(rule.get('_list') or [])} artists this rule found"
+    return ""
+
+@app.route("/api/smart-playlists/explain", methods=["POST"])
+def smart_playlists_explain():
+    """Why a song is in a smart playlist (being edited), or why not: each rule, whether the song passes it and what the
+    song has for it, and whether the size limit leaves it out."""
+    u = _me()
+    body = request.get_json(silent=True) or {}
+    pl, err = smart_clean(dict(body, name="Preview"), keep_id="preview")
+    if err: return jsonify({"error": err}), 400
+    rel = str(body.get("rel") or "")
+    lib = ss_library()
+    v = smart_view(u, pl)
+    if rel in lib["by_rel"]: t = lib["songs"][lib["by_rel"][rel]]["t"]
+    elif rel in v["items"]: t = _smart_ext_song(v["items"][rel])
+    else: return jsonify({"error": "That song isn't in the library."}), 404
+    with users_lock: liked = set((users_data.get(u) or {}).get("liked_songs") or [])
+    with users_lock: ext_liked = ((users_data.get(u) or {}).get("preferences") or {}).get("external_likes")
+    liked |= set(ext_liked) if isinstance(ext_liked, dict) else set()
+    listen, now, pl = _smart_listening(u), time.time(), smart_resolved(pl)
+    def one(r):
+        if r["f"] == "group":
+            sub = [one(x) for x in r["rules"]]
+            return {"ok": (all if r["match"] == "all" else any)(x["ok"] for x in sub), "match": r["match"], "rules": sub}
+        return {"ok": bool(_smart_match(r, t, listen, liked, now, lib)), "has": _smart_fact(r, t, listen, liked, now, lib)}
+    rules = [one(r) for r in pl["rules"]]
+    passes = not rules or (all if pl["match"] != "any" else any)(r["ok"] for r in rules)
+    inside = rel in v["rels"]
+    return jsonify({"rel": rel, "title": t.get("title") or "", "artist": t.get("display_artist") or t.get("artist") or "",
+                    "in": inside, "passes": passes, "limited": passes and not inside and bool(pl.get("limit")), "rules": rules})
 
 @app.route("/api/smart-playlists/<pid>", methods=["GET", "POST", "DELETE"])
 def smart_playlist_api(pid):

@@ -885,6 +885,33 @@ body.in-chat #nav, body.in-chat #mini { display: none !important; }
 .smart-row2 { display: grid; grid-template-columns: 1fr 120px; gap: 10px; margin-top: 4px; }
 .smart-count { margin-top: 14px; font-size: 13px; color: var(--text-2); min-height: 18px; }
 .smart-form .form-err { text-align: left; }
+.smart-adds { display: flex; flex-wrap: wrap; gap: 4px; }
+.smart-group { display: flex; flex-direction: column; gap: 10px; padding: 10px 0 4px 10px; border-left: 2px solid rgba(255,255,255,.14); }
+.smart-ghead { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-2); }
+.smart-ghead .field { width: auto; padding-top: 6px; padding-bottom: 6px; }
+.smart-gn { margin-left: auto; font-size: 12px; }
+.smart-grules { display: flex; flex-direction: column; gap: 10px; }
+.smart-group > .smart-add { margin-top: 0; align-self: flex-start; }
+.smart-songs, .smart-found { display: flex; flex-direction: column; }
+.smart-songs:not(:empty) { margin-top: 8px; }
+.smart-sh { font-size: 12px; color: var(--text-2); margin: 4px 0; }
+.smart-song { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 0; text-align: left; color: inherit; background: none; border: 0; font: inherit; }
+.smart-song img { width: 40px; height: 40px; border-radius: 3px; object-fit: cover; flex: none; }
+.smart-song > span:nth-child(2) { flex: 1; min-width: 0; }
+.smart-song b, .smart-song small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smart-song b { font-size: 15px; font-weight: 500; }
+.smart-song small { font-size: 13px; color: var(--text-2); }
+.smart-wl { font-size: 13px; color: var(--text-2); flex: none; }
+.smart-why { margin: 0 0 10px 52px; font-size: 14px; }
+.smart-why ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.smart-why ul ul { margin: 4px 0 0 12px; }
+.smart-why li { margin: 4px 0; }
+.smart-why small { display: block; color: var(--text-2); font-size: 13px; }
+.smart-yes, .smart-no { display: block; font-size: 12px; font-weight: 600; }
+.smart-yes { color: var(--accent); }
+.smart-no { color: var(--text-2); }
+.smart-find { margin-top: 14px; }
+.smart-found:not(:empty) { margin-top: 6px; }
 .smart-foot { gap: 12px; border-top: 1px solid rgba(255,255,255,.08); }
 .smart-foot .btn { flex: 1; }
 

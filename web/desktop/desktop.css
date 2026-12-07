@@ -1056,6 +1056,36 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .smart-row2 { display: grid; grid-template-columns: 1fr 160px; gap: 12px; margin-top: 6px; }
 .smart-count { margin-top: 16px; font-size: 13px; color: var(--text-2); min-height: 18px; }
 .smart-form .form-err { margin-top: 4px; }
+.smart-adds { display: flex; gap: 4px; }
+.smart-group { display: flex; flex-direction: column; gap: 8px; padding: 10px 0 4px 12px; border-left: 2px solid rgba(255,255,255,.14); }
+.smart-ghead { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-2); }
+.smart-ghead .field { width: auto; padding: 6px 10px; }
+.smart-gn { margin-left: auto; font-size: 12px; }
+.smart-ghead .smart-x { margin-left: 0; }
+.smart-grules { display: flex; flex-direction: column; gap: 8px; }
+.smart-group > .smart-add { margin-top: 0; align-self: flex-start; }
+.smart-songs, .smart-found { display: flex; flex-direction: column; }
+.smart-songs:not(:empty) { margin-top: 8px; }
+.smart-sh { font-size: 12px; color: var(--text-2); margin: 4px 0; }
+.smart-song { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 6px; border-radius: 4px; text-align: left; color: inherit; }
+.smart-song:hover, .smart-song[aria-expanded="true"] { background: rgba(255,255,255,.07); }
+.smart-song img { width: 36px; height: 36px; border-radius: 3px; object-fit: cover; flex: none; }
+.smart-song > span:nth-child(2) { flex: 1; min-width: 0; }
+.smart-song b, .smart-song small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smart-song b { font-size: 14px; font-weight: 500; }
+.smart-song small { font-size: 12px; color: var(--text-2); }
+.smart-wl { font-size: 12px; color: var(--text-2); opacity: 0; }
+.smart-song:hover .smart-wl, .smart-song:focus-visible .smart-wl, .smart-song[aria-expanded="true"] .smart-wl { opacity: 1; }
+.smart-why { margin: 2px 0 8px 52px; font-size: 13px; }
+.smart-why ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.smart-why ul ul { margin: 4px 0 0; }
+.smart-why li { display: grid; grid-template-columns: 104px 1fr; margin: 3px 0; color: var(--text-1, #fff); }
+.smart-why small { display: block; color: var(--text-2); font-size: 12px; }
+.smart-yes, .smart-no { font-size: 12px; font-weight: 600; line-height: 18px; }
+.smart-yes { color: var(--accent); }
+.smart-no { color: var(--text-2); }
+.smart-find { margin-top: 12px; }
+.smart-found:not(:empty) { margin-top: 6px; }
 
 /* Internet radio */
 .rs-found { min-height: 18px; margin-top: 6px; font-size: 13px; }
