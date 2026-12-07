@@ -73,6 +73,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         val upstream = app.downloads.http
         val dataSource = app.downloads.playbackDataSource()
 
@@ -155,9 +156,9 @@ class PlaybackService : MediaSessionService() {
     private fun matchVolume() {
         if (!::player.isInitialized) return
         val sound = app.sound
-        if (!sound.now.matchVol) { player.volume = 1f; return }
+        if (!sound.now.matchVol) { setLevel(1f); return }
         val cur = player.currentMediaItem?.mediaId
-        player.volume = cur?.let { Sound.levelFor(sound.loudness(it)) } ?: 1f
+        setLevel(cur?.let { Sound.levelFor(sound.loudness(it)) } ?: 1f)
         // This song and the next few, measured by the server once (songs from other sources aren't).
         val want = ArrayList<String>()
         var i = player.currentMediaItemIndex
@@ -173,8 +174,20 @@ class PlaybackService : MediaSessionService() {
             val d = runCatching { app.api.getPath("/api/analysis?" + want.joinToString("&") { "rel=" + Uri.encode(it) }) }.getOrNull() ?: return@launch
             val a = d.optJSONObject("analysis") ?: return@launch
             want.forEach { r -> a.optJSONObject(r)?.let { o -> if (o.has("lufs") && !o.optBoolean("failed")) sound.rememberLoudness(r, o.optDouble("lufs").toFloat()) } }
-            if (sound.now.matchVol) player.currentMediaItem?.mediaId?.let { player.volume = Sound.levelFor(sound.loudness(it)) }
+            if (sound.now.matchVol) player.currentMediaItem?.mediaId?.let { setLevel(Sound.levelFor(sound.loudness(it))) }
         }
+    }
+
+    // The song's level (matched volume) times the alarm's fade-in (1 when no alarm is going off).
+    private var level = 1f
+    private fun setLevel(v: Float) { level = v; applyVolume() }
+    private fun applyVolume() { if (::player.isInitialized) player.volume = level * alarmGain }
+
+    companion object {
+        private var instance: PlaybackService? = null
+        /** The alarm's gentle start (0..1), set while it fades the music in; see alarm/WakeUp.kt. */
+        var alarmGain = 1f
+            set(v) { field = v.coerceIn(0f, 1f); instance?.applyVolume() }
     }
 
     // --- The queue, kept for next time ---
@@ -235,6 +248,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        instance = null
         Connect.stop()
         scope.cancel()
         com.xo.axdio.widget.Widget.detach()

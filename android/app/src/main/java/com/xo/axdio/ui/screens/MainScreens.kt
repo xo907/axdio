@@ -563,6 +563,14 @@ fun SettingsScreen() {
                     if (fx.normalize) "Normalization" else null, if (fx.matchVol) "Matched volume" else null)
                 SettingRow("Equalizer and volume", on.joinToString(" · ").ifEmpty { "Presets, your own curve, volume boost and normalization" }) { app.go("sound") }
             }
+            item { Header("Alarm") }
+            item {
+                val al by com.xo.axdio.alarm.Alarms.settings.collectAsState()
+                LaunchedEffect(Unit) { com.xo.axdio.alarm.Alarms.load(ctx) }
+                val t = if (android.text.format.DateFormat.is24HourFormat(ctx)) "%d:%02d".format(al.hour, al.minute)
+                    else "%d:%02d %s".format(if (al.hour % 12 == 0) 12 else al.hour % 12, al.minute, if (al.hour < 12) "AM" else "PM")
+                SettingRow("Wake up to music", if (al.on) "$t · ${com.xo.axdio.alarm.AlarmSettings.daysLabel(al.days)} · ${al.wakeLabel}" else "Off") { app.go("alarm") }
+            }
             item { Header("Downloads") }
             item { SettingRow("Download quality", qDl.label) { pickDl = true } }
             item {

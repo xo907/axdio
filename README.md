@@ -121,7 +121,8 @@ screen widget (from 1.5.0: hold an empty spot on the home screen, choose Widgets
 private messages (from 1.7.0: the Messages button at the top of Home; from 1.8.0 the pencil there starts a chat or a
 group, and the picture and microphone buttons send photos, videos and voice messages; a chat's menu starts a secret chat, and the
 phone can approve your new devices for messages), and the web player's equalizer, volume boost and normalization (from 1.11.0:
-Settings → Equalizer and volume). Download
+Settings → Equalizer and volume), and an alarm that wakes you with your music, getting louder gently, with snooze (from 1.12.0:
+Settings → Wake up to music). Download
 [`Axdio.apk`](https://github.com/xo907/axdio/releases/download/android-latest/Axdio.apk) (always the newest version,
 from the [latest Android release](https://github.com/xo907/axdio/releases/tag/android-latest)), open it on your phone
 and enter your server's address; it installs over an earlier version and keeps your sign-in and downloads. From 1.9.0

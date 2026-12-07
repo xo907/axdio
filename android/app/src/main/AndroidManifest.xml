@@ -13,6 +13,11 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Settings → Check for updates: installs a newer Axdio for Android after the user taps Update (Android confirms). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Settings → Alarm: wakes you with music at an exact time (Android 13+ grants this to alarm clocks; 12 asks), and sets
+         the alarm again after the phone restarts. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".AxdioApp"
@@ -95,5 +100,14 @@
         </receiver>
         <receiver android:name=".widget.WidgetCommands" android:exported="false" />
         <receiver android:name=".update.UpdateReceiver" android:exported="false" />
+        <receiver android:name=".alarm.AlarmReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

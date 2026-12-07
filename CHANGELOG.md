@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Wake up to your music (Android).** The Android app has an alarm: **Settings → Wake up to music**. Pick the time, the days it repeats (or none for just once), and what it plays: **Liked Songs**, one of your playlists, your whole library, or what you were listening to, shuffled or in order. **Gentle start** begins almost silently and brings the music up to full volume over the time you choose (30 seconds to 10 minutes, or off), and the media volume is turned up to a third if it was lower, so a quiet phone still wakes you. When it goes off, the notification has **Snooze** (5 to 30 minutes, you choose the length; the music picks up where it paused), **Stop** and **Keep playing**; pausing the music stops the alarm too. It uses Android's alarm clock, so it rings on time even when the phone is idle, shows in the status bar and on the lock screen, and is set again after the phone restarts. Without a connection only downloaded songs play, and if no music can play at all (signed out, no connection and nothing downloaded), the phone's own alarm sound rings instead, so the alarm is never silent. The alarm lives on the phone only; nothing about it is sent to the server. Comes with Axdio for Android 1.12.0.
+
 ## 2.37.1
 
 - Fixed: a smart playlist rule like "added in the last 1e999 days", an absurdly large number in an admin setting, or a Subsonic app saving a bookmark at an impossible position made the server fail with an error. Now you get the same plain "use a number" message as for any other wrong value.

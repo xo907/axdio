@@ -194,6 +194,7 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                     composable("artists") { AllArtistsScreen() }
                     composable("settings") { SettingsScreen() }
                     composable("sound") { com.xo.axdio.ui.screens.SoundScreen() }
+                    composable("alarm") { com.xo.axdio.ui.screens.AlarmScreen() }
                     composable("chats") { com.xo.axdio.ui.screens.ChatsScreen() }
                     composable("chat/{c}") { com.xo.axdio.ui.screens.ThreadScreen(it.arguments?.getString("c").orEmpty()) }
                 }
