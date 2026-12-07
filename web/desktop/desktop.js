@@ -3067,8 +3067,18 @@ const Boot = {
     this.box.insertAdjacentHTML('beforeend', `<div style="margin:2px 0">${tag}${type === 'SYS' ? `<span style="color:#a1a1aa">${esc(text)}</span>` : esc(text)}</div>`);
     const body = byId('axdio-term-body'); if (body) body.scrollTop = body.scrollHeight;
   },
+  // Drawing the library while the loading screen still covers the page is wasted (start-up draws it again at the
+  // end): it waits until the screen is tapped away, the failsafe in the page removes it, or start-up finishes.
+  covered() { const o = this.overlay; return !!(o && o.isConnected && !o.dataset.closing); },
+  later(fn) {
+    if (!this.covered()) return fn();
+    this.pending = fn;
+    clearTimeout(this.lt); this.lt = setTimeout(() => this.flush(), Math.max(0, 12100 - (now() - this.t0)));
+  },
+  flush() { const fn = this.pending; this.pending = null; clearTimeout(this.lt); if (fn) fn(); },
   done() {
     const o = this.overlay;
+    this.flush();
     if (!o || o.dataset.closing) return;
     o.dataset.closing = '1';
     setTimeout(() => { o.style.transition = 'opacity .35s ease'; o.style.opacity = '0'; setTimeout(() => o.remove(), 360); }, Math.max(0, 900 - (now() - this.t0)));
@@ -3081,10 +3091,11 @@ async function boot() {
   NAV.idx = (history.state && history.state.idx) || 0;
   history.replaceState({ idx: NAV.idx, scroll: (history.state && history.state.scroll) || 0 }, '');
   layout(); renderMe(); renderSide(); render(0); renderPanel(); onVolume(); showMobileHint();
-  await window.AX.boot({ platform: 'desktop', log: (type, text) => Boot.log(type, text), onLibrary: () => { renderSide(); render(view.scrollTop); } });
+  await window.AX.boot({ platform: 'desktop', log: (type, text) => Boot.log(type, text), onLibrary: () => Boot.later(() => { renderSide(); render(view.scrollTop); }) });
   applyBrand();
   handleDeepLink();
   if (pendingInvite() && !U.token && SITE.registration !== 'closed' && !document.getElementById('ax-gate')) { AUTH.mode = 'register'; go('profile'); }
+  Boot.pending = null;            // drawn just below
   refreshAll(); renderMe();
   if (U.token) Social.start();
   const note = takeDiscordNote();

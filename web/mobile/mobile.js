@@ -2787,8 +2787,18 @@ const Boot = {
     this.box.insertAdjacentHTML('beforeend', `<div style="margin:2px 0">${tag}${type === 'SYS' ? `<span style="color:#a1a1aa">${esc(text)}</span>` : esc(text)}</div>`);
     const body = byId('axdio-term-body'); if (body) body.scrollTop = body.scrollHeight;
   },
+  // Drawing the library while the loading screen still covers the page is wasted (start-up draws it again at the
+  // end): it waits until the screen is tapped away, the failsafe in the page removes it, or start-up finishes.
+  covered() { const o = this.overlay; return !!(o && o.isConnected && !o.dataset.closing); },
+  later(fn) {
+    if (!this.covered()) return fn();
+    this.pending = fn;
+    clearTimeout(this.lt); this.lt = setTimeout(() => this.flush(), Math.max(0, 12100 - (now() - this.t0)));
+  },
+  flush() { const fn = this.pending; this.pending = null; clearTimeout(this.lt); if (fn) fn(); },
   done() {
     const o = this.overlay;
+    this.flush();
     if (!o || o.dataset.closing) return;
     o.dataset.closing = '1';
     setTimeout(() => { o.style.transition = 'opacity .35s ease'; o.style.opacity = '0'; setTimeout(() => o.remove(), 360); }, Math.max(0, 1100 - (now() - this.t0)));
@@ -2801,7 +2811,8 @@ async function boot() {
   if (history.state && history.state.axd) { H.skip++; history.go(-history.state.axd); }
   document.cookie = 'axdio_view=; path=/; max-age=0';
   showTab('home');
-  await AX.boot({ platform: 'mobile', log: (type, text) => Boot.log(type, text), onLibrary: refreshAll });
+  await AX.boot({ platform: 'mobile', log: (type, text) => Boot.log(type, text), onLibrary: () => Boot.later(refreshAll) });
+  Boot.pending = null;            // drawn just below
   refreshAll();
   if (U.token) Social.start();
   const note = takeDiscordNote();

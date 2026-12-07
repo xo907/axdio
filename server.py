@@ -8,7 +8,7 @@ def get_app_template():
     is_mob = any(k in ua for k in ['iphone', 'android', 'mobile', 'touch', 'ipod'])
     return 'mobile.html' if is_mob else 'app.html'
 
-import os, sys, re, json, time, threading, subprocess, shutil, base64, urllib.parse, urllib.request, io, hashlib, secrets, ssl, hmac, gzip, random
+import os, sys, re, json, time, threading, subprocess, shutil, base64, urllib.parse, urllib.request, io, hashlib, secrets, ssl, hmac, gzip, random, heapq
 from pathlib import Path
 from datetime import datetime
 from functools import wraps
@@ -745,16 +745,33 @@ def cover_file_for(rel_path):
     if cover_file.exists(): return cover_file
     with library_cache_lock:
         item = library_cache_data.get(rel_path)
-        if item:
-            target_album = to_clean_str(item.get("album"), "").lower()
-            target_artist = to_clean_str(item.get("artist"), "").lower()
-            for r, other in library_cache_data.items():
-                if other.get("has_cover") and (
-                        (target_album and to_clean_str(other.get("album"), "").lower() == target_album) or
-                        (target_artist and to_clean_str(other.get("artist"), "").lower() == target_artist)):
-                    other_cov = COVERS_CACHE_DIR / f"{hashlib.md5(r.encode()).hexdigest()}.jpg"
-                    if other_cov.exists(): return other_cov
+        if not item: return None
+        target_album = to_clean_str(item.get("album"), "").lower()
+        target_artist = to_clean_str(item.get("artist"), "").lower()
+        by_album, by_artist = _cover_index()
+        # The first song in library order that shares the album or the artist and has its art cached.
+        a, b = by_album.get(target_album, ()) if target_album else (), by_artist.get(target_artist, ()) if target_artist else ()
+        for _, r in heapq.merge(a, b):
+            other_cov = COVERS_CACHE_DIR / f"{hashlib.md5(r.encode()).hexdigest()}.jpg"
+            if other_cov.exists(): return other_cov
     return None
+
+_cover_idx = {"key": None, "maps": ({}, {})}
+
+def _cover_index():
+    """Album and artist (lowercase) -> [(library order, path)] of songs with their own art. Made once per library
+    version: a song without art used to look through the whole library on every cover request (call with the lock)."""
+    key = (cached_prebuilt_tree, len(library_cache_data))        # a new tree object with every rebuild
+    if _cover_idx["key"] is None or _cover_idx["key"][0] is not key[0] or _cover_idx["key"][1] != key[1]:
+        by_album, by_artist = {}, {}
+        for i, (r, other) in enumerate(library_cache_data.items()):
+            if not isinstance(other, dict) or not other.get("has_cover"): continue
+            al = to_clean_str(other.get("album"), "").lower()
+            ar = to_clean_str(other.get("artist"), "").lower()
+            if al: by_album.setdefault(al, []).append((i, r))
+            if ar: by_artist.setdefault(ar, []).append((i, r))
+        _cover_idx.update(key=key, maps=(by_album, by_artist))
+    return _cover_idx["maps"]
 
 def cover_response(rel_path, size=None):
     """Cover art for a song (see cover_file_for), or a placeholder. With `size`, a small copy (see THUMB_SIZES)."""
@@ -771,7 +788,8 @@ def cover_response(rel_path, size=None):
             _want_thumb(cover_file, sz)
             return send_file(cover_file, mimetype="image/jpeg", max_age=60)
         return send_file(cover_file, mimetype="image/jpeg", max_age=2592000)
-    return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml")
+    # Kept an hour: art added by a later scan shows up soon after (an edited cover gets a new address anyway).
+    return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
 
 # Open Synced & Plain Lyrics Provider
 @app.route("/api/lyrics")

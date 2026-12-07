@@ -26,7 +26,9 @@ const byId = id => document.getElementById(id);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
-const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const NON_ASCII = /[^\x00-\x7f]/;
+// Lowercase without accents ("Beyoncé" -> "beyonce"). Plain ASCII skips the Unicode pass (most names, 100k+ per library load).
+const norm = s => { s = String(s || ''); return NON_ASCII.test(s) ? s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase() : s.toLowerCase(); };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const fmt = s => { s = isFinite(s) && s > 0 ? s : 0; const m = Math.floor(s / 60), x = Math.floor(s % 60); return `${m}:${x < 10 ? '0' : ''}${x}`; };
 const nf = n => Number(n).toLocaleString();
@@ -316,13 +318,19 @@ async function installApp() {
    ====================================================================== */
 const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#282828"/><path fill="#5e5e5e" d="M12.5 6v7.6a2.6 2.6 0 1 0 1.3 2.2V8.6h2.7V6z"/></svg>');
 // A cover's address. `size` asks for a small copy (96, 192 or 384 pixels) for rows and cards; without it, the full art.
+// The server's own placeholder (DEFAULT_SVG_COVER in server.py), for songs it has no art for.
+const NOART = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"><rect width="180" height="180" fill="#242424"/><path fill="#535353" d="M90 60a20 20 0 1 0 0 40 20 20 0 0 0 0-40zm0 50c-26.7 0-40 13.3-40 20v10h80v-10c0-6.7-13.3-20-40-20z"/></svg>');
 const coverUrl = (rel, size) => {
   rel = rel || '';
   if (rel.startsWith('/api/sources/')) return size ? rel + '&px=' + size : rel;
   if (rel.startsWith('https://')) return rel;
   if (rel.startsWith('@radio:')) return Radio.art(rel.slice(7));
   if (size && rel[0] === '@') { const t = L.byRel.get(rel); if (t && t.ext && t.item && t.item.cover) return coverUrl(t.item.cover, size); }
-  const cv = (L.byRel && L.byRel.get(rel) || {}).cv;           // a cover changed in the tag editor: not the cached one
+  const t = L.byRel && L.byRel.get(rel), cv = t && t.cv;       // cv: a cover changed in the tag editor, not the cached one
+  // No art on the song, its album or its artist: the server would only send its placeholder, so don't ask (one image
+  // for all of them instead of a request and a separate picture per song).
+  const al = t && !t.hc && !cv && !t.src && !t.ext && L.artKeys && L.albums[t.albumId];
+  if (al && !L.artKeys.has('b' + String(al.name).toLowerCase()) && !L.artKeys.has('a' + String(t.artist).toLowerCase())) return NOART;
   return '/api/cover?path=' + encodeURIComponent(rel) + (size ? '&s=' + size : '') + (cv ? '&v=' + cv : '');
 };
 const img = (src, alt = '') => `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async">`;
@@ -423,6 +431,7 @@ function buildLibrary(raw) {
   const tracks = [], artists = [], albums = [];
   const byRel = new Map(), artistByKey = new Map(), albumByKey = new Map();
   const votes = new Map(), rawAlbums = [], sources = {};
+  const artKeys = new Set();     // 'b' + album and 'a' + artist names (lowercase) that have art somewhere (see coverUrl)
 
   // Artists are merged case-insensitively ("Syrex" / "SYREX"); the spelling with most tracks wins.
   for (const a of Array.isArray(raw) ? raw : []) {
@@ -453,6 +462,7 @@ function buildLibrary(raw) {
       const key = comp ? '*\u0001' + lname : ra.ak + '\u0001' + lname;
       for (const t of ra.tracks) {
         if (!t || !t.rel_path || byRel.has(t.rel_path)) continue;
+        if (t.has_cover !== false) { artKeys.add('b' + ra.name.toLowerCase()); artKeys.add('a' + String(t.display_artist || ar.name).toLowerCase()); }
         let al = albumByKey.get(key);
         // The same song filed twice under one release (e.g. a normal + deluxe folder) is shown once;
         // the second path stays resolvable so likes/playlists that point at it still work.
@@ -516,11 +526,16 @@ function buildLibrary(raw) {
     ar.s = norm(ar.name);
   }
   for (const al of albums) al.s = norm(al.title + ' ' + (al.artistId >= 0 ? artists[al.artistId].name : 'various artists'));
-  for (const tr of tracks) { tr.st = norm(tr.title); tr.sa = norm(tr.artist); tr.s = `${tr.st} ${tr.sa} ${norm(albums[tr.albumId].title)}`; }
+  const alNorm = albums.map(al => norm(al.title)), arNorm = new Map();
+  for (const tr of tracks) {
+    let sa = arNorm.get(tr.artist);
+    if (sa == null) { sa = norm(tr.artist); arNorm.set(tr.artist, sa); }
+    tr.st = norm(tr.title); tr.sa = sa; tr.s = `${tr.st} ${sa} ${alNorm[tr.albumId]}`;
+  }
 
   const live = artists.filter(a => a.trackIds.length);
   Object.assign(L, {
-    tracks, artists, albums, byRel, artistByKey, albumByKey, sources, ready: true,
+    tracks, artists, albums, byRel, artistByKey, albumByKey, sources, artKeys, ready: true,
     azArtists: live.map(a => [sortName(a.name), a.id]).sort((x, y) => collator.compare(x[0], y[0])).map(x => x[1]),
     azAlbums: albums.map(a => [sortName(a.title), a.id]).sort((x, y) => collator.compare(x[0], y[0])).map(x => x[1]),
     newestAlbums: albums.map(a => a.id).sort((a, b) => albums[b].mtime - albums[a].mtime),
@@ -1048,7 +1063,8 @@ const Src = {
     this.timer = setInterval(async () => {
       if (Date.now() > this.until) { clearInterval(this.timer); this.timer = 0; return; }
       try {
-        const v = await api('/api/library/version');
+        const v = await libVersion;
+      if (v.error) throw v.error;
         if (v.version != null && v.version !== L.version) await refreshLibrary();
       } catch (e) { /* next time */ }
     }, 12000);
@@ -4279,6 +4295,10 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   Book.loadCached();
   takeInviteFromUrl();
   await takeLoginFromUrl();
+  // Started together: this device's downloads, its saved copy of the library, the server's library version (only
+  // needed when there is a saved copy, and tiny), and the site settings below.
+  const offReady = Off.init(), cachedLib = readCachedLibrary();
+  const libVersion = api('/api/library/version').catch(e => ({ error: e }));
   const site = await fetchSite();
   if (site && site.settings) { applySite(site.settings); siteLive = true; }
   if (site && site.settings && site.settings.require_login && !(site.viewer && site.viewer.authenticated)) {
@@ -4288,16 +4308,17 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
     authGate();
     return;
   }
-  await Off.init();
+  await offReady;
   log('OK', `Offline audio cache mounted — ${count(Off.set.size, 'song')} on this device`);
-  const cached = await readCachedLibrary();
+  const cached = await cachedLib;
   if (cached && Array.isArray(cached.library)) { useLibrary(cached, 'local cache', log); onLibrary(); }
   else log('INFO', 'No local library cache — fetching manifest from server…');
 
   let fresh = null;
   try {
     if (cached && cached.version != null) {
-      const v = await api('/api/library/version');
+      const v = await libVersion;
+      if (v.error) throw v.error;
       if (v.version !== cached.version || v.count !== cached.cached_count) { log('INFO', 'Library changed on server — syncing…'); fresh = await fetchLibrary(); }
       else log('OK', `Library up to date (v${String(cached.version).slice(0, 12)})`);
     } else fresh = await fetchLibrary();

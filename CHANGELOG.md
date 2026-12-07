@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The player opens about twice as fast on big libraries.** Measured on a 20,000-song library on a Raspberry Pi, signed in, with the library already saved on the device: the computer player is ready in about 2 seconds instead of 4.5, the phone player in 2 to 3 seconds instead of 4. Covers of songs without artwork used to make the server look through the whole library for each one (up to almost a second each, holding up everything else, the library check included); they now take a few milliseconds. The player also indexes the library faster (0.4 s down to 0.3), uses a little less memory (12 MB down to 11), starts its first steps side by side instead of one after another, and no longer draws the home page twice behind the loading screen. Songs with no artwork on their album or artist share one placeholder image instead of asking the server for one each.
+
 ## 2.42.1
 
 - **Checked in Safari's own engine on iPhone SE, iPhone 15, iPhone 15 Pro Max and iPad sizes**, in the browser and as a Home Screen app: the bottom bar, mini player, Now Playing, the Add to Home Screen guide, the launch screen and every main page fit and work there.

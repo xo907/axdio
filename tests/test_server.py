@@ -5824,6 +5824,45 @@ class TestFastLibraryHelpers(Base):
             server.library_cache_data[rel]["title"] = old; server.rebuild_in_memory_tree()
         self.assertNotIn("Renamed Opening", self.c.get("/api/library/cache").get_data(as_text=True))
 
+    def test_cover_fallback_index(self):
+        """A song without art borrows the first cover (library order) of a song from its album or artist, as the old
+        full-library search did, from an index made once per library version; no match gives the placeholder."""
+        rels = {k: f"Zz Cover Test/{k}.mp3" for k in ("a1", "a2", "b1", "c1", "d1")}
+        def entry(artist, album, art): return {"title": "x", "artist": artist, "album": album, "has_cover": art, "mtime": 1}
+        made = []
+        def art(rel):
+            f = server.COVERS_CACHE_DIR / f"{hashlib.md5(rel.encode()).hexdigest()}.jpg"
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(image_bytes("mjpeg", "64x64")); made.append(f)
+            return f
+        def cleanup():
+            for f in made: f.unlink(missing_ok=True)
+            for r in rels.values(): server.library_cache_data.pop(r, None)
+            server.rebuild_in_memory_tree()
+        self.addCleanup(cleanup)
+        with server.library_cache_lock:
+            server.library_cache_data[rels["a1"]] = entry("Zz Artist", "Zz Album", False)
+            server.library_cache_data[rels["a2"]] = entry("Zz Artist", "ZZ ALBUM ", True)         # same album, other spelling
+            server.library_cache_data[rels["b1"]] = entry("zz artist", "Zz Other", True)          # same artist
+            server.library_cache_data[rels["c1"]] = entry("Zz Artist", "Zz Lonely", False)
+            server.library_cache_data[rels["d1"]] = entry("Zz Nobody", "Zz Nothing", False)
+        server.rebuild_in_memory_tree()
+        a2, b1 = art(rels["a2"]), art(rels["b1"])
+        self.assertEqual(server.cover_file_for(rels["a1"]), a2)                 # the album's, first in library order
+        self.assertEqual(server.cover_file_for(rels["c1"]), a2)                 # the artist's
+        self.assertIsNone(server.cover_file_for(rels["d1"]))
+        self.assertIsNone(server.cover_file_for("Not/In the library.mp3"))
+        idx = server._cover_idx["maps"]
+        server.cover_file_for(rels["c1"])
+        self.assertIs(server._cover_idx["maps"], idx)                           # not made again for the same library
+        a2.unlink()                                                             # a cover file gone: the next one that exists
+        self.assertEqual(server.cover_file_for(rels["a1"]), b1)
+        with server.library_cache_lock: server.library_cache_data[rels["d1"]]["artist"] = "Zz Artist"
+        server.rebuild_in_memory_tree()
+        self.assertEqual(server.cover_file_for(rels["d1"]), b1)                 # rebuilt after the library changed
+        r = self.c.get("/api/cover?path=" + urllib.parse.quote(rels["c1"].replace("c1", "nope")))
+        self.assertEqual((r.mimetype, r.headers.get("Cache-Control")), ("image/svg+xml", "public, max-age=3600"))
+        r.close()
+
     def test_subsonic_genre_index(self):
         from collections import Counter
         self.assertEqual(server._ss_genres({"genre": " Rock ; Jazz/ Soul|"}), ("Rock", "Jazz", "Soul"))
