@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.45.0
 
 - **Axdio in the car with Android Auto (Android app).** The Android app now shows up as a music app in Android Auto and on other car screens, and you can look through your music from the car's screen: Recently played, Liked songs, your playlists, albums (as a grid of covers) and artists. Pick a song and the rest of its album or playlist plays after it; search works from the car too, by typing or by voice. Headphones, smartwatches and other apps that browse media see the same lists.
 - **Like a song from the notification and lock screen (Android app).** The music notification, the lock screen and the car now have a heart button next to the controls: tap it to add the song playing to Liked Songs, tap again to take it out. It fills and empties straight away when you like the song in the app, on the widget or on another device too.
