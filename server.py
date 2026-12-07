@@ -612,18 +612,34 @@ def service_worker():
     resp.headers["Service-Worker-Allowed"] = "/"
     return resp
 
+# The Home Screen icon. iPhones need a square PNG with no see-through parts (they round the corners themselves and
+# fill the rest with black); SVG and .ico don't work there. Without an uploaded app icon, Axdio's own (web/icons) is
+# used, in the size asked for (?s=180 for iPhones, 192 and 512 for Android and desktop browsers).
+DEFAULT_ICON_DIR = SCRIPT_DIR / "web" / "icons"
+DEFAULT_ICON_SIZES = (180, 192, 512)
+
 @app.route("/manifest.json")
 def manifest_json():
-    return jsonify({
-        "name": cfg().get("site_title", "Axdio"),
-        "short_name": cfg().get("site_title", "Axdio"),
-        "description": cfg().get("site_tagline", ""),
+    c = cfg()
+    v = str(int(PWA_ICON_FILE.stat().st_mtime)) if PWA_ICON_FILE.exists() else ""
+    if v: icons = [{"src": "/api/app-icon?v=" + v, "sizes": "512x512", "type": "image/png", "purpose": p} for p in ("any", "maskable")]
+    else: icons = [{"src": f"/api/app-icon?s={n}", "sizes": f"{n}x{n}", "type": "image/png", "purpose": p}
+                   for n in DEFAULT_ICON_SIZES[1:] for p in ("any", "maskable")]
+    resp = jsonify({
+        "id": "/",
+        "name": c.get("site_title", "Axdio"),
+        "short_name": c.get("site_title", "Axdio"),
+        "description": c.get("site_tagline", ""),
         "start_url": "/",
+        "scope": "/",
         "display": "standalone",
-        "background_color": "#000000",
-        "theme_color": "#000000",
-        "icons": [{"src": "/api/app-icon", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]
+        "background_color": "#121212",
+        "theme_color": "#121212",
+        "categories": ["music", "entertainment"],
+        "icons": icons,
     })
+    resp.mimetype = "application/manifest+json"
+    return resp
 
 @app.route("/favicon.ico")
 def custom_favicon():
@@ -633,9 +649,16 @@ def custom_favicon():
 
 @app.route("/api/app-icon")
 def custom_pwa_icon():
-    if PWA_ICON_FILE.exists(): return send_file(PWA_ICON_FILE, mimetype="image/png")
-    if FAVICON_FILE.exists(): return send_file(FAVICON_FILE, mimetype="image/png")
-    return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml")
+    if PWA_ICON_FILE.exists(): return send_file(PWA_ICON_FILE, mimetype="image/png", max_age=3600)
+    if FAVICON_FILE.exists():
+        # An uploaded favicon stands in when it's a PNG big enough for a Home Screen (a 32-pixel one would be a blur).
+        head = FAVICON_FILE.read_bytes()[:24]
+        if head[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(head[16:20], "big") >= 120:
+            return send_file(FAVICON_FILE, mimetype="image/png", max_age=3600)
+    try: size = int(request.args.get("s") or 512)
+    except ValueError: size = 512
+    size = min((n for n in DEFAULT_ICON_SIZES if n >= size), default=512)
+    return send_file(DEFAULT_ICON_DIR / f"icon-{size}.png", mimetype="image/png", max_age=86400)
 
 @app.route("/api/library/version")
 def api_library_version():

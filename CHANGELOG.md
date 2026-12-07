@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Add Axdio to your iPhone's or iPad's Home Screen, step by step.** The first time you open the player in Safari on an iPhone or iPad, a short guide shows how: tap Share (with a picture of the button, and where to find it on an iPhone, an iPad, or in Chrome and other browsers), choose **Add to Home Screen**, tap **Add**. It comes up by itself once; after that it's under **How** on the Home banner, in Settings, and behind **Install app** on an iPad. In a browser inside another app (Instagram and the like), it says to open the page in Safari first.
+- The Home Screen icon is now a proper square Axdio icon on iPhones and iPads (before, without an uploaded app icon, iOS used a screenshot of the page). An uploaded app icon still replaces it, and so does an uploaded favicon if it's a PNG big enough for a Home Screen.
+- Opening Axdio from the Home Screen shows a dark launch screen with the app's icon instead of a white flash. The Home Screen name follows the server's name.
+
 ## 2.40.0
 
 - **The phone player feels at home on an iPhone.** The bottom bar (Home, Search, Your Library) is now a bar of its own, flush with the bottom of the screen and the home indicator, with a thin edge and the page scrolling under it softly blurred, instead of a dark fade laid over the page with song titles showing through the labels. The mini player sits just above it. While you type (search, a form, a message), the bar and mini player step out of the way instead of floating up on top of the keyboard, and when the keyboard closes the page is put back where it was, without the gap iPhones sometimes leave. The buttons on the bar and the mini player are a full fingertip in size, and taps react at once. Works in Safari and in Axdio added to the Home Screen, and on Android phones' browsers too.

@@ -30,7 +30,7 @@ const {
   prev, setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove,
   queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack, SL,
   setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
-  LY, lyMsg, syncLyrics, Connect, Remote, volNow, appOffer, installApp, share, trackLink, albumLink, artistLink, setOnline, avatarHtml, itAlbum,
+  LY, lyMsg, syncLyrics, Connect, Remote, volNow, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, share, trackLink, albumLink, artistLink, setOnline, avatarHtml, itAlbum,
   itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds,
   itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort, Src, isLiked, relYear, relDate,
 } = window.AX;
@@ -302,10 +302,24 @@ function appBanner() {
   const o = appOffer();
   if (!o || o.kind === 'windows' || Date.now() - (+LS.raw(APP_BANNER) || 0) < 30 * 864e5) return '';
   const close = `<button class="ab-x" data-act="app-banner-close" aria-label="Close">${ic('close')}</button>`;
-  if (o.kind === 'ios') return `<div class="app-banner">${close}<div class="ab-ic">${ic('dl')}</div><div class="ab-t"><b>Install ${esc(SITE.site_title || 'Axdio')}</b><small>Tap ${ic('share', 'sm')} Share, then <b>Add to Home Screen</b></small></div></div>`;
+  if (o.kind === 'ios') return `<div class="app-banner">${close}<div class="ab-ic">${ic('add-sq')}</div><div class="ab-t"><b>Install ${esc(SITE.site_title || 'Axdio')}</b><small>Tap ${ic('share', 'sm')} Share, then <b>Add to Home Screen</b></small></div><button class="btn primary sm" data-act="install-app">How</button></div>`;
   return `<div class="app-banner">${close}<div class="ab-ic">${ic('dl')}</div><div class="ab-t"><b>${esc(o.name)}</b><small>${o.kind === 'android' ? 'Keeps playing in the background, with downloads and lock-screen controls' : 'Open it like any other app'}</small></div><button class="btn primary sm" data-act="install-app">${o.kind === 'android' ? 'Get' : 'Install'}</button></div>`;
 }
 function onAppOffer() { markDirty(['home', 'settings'], true); }
+// How to add the player to the Home Screen on an iPhone or iPad (from the banner, Settings, or once by itself).
+function iosGuideSheet() {
+  iosGuideSeen();
+  openSheet(`<div class="sheet-title">Add ${esc(SITE.site_title || 'Axdio')} to your Home Screen</div><div class="sheet-body">${iosGuideHtml()}`
+    + `<div class="ig-btns"><button class="btn primary" data-sa="ok">Got it</button></div></div>`, { ok: (b, close) => close() }, { tall: false });
+}
+// The first time Home is open on an iPhone that hasn't added the player, the guide comes up by itself (once).
+function iosGuideOnce() {
+  if (!iosGuideDue()) return;
+  setTimeout(() => {
+    if (!iosGuideDue() || byId('layers').children.length || document.body.classList.contains('fp-open') || !curPage() || curPage().view !== 'home') return;
+    iosGuideSheet();
+  }, 2500);
+}
 
 VIEWS.home = pg => {
   const hr = new Date().getHours();
@@ -322,6 +336,7 @@ VIEWS.home = pg => {
   const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book);
   shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
   h += appBanner();
+  iosGuideOnce();
   h += `<div class="quick">${quick.slice(0, quick.length >= 6 ? (quick.length >= 8 ? 8 : 6) : quick.length).map(quickHtml).join('')}</div>`;
   if (window.AX.homeCards) h += `<div class="hc-wrap">${window.AX.homeCards()}</div>`;
   h += friendsShelf();
@@ -2424,7 +2439,7 @@ el.qBody.addEventListener('click', e => {
    12. Actions, gestures, Connect & boot
    ====================================================================== */
 const ACT = {
-  'install-app': async () => { if (await installApp() === 'ios') toast('In Safari, tap Share, then Add to Home Screen'); },
+  'install-app': async () => { if (await installApp() === 'ios') iosGuideSheet(); },
   'app-banner-close': b => { LS.setRaw(APP_BANNER, String(Date.now())); const x = b.closest('.app-banner'); if (x) x.remove(); },
   back: goBack,
   tab: b => switchTab(b.dataset.tab),

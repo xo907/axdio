@@ -24,7 +24,7 @@ const {
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, stageTrack,
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
   avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
-  Src, isLiked, relYear, relDate, DESKTOP, WINDOWS_APP_URL, appOffer, installApp,
+  Src, isLiked, relYear, relDate, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen,
 } = window.AX;
 
 /* ======================================================================
@@ -875,7 +875,11 @@ VIEWS.settings = el => {
   }
   // The app, for people using the player in a browser.
   const app = appOffer();
-  if (app && app.kind !== 'ios') {
+  if (app && app.kind === 'ios') {
+    h += `<div class="set-sec">Apps</div>`
+      + setRow({ title: 'Add to Home Screen', sub: 'The player full screen with its own icon, opened like any other app',
+        ctl: `<button class="btn ghost sm" data-act="install-app">${ic('add-sq', 'sm')}How</button>` });
+  } else if (app) {
     h += `<div class="set-sec">Apps</div>`
       + setRow({ title: app.name + (app.version ? ` ${app.version}` : ''), sub: app.kind === 'windows' ? 'The player as an app: a mini player, media keys, taskbar controls, Discord status built in, and it keeps playing in the tray' : 'The player in a window of its own, opened like any other app',
         ctl: `<button class="btn ghost sm" data-act="install-app">${ic('dl', 'sm')}Install</button>` });
@@ -1415,11 +1419,17 @@ vols.forEach(([r, , wrap]) => {
   r.addEventListener('input', () => setVolume(r.value / 100));
   wrap.addEventListener('wheel', e => { e.preventDefault(); nudgeVolume(e.deltaY < 0 ? .05 : -.05); }, { passive: false });
 });
+// How to add the player to the Home Screen on an iPad (from the top bar, Settings, or once by itself).
+function iosGuideDlg() {
+  iosGuideSeen();
+  return modal({ title: `Add ${SITE.site_title || 'Axdio'} to your Home Screen`, body: iosGuideHtml(), ok: 'Got it', cancel: null });
+}
 // "Install app" in the top bar, while there's an app for this computer.
 function onAppOffer() {
   const o = appOffer(), b = byId('btn-install');
-  b.hidden = !o || o.kind === 'ios';
-  if (o) b.dataset.tip = o.name + (o.version ? ` ${o.version}` : '');
+  b.hidden = !o;
+  if (o) b.dataset.tip = o.kind === 'ios' ? 'Add to Home Screen' : o.name + (o.version ? ` ${o.version}` : '');
+  if (o && o.kind === 'ios' && iosGuideDue()) setTimeout(() => { if (iosGuideDue() && !document.querySelector('.modal-wrap')) iosGuideDlg(); }, 2500);
   if (V.route && V.route.view === 'settings') render(view.scrollTop);
 }
 // Showing (and controlling) what another device plays, or (name null) not anymore.
@@ -2718,7 +2728,7 @@ function cplMenu(pl) {
    8. Actions, keyboard shortcuts & boot
    ====================================================================== */
 const ACT = {
-  'install-app': () => installApp(),
+  'install-app': async () => { if (await installApp() === 'ios') iosGuideDlg(); },
   'lyr-sync': () => { const t = curTrack(); if (t) lyricSyncDialog(t); },
   go: b => {
     const v = b.dataset.view, id = b.dataset.id;

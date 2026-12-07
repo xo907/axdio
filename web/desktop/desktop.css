@@ -571,6 +571,17 @@ body.remote .remote-strip { display: flex; }
 .modal-h h3 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
 .modal p { color: var(--text-2); margin-bottom: 20px; line-height: 1.5; }
 .modal .btns { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+/* Add to Home Screen guide (iPad) */
+.modal .ig-why, .modal .ig-note { font-size: 14px; margin-bottom: 14px; }
+.modal .ig-note { color: var(--text); background: rgba(255,255,255,.06); border-radius: 8px; padding: 10px 12px; }
+.ig-steps { list-style: none; margin: 0; padding: 0; }
+.ig-step { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.ig-step:first-child { border-top: 0; }
+.ig-n { width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; background: rgba(255,255,255,.1); }
+.ig-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ig-t b { font-size: 15px; font-weight: 700; }
+.ig-t small { font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.ig-ic { width: 40px; height: 40px; flex-shrink: 0; border-radius: 10px; display: grid; place-items: center; background: rgba(255,255,255,.08); color: #0a84ff; }
 .field { width: 100%; background: var(--elev-3); border: 1px solid transparent; border-radius: 4px; padding: 12px; font-size: 15px; outline: 0; margin-bottom: 4px; }
 .field:focus { border-color: #fff; background: #333; }
 .lbl { display: block; font-size: 13px; font-weight: 700; margin: 14px 0 6px; }

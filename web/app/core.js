@@ -106,6 +106,7 @@ const ICONS = {
   close: '<path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
   queue: '<path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/>',
   devices: '<path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/>',
+  'add-sq': '<path d="M18 3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3zm1 15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v12zM13 7h-2v4H7v2h4v4h2v-4h4v-2h-4z"/>',
   share: '<path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11c0 1.1-.9 2-2 2H6c-1.11 0-2-.9-2-2V10c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3c1.1 0 2 .89 2 2z"/>',
   mic: '<path d="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>',
   moon: '<path d="M12.34 2.02C6.59 1.82 2 6.42 2 12c0 5.52 4.48 10 10 10 3.71 0 6.93-2.02 8.66-5.02-7.51-.25-12.09-8.43-8.32-14.96z"/>',
@@ -227,10 +228,63 @@ function appOffer() {
   if (DESKTOP || STANDALONE) return null;
   const ua = navigator.userAgent, a = APPS.info || {};
   if (/Android/.test(ua)) return a.android ? { kind: 'android', name: 'Axdio for Android', url: a.android.url, version: a.android.version } : null;
-  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { kind: 'ios', name: 'Axdio on your Home Screen' };
+  if (IOS) return { kind: 'ios', name: 'Axdio on your Home Screen' };
   if (/Windows NT/.test(ua) && a.windows) return { kind: 'windows', name: 'Axdio for Windows', url: a.windows.url, version: a.windows.version };
   if (PWA.ev) return { kind: 'pwa', name: 'Axdio as an app' };
   return null;
+}
+// Adding the player to the Home Screen on an iPhone or iPad: Safari has no install button to call, so the player shows
+// how (the views put this in a sheet or dialog, once by themselves and whenever asked). Other iOS browsers can do it
+// too since iOS 16.4, from their own Share button; browsers inside other apps can't, so they're sent to Safari first.
+const IOS_GUIDE = 'axdio_ios_guide';
+function iosBrowser() {
+  const ua = navigator.userAgent;
+  if (/FBAN|FBAV|Instagram|Snapchat|LinkedInApp|Line\/|GSA\/|Twitter|TikTok|musical_ly/.test(ua)) return 'inapp';
+  if (/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua)) return 'other';
+  return 'safari';
+}
+function iosGuideHtml() {
+  const name = esc(SITE.site_title || 'Axdio'), b = iosBrowser(), ipad = /iPad/.test(navigator.userAgent) || !/iPhone|iPod/.test(navigator.userAgent);
+  const step = (n, icon, t, sub) => `<li class="ig-step"><span class="ig-n">${n}</span><div class="ig-t"><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</div>${icon ? `<span class="ig-ic">${ic(icon)}</span>` : ''}</li>`;
+  const steps = [
+    step(1, 'share', 'Tap Share', b === 'other' ? 'In this browser it is next to the address bar or in its menu.'
+      : ipad ? 'At the top of Safari, next to the address bar. If you don\'t see it, tap ··· first.'
+      : 'In Safari\'s toolbar at the bottom of the screen. If you don\'t see it, tap ··· first.'),
+    step(2, 'add-sq', 'Choose Add to Home Screen', 'Scroll down the list. If it isn\'t there, tap View More or Edit Actions.'),
+    step(3, '', 'Tap Add', 'If you see Open as Web App, leave it on.'),
+    step(4, '', `Open ${name} from your Home Screen`, 'If it asks you to sign in again, that\'s normal: the Home Screen app keeps its own sign-in.'),
+  ];
+  return `<div class="ios-guide"><p class="ig-why">Full screen without the browser's bars, with its own icon, and it opens straight to your music.</p>`
+    + (b === 'inapp' ? `<p class="ig-note">You're in a browser inside another app, which can't do this. Open this page in Safari first (from the ··· or share menu, Open in Safari), then:</p>` : '')
+    + `<ol class="ig-steps">${steps.join('')}</ol></div>`;
+}
+// Shown once by itself, on a device that can add the player; iosGuideSeen() when it has been.
+const iosGuideDue = () => { const o = appOffer(); return !!o && o.kind === 'ios' && !LS.raw(IOS_GUIDE); };
+const iosGuideSeen = () => LS.setRaw(IOS_GUIDE, String(Date.now()));
+// iOS shows a launch screen while a Home Screen app opens: white, unless the page names a picture for it, and the
+// picture must match the screen exactly. So it's drawn here for this device (the app's background with its icon in
+// the middle, both ways round) and handed over before Safari adds the player to the Home Screen.
+function iosLaunchImages() {
+  if (!IOS || STANDALONE || document.querySelector('link[rel="apple-touch-startup-image"]')) return;
+  const icon = new Image();
+  icon.onload = () => {
+    try {
+      const d = Math.min(3, window.devicePixelRatio || 1), w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height);
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#121212';
+      [[w, h, 'portrait'], [h, w, 'landscape']].forEach(([cw, ch, o]) => {
+        const c = document.createElement('canvas'); c.width = Math.round(cw * d); c.height = Math.round(ch * d);
+        const x = c.getContext('2d'), sz = Math.round(Math.min(cw, ch) * .28) * d, l = (c.width - sz) / 2, t = (c.height - sz) / 2, r = sz * .225;
+        x.fillStyle = bg; x.fillRect(0, 0, c.width, c.height);
+        x.save(); x.beginPath();
+        if (x.roundRect) x.roundRect(l, t, sz, sz, r); else x.rect(l, t, sz, sz);
+        x.clip(); x.drawImage(icon, l, t, sz, sz); x.restore();
+        const link = document.createElement('link');
+        link.rel = 'apple-touch-startup-image'; link.media = `(orientation: ${o})`; link.href = c.toDataURL('image/png');
+        document.head.appendChild(link);
+      });
+    } catch (e) { /* no launch picture: iOS shows a plain screen */ }
+  };
+  icon.src = '/api/app-icon?s=512';
 }
 async function loadApps() {
   try { APPS.info = await api('/api/apps'); } catch (e) { APPS.info = {}; }
@@ -4141,6 +4195,8 @@ function applySite(s) {
   }
   if (document.body) showAnnouncement();
   if (SITE.site_title && P.cur == null) document.title = SITE.site_title;
+  if (SITE.site_title) { const m = byId('meta-apple-title'); if (m) m.content = SITE.site_title.slice(0, 30); }
+  if (IOS && !STANDALONE) setTimeout(iosLaunchImages, 1500);
   if (!LS.raw(K.accent) && !(U.prefs && U.prefs.theme_accent) && SITE.accent_color) applyAccent(SITE.accent_color);
   const css = byId('axdio-custom-css'); if (css && SITE.custom_css) css.textContent = SITE.custom_css;
   if (SITE.allow_indexing) { const m = byId('meta-robots'); if (m) m.content = 'index, follow'; }
@@ -4256,7 +4312,7 @@ window.AX = {
   byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
-  L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
+  L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,

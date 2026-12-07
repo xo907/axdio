@@ -76,6 +76,43 @@ class TestBasics(Base):
         r = a.post("/api/admin/v2/upload/logo", data={"file": (io.BytesIO(b"GIF89a" + b"\x00" * 40), "logo.gif")}, content_type="multipart/form-data")
         self.assertEqual(r.status_code, 400)
 
+    def test_home_screen_icon_and_manifest(self):
+        """iPhones can't use the SVG placeholder or a small favicon as a Home Screen icon: without an uploaded app icon,
+        Axdio's own square PNG is sent in the size asked for, and the manifest lists those sizes. An uploaded app icon
+        (or a big PNG favicon) replaces it."""
+        def size(r):
+            self.assertEqual((r.status_code, r.mimetype), (200, "image/png"))
+            self.assertEqual(r.data[:8], b"\x89PNG\r\n\x1a\n")
+            return int.from_bytes(r.data[16:20], "big")
+        for ask, want in (("180", 180), ("192", 192), ("512", 512), ("", 512), ("100", 180), ("4000", 512), ("x", 512)):
+            r = self.c.get("/api/app-icon", query_string={"s": ask} if ask else None)
+            self.assertEqual(size(r), want, ask); r.close()
+        m = self.c.get("/manifest.json")
+        self.assertEqual(m.mimetype, "application/manifest+json")
+        m = m.get_json()
+        self.assertEqual((m["display"], m["start_url"], m["scope"], m["id"]), ("standalone", "/", "/", "/"))
+        self.assertEqual({(i["sizes"], i["purpose"]) for i in m["icons"]}, {("192x192", "any"), ("192x192", "maskable"), ("512x512", "any"), ("512x512", "maskable")})
+        for i in m["icons"]:
+            r = self.c.get(i["src"]); self.assertEqual(f"{size(r)}x{size(r)}", i["sizes"]); r.close()
+        for page in ("/mobile", "/"):
+            html = self.c.get(page, headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"}).get_data(as_text=True)
+            self.assertIn('rel="apple-touch-icon" sizes="180x180" href="/api/app-icon?s=180"', html)
+            self.assertIn('name="apple-mobile-web-app-title"', html)
+        # A small favicon doesn't stand in (it would be a blur); a big PNG one does; an uploaded app icon wins.
+        def png(w):
+            return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + w.to_bytes(4, "big") * 2 + b"\x08\x06\x00\x00\x00" + b"\x00" * 40
+        a = self.admin()
+        self.addCleanup(lambda: (a.post("/api/admin/v2/upload/favicon/delete"), a.post("/api/admin/v2/upload/app_icon/delete")))
+        a.post("/api/admin/v2/upload/favicon", data={"file": (io.BytesIO(png(32)), "f.png")}, content_type="multipart/form-data")
+        r = self.c.get("/api/app-icon?s=180"); self.assertEqual(size(r), 180); r.close()
+        a.post("/api/admin/v2/upload/favicon", data={"file": (io.BytesIO(png(256)), "f.png")}, content_type="multipart/form-data")
+        r = self.c.get("/api/app-icon?s=180"); self.assertEqual(size(r), 256); r.close()
+        r = a.post("/api/admin/v2/upload/app_icon", data={"file": (io.BytesIO(png(1024)), "i.png")}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        r = self.c.get("/api/app-icon?s=180"); self.assertEqual(size(r), 1024); r.close()
+        m = self.c.get("/manifest.json").get_json()
+        self.assertTrue(all(i["src"].startswith("/api/app-icon?v=") and i["sizes"] == "512x512" for i in m["icons"]))
+
     def test_health_and_headers(self):
         r = self.c.get("/api/health")
         self.assertEqual(r.status_code, 200)
