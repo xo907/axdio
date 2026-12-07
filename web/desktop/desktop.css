@@ -54,7 +54,10 @@ a { color: inherit; text-decoration: none; }
 
 /* ---------- Shell grid ---------- */
 #shell {
-  position: fixed; inset: 0; display: grid; gap: 8px; padding: 0 8px;
+  /* The page fills the whole screen (viewport-fit=cover): on an iPad the player bar sits just above the home bar
+     and the background runs to the edge; everywhere else the insets are 0. */
+  position: fixed; inset: 0; display: grid; gap: 8px;
+  padding: 0 max(8px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left, 0px));
   grid-template-columns: var(--side-w) minmax(360px, 1fr) var(--right-w);
   grid-template-rows: var(--top-h) minmax(0, 1fr) var(--bar-h);
   grid-template-areas: "top top top" "side main right" "bar bar bar";

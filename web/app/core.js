@@ -4348,7 +4348,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
 }
 
 window.AX = {
-  UI, IOS, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE,
+  UI, IOS, STANDALONE, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE,
   byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,

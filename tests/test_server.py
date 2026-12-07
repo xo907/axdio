@@ -98,6 +98,8 @@ class TestBasics(Base):
             html = self.c.get(page, headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"}).get_data(as_text=True)
             self.assertIn('rel="apple-touch-icon" sizes="180x180" href="/api/app-icon?s=180"', html)
             self.assertIn('name="apple-mobile-web-app-title"', html)
+            # The whole screen, edge to edge (the phone page and the iPad's computer-style page pad the safe areas themselves).
+            self.assertRegex(html, r'name="viewport" content="[^"]*viewport-fit=cover')
         # A small favicon doesn't stand in (it would be a blur); a big PNG one does; an uploaded app icon wins.
         def png(w):
             return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + w.to_bytes(4, "big") * 2 + b"\x08\x06\x00\x00\x00" + b"\x00" * 40

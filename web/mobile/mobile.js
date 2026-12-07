@@ -11,7 +11,7 @@ function axdioMobile() {
 'use strict';
 const {
   UI, libItems,
-  IOS, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE, byId, $$, esc, norm, clamp, fmt, nf,
+  IOS, STANDALONE, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE, byId, $$, esc, norm, clamp, fmt, nf,
   count, ic, EQB, debounce, uniq, now, setUse, collator,
   haptic, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, QUALITIES, setQuality,
@@ -1068,7 +1068,7 @@ VIEWS.settings = pg => {
   h += `<div class="set-sec">About</div>`
     + setRow({ act: 'rename-device', title: 'Device name', sub: 'How this phone appears in Connect', val: Connect.name })
     + setRow({ title: 'Library', val: `${nf(L.tracks.length)} songs` })
-    + setRow({ title: 'Version', val: `Axdio ${SITE.app_version || '—'}` })
+    + setRow({ act: 'screen-info', title: 'Version', val: `Axdio ${SITE.app_version || '—'}` })
     + setRow({ act: 'desktop-site', title: 'Switch to desktop site', chev: true });
   if (U.token) h += `<div class="sheet-foot" style="padding-top:28px"><button class="btn light" data-act="logout">Log out</button></div>`;
   h += `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`;
@@ -2442,6 +2442,7 @@ el.qBody.addEventListener('click', e => {
    12. Actions, gestures, Connect & boot
    ====================================================================== */
 const ACT = {
+  'screen-info': () => vpInfo(),
   'install-app': async () => { if (await installApp() === 'ios') iosGuideSheet(); },
   'app-banner-close': b => { LS.setRaw(APP_BANNER, String(Date.now())); const x = b.closest('.app-banner'); if (x) x.remove(); },
   back: goBack,
@@ -2638,6 +2639,54 @@ if (touchScreen) {
     if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0);
   }, 60));
 }
+// iPhone/iPad Home Screen app: with the see-through status bar, WebKit can lay the app out one status-bar height
+// shorter than the screen (the page's box ends ~59 px above the bottom edge on an iPhone 14 Pro Max), so the tab bar
+// floated above a blank band. Measure where the page's box really ends against the screen and let the full-screen
+// layers reach down by the difference (--vpx in mobile.css). Safari tabs, Android and computers get 0.
+const VP = { probe: null, px: 0 };
+function vpProbe() {
+  if (!VP.probe) {
+    VP.probe = document.createElement('div');
+    VP.probe.setAttribute('aria-hidden', 'true');
+    VP.probe.style.cssText = 'position:fixed;left:0;right:0;top:0;bottom:0;visibility:hidden;pointer-events:none;z-index:-1;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)';
+    document.body.appendChild(VP.probe);
+  }
+  const r = VP.probe.getBoundingClientRect(), cs = getComputedStyle(VP.probe);
+  const land = matchMedia('(orientation: landscape)').matches;
+  const sw = screen.width || 0, sh = screen.height || 0;
+  const screenH = land ? Math.min(sw, sh) : Math.max(sw, sh);
+  return { boxH: Math.round(r.bottom), screenH, innerH: window.innerHeight, vvH: window.visualViewport ? Math.round(visualViewport.height) : null,
+    clientH: document.documentElement.clientHeight, sat: parseFloat(cs.paddingTop) || 0, sab: parseFloat(cs.paddingBottom) || 0, land };
+}
+function vpFix() {
+  if (!(IOS && STANDALONE) || document.body.classList.contains('kb')) return;
+  const m = vpProbe(), gap = m.screenH - m.boxH;
+  // Only the known shortfall: one status bar (the top safe area) missing at the bottom. Anything else (split view,
+  // Stage Manager, a window smaller than the screen) is left alone.
+  const px = gap > 1 && gap <= 80 && Math.abs(gap - m.sat) <= 6 ? gap : 0;
+  if (px !== VP.px) { VP.px = px; document.documentElement.style.setProperty('--vpx', px + 'px'); }
+  if (VP.info) vpInfo(true);
+}
+if (IOS && STANDALONE) {
+  const again = () => { vpFix(); setTimeout(vpFix, 350); };
+  again(); window.addEventListener('load', again); window.addEventListener('resize', again);
+  window.addEventListener('orientationchange', again); window.addEventListener('pageshow', again);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
+}
+// Screen numbers for checking this on a phone: tap Version in Settings, or open the player with ?debug=vp.
+function vpInfo(refresh) {
+  if (refresh && !VP.info) return;
+  if (!refresh && VP.info) { VP.info.remove(); VP.info = null; return; }
+  const m = vpProbe();
+  if (!VP.info) {
+    VP.info = document.createElement('pre');
+    VP.info.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(var(--sat) + 12px);z-index:100000;margin:0;padding:12px 14px;border-radius:8px;background:#f2f2f2;color:#000;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text';
+    VP.info.addEventListener('click', () => vpInfo());
+    document.body.appendChild(VP.info);
+  }
+  VP.info.textContent = `Screen check (tap to close)\nscreen ${screen.width} x ${screen.height}${m.land ? ', sideways' : ''}\nwindow ${window.innerWidth} x ${m.innerH}, visible ${m.vvH}, page ${m.clientH}\npage box ends at ${m.boxH} of ${m.screenH}\nsafe area top ${m.sat}, bottom ${m.sab}\nHome Screen app ${STANDALONE ? 'yes' : 'no'}, iPhone/iPad ${IOS ? 'yes' : 'no'}\nstretched by ${VP.px} px\nAxdio ${SITE.app_version || ''}`;
+}
+if (/[?&]debug=vp\b/.test(location.search)) setTimeout(() => vpInfo(), 800);
 const PRESSABLE = '.trk[data-t], .row[data-k], .card[data-k], .qt[data-k], .top-res[data-k]';
 document.addEventListener('touchstart', e => {
   if (e.touches.length > 1) return;
