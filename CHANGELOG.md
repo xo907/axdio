@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.43.1
+
+- **iPhone and iPad: the tab bar sits at the bottom.** In the phone player, the empty strip under the bottom navigation (left for the home indicator) is mostly gone, so the tab bar sits low like an iPhone app's own, with the mini player and messages following it down. Phones without a home indicator are unchanged.
+
 ## 2.43.0
 
 - **The phone player works better with a screen reader and keyboard.** The bottom bar is announced as the main navigation and says which page you're on; the mini player's buttons (like, play, devices) are no longer hidden inside one big "Open Now Playing" button; rows of albums and artists on Home can be scrolled from the keyboard; and Space or Enter on a focused button presses that button instead of pausing the music.
