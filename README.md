@@ -120,7 +120,7 @@ Axdio server and picks up new features when the server updates. Its source is in
 
 ## Android app
 
-**Axdio for Android** plays your server's music in a native app, with downloads, lyrics, lock screen controls and a home
+**Axdio for Android** plays your server's music in a native app, with downloads, lyrics, lock screen controls (with a like button) and a home
 screen widget (from 1.5.0: hold an empty spot on the home screen, choose Widgets, then Axdio) and end-to-end encrypted
 private messages (from 1.7.0: the Messages button at the top of Home; from 1.8.0 the pencil there starts a chat or a
 group, and the picture and microphone buttons send photos, videos and voice messages; a chat's menu starts a secret chat, and the

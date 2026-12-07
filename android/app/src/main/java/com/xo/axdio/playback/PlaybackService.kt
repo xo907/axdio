@@ -24,6 +24,9 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.CommandButton
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.SettableFuture
@@ -106,6 +109,7 @@ class PlaybackService : MediaLibraryService() {
             }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 if (item != null && player.playWhenReady) app.repo.recordPlay(item.mediaId)   // counts in History, Rewind and charts
+                showLike()
                 matchVolume()
                 // The next songs up, when they're from a source: the next one saved by the server ahead of time (it then
                 // starts at once, seeking included), the one after that looked up.
@@ -127,6 +131,18 @@ class PlaybackService : MediaLibraryService() {
         val bitmaps = CacheBitmapLoader(DataSourceBitmapLoader(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()), upstream))
         // A library session: Android Auto, car screens and other media browsers can look through the library too (see Browse.kt).
         session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
+                // Every controller (the notification, lock screen, car, watch) may use the like button.
+                override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+                    MediaSession.ConnectionResult.AcceptedResultBuilder(s)
+                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(LIKE).build())
+                        .setCustomLayout(likeLayout())
+                        .build()
+                override fun onCustomCommand(s: MediaSession, c: MediaSession.ControllerInfo, cmd: SessionCommand, args: android.os.Bundle): ListenableFuture<SessionResult> {
+                    if (cmd.customAction != LIKE.customAction) return super.onCustomCommand(s, c, cmd, args)
+                    player.currentMediaItem?.mediaId?.let { app.repo.toggleLike(it) }
+                    showLike()
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 // Android asks to resume (the play button of headphones or the car, the media controls) after the app was closed.
                 override fun onPlaybackResumption(s: MediaSession, c: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     val saved = savedQueue() ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
@@ -172,6 +188,9 @@ class PlaybackService : MediaLibraryService() {
         }
         main.postDelayed(keepPosition, 15_000)
         scope.launch { app.sound.settings.collect { matchVolume() } }   // turning it on or off applies at once
+        // A like from the app, the widget or another device turns the notification's heart too.
+        scope.launch { app.repo.user.collect { showLike() } }
+        scope.launch { app.repo.sources.likes.collect { showLike() } }
         com.xo.axdio.widget.Widget.attach(player)   // the home screen widget
         Connect.start(player, ::resolve)          // the account's other devices see this phone, and can control it
     }
@@ -205,6 +224,27 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    // --- The like button in the notification, on the lock screen and in the car ---
+    private fun likeLayout(): List<CommandButton> {
+        val rel = if (::player.isInitialized) player.currentMediaItem?.mediaId else null
+        if (rel == null || app.prefs.guest || !app.prefs.signedIn) return emptyList()
+        val on = app.repo.isLiked(rel)
+        return listOf(CommandButton.Builder(if (on) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+            .setCustomIconResId(if (on) R.drawable.widget_liked else R.drawable.widget_like)
+            .setDisplayName(if (on) "Remove from Liked Songs" else "Add to Liked Songs")
+            .setSessionCommand(LIKE)
+            .build())
+    }
+    private var shownLike: Pair<String?, Boolean>? = null
+    private fun showLike() {
+        val s = session ?: return
+        val rel = player.currentMediaItem?.mediaId
+        val now = rel to (rel != null && !app.prefs.guest && app.prefs.signedIn && app.repo.isLiked(rel))
+        if (now == shownLike) return
+        shownLike = now
+        s.setCustomLayout(likeLayout())
+    }
+
     // The song's level (matched volume) times the alarm's fade-in (1 when no alarm is going off).
     private var level = 1f
     private fun setLevel(v: Float) { level = v; applyVolume() }
@@ -212,6 +252,7 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private var instance: PlaybackService? = null
+        private val LIKE = SessionCommand("com.xo.axdio.LIKE", android.os.Bundle.EMPTY)
         /** The alarm's gentle start (0..1), set while it fades the music in; see alarm/WakeUp.kt. */
         var alarmGain = 1f
             set(v) { field = v.coerceIn(0f, 1f); instance?.applyVolume() }
