@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.46.1
 
 - **Liked Songs is newest first again, everywhere.** Songs you like now always go to the top of Liked Songs, in the order you liked them, on the computer, on the phone, in the Android app and in Subsonic apps. Before, a like made on one device could land somewhere in the middle on another, External songs liked before they were in your library always sat on top, and Subsonic apps got Liked Songs in a random order. Axdio now remembers when each song was liked (an External song keeps the time you liked it once it arrives in your library), and Subsonic apps get that date as the song's "starred" date. The sort that does this is now called **Recently liked**. Songs liked before this update keep their old order, below the new ones.
 
