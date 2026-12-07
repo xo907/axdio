@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.43.2
 
 - **On an iPhone, Axdio from the Home Screen now fills the whole screen.** iOS could lay the app out one status bar's height shorter than the screen, leaving the bottom bar floating above an empty strip. Axdio now notices this and stretches the app to the bottom edge, with the bar's icons just above the home indicator (the extra space 2.43.1 took out from under the icons is back). In Safari, on Android and on computers nothing changes.
 - **On an iPad, the player reaches the bottom of the screen too**, with the player bar just above the home indicator instead of above a black band.
