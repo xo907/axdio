@@ -1128,3 +1128,34 @@ body.book .seek .wv { opacity: 0; }
 .te-rows span:last-child { word-break: break-word; }
 .te-rows i { color: var(--text-3); }
 @media (prefers-reduced-motion: reduce) { .te-over { transition: none; } }
+/* Lyrics sync (admins): lyrics typed in, then each line timed while the song plays */
+.lyr-view { position: relative; }
+.lyr-edit { position: absolute; top: 20px; right: 48px; background: rgba(0,0,0,.25); color: #fff; }
+.modal:has(.ls) { width: min(640px, 100%); }
+.ls-sub { margin: -12px 0 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-sub span { color: var(--text-2); font-weight: 500; }
+.modal .ls-help { font-size: 13px; color: var(--text-2); margin: 12px 0 0; line-height: 1.5; }
+.ls-help kbd { font: 700 11px var(--font); background: var(--elev-3); border-radius: 4px; padding: 2px 6px; }
+.modal .ls > .ls-help:first-child { margin: 0 0 12px; }
+.ls-ta { min-height: 320px; resize: vertical; font: 15px/1.6 var(--font); }
+.ls-btns { display: flex; justify-content: flex-end; gap: 12px; margin-top: 18px; }
+.ls-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ls-sk { font-size: 13px; font-weight: 700; color: var(--text-2); padding: 6px 8px; border-radius: 4px; }
+.ls-sk:hover { color: #fff; background: var(--hover-2); }
+.ls-pp { width: 36px; height: 36px; border-radius: 50%; background: #fff; color: #000; display: grid; place-items: center; }
+.ls-pp:hover { transform: scale(1.05); }
+.ls-time { margin-left: 8px; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 64px; }
+.ls-count { margin-left: auto; font-size: 13px; color: var(--text-2); }
+.ls-lines { height: min(380px, 46vh); overflow-y: auto; background: var(--panel); border-radius: 6px; padding: 6px 0; }
+.ls-row { display: flex; gap: 14px; width: 100%; text-align: left; padding: 7px 14px; font-size: 15px; color: var(--text-2); border-left: 3px solid transparent; }
+.ls-row:hover { background: var(--hover); color: #fff; }
+.ls-row.timed { color: var(--text); }
+.ls-row.on { color: #fff; font-weight: 700; }
+.ls-row.next { border-left-color: #fff; background: var(--hover-2); color: #fff; }
+.ls-t { flex: 0 0 56px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; padding-top: 1px; }
+.ls-row.timed .ls-t { color: var(--text-2); }
+.ls-x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ls-tools { display: flex; gap: 18px; flex-wrap: wrap; }
+.ls-tools .ep-link { margin-top: 12px; }
+.ls .form-err:empty { display: none; }
+.ls-tap:disabled { opacity: .5; cursor: default; }

@@ -723,10 +723,116 @@ def cover_response(rel_path, size=None):
 # Open Synced & Plain Lyrics Provider
 @app.route("/api/lyrics")
 def api_lyrics():
-    return (lyrics_for(request.args.get("artist", "").strip(), request.args.get("title", "").strip(), request.args.get("album", "").strip()))
+    return (lyrics_for(request.args.get("artist", "").strip(), request.args.get("title", "").strip(), request.args.get("album", "").strip(),
+                       rel=request.args.get("path", "")))
 
-def lyrics_for(artist, title, album=""):
-    """{"synced": LRC text or None, "plain": text or None}, cached in config/lyrics."""
+# --- OWN LYRICS: a song's lyrics file (song.lrc next to it, as the lyrics scanner and other apps keep them), or lyrics
+# synced in the player that couldn't be written there (a read-only music folder) in config/lyrics_local. Those come
+# before LRCLIB. Only songs in the library are looked up, so `path` can't reach other files.
+LYRICS_LOCAL_DIR = CONFIG_DIR / "lyrics_local"
+LYRICS_MAX_BYTES = 200 * 1024
+_LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+_LRC_META_RE = re.compile(r"^\s*\[[a-z#]+:[^\]]*\]\s*$", re.I)
+
+def _lyrics_rel(rel):
+    """`rel` when it is a song of this server's own library (not another server's, a source's), else None."""
+    rel = str(rel or "")
+    if not rel or FED_REMOTE_RE.match(rel) or is_source_path(rel): return None
+    with library_cache_lock: return rel if rel in library_cache_data else None
+
+def _lyrics_store_file(rel):
+    return LYRICS_LOCAL_DIR / (hashlib.sha1(rel.encode("utf-8", "surrogatepass")).hexdigest() + ".json")
+
+def _lyrics_payload(text):
+    """{"synced", "plain"} from the text of a lyrics file: synced when it has timestamps."""
+    text = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if _LRC_TIME_RE.search(text):
+        plain = "\n".join(_LRC_TIME_RE.sub("", l).strip() for l in text.split("\n") if not _LRC_META_RE.match(l)).strip()
+        return {"synced": text, "plain": plain or None}
+    plain = "\n".join(l.rstrip() for l in text.split("\n") if not _LRC_META_RE.match(l)).strip()
+    return {"synced": None, "plain": plain} if plain else None
+
+def own_lyrics(rel):
+    """(text, where) of a library song's own lyrics: "store" (synced in the player) or "file" (song.lrc), or (None, None)."""
+    rel = _lyrics_rel(rel)
+    if not rel: return None, None
+    try:
+        d = json.loads(_lyrics_store_file(rel).read_text(encoding="utf-8"))
+        if d.get("rel") == rel and str(d.get("text") or "").strip(): return str(d["text"]).strip(), "store"
+    except (OSError, ValueError, AttributeError): pass
+    lrc = (Path(get_real_music_dir()) / rel).with_suffix(".lrc")
+    try:
+        if lrc.is_file() and lrc.stat().st_size <= LYRICS_MAX_BYTES:
+            text = lrc.read_bytes().decode("utf-8-sig", errors="replace")
+            if text.strip(): return text.strip(), "file"
+    except OSError: pass
+    return None, None
+
+def lyrics_editor_allowed(user):
+    c = cfg()
+    return bool(c.get("feature_lyrics", True) and c.get("feature_lyrics_editor", True)) and _radio_admin(user)
+
+def _clean_lrc(text):
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    text = "".join(ch for ch in text if ch in "\n\t" or ord(ch) >= 32 and ord(ch) != 127)
+    lines = [l.rstrip() for l in text.split("\n")]
+    while lines and not lines[-1]: lines.pop()
+    while lines and not lines[0]: lines.pop(0)
+    return "\n".join(lines)
+
+def save_own_lyrics(rel, text):
+    """Writes a song's lyrics next to it as song.lrc, or into Axdio's own store when the music folder can't be written.
+    An empty text takes them off (both places). Returns where they went: "file", "store" or None (taken off)."""
+    store, lrc = _lyrics_store_file(rel), (Path(get_real_music_dir()) / rel).with_suffix(".lrc")
+    if not text:
+        store.unlink(missing_ok=True)
+        try: lrc.unlink(missing_ok=True)
+        except OSError: pass
+        return None
+    data = (text + "\n").encode("utf-8")
+    tmp = lrc.with_name(f".{lrc.name}.{uuid.uuid4().hex[:6]}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, lrc)
+        store.unlink(missing_ok=True)
+        return "file"
+    except OSError:
+        try: tmp.unlink(missing_ok=True)
+        except OSError: pass
+    LYRICS_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    _save_json_file(store, {"rel": rel, "text": text, "at": time.time()})
+    return "store"
+
+@app.route("/api/lyrics/save", methods=["POST"])
+def api_lyrics_save():
+    """{path, lrc}: an admin's synced (or plain) lyrics for a song; lrc "" takes them off (Undo of a first save).
+    Answers with where they went and the song's own lyrics before, so the player can undo."""
+    u = get_current_user()
+    if not lyrics_editor_allowed(u): return jsonify({"error": "Only admins can change lyrics."}), 403
+    d = _json()
+    rel = _lyrics_rel(d.get("path"))
+    if not rel: return jsonify({"error": "This song isn't in the library (any more)."}), 400
+    text = d.get("lrc")
+    if not isinstance(text, str): return jsonify({"error": "Add the lyrics first."}), 400
+    if text.strip() == "" and text != "": return jsonify({"error": "Add the lyrics first."}), 400
+    text = _clean_lrc(text)
+    if len(text.encode("utf-8")) > LYRICS_MAX_BYTES: return jsonify({"error": "These lyrics are too long."}), 400
+    if text and storage_refuse(): return storage_refuse()
+    if text and not _lyrics_payload(text): return jsonify({"error": "Add the lyrics first."}), 400
+    before, _ = own_lyrics(rel)
+    if (before or "") == text: return jsonify({"ok": True, "where": None, "previous": before, "unchanged": True})
+    where = save_own_lyrics(rel, text)
+    with library_cache_lock: name = (library_cache_data.get(rel) or {}).get("title") or Path(rel).stem
+    activity("library", f"{'Took off' if not text else 'Saved'} the lyrics of “{name}”", u)
+    return jsonify({"ok": True, "where": where, "previous": before})
+
+def lyrics_for(artist, title, album="", rel=None):
+    """{"synced": LRC text or None, "plain": text or None}: the song's own lyrics (see OWN LYRICS) when it has them,
+    else from LRCLIB, cached in config/lyrics."""
+    if rel:
+        own, where = own_lyrics(rel)
+        p = _lyrics_payload(own) if own else None
+        if p: return dict(p, own=where)
     if not artist or not title:
         return {"synced": None, "plain": None}
 
@@ -3157,7 +3263,7 @@ def _keep_old_cover(fid, data):
 def api_tag_editor():
     """GET: may this listener edit tags? POST {rels}: the songs' tags as the editor shows them."""
     u = get_current_user()
-    if request.method == "GET": return jsonify({"can_edit": tag_editor_allowed(u)})
+    if request.method == "GET": return jsonify({"can_edit": tag_editor_allowed(u), "can_lyrics": lyrics_editor_allowed(u)})
     if not tag_editor_allowed(u): return jsonify({"error": "Only admins can edit tags."}), 403
     try: rels = _tag_edit_rels(_json())
     except ValueError as ex: return jsonify({"error": str(ex)}), 400
@@ -4576,7 +4682,7 @@ ADMIN_SCHEMA = [
          "help": "Inserted into every app page, e.g. a self-hosted analytics snippet (Plausible, Umami). Not added to the admin panel."},
     ]},
     {"id": "features", "title": "Features", "fields": [
-        {"key": "feature_lyrics", "type": "bool", "label": "Lyrics", "default": True, "help": "Synced lyrics from LRCLIB."},
+        {"key": "feature_lyrics", "type": "bool", "label": "Lyrics", "default": True, "help": "Synced lyrics: the songs' own .lrc files first, then LRCLIB."},
         {"key": "feature_offline", "type": "bool", "label": "Downloads to devices", "default": True, "help": "Listeners can save songs for offline listening."},
         {"key": "feature_connect", "type": "bool", "label": "Connect", "default": True, "help": "See other devices and move playback between them."},
         {"key": "feature_sharing", "type": "bool", "label": "Sharing", "default": True,
@@ -4641,6 +4747,8 @@ ADMIN_SCHEMA = [
          "help": "Listeners can browse the music folder the way it's arranged on disk (Search → Folders), next to browsing by genre and decade. Turn it off if the folders are untidy or say more than the tags do."},
         {"key": "feature_tag_editor", "type": "bool", "label": "Edit tags in the player", "default": True,
          "help": "Admins can change a song's or an album's title, artists, album, year, genre, numbers and cover from the player (Edit details in a song's or album's menu). Changes are written into the music files; each can be undone."},
+        {"key": "feature_lyrics_editor", "type": "bool", "label": "Sync lyrics in the player", "default": True,
+         "help": "Admins can add a song's lyrics and time them line by line while it plays (Sync lyrics in a song's menu or in the lyrics view). They are saved as a .lrc file next to the song, or in Axdio's settings folder if the music folder is read-only."},
         {"key": "feature_subsonic", "type": "bool", "label": "Subsonic apps", "default": True,
          "help": "Lets listeners use Subsonic-compatible apps (Symfonium, Feishin, DSub, Substreamer…) with an app password from their Settings. The API lives at /rest."},
         {"key": "feature_scrobbling", "type": "bool", "label": "Scrobbling", "default": True,
@@ -7018,7 +7126,7 @@ def ss_lyrics_by_id(user):
     t = lib["songs"][sid]["t"]
     if not cfg().get("feature_lyrics", True): return ss_response({"lyricsList": {"structuredLyrics": []}})
     artist = t.get("display_artist") or t.get("artist") or ""
-    d = lyrics_for(artist, t.get("title") or "", t.get("album") or "")
+    d = lyrics_for(artist, t.get("title") or "", t.get("album") or "", rel=t.get("rel_path"))
     out = []
     if d.get("synced"):
         lines = []

@@ -8,7 +8,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 
 **Listening**
 - Desktop and mobile web apps you can install to the home screen, with gapless playback, crossfade, EQ, volume boost and normalization
-- Synced lyrics, a queue, a sleep timer, radio and mixes built from your library, and search
+- Synced lyrics (from your own .lrc files first, then LRCLIB), a queue, a sleep timer, radio and mixes built from your library, and search
 - A waveform seek bar: the song's shape, its loud and quiet parts, drawn in the seek bar with the played part filled in
 - Liked songs, playlists and history that sync across devices; downloads for offline listening
 - Browse by genre, decade and folder: genre and decade pages with their albums, artists and songs, and the music folder the way it's organised on disk (admins can turn folders off)
@@ -53,6 +53,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
   - plugins: browse the **Plugin Store** (Axdio's own catalog, any you add, and plugins found on GitHub: categories, search, screenshots, READMEs, downloads checked against their catalog's checksum, any listed version installable), or install other people's additions from a link, a file or a folder; turn them off, update them automatically or all at once (with what changed in each), go back to the version they had before their last update, or remove them; plugin makers can check a plugin before publishing it.
 - A library scanner for FLAC, MP3, M4A/M4B/AAC, OGG/Opus and WAV, with cover art extraction
 - A tag editor for admins in the player: change a song's, a few songs' or a whole album's title, artists, album, album artist, year, genre, track and disc numbers and cover (FLAC, MP3, M4A/M4B, Ogg, Opus and WAV). It shows what will change before writing anything, and every change can be undone, the old cover included (it's kept for a day). Admins can turn it off under **Features**
+- A lyrics sync tool for admins: type or paste a song's lyrics, then time each line by tapping (or pressing Space) as it's sung while the song plays, on a computer or a phone. Saved as a .lrc file next to the song (or in Axdio's settings when the music folder is read-only), so the web player, the Android app and Subsonic apps all show them; Undo puts the old lyrics back. Admins can turn it off under **Features**
 - Tools: a library audit that fingerprints songs against their tags and rewrites wrong ones, a fixer for titles and tags ("NERO - 2808" by NERO becomes "2808") that works on a folder, a song or chosen artists, a duplicate finder that keeps the best copy and moves it into its album, and fixers for metadata and lyrics. Whatever deletes or replaces files says so and asks first: Axdio keeps no copies, so its disk doesn't fill up
 - One small container: gunicorn, SQLite for accounts, a health check, and a non-root user
 - Optional Prometheus metrics at `/metrics` (set a token under **Security**)

@@ -2277,7 +2277,7 @@ const TagEdit = {
   ONE: new Set(['title', 'tracknumber']),          // changed one song at a time
   async check() {
     if (!U.token) { this.can = false; return; }
-    try { this.can = !!(await api('/api/tags/editor')).can_edit; } catch (e) { /* offline: as before */ }
+    try { const d = await api('/api/tags/editor'); this.can = !!d.can_edit; LyrSync.can = !!d.can_lyrics; } catch (e) { /* offline: as before */ }
   },
   // Songs the editor can open: the library's own (not another server's, a source's or a station).
   rels(ids) { return ids.map(id => L.tracks[id]).filter(t => t && !t.ext && !t.src && !t.radio && t.rel[0] !== '@').map(t => t.rel); },
@@ -2315,7 +2315,201 @@ const TagEdit = {
     return d;
   },
 };
-SIGNOUT.push(() => { TagEdit.can = false; });
+SIGNOUT.push(() => { TagEdit.can = false; LyrSync.can = false; });
+
+/* Lyrics sync (admins): type or paste a song's lyrics, then time each line by tapping as it starts while the song plays
+   in this player. Saved as the song's .lrc file (or in the server's own store), which then comes before LRCLIB.
+   The platforms put LyrSync.mount() into a dialog (desktop) or a full-screen sheet (mobile). */
+const LyrSync = {
+  can: false,
+  drafts: new Map(),       // rel → lines, so closing the tool by accident doesn't lose the timing
+  ok(t) { return this.can && feat('lyrics') && !!t && !t.ext && !t.src && !t.radio && t.rel[0] !== '@'; },
+  stamp(s) { s = Math.max(0, s); const m = Math.floor(s / 60), c = Math.round((s - m * 60) * 100); const x = Math.min(5999, c); return `${String(m).padStart(2, '0')}:${String(Math.floor(x / 100)).padStart(2, '0')}.${String(x % 100).padStart(2, '0')}`; },
+  show(s) { return s == null ? '–' : `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`; },
+  parse(d) {
+    const tag = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g, lines = [];
+    if (d && d.synced) {
+      String(d.synced).split(/\r?\n/).forEach(l => {
+        const text = l.replace(tag, '').trim();
+        for (const m of l.matchAll(tag)) lines.push({ t: +m[1] * 60 + +m[2] + (m[3] ? +m[3].padEnd(3, '0').slice(0, 3) / 1000 : 0), text: text || '♪' });
+      });
+      lines.sort((a, b) => a.t - b.t);
+      if (lines.length) return { lines, synced: true };
+    }
+    const plain = d && (d.plain || '');
+    return { lines: this.split(plain), synced: false };
+  },
+  split(text) { return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 2000).map(text => ({ t: null, text })); },
+  lrc(t, lines) {
+    const head = [['ar', t.artist], ['ti', t.title], ['al', (albumOf(t) || {}).title]].filter(([, v]) => v).map(([k, v]) => `[${k}:${String(v).replace(/[\[\]\n]/g, '')}]`);
+    return head.concat(lines.map(l => `[${this.stamp(l.t)}]${l.text === '♪' ? '' : l.text}`)).join('\n');
+  },
+  async read(t) {
+    const q = new URLSearchParams({ artist: artistOf(t).name, title: t.title, album: albumOf(t).name, path: t.rel });
+    return this.parse(await (await fetch('/api/lyrics?' + q)).json());
+  },
+  async save(t, text) {
+    const d = await api('/api/lyrics/save', { path: t.rel, lrc: text });
+    this.drafts.delete(t.rel);
+    const c = curTrack();
+    if (c && c.rel === t.rel) { LY.rel = null; loadLyrics(c); LY.rel = c.rel; }
+    return d;
+  },
+  // The tool inside `box`. o.keys: keyboard shortcuts (desktop). o.close() closes its dialog; o.toast(text, {action, onAction}) shows a message.
+  // Returns a function that stops it (call it when the dialog closes).
+  mount(box, t, o) {
+    const st = { lines: [], cur: 0, mode: 'load', raf: 0, shown: -2, keys: null, busy: false };
+    const err = m => { const e = box.querySelector('.ls-err'); if (e) e.textContent = m || ''; };
+    const here = () => { const c = curTrack(); return !!c && c.rel === t.rel; };
+    const timed = () => st.lines.filter(l => l.t != null).length;
+    const keep = () => { if (st.lines.length) this.drafts.set(t.rel, st.lines.map(l => ({ ...l }))); };
+    const ensure = () => {
+      if (Remote.on) { err('This song is playing on another device. Play it on this one to time the lyrics.'); return false; }
+      if (!here()) { playTrackAlone(t.id); return false; }
+      return true;
+    };
+    const textMode = () => {
+      st.mode = 'text';
+      box.innerHTML = `<div class="ls"><p class="ls-help">Type or paste the lyrics, one line for each line that's sung. A line with only ♪ marks a break with no singing.</p>`
+        + `<textarea class="field ls-ta" data-drag spellcheck="false" aria-label="Lyrics" placeholder="The lyrics, line by line"></textarea><div class="form-err ls-err" role="alert"></div>`
+        + `<div class="ls-btns"><button type="button" class="btn ghost" data-ls="plain">Save without timing</button><button type="button" class="btn light" data-ls="sync">Time the lines</button></div></div>`;
+      const ta = box.querySelector('.ls-ta');
+      ta.value = st.lines.map(l => l.text).join('\n');
+      ta.focus();
+    };
+    const fromText = () => {
+      const ta = box.querySelector('.ls-ta'); if (!ta) return true;
+      const old = st.lines, next = this.split(ta.value);
+      // Lines that stayed the same (in the same place) keep their time.
+      next.forEach((l, i) => { if (old[i] && old[i].text === l.text) l.t = old[i].t; });
+      st.lines = next;
+      return next.length > 0;
+    };
+    const row = (l, i) => `<button type="button" class="ls-row${l.t != null ? ' timed' : ''}" data-i="${i}"><span class="ls-t">${this.show(l.t)}</span><span class="ls-x">${esc(l.text)}</span></button>`;
+    const syncMode = () => {
+      st.mode = 'sync'; st.shown = -2;
+      box.innerHTML = `<div class="ls"><div class="ls-bar"><button type="button" class="ls-sk" data-ls="back" aria-label="Back 5 seconds">−5 s</button>`
+        + `<button type="button" class="ls-pp" data-ls="pp" aria-label="Play">${ic('play')}</button><button type="button" class="ls-sk" data-ls="fwd" aria-label="Forward 5 seconds">+5 s</button>`
+        + `<span class="ls-time">0:00.0</span><span class="ls-count"></span></div>`
+        + `<div class="ls-lines" data-drag>${st.lines.map(row).join('')}</div>`
+        + `<p class="ls-help">Play the song and ${o.keys ? 'press <kbd>Space</kbd> or <b>Time this line</b>' : 'tap <b>Time this line</b>'} as each line starts. ${o.keys ? '<kbd>Backspace</kbd> takes the last time off, <kbd>↑</kbd> <kbd>↓</kbd> choose the line, <kbd>←</kbd> <kbd>→</kbd> skip 5 seconds. ' : ''}Choose a line to time it again from there.</p>`
+        + `<div class="ls-tools"><button type="button" class="ep-link" data-ls="earlier">0.1 s earlier</button><button type="button" class="ep-link" data-ls="later">0.1 s later</button><button type="button" class="ep-link" data-ls="undo">Undo time</button><button type="button" class="ep-link" data-ls="edit">Edit text</button></div>`
+        + `<div class="form-err ls-err" role="alert"></div>`
+        + `<div class="ls-btns"><button type="button" class="btn ghost" data-ls="save">Save</button><button type="button" class="btn light ls-tap" data-ls="tap">Time this line</button></div></div>`;
+      mark(true);
+    };
+    // Which line is next to time, which one plays now (from the times so far), and the clock.
+    const mark = scroll => {
+      const rows = box.querySelectorAll('.ls-row');
+      rows.forEach((r, i) => { r.classList.toggle('next', i === st.cur); r.classList.toggle('timed', st.lines[i].t != null); r.querySelector('.ls-t').textContent = this.show(st.lines[i].t); });
+      const n = timed(), c = box.querySelector('.ls-count');
+      if (c) c.textContent = st.cur >= st.lines.length ? (n === st.lines.length ? 'Every line is timed' : `${n} of ${st.lines.length} lines timed`) : `${n} of ${st.lines.length} lines timed`;
+      const tap = box.querySelector('[data-ls="tap"]'); if (tap) tap.disabled = st.cur >= st.lines.length;
+      const r = rows[Math.min(st.cur, rows.length - 1)];
+      if (scroll && r) { const L_ = box.querySelector('.ls-lines'); L_.scrollTop = Math.max(0, r.offsetTop - L_.offsetTop - L_.clientHeight * .4); }
+    };
+    const tick = () => {
+      st.raf = requestAnimationFrame(tick);
+      if (st.mode !== 'sync') return;
+      const on = here(), now_ = on ? curTime() : 0, playing = on && isPlaying();
+      const tm = box.querySelector('.ls-time'); if (tm) tm.textContent = on ? this.show(now_) : 'Not playing';
+      const pp = box.querySelector('.ls-pp');
+      if (pp && pp.dataset.on !== String(playing)) { pp.dataset.on = playing; pp.innerHTML = ic(playing ? 'pause' : 'play'); pp.setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
+      let k = -1;
+      if (on) st.lines.forEach((l, i) => { if (l.t != null && l.t <= now_ + .05 && (k < 0 || l.t >= st.lines[k].t)) k = i; });
+      if (k !== st.shown) { st.shown = k; box.querySelectorAll('.ls-row').forEach((r, i) => r.classList.toggle('on', i === k)); }
+    };
+    const tap = () => {
+      if (st.cur >= st.lines.length || !ensure()) return;
+      if (!isPlaying()) { play(); return; }
+      err('');
+      st.lines[st.cur].t = Math.round(curTime() * 100) / 100;
+      st.cur++; keep(); mark(true);
+    };
+    const undo = () => {
+      if (st.cur <= 0) return;
+      st.cur--;
+      const was = st.lines[st.cur].t; st.lines[st.cur].t = null;
+      if (was != null && here()) seek(Math.max(0, was - 3));
+      keep(); mark(true);
+    };
+    const nudge = d => {
+      const i = Math.min(st.cur, st.lines.length) - 1, l = st.lines[i];
+      if (!l || l.t == null) { err('Time a line first.'); return; }
+      l.t = Math.max(0, Math.round((l.t + d) * 100) / 100); err(''); keep(); mark(false);
+    };
+    const pick = i => {
+      if (i < 0 || i > st.lines.length) return;
+      st.cur = i; err('');
+      const l = st.lines[i], before = st.lines[i - 1];
+      const at = l && l.t != null ? l.t - 2 : before && before.t != null ? before.t - 1 : null;
+      if (at != null && here()) seek(Math.max(0, at));
+      mark(true);
+    };
+    const save = async lines => {
+      if (st.busy) return;
+      let text;
+      if (lines) {
+        const left = lines.filter(l => l.t == null).length;
+        if (left) { err(`${count(left, 'line')} ${left === 1 ? "isn't" : "aren't"} timed yet. Time ${left === 1 ? 'it' : 'them'}, or save the lyrics without timing (Edit text).`); return; }
+        const bad = lines.findIndex((l, i) => i && l.t < lines[i - 1].t);
+        if (bad > 0) { err(`“${lines[bad].text}” is timed before the line above it. Choose it and time it again.`); pick(bad); return; }
+        text = this.lrc(t, lines);
+      } else {
+        if (!fromText()) { err('Add the lyrics first.'); return; }
+        text = st.lines.map(l => l.text).join('\n');
+      }
+      st.busy = true; err('');
+      try {
+        const d = await this.save(t, text);
+        o.close();
+        const prev = d.previous || '';
+        o.toast(d.unchanged ? 'The lyrics were already like this' : d.where === 'store' ? 'Lyrics saved in Axdio (the music folder is read-only)' : 'Lyrics saved',
+          d.unchanged ? {} : { action: 'Undo', onAction: () => this.save(t, prev).then(() => o.toast(prev ? 'The old lyrics are back' : 'Lyrics taken off'), e => o.toast(e.message)) });
+      } catch (e) { err(e.message); st.busy = false; }
+    };
+    box.addEventListener('click', e => {
+      const r = e.target.closest('.ls-row'); if (r) { pick(+r.dataset.i); return; }
+      const b = e.target.closest('[data-ls]'); if (!b) return;
+      const a = b.dataset.ls;
+      if (a === 'sync') {
+        if (!fromText()) { err('Add the lyrics first.'); return; }
+        if (!timed()) st.cur = 0; else { const f = st.lines.findIndex(l => l.t == null); st.cur = f < 0 ? st.lines.length : f; }
+        keep(); syncMode();
+        if (ensure() && !timed()) { seek(0); }
+      }
+      else if (a === 'plain') save(null);
+      else if (a === 'edit') { keep(); textMode(); }
+      else if (a === 'tap') tap();
+      else if (a === 'undo') undo();
+      else if (a === 'earlier') nudge(-.1);
+      else if (a === 'later') nudge(.1);
+      else if (a === 'pp') { if (ensure()) isPlaying() ? pause() : play(); }
+      else if (a === 'back' || a === 'fwd') { if (ensure()) seek(Math.max(0, curTime() + (a === 'back' ? -5 : 5))); }
+      else if (a === 'save') save(st.lines);
+    });
+    st.keys = e => {
+      if (st.mode !== 'sync' || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input, textarea'))) return;
+      const k = e.key, act = { ' ': tap, Backspace: undo, ArrowUp: () => pick(Math.max(0, st.cur - 1)), ArrowDown: () => pick(Math.min(st.lines.length, st.cur + 1)),
+        ArrowLeft: () => { if (ensure()) seek(Math.max(0, curTime() - 5)); }, ArrowRight: () => { if (ensure()) seek(curTime() + 5); } }[k];
+      if (!act) return;
+      e.preventDefault(); e.stopPropagation(); act();
+    };
+    document.addEventListener('keydown', st.keys, true);
+    box.innerHTML = `<p class="muted">Reading the lyrics…</p>`;
+    (async () => {
+      const draft = this.drafts.get(t.rel);
+      if (draft) { st.lines = draft.map(l => ({ ...l })); const f = st.lines.findIndex(l => l.t == null); st.cur = f < 0 ? st.lines.length : f; syncMode(); return; }
+      let r = { lines: [], synced: false };
+      try { r = await this.read(t); } catch (e) { /* offline: start empty */ }
+      if (st.mode !== 'load') return;
+      st.lines = r.lines;
+      if (r.synced) { st.cur = st.lines.length; syncMode(); } else textMode();
+    })();
+    st.raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(st.raf); st.mode = 'gone'; document.removeEventListener('keydown', st.keys, true); };
+  },
+};
 
 /* Internet radio: stations everyone on the server can play (admins add them) and each listener's own. They play
    through the server (/api/radio/<id>/stream), which also reads out the song a station says is on. In the player a
@@ -3964,7 +4158,7 @@ window.AX = {
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
-  Smart, Radio, Book, TagEdit, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
+  Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,

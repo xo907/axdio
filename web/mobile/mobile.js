@@ -21,7 +21,7 @@ const {
   PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
@@ -1737,6 +1737,7 @@ function trackSheet(t, o = {}) {
     + si('share', 'share', 'Share')
     + (chatOn() ? si('send', 'send', 'Send to a friend') : '')
     + (TagEdit.ok([t.id]) ? si('tags', 'edit', 'Edit details') : '')
+    + (LyrSync.ok(t) ? si('lyrsync', 'mic', 'Sync lyrics') : '')
     + (o.player ? si('sleep', 'moon', 'Sleep timer', { note: sleepLabel() }) + si('eq', 'tune', 'Equalizer') : '')
     + acts.map((a, i) => si('px-' + i, a.icon, a.label)).join('')
     + '</div>';
@@ -1747,6 +1748,7 @@ function trackSheet(t, o = {}) {
     'pl-rm': (b, close) => { close(); if (o.cplId) { Collab.remove(o.cplId, [t.rel]); toast('Removed'); } else { removeFromPlaylist(o.plName, [t.rel]); toast(`Removed from ${o.plName}`); } },
     send: (b, close) => close().then(() => sendTo(attachTrack(t))),
     tags: (b, close) => close().then(() => tagEditSheet([t.id])),
+    lyrsync: (b, close) => close().then(() => lyricSyncSheet(t)),
     queue: (b, close) => { close(); addToQueue([t.id]); },
     next: (b, close) => { close(); addToQueue([t.id], true); },
     dl: (b, close) => { close(); if (dl === 'done') { Off.remove([t.rel]); toast('Removed from downloads'); } else if (dl === 'busy') Off.cancel([t.rel]); else { Off.enqueue([t.rel]); toast('Downloading'); } },
@@ -2041,6 +2043,13 @@ async function tagEditSheet(ids, al) {
     if (v === null) i.placeholder = 'Several values'; else i.value = v;
   }
   art();
+}
+// Lyrics sync (admins): the tool lives in core; this is its sheet. The song plays in this player while it's open.
+function lyricSyncSheet(t) {
+  let stop = null;
+  const sh = openSheet(`<div class="sheet-title">Sync lyrics</div><div class="sheet-body ls-sheet"><div class="ls-sub">${esc(t.title)} <span>· ${esc(t.artist)}</span></div><div class="ls-host"></div></div>`,
+    { onClose: () => { if (stop) stop(); } }, { tall: true });
+  stop = LyrSync.mount(sh.el.querySelector('.ls-host'), t, { close: () => sh.close(), toast });
 }
 function editProfileSheet() {
   const photos = feat('avatars');
@@ -2359,7 +2368,9 @@ let lyTouchedAt = 0;
 function renderLyrics() {
   const box = el.lyBody;
   box.classList.toggle('lyr-plain', !LY.synced);
-  box.innerHTML = LY.state === 'ok' ? LY.lines.map((l, i) => `<div class="ll" data-ly="${i}">${esc(l.text) || '&nbsp;'}</div>`).join('') : `<div class="lyr-msg">${esc(lyMsg())}</div>`;
+  const t = curTrack(), edit = t && LyrSync.ok(t) && LY.state !== 'loading'
+    ? `<button class="btn ghost lyr-edit" data-act="lyr-sync">${LY.state === 'ok' ? (LY.synced ? 'Sync lyrics' : 'Time these lyrics') : 'Add lyrics'}</button>` : '';
+  box.innerHTML = (LY.state === 'ok' ? LY.lines.map((l, i) => `<div class="ll" data-ly="${i}">${esc(l.text) || '&nbsp;'}</div>`).join('') : `<div class="lyr-msg">${esc(lyMsg())}</div>`) + edit;
   renderLyricsPeek();
 }
 function renderLyricsPeek() {
@@ -2459,6 +2470,7 @@ const ACT = {
   viz: () => { if (!window.AX.Vis) return; haptic(); window.AX.Vis.toggle(); fpViz(); toast(window.AX.Vis.on ? 'Visuals on' : 'Visuals off'); },
   'open-lyrics': () => openOverlay('lyrics'),
   'close-lyrics': () => closeOverlay('lyrics'),
+  'lyr-sync': () => { const t = curTrack(); if (t) lyricSyncSheet(t); },
   'open-queue': () => openOverlay('queue'),
   'party': () => afterLayers(() => openPage('party')),
   'party-join': b => window.AX.Party && window.AX.Party.join('', b.dataset.id),

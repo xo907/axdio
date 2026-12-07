@@ -5027,6 +5027,120 @@ class TestQuickSignIn(Social):
         self.assertIsNone(server.qr_matrix("x" * 300))
 
 
+class TestLyricsSync(Social):
+    """Admins time a song's lyrics in the player: saved as song.lrc (or in Axdio's store), read before LRCLIB."""
+    LRC = "[ar:Band]\n[ti:Song]\n[00:01.50]First line\n[00:04.00]Second line\n[00:07.25]"
+
+    def setUp(self):
+        super().setUp()
+        self.ha = self.user("lyradmin")
+        with server.users_lock: server.users_data["lyradmin"]["is_admin"] = True
+        self.hl = self.user("lyrlistener")
+        self.rel = "LyrSync/Album/01 - Song.flac"
+        self.p = MUSIC / self.rel
+        self.p.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=1",
+                        "-metadata", "title=Song", "-metadata", "artist=Band", str(self.p)], check=True)
+        server.refresh_library_entry(self.rel)
+        self.settings(feature_lyrics=True, feature_lyrics_editor=True)
+        self.offline = unittest.mock.patch.object(server.urllib.request, "urlopen", side_effect=OSError("no network in tests"))
+        self.offline.start()
+
+    def tearDown(self):
+        self.offline.stop()
+        os.chmod(self.p.parent, 0o755)
+        self.p.with_suffix(".lrc").unlink(missing_ok=True)
+        server._lyrics_store_file(self.rel).unlink(missing_ok=True)
+        self.p.unlink(missing_ok=True)
+        with server.library_cache_lock: server.library_cache_data.pop(self.rel, None)
+        server.rebuild_in_memory_tree()
+        self.settings(feature_lyrics=True, feature_lyrics_editor=True)
+        super().tearDown()
+
+    def lyrics(self, path=None):
+        return self.c.get("/api/lyrics", query_string={"artist": "Band", "title": "Song", "path": path or self.rel}, headers=self.hl).get_json()
+
+    def save(self, lrc, headers=None, path=None):
+        return self.c.post("/api/lyrics/save", json={"path": path or self.rel, "lrc": lrc}, headers=headers or self.ha)
+
+    def test_only_admins_and_only_when_on(self):
+        self.assertTrue(self.c.get("/api/tags/editor", headers=self.ha).get_json()["can_lyrics"])
+        self.assertFalse(self.c.get("/api/tags/editor", headers=self.hl).get_json()["can_lyrics"])
+        self.assertEqual(self.save(self.LRC, self.hl).status_code, 403)
+        self.assertEqual(server.app.test_client().post("/api/lyrics/save", json={"path": self.rel, "lrc": self.LRC}).status_code, 403)
+        for off in ("feature_lyrics_editor", "feature_lyrics"):
+            self.settings(**{off: False})
+            self.assertFalse(self.c.get("/api/tags/editor", headers=self.ha).get_json()["can_lyrics"])
+            self.assertEqual(self.save(self.LRC).status_code, 403)
+            self.settings(**{off: True})
+        self.assertFalse(self.p.with_suffix(".lrc").exists())
+
+    def test_save_next_to_song_read_first_and_undo(self):
+        self.assertEqual(self.lyrics(), {"synced": None, "plain": None})          # nothing of its own, LRCLIB unreachable
+        d = self.save(self.LRC + "\n\n").get_json()
+        self.assertEqual((d["where"], d["previous"]), ("file", None))
+        self.assertEqual(self.p.with_suffix(".lrc").read_text(encoding="utf-8"), self.LRC + "\n")
+        got = self.lyrics()
+        self.assertEqual(got["synced"], self.LRC)
+        self.assertEqual(got["plain"], "First line\nSecond line")
+        self.assertEqual(got["own"], "file")
+        self.assertTrue(self.save(self.LRC).get_json()["unchanged"])
+        # Retimed: the answer carries the old lyrics, and saving those back is the undo.
+        d = self.save(self.LRC.replace("01.50", "01.80")).get_json()
+        self.assertEqual(d["previous"], self.LRC)
+        self.assertIn("[00:01.80]", self.lyrics()["synced"])
+        self.save(d["previous"])
+        self.assertEqual(self.lyrics()["synced"], self.LRC)
+        # Undo of a first save: "" takes them off.
+        self.assertIsNone(self.save("").get_json()["where"])
+        self.assertFalse(self.p.with_suffix(".lrc").exists())
+        self.assertEqual(self.lyrics()["synced"], None)
+        # Subsonic apps get them too.
+        self.save(self.LRC)
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.hl).get_json()["password"]
+        auth = {"u": "lyrlistener", "t": hashlib.md5((pw + "s4").encode()).hexdigest(), "s": "s4", "v": "1.16.1", "c": "test", "f": "json"}
+        found = self.c.get("/rest/search3", query_string={"query": "Song", "songCount": 50, **auth}).get_json()["subsonic-response"]["searchResult3"]["song"]
+        sid = next(x["id"] for x in found if x["path"] == self.rel)
+        r = self.c.get("/rest/getLyricsBySongId", query_string={"id": sid, **auth}).get_json()["subsonic-response"]
+        lines = r["lyricsList"]["structuredLyrics"][0]["line"]
+        self.assertEqual([(l["start"], l["value"]) for l in lines], [(1500, "First line"), (4000, "Second line"), (7250, "")])
+
+    def test_plain_lyrics_and_lrc_files_from_elsewhere(self):
+        self.save("Just words\nNo timing")
+        self.assertEqual(self.lyrics()["synced"], None)
+        self.assertEqual(self.lyrics()["plain"], "Just words\nNo timing")
+        # A .lrc written by another app (with a BOM) is used as it is.
+        self.p.with_suffix(".lrc").write_bytes("\ufeff[00:02.00]From another app\r\n".encode("utf-8"))
+        self.assertEqual(self.lyrics()["plain"], "From another app")
+
+    def test_read_only_folder_goes_to_the_store(self):
+        os.chmod(self.p.parent, 0o555)
+        if os.access(self.p.parent, os.W_OK): self.skipTest("running as root")
+        d = self.save(self.LRC).get_json()
+        self.assertEqual(d["where"], "store")
+        self.assertFalse(self.p.with_suffix(".lrc").exists())
+        self.assertEqual(self.lyrics()["own"], "store")
+        self.assertEqual(self.lyrics()["synced"], self.LRC)
+        self.save("")
+        self.assertFalse(server._lyrics_store_file(self.rel).exists())
+        self.assertEqual(self.lyrics()["synced"], None)
+
+    def test_bad_input_and_paths_outside_the_library(self):
+        self.assertEqual(self.save(self.LRC, path="../../etc/passwd").status_code, 400)
+        self.assertEqual(self.save(self.LRC, path="LyrSync/Album/missing.flac").status_code, 400)
+        self.assertEqual(self.save(None).status_code, 400)
+        self.assertEqual(self.save("   \n  ").status_code, 400)
+        self.assertEqual(self.save("[ar:Only a header]").status_code, 400)
+        self.assertEqual(self.save("x" * (server.LYRICS_MAX_BYTES + 1)).status_code, 400)
+        self.assertFalse(self.p.with_suffix(".lrc").exists())
+        self.save("[00:01.00]A\x00B\x1b line")
+        self.assertEqual(self.p.with_suffix(".lrc").read_text(encoding="utf-8"), "[00:01.00]AB line\n")
+        # A path outside the library is never read, even with a lyrics file there.
+        (MUSIC / "LyrSync" / "stray.lrc").write_text("[00:01.00]secret", encoding="utf-8")
+        try: self.assertEqual(self.lyrics("LyrSync/stray.flac")["synced"], None)
+        finally: (MUSIC / "LyrSync" / "stray.lrc").unlink()
+
+
 class TestTagEditor(Social):
     """Admins edit songs' and albums' tags and covers from the player; each change can be undone."""
     def song(self, rel, title, artist, cover=None, **tags):

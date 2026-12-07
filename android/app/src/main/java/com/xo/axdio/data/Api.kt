@@ -192,7 +192,8 @@ class Api(private val prefs: Prefs) {
     }
     suspend fun recordPlay(rel: String) { postJson(url("/api/user/record_play"), JSONObject().put("rel_path", rel)) }
     suspend fun lyrics(t: Track): JSONObject = getJson(
-        url("/api/lyrics?artist=" + Uri.encode(t.displayArtist) + "&title=" + Uri.encode(t.title) + "&album=" + Uri.encode(t.album))
+        url("/api/lyrics?artist=" + Uri.encode(t.displayArtist) + "&title=" + Uri.encode(t.title) + "&album=" + Uri.encode(t.album)
+            + "&path=" + Uri.encode(t.rel))
     )
 
     /** Any other endpoint of the server, as JSON (used for external sources). */

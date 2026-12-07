@@ -950,3 +950,34 @@ body.book .seek .wv { opacity: 0; }
 .te-rows > div { display: grid; grid-template-columns: 96px 1fr; gap: 10px; }
 .te-rows span:last-child { word-break: break-word; }
 .te-rows i { color: var(--text-3); }
+/* Lyrics sync (admins): lyrics typed in, then each line timed while the song plays */
+.lyr-edit { margin-top: 28px; padding: 9px 18px; font-size: 14px; }
+.ls-sheet { padding: 0 16px 16px; }
+.ls-sub { text-align: center; font-weight: 700; margin: -4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-sub span { color: var(--text-2); font-weight: 500; }
+.ls-help { font-size: 13px; color: var(--text-2); line-height: 1.45; margin: 10px 0 0; }
+.ls > .ls-help:first-child { margin: 0 0 10px; }
+.ls .field { width: 100%; background: var(--elev-3); border: 1px solid transparent; border-radius: 6px; padding: 12px 14px; font-size: 16px; outline: 0; color: #fff; }
+.ls .field:focus { border-color: rgba(255,255,255,.6); }
+.ls-ta { height: 46dvh; resize: none; font: 16px/1.55 var(--font); text-align: left; }
+.ls-btns { display: flex; gap: 10px; margin-top: 14px; }
+.ls-btns .btn { flex: 1; }
+.ls-btns .ls-tap { flex: 2; padding: 16px 22px; font-size: 16px; }
+.ls-tap:disabled { opacity: .45; }
+.ls-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.ls-sk { font-size: 13px; font-weight: 700; color: var(--text-2); padding: 8px; border-radius: 6px; }
+.ls-sk:active { background: var(--press); }
+.ls-pp { width: 40px; height: 40px; border-radius: 50%; background: #fff; color: #000; display: grid; place-items: center; }
+.ls-time { margin-left: 6px; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ls-count { margin-left: auto; font-size: 12.5px; color: var(--text-2); text-align: right; }
+.ls-lines { height: 38dvh; overflow-y: auto; background: var(--elev); border-radius: 8px; padding: 4px 0; overscroll-behavior: contain; }
+.ls-row { display: flex; gap: 12px; width: 100%; text-align: left; padding: 9px 12px; font-size: 15px; color: var(--text-2); border-left: 3px solid transparent; }
+.ls-row.timed { color: var(--text); }
+.ls-row.on { color: #fff; font-weight: 700; }
+.ls-row.next { border-left-color: #fff; background: rgba(255,255,255,.08); color: #fff; }
+.ls-t { flex: 0 0 50px; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; padding-top: 2px; }
+.ls-row.timed .ls-t { color: var(--text-2); }
+.ls-x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ls-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin-top: 8px; }
+.ls-tools .ep-link { font-size: 13px; padding: 8px 10px; }
+.ls .form-err:empty { display: none; }

@@ -17,7 +17,7 @@ const {
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
@@ -1035,7 +1035,8 @@ VIEWS.lyrics = el => {
   const t = curTrack();
   view.style.setProperty('--lc', getComputedStyle(document.documentElement).getPropertyValue('--lc') || '90, 90, 90');
   if (!t) { el.innerHTML = `<div class="lyr-view"><div class="lyr-msg">Play a song to see its lyrics.</div></div>`; return; }
-  el.innerHTML = `<div class="lyr-view${LY.synced ? '' : ' plain'}" id="lyr-view">${LY.state === 'ok' ? LY.lines.map((l, i) => `<div class="ll" data-ly="${i}">${esc(l.text) || '&nbsp;'}</div>`).join('') : `<div class="lyr-msg">${esc(lyMsg())}</div>`}</div>`;
+  const edit = LyrSync.ok(t) && LY.state !== 'loading' ? `<button class="pill-btn lyr-edit" data-act="lyr-sync">${LY.state === 'ok' ? (LY.synced ? 'Sync lyrics' : 'Time these lyrics') : 'Add lyrics'}</button>` : '';
+  el.innerHTML = `<div class="lyr-view${LY.synced ? '' : ' plain'}" id="lyr-view">${edit}${LY.state === 'ok' ? LY.lines.map((l, i) => `<div class="ll" data-ly="${i}">${esc(l.text) || '&nbsp;'}</div>`).join('') : `<div class="lyr-msg">${esc(lyMsg())}</div>`}</div>`;
   LY.idx = -1; syncLyrics(true);
 };
 
@@ -1683,6 +1684,7 @@ function trackMenu(ids, o = {}) {
     t ? { label: 'Go to album', icon: 'album', act: () => goAlbum(t.albumId) } : null,
     t ? { label: 'Show credits', icon: 'note', act: () => creditsDialog(t) } : null,
     TagEdit.ok(ids) ? { label: ids.length > 1 ? 'Edit details of these songs' : 'Edit details', icon: 'edit', act: () => tagEditDialog(ids) } : null,
+    t && LyrSync.ok(t) ? { label: 'Sync lyrics', icon: 'mic', act: () => lyricSyncDialog(t) } : null,
     t ? { feat: 'sharing', label: 'Copy song link', icon: 'copy', act: () => share(t.title, `${t.title} by ${t.artist}`, trackLink(t)) } : null,
     t && chatOn() ? { label: 'Send to a friend', icon: 'send', act: () => sendToDialog(attachTrack(t)) } : null,
     ...pluginActions(ids),
@@ -1870,6 +1872,13 @@ function tagEditDialog(ids, al) {
       })();
       return undefined;
     } });
+}
+// Lyrics sync (admins): the tool lives in core; this is its dialog. The song plays in this player while it's open.
+function lyricSyncDialog(t) {
+  let stop = null;
+  modal({ title: 'Sync lyrics', ok: null, body: `<div class="ls-sub">${esc(t.title)} <span>· ${esc(t.artist)}</span></div><div class="ls-host"></div>`,
+    init: (w, done) => { stop = LyrSync.mount(w.querySelector('.ls-host'), t, { keys: true, close: () => done(null), toast }); } })
+    .then(() => { if (stop) stop(); });
 }
 function creditsDialog(t) {
   const al = albumOf(t), rows = [['Title', esc(t.title)], ['Artists', credits(t)], ['Album', `<a class="lnk" data-act="go" data-view="album" data-id="${al.id}" data-m="x">${esc(al.title)}</a> • ${esc(al.type)}`],
@@ -2710,6 +2719,7 @@ function cplMenu(pl) {
    ====================================================================== */
 const ACT = {
   'install-app': () => installApp(),
+  'lyr-sync': () => { const t = curTrack(); if (t) lyricSyncDialog(t); },
   go: b => {
     const v = b.dataset.view, id = b.dataset.id;
     if (v === 'album') goAlbum(id);
