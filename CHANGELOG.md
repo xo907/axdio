@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.39.0
 
 - **Smart playlists: side projects.** The **Similar artists like** rule has a new option, **Side projects too**: it also takes in the other bands of the named band's members and their solo work, or the bands a named person plays in. "Like Deftones, side projects too" brings Crosses, Team Sleep and Palms through Chino Moreno. While you edit, the rule says which side projects have songs in your library. The band members come from MusicBrainz (only the artist names in the rule are sent) and are kept for a month.
 - Smart playlists, tried out on a few dozen everyday playlists and fixed where they went wrong: featured artists written in a song's title now count as its artists: "Forgot About Dre (feat. Eminem)" is left out of "artist is not Eminem", and "Vivien [with Chino Moreno]" is in "artist is Chino Moreno".
