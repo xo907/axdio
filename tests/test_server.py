@@ -5766,6 +5766,27 @@ class TestFastLibraryHelpers(Base):
         self.assertEqual(server._smart_words(1999), "1999")
         self.assertEqual(server._smart_words(["x"]), server._smart_words("['x']"))
 
+    def test_library_cache_written_once_per_version(self):
+        a = self.c.get("/api/library/cache")
+        self.assertEqual(a.mimetype, "application/json")
+        data = a.get_json()
+        with server.library_cache_lock:
+            self.assertEqual(data["library"], json.loads(json.dumps(server.cached_prebuilt_tree)))
+            self.assertEqual((data["version"], data["cached_count"]), (server.library_version, server.cached_prebuilt_count))
+        self.assertIn("storage", data); self.assertIn("features", data["settings"])
+        body = server._library_json["body"]
+        self.c.get("/api/library/cache")
+        self.assertIs(server._library_json["body"], body)                 # same version: not written out again
+        rel = self.rel("Opening")
+        old = server.library_cache_data[rel]["title"]
+        try:
+            server.library_cache_data[rel]["title"] = "Renamed Opening"
+            server.rebuild_in_memory_tree()
+            self.assertIn("Renamed Opening", self.c.get("/api/library/cache").get_data(as_text=True))
+        finally:
+            server.library_cache_data[rel]["title"] = old; server.rebuild_in_memory_tree()
+        self.assertNotIn("Renamed Opening", self.c.get("/api/library/cache").get_data(as_text=True))
+
     def test_rescan_still_sees_changes(self):
         rel = self.rel("Opening")
         p = server.Path(server.config["music_dir"]) / rel

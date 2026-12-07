@@ -630,16 +630,24 @@ def api_library_version():
     with library_cache_lock:
         return jsonify({"version": library_version, "count": cached_prebuilt_count})
 
+# The library tree is the bulk of /api/library/cache (7 MB of JSON for 20,000 songs, ~230 ms to write out on a Pi).
+# It only changes with library_version (rebuild_in_memory_tree swaps in a new tree), so it is written out once per
+# version and the small, changing parts (storage, settings) are written fresh around it.
+_library_json = {"key": None, "body": b""}
+
+def _library_tree_json():
+    """The library tree as JSON bytes, made once per library version. Call with library_cache_lock held."""
+    if _library_json["key"] != library_version or _library_json.get("tree") is not cached_prebuilt_tree:
+        _library_json.update(key=library_version, tree=cached_prebuilt_tree, body=app.json.dumps(cached_prebuilt_tree, separators=(",", ":")).encode())
+    return _library_json["body"]
+
 @app.route("/api/library/cache")
 def api_library_cache():
     with library_cache_lock:
-        return jsonify({
-            "library": cached_prebuilt_tree,
-            "cached_count": cached_prebuilt_count,
-            "version": library_version,
-            "storage": get_storage_stats(),
-            "settings": get_public_settings()
-        })
+        tree, count, version = _library_tree_json(), cached_prebuilt_count, library_version
+    rest = app.json.dumps({"cached_count": count, "version": version, "storage": get_storage_stats(),
+                           "settings": get_public_settings()}, separators=(",", ":")).encode()
+    return Response(b'{"library":' + tree + b"," + rest[1:], mimetype="application/json")
 
 @app.route("/api/cover")
 def api_cover():
