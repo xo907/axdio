@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.44.0
 
 - **What you change on one device shows up on the others right away.** Like a song in the browser and the heart fills on your phone within about a second, and the other way round. The same goes for playlists (new, renamed, deleted, songs added, removed or moved), smart playlists, artists you follow and albums you save, recently played, audiobook progress, your name and photo, collaborative playlists and friend requests. Pages that show them update in place, without reloading and without losing your place. Changes made in Subsonic apps (starring a song, editing a playlist) show up too. Works in the computer and phone players and the Windows app; the Android app (from version 1.13.0) picks up likes, playlists and recently played the same way while it's open, and catches up when you come back to it. No setting to turn on, and nothing extra to set up behind a proxy.
 
