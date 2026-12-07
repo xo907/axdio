@@ -261,7 +261,8 @@ const coverUrl = (rel, size) => {
   if (rel.startsWith('https://')) return rel;
   if (rel.startsWith('@radio:')) return Radio.art(rel.slice(7));
   if (size && rel[0] === '@') { const t = L.byRel.get(rel); if (t && t.ext && t.item && t.item.cover) return coverUrl(t.item.cover, size); }
-  return '/api/cover?path=' + encodeURIComponent(rel) + (size ? '&s=' + size : '');
+  const cv = (L.byRel && L.byRel.get(rel) || {}).cv;           // a cover changed in the tag editor: not the cached one
+  return '/api/cover?path=' + encodeURIComponent(rel) + (size ? '&s=' + size : '') + (cv ? '&v=' + cv : '');
 };
 const img = (src, alt = '') => `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async">`;
 document.addEventListener('error', e => {
@@ -408,6 +409,7 @@ function buildLibrary(raw) {
           no: trackNo(t), mtime: +t.mtime || 0, hc: t.has_cover !== false, st: '', sa: '', s: '', src: t.src || '', date: String(t.date || ''),
           genre: String(t.genre || ''),
         };
+        if (t.cover_v) tr.cv = +t.cover_v;
         if (t.book) { tr.book = true; tr.dur = +t.duration || 0; }      // an audiobook (see Book)
         if (t.src) sources[t.src] = t.src_name || 'another server';
         tracks.push(tr); byRel.set(tr.rel, tr); al.trackIds.push(tr.id); ar.trackIds.push(tr.id); al.seen.set(dupKey, tr.id);
@@ -1124,6 +1126,7 @@ async function finishSignIn(d, fallbackName) {
   if (extraFollows.length || extraSaved.length) pushPrefs();
   Src.addLikes(local.ext);                     // External songs liked while signed out, too
   Radio.load();                               // their own stations
+  TagEdit.check();
   LS.set(K.local, { history: [] });
   Connect.beat();
   Src.load();
@@ -1207,7 +1210,7 @@ function pickImage() {
     i.click();
   });
 }
-async function squarePhoto(file, size = 512) {
+async function squarePhoto(file, size = 512, noUpscale = false) {
   const fail = new Error("That image couldn't be opened. Try a JPEG or PNG.");
   if (!file || (file.type && !file.type.startsWith('image/'))) throw fail;
   if (file.size > 40 * 1024 * 1024) throw new Error('That image is too large.');
@@ -1216,6 +1219,7 @@ async function squarePhoto(file, size = 512) {
     const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
     const w = im.naturalWidth, h = im.naturalHeight, s = Math.min(w, h);
     if (!s) throw fail;
+    if (noUpscale) size = Math.min(size, s);
     const c = document.createElement('canvas');
     c.width = c.height = size;
     const x = c.getContext('2d');
@@ -2264,6 +2268,54 @@ const WV = {
     el.classList.add('has-wave');
   },
 };
+
+/* Tag editor: admins change songs' tags and covers from the player (when the server allows it, see Features).
+   The server writes only what changed and keeps each change so Undo puts it back. */
+const TagEdit = {
+  can: false,
+  FIELDS: [['title', 'Title'], ['artists', 'Artists'], ['album', 'Album'], ['albumartist', 'Album artist'], ['date', 'Year'], ['genre', 'Genre'], ['tracknumber', 'Track'], ['discnumber', 'Disc']],
+  ONE: new Set(['title', 'tracknumber']),          // changed one song at a time
+  async check() {
+    if (!U.token) { this.can = false; return; }
+    try { this.can = !!(await api('/api/tags/editor')).can_edit; } catch (e) { /* offline: as before */ }
+  },
+  // Songs the editor can open: the library's own (not another server's, a source's or a station).
+  rels(ids) { return ids.map(id => L.tracks[id]).filter(t => t && !t.ext && !t.src && !t.radio && t.rel[0] !== '@').map(t => t.rel); },
+  ok(ids) { return this.can && this.rels(ids).length > 0; },
+  async read(rels) {
+    const songs = (await api('/api/tags/editor', { rels })).songs || [];
+    const m = {};
+    for (const [k] of this.FIELDS) { const vals = uniq(songs.map(s => s[k] || '')); m[k] = vals.length === 1 ? vals[0] : null; }   // null: several values
+    return { songs, many: songs.length > 1, merged: m, covers: songs.filter(s => s.has_cover).length,
+      locked: songs.filter(s => !s.writable).length };
+  },
+  // What the form asks for, against what's there. `vals` is {field: text}; a field with several values counts only when filled in.
+  diff(info, vals) {
+    const set = {};
+    for (const [k] of this.FIELDS) {
+      if (!(k in vals) || (info.many && this.ONE.has(k))) continue;
+      const v = String(vals[k] || '').trim(), was = info.merged[k];
+      if (was === null ? v !== '' : v !== was) set[k] = v;
+    }
+    return set;
+  },
+  // A picked image as JPEG (square, at most 1400 pixels, without camera or location data), base64.
+  async cover(file) {
+    const blob = await squarePhoto(file, 1400, true);
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error("That image couldn't be read.")); r.readAsDataURL(blob); });
+  },
+  async save(rels, set, cover, removeCover) {
+    const d = await api('/api/tags/save', { rels, set, cover: cover || undefined, remove_cover: !!removeCover });
+    await refreshLibrary().catch(() => {});
+    return d;
+  },
+  async undo(ids) {
+    const d = await api('/api/tags/undo', { ids });
+    await refreshLibrary().catch(() => {});
+    return d;
+  },
+};
+SIGNOUT.push(() => { TagEdit.can = false; });
 
 /* Internet radio: stations everyone on the server can play (admins add them) and each listener's own. They play
    through the server (/api/radio/<id>/stream), which also reads out the song a station says is on. In the player a
@@ -3900,6 +3952,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   Connect.init(platform);
   Src.load();
   Radio.load();
+  TagEdit.check();
   loadApps();
 }
 
@@ -3911,7 +3964,7 @@ window.AX = {
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
-  Smart, Radio, Book, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
+  Smart, Radio, Book, TagEdit, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,

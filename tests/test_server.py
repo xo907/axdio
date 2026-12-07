@@ -5025,3 +5025,149 @@ class TestQuickSignIn(Social):
         self.assertEqual([r[:7] for r in m[-7:]], finder)
         self.assertEqual(m[6][8:-8], "10" * ((len(m) - 16) // 2) + "1")   # timing pattern
         self.assertIsNone(server.qr_matrix("x" * 300))
+
+
+class TestTagEditor(Social):
+    """Admins edit songs' and albums' tags and covers from the player; each change can be undone."""
+    def song(self, rel, title, artist, cover=None, **tags):
+        p = MUSIC / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        meta = sum([["-metadata", f"{k}={v}"] for k, v in dict(title=title, artist=artist, **tags).items() if v], [])
+        codec = {".ogg": ["-c:a", "libvorbis"], ".opus": ["-c:a", "libopus"]}.get(p.suffix, [])
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=1", *codec, *meta, str(p)], check=True)
+        if cover: server.write_track_tags(p, {}, cover=cover)
+        server.refresh_library_entry(rel)
+        self.made.append(rel)
+        return p
+
+    def setUp(self):
+        super().setUp()
+        self.made = []
+        self.ha = self.user("tagadmin")
+        with server.users_lock: server.users_data["tagadmin"]["is_admin"] = True
+        self.hl = self.user("taglistener")
+        self.settings(feature_tag_editor=True)
+
+    def tearDown(self):
+        for rel in self.made:
+            (MUSIC / rel).unlink(missing_ok=True)
+            with server.library_cache_lock: server.library_cache_data.pop(rel, None)
+        server.rebuild_in_memory_tree()
+        self.settings(feature_tag_editor=True)
+        super().tearDown()
+
+    def save(self, rels, headers=None, **body):
+        return self.c.post("/api/tags/save", json=dict(rels=rels, **body), headers=headers or self.ha)
+
+    def test_only_admins_and_only_when_on(self):
+        rel = "TagEd/One/01 - Song.flac"
+        self.song(rel, "Song", "Band")
+        self.assertTrue(self.c.get("/api/tags/editor", headers=self.ha).get_json()["can_edit"])
+        self.assertFalse(self.c.get("/api/tags/editor", headers=self.hl).get_json()["can_edit"])
+        self.assertFalse(server.app.test_client().get("/api/tags/editor").get_json()["can_edit"])
+        self.assertEqual(self.save([rel], self.hl, set={"title": "Mine"}).status_code, 403)
+        self.assertEqual(self.c.post("/api/tags/editor", json={"rels": [rel]}, headers=self.hl).status_code, 403)
+        self.assertEqual(self.c.post("/api/tags/undo", json={"ids": ["x"]}, headers=self.hl).status_code, 403)
+        self.settings(feature_tag_editor=False)
+        self.assertFalse(self.c.get("/api/tags/editor", headers=self.ha).get_json()["can_edit"])
+        self.assertEqual(self.save([rel], set={"title": "Off"}).status_code, 403)
+        self.assertEqual(server.read_track_tags(MUSIC / rel)["title"], "Song")
+
+    def test_edit_one_song_and_undo(self):
+        rel = "TagEd/Two/03 - Old Name.flac"
+        p = self.song(rel, "Old Name", "Band", album="Two", genre="Rock", date="2001", tracknumber="3")
+        r = self.c.post("/api/tags/editor", json={"rels": [rel]}, headers=self.ha).get_json()["songs"][0]
+        self.assertEqual((r["title"], r["artists"], r["album"], r["genre"], r["date"], r["tracknumber"], r["writable"]),
+                         ("Old Name", "Band", "Two", "Rock", "2001", "3", True))
+        d = self.save([rel], set={"title": "New Name", "artists": "Band; Guest", "date": "2019-05-31", "genre": "", "tracknumber": "4/12"}).get_json()
+        self.assertEqual(d["changed"], 1)
+        t = server.read_track_tags(p)
+        self.assertEqual((t["title"], t["artists"], t["date"], t["genre"], t["tracknumber"]), ("New Name", ["Band", "Guest"], "2019-05-31", "", "4/12"))
+        self.assertEqual(server.library_cache_data[rel]["title"], "New Name")
+        self.assertEqual(server.library_cache_data[rel]["track_number"], "4")          # "4 of 12" is track 4 in the library
+        self.assertIn(rel, json.dumps(server.cached_prebuilt_tree))
+        hist = json.loads(server.TAGFIX_HISTORY.read_text())
+        self.assertEqual(hist[0]["id"], d["ids"][0])
+        self.assertIn("tagadmin", hist[0]["how"])
+        # Saving the same again changes nothing.
+        self.assertEqual(self.save([rel], set={"title": "New Name"}).get_json()["changed"], 0)
+        u = self.c.post("/api/tags/undo", json={"ids": d["ids"]}, headers=self.ha).get_json()
+        self.assertEqual(u["undone"], 1)
+        t = server.read_track_tags(p)
+        self.assertEqual((t["title"], t["artists"], t["date"], t["genre"], t["tracknumber"]), ("Old Name", ["Band"], "2001", "Rock", "3"))
+        self.assertEqual(server.library_cache_data[rel]["title"], "Old Name")
+
+    def test_edit_an_album(self):
+        a, b = "TagEd/Alb/01 - A.flac", "TagEd/Alb/02 - B.flac"
+        self.song(a, "A", "Band", album="Albm", genre="Pop")
+        self.song(b, "B", "Band", album="Album", genre="Rock")
+        rows = self.c.post("/api/tags/editor", json={"rels": [a, b]}, headers=self.ha).get_json()["songs"]
+        self.assertEqual([r["album"] for r in rows], ["Albm", "Album"])
+        # A title or track number for a whole album is refused.
+        r = self.save([a, b], set={"title": "Same"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("one song at a time", r.get_json()["error"])
+        d = self.save([a, b], set={"album": "Album", "albumartist": "Band"}).get_json()
+        self.assertEqual(d["changed"], 2)
+        self.assertEqual([server.read_track_tags(MUSIC / x)["album"] for x in (a, b)], ["Album", "Album"])
+        self.assertEqual(server.read_track_tags(MUSIC / b)["genre"], "Rock")              # not asked for: left alone
+        # B's album was already right: its undo only puts back what changed for it (the album artist).
+        self.c.post("/api/tags/undo", json={"ids": d["ids"]}, headers=self.ha)
+        self.assertEqual([server.read_track_tags(MUSIC / x)["album"] for x in (a, b)], ["Albm", "Album"])
+        self.assertEqual(server.read_track_tags(MUSIC / b)["albumartist"], "")
+
+    def test_covers_and_undo(self):
+        old, new = image_bytes("mjpeg", "64x64"), image_bytes("png", "80x80")
+        rel, bare = "TagEd/Cov/01 - C.flac", "TagEd/Cov/02 - D.flac"
+        p = self.song(rel, "C", "Band", cover=old)
+        q = self.song(bare, "D", "Band")
+        self.assertIsNone(server._cover_bytes(q))
+        import base64
+        d = self.save([rel, bare], cover="data:image/png;base64," + base64.b64encode(new).decode()).get_json()
+        self.assertEqual(d["changed"], 2)
+        self.assertEqual((server._cover_bytes(p), server._cover_bytes(q)), (new, new))
+        self.assertTrue(server.library_cache_data[rel].get("cover_v"))                  # players load the new picture
+        self.assertTrue(any(server.TAG_EDIT_COVERS.iterdir()))
+        self.c.post("/api/tags/undo", json={"ids": d["ids"]}, headers=self.ha)
+        self.assertEqual(server._cover_bytes(p), old)                                    # the old cover is back
+        self.assertIsNone(server._cover_bytes(q))                                        # none before: none again
+        # Taking a cover off, and undoing that.
+        d = self.save([rel], remove_cover=True).get_json()
+        self.assertIsNone(server._cover_bytes(p))
+        self.c.post("/api/tags/undo", json={"ids": d["ids"]}, headers=self.ha)
+        self.assertEqual(server._cover_bytes(p), old)
+        # Not a picture, or too big.
+        self.assertIn("JPEG or PNG", self.save([rel], cover=base64.b64encode(b"GIF89a" + b"0" * 20).decode()).get_json()["error"])
+        self.assertIn("can't be read", self.save([rel], cover="@@not base64@@").get_json()["error"])
+        self.assertEqual(self.save([rel], cover=base64.b64encode(b"\xff\xd8\xff" + b"0" * (11 * 1024 * 1024)).decode()).status_code, 400)
+
+    def test_bad_input(self):
+        rel = "TagEd/Bad/01 - E.flac"
+        self.song(rel, "E", "Band")
+        for body, says in (({"set": {"date": "last year"}}, "2019"), ({"set": {"tracknumber": "three"}}, "numbers"),
+                           ({"set": {"title": "  "}}, "needs a title"), ({"set": {"artists": " ; "}}, "needs an artist"),
+                           ({"set": {"lyrics": "x"}}, "doesn't edit"), ({"set": {"album": "x" * 501}}, "too long"), ({}, "Nothing to change")):
+            r = self.save([rel], **body)
+            self.assertEqual(r.status_code, 400, body)
+            self.assertIn(says, r.get_json()["error"])
+        for rels in ([], ["nope/x.flac"], ["../../etc/passwd"], "TagEd/Bad/01 - E.flac", [rel] * 1 + [f"x{i}" for i in range(600)]):
+            self.assertEqual(self.save(rels, set={"album": "Z"}).status_code, 400, str(rels)[:40])
+        # Control characters and doubled spaces are cleaned up.
+        self.save([rel], set={"album": "Two\nLines   here"})
+        self.assertEqual(server.read_track_tags(MUSIC / rel)["album"], "Two Lines here")
+
+    def test_every_format(self):
+        cover = image_bytes("mjpeg", "48x48")
+        for ext in (".mp3", ".m4a", ".ogg", ".opus", ".wav"):
+            rel = f"TagEd/Fmt/song{ext}"
+            p = self.song(rel, "Before", "Band", album="Old")
+            was = server.read_track_tags(p)                 # (ffmpeg writes WAV tags where Axdio doesn't read them: none)
+            d = self.save([rel], set={"title": "After", "album": "New", "discnumber": "2", "date": "1999"}, cover="data:image/jpeg;base64," + __import__("base64").b64encode(cover).decode())
+            self.assertEqual(d.get_json().get("changed"), 1, (ext, d.get_json()))
+            t = server.read_track_tags(p)
+            self.assertEqual((t["title"], t["album"], t["discnumber"], t["date"][:4], t["has_cover"]), ("After", "New", "2", "1999", True), ext)
+            self.assertEqual(server._cover_bytes(p), cover, ext)
+            self.assertEqual(server.library_cache_data[rel]["title"], "After", ext)
+            self.c.post("/api/tags/undo", json={"ids": d.get_json()["ids"]}, headers=self.ha)
+            t = server.read_track_tags(p)
+            self.assertEqual((t["title"], t["album"], t["discnumber"], t["has_cover"]), (was["title"], was["album"], "", False), ext)

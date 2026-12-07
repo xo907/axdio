@@ -21,7 +21,7 @@ const {
   PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
@@ -1736,6 +1736,7 @@ function trackSheet(t, o = {}) {
     + si('artist', 'person', 'View artist')
     + si('share', 'share', 'Share')
     + (chatOn() ? si('send', 'send', 'Send to a friend') : '')
+    + (TagEdit.ok([t.id]) ? si('tags', 'edit', 'Edit details') : '')
     + (o.player ? si('sleep', 'moon', 'Sleep timer', { note: sleepLabel() }) + si('eq', 'tune', 'Equalizer') : '')
     + acts.map((a, i) => si('px-' + i, a.icon, a.label)).join('')
     + '</div>';
@@ -1745,6 +1746,7 @@ function trackSheet(t, o = {}) {
     pl: (b, close) => close().then(() => playlistPicker([t.id])),
     'pl-rm': (b, close) => { close(); if (o.cplId) { Collab.remove(o.cplId, [t.rel]); toast('Removed'); } else { removeFromPlaylist(o.plName, [t.rel]); toast(`Removed from ${o.plName}`); } },
     send: (b, close) => close().then(() => sendTo(attachTrack(t))),
+    tags: (b, close) => close().then(() => tagEditSheet([t.id])),
     queue: (b, close) => { close(); addToQueue([t.id]); },
     next: (b, close) => { close(); addToQueue([t.id], true); },
     dl: (b, close) => { close(); if (dl === 'done') { Off.remove([t.rel]); toast('Removed from downloads'); } else if (dl === 'busy') Off.cancel([t.rel]); else { Off.enqueue([t.rel]); toast('Downloading'); } },
@@ -1801,6 +1803,7 @@ function ctxSheet(k, id) {
     h.artist = thenNav(() => openPage('artist', { id: al.artistId }));
     h.share = (b, close) => { close(); share(al.title, `${al.title} by ${albumArtist(al)}`, albumLink(al)); };
     if (chatOn()) { items += si('send', 'send', 'Send to a friend'); h.send = (b, close) => close().then(() => sendTo(attachAlbum(al))); }
+    if (TagEdit.ok(al.trackIds)) { items += si('tags', 'edit', 'Edit album details'); h.tags = (b, close) => close().then(() => tagEditSheet(al.trackIds, al)); }
   } else if (k === 'artist') {
     const ar = L.artists[+id]; if (!ar) return;
     cover = img(coverUrl(ar.cover)); title = ar.name; sub = 'Artist'; ids = ar.trackIds;
@@ -1972,6 +1975,72 @@ async function devicesSheet() {
   box.innerHTML = (rd ? `<div class="dev" data-sa="dev" data-here="1">${ic('phone')}<div class="meta"><div class="t">This phone</div><div class="s">Play here instead</div></div></div>` : '')
     + (others.length ? others.map(d => `<div class="dev" data-sa="dev" data-id="${esc(d.id)}" data-name="${esc(d.name)}">${ic(devIcon(d))}<div class="meta"><div class="t">${esc(d.name)}</div><div class="s">${what(d)}</div></div></div>`).join('')
       : rd ? '' : `<div class="list-foot">No other devices found. Open ${esc(SITE.site_title || 'the player')} on another phone or computer${U.token ? ' signed in to the same account' : ''}.</div>`);
+}
+// Tag editor (admins), as on the desktop: edit, then a review of what will change, then it's written. Undo in the toast.
+async function tagEditSheet(ids, al) {
+  const rels = TagEdit.rels(ids);
+  let info = null, cover = null, rmCover = false, busy = false;
+  const t0 = L.byRel.get(rels[0]), name = al ? al.title : t0 ? t0.title : '';
+  const field = (k, label) => `<div class="te-f"><label class="lbl" for="te-${k}">${label}</label><input class="input" id="te-${k}" data-k="${k}" maxlength="500" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
+  const sh = openSheet(`<div class="sheet-title">${al ? 'Edit album details' : 'Edit details'}</div><div class="sheet-body te" style="padding:0 16px 16px"><div class="te-form"><p class="muted">Reading the tags…</p></div><div class="te-review" hidden></div><div class="form-err" id="te-err"></div></div>`, {
+    pick: async () => {
+      const file = await pickImage(); if (!file) return;
+      try { cover = await TagEdit.cover(file); rmCover = false; art(); } catch (e) { err().textContent = e.message; }
+    },
+    rm: () => { cover = null; rmCover = true; art(); },
+    back: () => mode(false),
+    review: () => {
+      err().textContent = '';
+      const rows = changes().rows;
+      if (!rows.length) { err().textContent = 'Nothing has changed yet.'; return; }
+      const n = info.songs.length - info.locked;
+      sh.el.querySelector('.te-review').innerHTML = `<p>${n > 1 ? `These changes go into ${count(n, 'music file')}:` : 'This change goes into the music file:'}</p><div class="te-rows">${rows.join('')}</div>`
+        + `<p class="te-note">You can undo it right after saving${cover && info.covers ? ' (the old cover too, for a day)' : ''}. Files aren't renamed or moved.</p>`
+        + '<button class="btn primary block" data-sa="save">Save to files</button><button class="btn ghost block" data-sa="back" style="margin-top:8px">Back to editing</button>';
+      mode(true);
+    },
+    save: async (b, close) => {
+      if (busy) return;
+      busy = true; b.disabled = true; err().textContent = '';
+      try {
+        const d = await TagEdit.save(rels, changes().set, cover, rmCover && !cover);
+        close();
+        const msg = d.changed ? `Saved ${d.changed > 1 ? 'changes to ' + count(d.changed, 'song') : 'the changes'}` : 'Nothing needed changing';
+        toast(d.errors && d.errors.length ? `${msg}. ${count(d.errors.length, 'song')} couldn't be changed.` : msg,
+          d.ids && d.ids.length ? { action: 'Undo', onAction: () => TagEdit.undo(d.ids).then(r => toast(r.undone ? 'Changes undone' : 'Nothing to undo'), e => toast(e.message)) } : {});
+      } catch (e) { err().textContent = e.message; busy = false; b.disabled = false; }
+    },
+  }, { tall: true });
+  const err = () => sh.el.querySelector('#te-err');
+  const mode = on => { sh.el.querySelector('.te-form').hidden = on; sh.el.querySelector('.te-review').hidden = !on; sh.el.querySelector('.sheet-body').scrollTop = 0; };
+  const art = () => {
+    const b = sh.el.querySelector('.te-art'); if (!b) return;
+    b.innerHTML = (cover ? `<img src="${cover}" alt="">` : rmCover || !info.covers ? `<span class="te-none">${ic('album')}</span>` : img(coverUrl(rels[0], 384))) + `<span class="ph-cam">${ic('edit')}</span>`;
+    sh.el.querySelector('[data-sa="rm"]').hidden = !(cover || (info.covers && !rmCover));
+  };
+  const changes = () => {
+    const vals = Object.fromEntries([...sh.el.querySelectorAll('.te-form [data-k]')].map(i => [i.dataset.k, i.value]));
+    const set = TagEdit.diff(info, vals), rows = [];
+    const show = v => v === null ? '<i>several</i>' : v ? esc(v) : '<i>empty</i>';
+    for (const [k, label] of TagEdit.FIELDS) if (k in set) rows.push(`<div><span class="muted">${label}</span><span>${show(info.merged[k])} → ${set[k] ? esc(set[k]) : '<i>empty</i>'}</span></div>`);
+    if (cover) rows.push(`<div><span class="muted">Cover</span><span>${info.covers ? 'replaced with the picture you chose' : 'added'}</span></div>`);
+    else if (rmCover && info.covers) rows.push('<div><span class="muted">Cover</span><span>taken off</span></div>');
+    return { set, rows };
+  };
+  try { info = await TagEdit.read(rels); }
+  catch (e) { sh.el.querySelector('.te-form').innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const many = info.many;
+  sh.el.querySelector('.te-form').innerHTML = `<div class="ep-m"><button class="te-art" data-sa="pick" aria-label="Choose cover"></button><div class="ep-btns"><button class="ep-link" data-sa="pick">Choose cover</button><button class="ep-link" data-sa="rm">Remove</button></div></div>`
+    + `<div class="te-name">${esc(name)}</div>${many ? `<p class="te-note">Changes apply to all ${count(rels.length, 'song')}. Fields with several values are left as they are unless you fill them in.</p>` : ''}`
+    + (many ? '' : field('title', 'Title')) + field('artists', 'Artists') + field('album', 'Album') + field('albumartist', 'Album artist')
+    + `<div class="te-two">${field('date', 'Year')}${field('genre', 'Genre')}</div><div class="te-two">${many ? '' : field('tracknumber', 'Track')}${field('discnumber', 'Disc')}</div>`
+    + `<p class="te-note">Separate several artists with a semicolon (;). Changes are written into the music files.${info.locked ? ` ${count(info.locked, 'song')} can't be changed (Axdio can't write tags into that kind of file).` : ''}</p>`
+    + '<button class="btn primary block" data-sa="review">Review changes</button>';
+  for (const i of sh.el.querySelectorAll('.te-form [data-k]')) {
+    const v = info.merged[i.dataset.k];
+    if (v === null) i.placeholder = 'Several values'; else i.value = v;
+  }
+  art();
 }
 function editProfileSheet() {
   const photos = feat('avatars');

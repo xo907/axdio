@@ -234,8 +234,8 @@ the player should accept only POST, PUT or DELETE for that, with JSON bodies.
 **The library and the rest**
 - `api.library()` gives `{path: {"title", "artist", "album", "track_number", "duration", …}}` for every song. Read it,
   don't change it.
-- `api.music_dir()`, `api.tags(rel)`, `api.write_tags(rel, values, cover=None)`, `api.refresh(rel)` (read a song's file
-  again) and `api.rescan()`.
+- `api.music_dir()`, `api.tags(rel)`, `api.write_tags(rel, values, cover=None)` (FLAC, MP3, M4A/M4B, Ogg Vorbis, Opus
+  and WAV; other files are left alone), `api.refresh(rel)` (read a song's file again) and `api.rescan()`.
 - `api.setting(key, default)` reads a setting.
 - `api.log(message, level)` writes to the admin panel's Activity page. `api.notify(title, message)` sends a message to
   the server's Discord or webhook notifications.

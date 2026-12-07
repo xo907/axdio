@@ -1105,3 +1105,26 @@ body.book .seek .wv { opacity: 0; }
 .crumbs .lnk { font-weight: 700; }
 .crumb-sep { margin: 0 6px; color: var(--text-2); }
 .browse-chips { flex-wrap: wrap; margin: 0 0 12px; }
+/* Tag editor (admins): cover on the left, the tags in two columns, then a review of what will change */
+.modal:has(.te) { width: min(620px, 100%); }
+.te-top { display: flex; align-items: center; gap: 20px; margin-bottom: 4px; }
+.te-art { position: relative; width: 112px; height: 112px; flex-shrink: 0; border-radius: 4px; overflow: hidden; background: var(--elev-3); box-shadow: 0 4px 24px rgba(0,0,0,.4); }
+.te-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.te-none { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; color: var(--text-3); }
+.te-none .i { width: 48px; height: 48px; }
+.te-over { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: rgba(0,0,0,.62); color: #fff; font-weight: 700; font-size: 13px; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.te-over .i { width: 32px; height: 32px; }
+.te-art:hover .te-over, .te-art:focus-visible .te-over { opacity: 1; }
+.te-side { flex: 1; min-width: 0; }
+.te-side b { display: block; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.te-side small { display: block; color: var(--text-2); font-size: 13px; margin-top: 4px; word-break: break-word; }
+.te-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.te-f.wide { grid-column: 1 / -1; }
+.te-f .lbl { margin: 10px 0 5px; }
+.te-f .field { padding: 10px 12px; font-size: 14px; margin-bottom: 0; }
+.te-f .field::placeholder { color: var(--text-3); font-style: italic; }
+.te-rows { display: grid; gap: 10px; margin: 14px 0 4px; font-size: 14px; }
+.te-rows > div { display: grid; grid-template-columns: 110px 1fr; gap: 12px; }
+.te-rows span:last-child { word-break: break-word; }
+.te-rows i { color: var(--text-3); }
+@media (prefers-reduced-motion: reduce) { .te-over { transition: none; } }

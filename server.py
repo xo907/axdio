@@ -239,6 +239,11 @@ cached_prebuilt_tree = []
 cached_prebuilt_count = 0
 library_version = int(time.time())
 
+def _track_int(v, missing=999):
+    """A track number as a number: "4/12" (track 4 of 12) is 4; nothing or no digits sorts last."""
+    m = re.match(r"\s*(\d{1,6})", str(v or ""))
+    return int(m.group(1)) if m else missing
+
 def rebuild_in_memory_tree():
     global cached_prebuilt_tree, cached_prebuilt_count, library_version
     artists = {}
@@ -276,7 +281,7 @@ def rebuild_in_memory_tree():
         for alb in sorted(artists[art].keys(), key=lambda s: str(s).lower()):
             sorted_tracks = sorted(
                 artists[art][alb],
-                key=lambda t: (int(t.get("track_number") or 999), str(t.get("title", "")).lower())
+                key=lambda t: (_track_int(t.get("track_number")), str(t.get("title", "")).lower())
             )
             album_list.append({"name": alb, "tracks": sorted_tracks})
         tree.append({"artist": art, "albums": album_list})
@@ -408,7 +413,7 @@ def extract_tags_for_file(file_path, rel_path):
         "title": clean_t,
         "artist": artist,
         "album": album,
-        "track_number": track_num or inf_num,
+        "track_number": (str(_track_int(track_num, 0)) if _track_int(track_num, 0) else None) or inf_num,
         "has_cover": has_cover,
         "mtime": file_path.stat().st_mtime,
         "date": _release_date(date),                     # when it came out (the player shows it), not when it was added
@@ -469,6 +474,7 @@ def scan_library():
                 if (existing and existing.get("mtime") == mtime and not existing.get("unread") and "date" in existing and "genre" in existing
                         and not (reread and _looks_unread(existing, rel))): continue
                 entry = extract_tags_for_file(p, rel)   # slow file IO stays outside the lock
+                if existing and existing.get("cover_v"): entry["cover_v"] = existing["cover_v"]     # see TAG EDITOR
                 with library_cache_lock: library_cache_data[rel] = entry
                 if existing: updated += 1; changed_rels.append(rel)
                 else: added += 1; new_rels.append(rel)
@@ -1896,7 +1902,7 @@ def read_track_tags(path):
     except Exception: return None
     if f is None: return None
     t = f.tags
-    info = {"title": "", "artists": [], "album": "", "albumartist": "", "date": "", "tracknumber": "", "genre": "",
+    info = {"title": "", "artists": [], "album": "", "albumartist": "", "date": "", "tracknumber": "", "discnumber": "", "genre": "",
             "isrc": "", "comment": "", "source_page": "", "has_cover": False, "cover_bytes": 0,
             "duration": float(getattr(f.info, "length", 0) or 0)}
 
@@ -1909,7 +1915,7 @@ def read_track_tags(path):
                 return [x for x in out if x.strip()]
             info.update(title=first(txt("TIT2")), artists=split_artists(txt("TPE1")),
                         album=first(txt("TALB")), albumartist=first(txt("TPE2")), date=first(txt("TDRC")), tracknumber=first(txt("TRCK")),
-                        genre=first(txt("TCON")), isrc=first(txt("TSRC")), comment=first(txt("COMM")),
+                        genre=first(txt("TCON")), isrc=first(txt("TSRC")), comment=first(txt("COMM")), discnumber=first(txt("TPOS")),
                         source_page=next((fr.url for fr in t.getall("WOAS")), ""))
             pics = t.getall("APIC")
             info.update(has_cover=bool(pics), cover_bytes=len(pics[0].data) if pics else 0)
@@ -1921,6 +1927,8 @@ def read_track_tags(path):
                         albumartist=first(tt.get("aART")), date=first(tt.get("\xa9day")), genre=first(tt.get("\xa9gen")),
                         comment=first(tt.get("\xa9cmt")), isrc=bytes(isrc[0]).decode("utf-8", "ignore") if isrc else "",
                         tracknumber=str(trkn[0][0]) if trkn and trkn[0][0] else "")
+            disk = tt.get("disk") or []
+            if disk and disk[0][0]: info["discnumber"] = str(disk[0][0])
             covr = tt.get("covr") or []
             info.update(has_cover=bool(covr), cover_bytes=len(covr[0]) if covr else 0)
         else:                                           # Vorbis comments (FLAC / Ogg)
@@ -1930,8 +1938,13 @@ def read_track_tags(path):
                 except Exception: return []
             info.update(title=first(g("title")), artists=split_artists(g("artist")), album=first(g("album")),
                         albumartist=first(g("albumartist")), date=first(g("date")), tracknumber=first(g("tracknumber")),
-                        genre=first(g("genre")), isrc=first(g("isrc")), comment=first(g("comment")), source_page=first(g("woas")))
+                        genre=first(g("genre")), isrc=first(g("isrc")), comment=first(g("comment")), source_page=first(g("woas")),
+                        discnumber=first(g("discnumber")))
             pics = getattr(f, "pictures", None) or []
+            if not pics and g("metadata_block_picture"):                 # Ogg Vorbis / Opus keep the cover in a comment
+                from mutagen.flac import Picture
+                try: pics = [Picture(base64.b64decode(g("metadata_block_picture")[0]))]
+                except Exception: pics = []
             info.update(has_cover=bool(pics), cover_bytes=len(pics[0].data) if pics else 0)
     except Exception:
         pass
@@ -1946,7 +1959,8 @@ def _image_mime(data):
 
 def write_track_tags(path, meta, cover=None, only_missing=False, replace_cover=True, clear=()):
     """Write tags. meta keys: title, artists, album, albumartist, date, genre, tracknumber, discnumber,
-    isrc, copyright, source_page, source_url. `clear` lists meta keys to delete."""
+    isrc, copyright, source_page, source_url. `clear` lists meta keys to delete ("cover" takes the cover off).
+    Formats: FLAC, MP3, M4A/M4B, Ogg Vorbis, Opus and WAV (True); other files are left alone (False)."""
     from mutagen.flac import FLAC, Picture
     from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
     from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TPE2, TALB, TDRC, TCON, TRCK, TPOS, TSRC, TCOP, WOAS, COMM, APIC
@@ -1963,15 +1977,40 @@ def write_track_tags(path, meta, cover=None, only_missing=False, replace_cover=T
             if keys.get(k) and keys[k] in f.tags: del f.tags[keys[k]]
         for k, tag in keys.items():
             if k in vals and not (only_missing and f.tags.get(tag)): f.tags[tag] = as_list(vals[k])
+        if "cover" in clear: f.clear_pictures()
         if cover and (replace_cover or not f.pictures):
             pic = Picture()
             pic.type, pic.mime, pic.desc, pic.data = 3, _image_mime(cover), "Front Cover", cover
             f.clear_pictures()
             f.add_picture(pic)
         f.save()
-    elif ext == ".mp3":
-        try: tags = ID3(str(path))
-        except ID3NoHeaderError: tags = ID3()
+    elif ext in (".ogg", ".oga", ".opus"):
+        from mutagen import File as MFile
+        f = MFile(str(path))
+        if f is None: raise ValueError("This file can't be read.")
+        if f.tags is None: f.add_tags()
+        keys = {"title": "title", "artists": "artist", "album": "album", "albumartist": "albumartist", "date": "date",
+                "genre": "genre", "tracknumber": "tracknumber", "discnumber": "discnumber", "isrc": "isrc",
+                "copyright": "copyright", "source_page": "woas", "source_url": "comment", "cover": "metadata_block_picture"}
+        for k in clear:
+            if keys.get(k) and keys[k] in f.tags: del f.tags[keys[k]]
+        for k, tag in keys.items():
+            if k in vals and k != "cover" and not (only_missing and f.tags.get(tag)): f.tags[tag] = as_list(vals[k])
+        if cover and (replace_cover or not f.tags.get("metadata_block_picture")):
+            pic = Picture()
+            pic.type, pic.mime, pic.desc, pic.data = 3, _image_mime(cover), "Front Cover", cover
+            f.tags["metadata_block_picture"] = [base64.b64encode(pic.write()).decode("ascii")]
+        f.save()
+    elif ext in (".mp3", ".wav"):
+        wav = None
+        if ext == ".wav":
+            from mutagen.wave import WAVE
+            wav = WAVE(str(path))
+            if wav.tags is None: wav.add_tags()
+            tags = wav.tags
+        else:
+            try: tags = ID3(str(path))
+            except ID3NoHeaderError: tags = ID3()
         frames = {"title": TIT2, "artists": TPE1, "album": TALB, "albumartist": TPE2, "date": TDRC, "genre": TCON,
                   "tracknumber": TRCK, "discnumber": TPOS, "isrc": TSRC, "copyright": TCOP}
         fids = dict({k: c.__name__ for k, c in frames.items()}, source_page="WOAS", source_url="COMM")
@@ -1983,16 +2022,19 @@ def write_track_tags(path, meta, cover=None, only_missing=False, replace_cover=T
         if "source_page" in vals and not (only_missing and tags.getall("WOAS")): tags.setall("WOAS", [WOAS(url=str(vals["source_page"]))])
         if "source_url" in vals and not (only_missing and tags.getall("COMM")):
             tags.setall("COMM", [COMM(encoding=3, lang="eng", desc="", text=[str(vals["source_url"])])])
+        if "cover" in clear: tags.delall("APIC")
         if cover and (replace_cover or not tags.getall("APIC")):
             tags.setall("APIC", [APIC(encoding=3, mime=_image_mime(cover), type=3, desc="Front Cover", data=cover)])
-        tags.save(str(path))
+        if wav is not None: wav.save()
+        else: tags.save(str(path))
     elif ext in (".m4a", ".m4b", ".mp4"):
         f = MP4(str(path))
         if f.tags is None: f.add_tags()
         keys = {"title": "\xa9nam", "artists": "\xa9ART", "album": "\xa9alb", "albumartist": "aART", "date": "\xa9day",
                 "genre": "\xa9gen", "copyright": "cprt", "source_url": "\xa9cmt"}
         for k in clear:
-            if keys.get(k) and keys[k] in f.tags: del f.tags[keys[k]]
+            tag = keys.get(k) or {"tracknumber": "trkn", "discnumber": "disk", "cover": "covr", "isrc": "----:com.apple.iTunes:ISRC"}.get(k)
+            if tag and tag in f.tags: del f.tags[tag]
         for k, tag in keys.items():
             if k in vals and not (only_missing and f.tags.get(tag)): f.tags[tag] = as_list(vals[k])
         for k, tag in (("tracknumber", "trkn"), ("discnumber", "disk")):
@@ -2005,6 +2047,9 @@ def write_track_tags(path, meta, cover=None, only_missing=False, replace_cover=T
             fmt = MP4Cover.FORMAT_PNG if _image_mime(cover) == "image/png" else MP4Cover.FORMAT_JPEG
             f.tags["covr"] = [MP4Cover(cover, imageformat=fmt)]
         f.save()
+    else:
+        return False
+    return True
 
 
 
@@ -2026,16 +2071,28 @@ def install_library_file(src, rel):
 
 
 def refresh_library_entry(rel):
-    p = Path(get_real_music_dir()) / rel
-    try: (COVERS_CACHE_DIR / f"{hashlib.md5(rel.encode()).hexdigest()}.jpg").unlink(missing_ok=True)
-    except Exception: pass
-    with library_cache_lock:
-        existed = rel in library_cache_data
-        if p.is_file(): library_cache_data[rel] = extract_tags_for_file(p, rel)
-        else: library_cache_data.pop(rel, None)
+    refresh_library_entries([rel])
+
+def refresh_library_entries(rels, cover_changed=()):
+    """Read songs' tags again after they were written, and rebuild the library once. Songs in `cover_changed` get a
+    new cover version, so players load the new picture instead of the one they cached."""
+    music, added, updated, removed = Path(get_real_music_dir()), [], [], []
+    for rel in rels:
+        p = music / rel
+        try: (COVERS_CACHE_DIR / f"{hashlib.md5(rel.encode()).hexdigest()}.jpg").unlink(missing_ok=True)
+        except Exception: pass
+        entry = extract_tags_for_file(p, rel) if p.is_file() else None
+        with library_cache_lock:
+            old = library_cache_data.get(rel)
+            if entry is None:
+                if old is not None: library_cache_data.pop(rel, None); removed.append(rel)
+                continue
+            cv = int(time.time() * 1000) if rel in cover_changed else (old or {}).get("cover_v")
+            if cv: entry["cover_v"] = cv
+            library_cache_data[rel] = entry
+        (updated if old is not None else added).append(rel)
     save_and_rebuild_cache()
-    plugin_emit("library", added=[] if existed or not p.is_file() else [rel], updated=[rel] if existed and p.is_file() else [],
-                removed=[rel] if existed and not p.is_file() else [])
+    plugin_emit("library", added=added, updated=updated, removed=removed)
 
 
 def reference_metadata(ref):
@@ -2847,7 +2904,13 @@ def undo_fix(fid):
     if not p.is_file(): raise ValueError("The file isn't there any more.")
     before = item.get("before") or {}
     write_track_tags(p, {k: v for k, v in before.items() if _tag_value(v)}, clear=[k for k, v in before.items() if not _tag_value(v)])
-    refresh_library_entry(item["rel"])
+    old_cover = item.get("old_cover")                                       # the tag editor kept the picture it replaced
+    if old_cover is not None:
+        kept = TAG_EDIT_COVERS / old_cover if old_cover else None
+        if kept and kept.is_file(): write_track_tags(p, {}, cover=kept.read_bytes())
+        elif not old_cover: write_track_tags(p, {}, clear=["cover"])
+        if kept: kept.unlink(missing_ok=True)
+    refresh_library_entries([item["rel"]], cover_changed=[item["rel"]] if old_cover is not None else ())
     music, back = Path(get_real_music_dir()), item.get("moved_from")
     if back and not (music / back).exists():                               # it moved with the fix: back to its old folder
         dest = music / back
@@ -2984,6 +3047,185 @@ def api_admin_tagfix_undo():
         except ValueError as ex: errors.append(str(ex))
     if done: rebuild_in_memory_tree()
     if not done and errors: return jsonify({"error": errors[0]}), 400
+    return jsonify({"ok": True, "undone": done})
+
+
+# --- TAG EDITOR: admins change a song's or an album's tags and cover from the player ---
+# Only the fields someone changed are written, to the songs where they differ, and each song's change goes in the same
+# history as the fixers' (config/tag_fixes.json), so Undo puts the old tags back. A replaced cover is kept for a day so
+# Undo can put it back too (then it's deleted: Axdio keeps no copies of music). Files aren't renamed or moved.
+TAG_EDIT_FIELDS = ("title", "artists", "album", "albumartist", "date", "tracknumber", "discnumber", "genre")
+TAG_EDIT_ONE_SONG = ("title", "tracknumber")                    # the same title or number on a whole album makes no sense
+TAG_EDIT_TYPES = (".flac", ".mp3", ".m4a", ".m4b", ".ogg", ".oga", ".opus", ".wav")
+TAG_EDIT_COVERS = CONFIG_DIR / "tag_edit_covers"
+TAG_EDIT_MAX_SONGS = 500
+TAG_EDIT_MAX_COVER = 10 * 1024 * 1024
+_NUM_TAG_RE = re.compile(r"\d{1,4}(?:/\d{1,4})?")
+_DATE_TAG_RE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?")
+
+def tag_editor_allowed(user):
+    return bool(cfg().get("feature_tag_editor", True)) and _radio_admin(user)
+
+def _cover_bytes(path):
+    """The embedded cover of a file (bytes), or None."""
+    from mutagen import File as MFile
+    from mutagen.mp4 import MP4
+    try: f = MFile(str(path))
+    except Exception: return None
+    if f is None: return None
+    t = f.tags
+    try:
+        if t is not None and hasattr(t, "getall"):
+            pics = t.getall("APIC")
+            return bytes(pics[0].data) if pics else None
+        if isinstance(f, MP4):
+            covr = (t or {}).get("covr") or []
+            return bytes(covr[0]) if covr else None
+        pics = getattr(f, "pictures", None) or []
+        if pics: return bytes(pics[0].data)
+        mbp = (t or {}).get("metadata_block_picture") if t is not None else None
+        if mbp:
+            from mutagen.flac import Picture
+            return bytes(Picture(base64.b64decode(mbp[0])).data)
+    except Exception: pass
+    return None
+
+def _tag_edit_rels(d):
+    rels = d.get("rels")
+    if not isinstance(rels, list) or not rels: raise ValueError("Choose the songs to edit.")
+    rels = list(dict.fromkeys(str(r) for r in rels))
+    if len(rels) > TAG_EDIT_MAX_SONGS: raise ValueError(f"Edit at most {TAG_EDIT_MAX_SONGS} songs at once.")
+    music = Path(get_real_music_dir()).resolve()
+    with library_cache_lock: known = [r for r in rels if r in library_cache_data]
+    if len(known) != len(rels): raise ValueError("Some of these songs aren't in the library (any more).")
+    for r in rels:
+        if not (music / r).resolve().is_relative_to(music): raise ValueError("Some of these songs aren't in the library (any more).")
+    return rels
+
+def _tag_edit_row(rel, tags):
+    t = tags or {}
+    return {"rel": rel, "title": t.get("title") or "", "artists": "; ".join(t.get("artists") or []), "album": t.get("album") or "",
+            "albumartist": t.get("albumartist") or "", "date": t.get("date") or "", "tracknumber": t.get("tracknumber") or "",
+            "discnumber": t.get("discnumber") or "", "genre": t.get("genre") or "", "has_cover": bool(t.get("has_cover")),
+            "writable": Path(rel).suffix.lower() in TAG_EDIT_TYPES and tags is not None}
+
+def _clean_tag_input(changes, many):
+    """The editor's fields -> {meta key: value ("" clears it)}, or ValueError saying what's wrong."""
+    if not isinstance(changes, dict): raise ValueError("Nothing to change.")
+    out = {}
+    for k, v in changes.items():
+        if k not in TAG_EDIT_FIELDS: raise ValueError(f"Axdio doesn't edit {k}.")
+        if many and k in TAG_EDIT_ONE_SONG: raise ValueError("Titles and track numbers are changed one song at a time.")
+        v = re.sub(r"[\x00-\x1f\x7f]", " ", str(v if v is not None else "")).strip()
+        v = re.sub(r"\s{2,}", " ", v)
+        if len(v) > 500: raise ValueError("That's too long for a tag (500 characters at most).")
+        if k in ("tracknumber", "discnumber") and v and not _NUM_TAG_RE.fullmatch(v.replace(" ", "")):
+            raise ValueError("Write the track and disc numbers as numbers, like 3 or 3/12.")
+        if k in ("tracknumber", "discnumber"): v = v.replace(" ", "")
+        if k == "date" and v and not _DATE_TAG_RE.fullmatch(v):
+            raise ValueError("Write the year like 2019, or a date like 2019-05-31.")
+        if k == "title" and not v: raise ValueError("A song needs a title.")
+        if k == "artists":
+            v = [a.strip() for a in v.split(";") if a.strip()]
+            if not v: raise ValueError("A song needs an artist.")
+        out[k] = v
+    return out
+
+def _decode_cover(data):
+    if not isinstance(data, str) or not data: raise ValueError("That picture can't be read.")
+    if data.startswith("data:"): data = data.split(",", 1)[-1]
+    try: raw = base64.b64decode(data, validate=True)
+    except ValueError: raise ValueError("That picture can't be read.")
+    if len(raw) > TAG_EDIT_MAX_COVER: raise ValueError("Use a picture under 10 MB.")
+    if not (raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n"): raise ValueError("Use a JPEG or PNG picture.")
+    return raw
+
+def _keep_old_cover(fid, data):
+    """Keep a replaced cover for a day, for Undo. Returns its file name, "" for "there was none"."""
+    if not data: return ""
+    TAG_EDIT_COVERS.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    for f in TAG_EDIT_COVERS.iterdir():
+        try:
+            if now - f.stat().st_mtime > 86400: f.unlink()
+        except OSError: pass
+    name = f"{fid}.img"
+    (TAG_EDIT_COVERS / name).write_bytes(data)
+    return name
+
+@app.route("/api/tags/editor", methods=["GET", "POST"])
+def api_tag_editor():
+    """GET: may this listener edit tags? POST {rels}: the songs' tags as the editor shows them."""
+    u = get_current_user()
+    if request.method == "GET": return jsonify({"can_edit": tag_editor_allowed(u)})
+    if not tag_editor_allowed(u): return jsonify({"error": "Only admins can edit tags."}), 403
+    try: rels = _tag_edit_rels(_json())
+    except ValueError as ex: return jsonify({"error": str(ex)}), 400
+    music = Path(get_real_music_dir())
+    return jsonify({"songs": [_tag_edit_row(r, read_track_tags(music / r)) for r in rels]})
+
+@app.route("/api/tags/save", methods=["POST"])
+def api_tag_save():
+    """{rels, set: {field: value}, cover: base64 JPEG/PNG, remove_cover}. Writes what differs; says what changed."""
+    u = get_current_user()
+    if not tag_editor_allowed(u): return jsonify({"error": "Only admins can edit tags."}), 403
+    if storage_refuse(): return storage_refuse()
+    d = _json()
+    try:
+        rels = _tag_edit_rels(d)
+        want = _clean_tag_input(d.get("set") or {}, len(rels) > 1)
+        cover = _decode_cover(d["cover"]) if d.get("cover") else None
+    except ValueError as ex: return jsonify({"error": str(ex)}), 400
+    drop_cover = bool(d.get("remove_cover")) and not cover
+    if not want and not cover and not drop_cover: return jsonify({"error": "Nothing to change."}), 400
+    music, ids, changed, covers, skipped, errors = Path(get_real_music_dir()), [], [], [], [], []
+    for rel in rels:
+        p = music / rel
+        tags = read_track_tags(p)
+        if tags is None or p.suffix.lower() not in TAG_EDIT_TYPES:
+            skipped.append(rel); continue
+        now = {k: _tag_value(tags.get(k)) for k in want}
+        set_ = {k: v for k, v in want.items() if _tag_value(v) and _tag_value(v) != now[k]}
+        clear = [k for k, v in want.items() if not _tag_value(v) and now[k]]
+        old_cover = _cover_bytes(p) if (cover or drop_cover) else None
+        new_cover = cover if cover and cover != old_cover else None
+        take_off = drop_cover and old_cover is not None
+        if not set_ and not clear and not new_cover and not take_off: continue
+        fid = time.strftime("%Y%m%d%H%M%S-") + uuid.uuid4().hex[:6]
+        try:
+            write_track_tags(p, set_, cover=new_cover, clear=clear + (["cover"] if take_off else []))
+        except Exception as ex:
+            errors.append(f"{Path(rel).name}: {ex}"); continue
+        extra = {}
+        if new_cover or take_off: extra["old_cover"] = _keep_old_cover(fid, old_cover)
+        before = {k: tags.get(k) for k in list(set_) + clear}
+        item = {"id": fid, "rel": rel, "at": time.time(), "before": before, "after": dict(set_, **{k: "" for k in clear}),
+                "how": f"edited in the player by {u}", "cover_added": bool(new_cover), **extra}
+        with _history_lock:
+            hist = _load_json_file(TAGFIX_HISTORY, [])
+            hist.insert(0, item)
+            _save_json_file(TAGFIX_HISTORY, hist[:20000])
+        ids.append(fid); changed.append(rel)
+        if new_cover or take_off: covers.append(rel)
+    if changed: refresh_library_entries(changed, cover_changed=covers)
+    if changed:
+        what = f"“{read_track_tags(music / changed[0]).get('title') or Path(changed[0]).stem}”" if len(changed) == 1 else f"{len(changed)} songs"
+        activity("library", f"Edited the tags of {what} in the player", u)
+    if errors and not changed: return jsonify({"error": "The tags couldn't be written: " + errors[0]}), 500
+    return jsonify({"ok": True, "changed": len(changed), "ids": ids, "skipped": len(skipped), "errors": errors[:5]})
+
+@app.route("/api/tags/undo", methods=["POST"])
+def api_tag_undo():
+    u = get_current_user()
+    if not tag_editor_allowed(u): return jsonify({"error": "Only admins can edit tags."}), 403
+    ids = (_json().get("ids") or [])[:TAG_EDIT_MAX_SONGS]
+    done, errors = 0, []
+    for fid in ids:
+        try:
+            undo_fix(str(fid)); done += 1
+        except (ValueError, OSError) as ex: errors.append(str(ex))
+    if not done and errors: return jsonify({"error": errors[0]}), 400
+    activity("library", f"Undid a tag edit ({done} song{'s' if done != 1 else ''})", u)
     return jsonify({"ok": True, "undone": done})
 
 
@@ -4397,6 +4639,8 @@ ADMIN_SCHEMA = [
          "help": "Genres, separated by commas. Add Podcast, Spoken Word or Lecture here to treat those long recordings like books too."},
         {"key": "feature_folders", "type": "bool", "label": "Browse by folder", "default": True,
          "help": "Listeners can browse the music folder the way it's arranged on disk (Search → Folders), next to browsing by genre and decade. Turn it off if the folders are untidy or say more than the tags do."},
+        {"key": "feature_tag_editor", "type": "bool", "label": "Edit tags in the player", "default": True,
+         "help": "Admins can change a song's or an album's title, artists, album, year, genre, numbers and cover from the player (Edit details in a song's or album's menu). Changes are written into the music files; each can be undone."},
         {"key": "feature_subsonic", "type": "bool", "label": "Subsonic apps", "default": True,
          "help": "Lets listeners use Subsonic-compatible apps (Symfonium, Feishin, DSub, Substreamer…) with an app password from their Settings. The API lives at /rest."},
         {"key": "feature_scrobbling", "type": "bool", "label": "Scrobbling", "default": True,

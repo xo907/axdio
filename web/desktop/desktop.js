@@ -17,7 +17,7 @@ const {
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
@@ -1682,6 +1682,7 @@ function trackMenu(ids, o = {}) {
     t && arts.length <= 1 ? { label: 'Go to artist', icon: 'person', act: () => goArtist((arts[0] || artistOf(t)).id) } : null,
     t ? { label: 'Go to album', icon: 'album', act: () => goAlbum(t.albumId) } : null,
     t ? { label: 'Show credits', icon: 'note', act: () => creditsDialog(t) } : null,
+    TagEdit.ok(ids) ? { label: ids.length > 1 ? 'Edit details of these songs' : 'Edit details', icon: 'edit', act: () => tagEditDialog(ids) } : null,
     t ? { feat: 'sharing', label: 'Copy song link', icon: 'copy', act: () => share(t.title, `${t.title} by ${t.artist}`, trackLink(t)) } : null,
     t && chatOn() ? { label: 'Send to a friend', icon: 'send', act: () => sendToDialog(attachTrack(t)) } : null,
     ...pluginActions(ids),
@@ -1721,6 +1722,7 @@ function itemMenu(k, id) {
     const saved = U.saved.includes(al.key);
     return [...head, { label: saved ? 'Remove from Your Library' : 'Add to Your Library', icon: saved ? 'check-c' : 'add', on: saved, act: () => toggleSaveAlbum(al) }, dlItem(ids, al.title), ...bookMenu(al), { sep: true },
       al.artistId >= 0 ? { label: 'Go to artist', icon: 'person', act: () => goArtist(al.artistId) } : null,
+      TagEdit.ok(al.trackIds) ? { label: 'Edit album details', icon: 'edit', act: () => tagEditDialog(al.trackIds, al) } : null,
       { feat: 'sharing', label: 'Copy album link', icon: 'copy', act: () => share(al.title, `${al.title} by ${albumArtist(al)}`, albumLink(al)) },
       chatOn() ? { label: 'Send to a friend', icon: 'send', act: () => sendToDialog(attachAlbum(al)) } : null];
   }
@@ -1789,6 +1791,85 @@ async function deletePlaylistDlg(name) {
   plDelete(name);
   toast(`Removed ${name} from Your Library`);
   if (here) go('home', {}, { replace: true });
+}
+// Tag editor (admins): a song's, a few songs' or an album's tags and cover, written into the files. Save shows what
+// will change and asks before anything is written; the toast after it can undo it.
+function tagEditDialog(ids, al) {
+  const rels = TagEdit.rels(ids);
+  let info = null, cover = null, rmCover = false, review = false, busy = false, close = null;
+  const t0 = L.byRel.get(rels[0]), name = al ? al.title : rels.length > 1 ? count(rels.length, 'song') : (t0 ? t0.title : '');
+  const field = (k, label, wide) => `<div class="te-f${wide ? ' wide' : ''}"><label class="lbl" for="te-${k}">${label}</label><input class="field" id="te-${k}" data-k="${k}" maxlength="500" autocomplete="off" spellcheck="false"></div>`;
+  const art = w => {
+    const b = w.querySelector('.te-art');
+    b.innerHTML = cover ? `<img src="${cover}" alt="">` : rmCover || !info || !info.covers ? `<span class="te-none">${ic('album')}</span>` : img(coverUrl(rels[0], 384));
+    b.insertAdjacentHTML('beforeend', `<span class="te-over">${ic('edit')}<span>Choose cover</span></span>`);
+    w.querySelector('[data-te="rm"]').hidden = !(cover || (info && info.covers && !rmCover));
+  };
+  const vals = w => Object.fromEntries([...w.querySelectorAll('.te-form [data-k]')].map(i => [i.dataset.k, i.value]));
+  const changes = w => {
+    const set = TagEdit.diff(info, vals(w)), rows = [];
+    const show = v => v === null ? '<i>several</i>' : v ? esc(v) : '<i>empty</i>';
+    for (const [k, label] of TagEdit.FIELDS) if (k in set) rows.push(`<div><span class="muted">${label}</span><span>${show(info.merged[k])} → ${set[k] ? esc(set[k]) : '<i>empty</i>'}</span></div>`);
+    if (cover) rows.push(`<div><span class="muted">Cover</span><span>${info.covers ? 'replaced with the picture you chose' : 'added'}</span></div>`);
+    else if (rmCover && info.covers) rows.push(`<div><span class="muted">Cover</span><span>taken off</span></div>`);
+    return { set, rows };
+  };
+  const setReview = (w, on) => {
+    review = on;
+    w.querySelector('.te-form').hidden = on; w.querySelector('.te-review').hidden = !on;
+    w.querySelector('[data-m="ok"]').textContent = on ? 'Save to files' : 'Review changes';
+  };
+  modal({ title: al ? 'Edit album details' : 'Edit details', ok: 'Review changes',
+    body: `<div class="te"><div class="te-form"><p class="muted">Reading the tags…</p></div><div class="te-review" hidden></div><div class="form-err" id="te-err"></div></div>`,
+    init: async (w, done) => {
+      close = done;
+      const ok = w.querySelector('[data-m="ok"]'); ok.disabled = true;
+      try { info = await TagEdit.read(rels); }
+      catch (ex) { w.querySelector('.te-form').innerHTML = `<p>${esc(ex.message)}</p>`; return; }
+      const many = info.many;
+      w.querySelector('.te-form').innerHTML = `<div class="te-top"><button type="button" class="te-art" data-te="pick" aria-label="Choose cover"></button><div class="te-side"><b>${esc(name)}</b>`
+        + `<small>${many ? 'Changes apply to every song here. Fields with several values are left as they are unless you fill them in.' : esc(rels[0])}</small><button type="button" class="ep-link" data-te="rm">Remove cover</button></div></div>`
+        + `<div class="te-grid">${many ? '' : field('title', 'Title', true)}${field('artists', 'Artists', true)}${field('album', 'Album')}${field('albumartist', 'Album artist')}${field('date', 'Year')}${field('genre', 'Genre')}${many ? '' : field('tracknumber', 'Track')}${field('discnumber', 'Disc')}</div>`
+        + `<p class="ep-note">Separate several artists with a semicolon (;). Changes are written into the music files.${info.locked ? ` ${count(info.locked, 'song')} can't be changed (Axdio can't write tags into that kind of file).` : ''}</p>`;
+      for (const i of w.querySelectorAll('.te-form [data-k]')) {
+        const v = info.merged[i.dataset.k];
+        if (v === null) i.placeholder = 'Several values'; else i.value = v;
+      }
+      art(w); ok.disabled = false;
+      const first = w.querySelector('.te-form [data-k]'); if (first) first.focus();
+      w.addEventListener('click', async e => {
+        const b = e.target.closest('[data-te]'); if (!b || busy) return;
+        const err = w.querySelector('#te-err'); err.textContent = '';
+        if (b.dataset.te === 'back') { setReview(w, false); return; }
+        if (b.dataset.te === 'rm') { cover = null; rmCover = true; art(w); return; }
+        const file = await pickImage(); if (!file) return;
+        try { cover = await TagEdit.cover(file); rmCover = false; art(w); } catch (ex) { err.textContent = ex.message; }
+      });
+    },
+    value: w => {
+      if (busy || !info) return undefined;
+      const err = w.querySelector('#te-err'), ok = w.querySelector('[data-m="ok"]');
+      err.textContent = '';
+      const { set, rows } = changes(w);
+      if (!rows.length) { err.textContent = 'Nothing has changed yet.'; if (review) setReview(w, false); return undefined; }
+      const n = info.songs.length - info.locked;
+      if (!review) {
+        w.querySelector('.te-review').innerHTML = `<p>${n > 1 ? `These changes go into ${count(n, 'music file')}:` : 'This change goes into the music file:'}</p><div class="te-rows">${rows.join('')}</div>`
+          + `<p class="ep-note">You can undo it right after saving${cover && info.covers ? ' (the old cover too, for a day)' : ''}. Files aren't renamed or moved.</p><button type="button" class="ep-link" data-te="back">Back to editing</button>`;
+        setReview(w, true); return undefined;
+      }
+      busy = true; ok.disabled = true;
+      (async () => {
+        try {
+          const d = await TagEdit.save(rels, set, cover, rmCover && !cover);
+          close(true);
+          const msg = d.changed ? `Saved ${d.changed > 1 ? 'changes to ' + count(d.changed, 'song') : 'the changes'}` : 'Nothing needed changing';
+          toast(d.errors && d.errors.length ? `${msg}. ${count(d.errors.length, 'song')} couldn't be changed.` : msg,
+            d.ids && d.ids.length ? { action: 'Undo', onAction: () => TagEdit.undo(d.ids).then(r => toast(r.undone ? 'Changes undone' : 'Nothing to undo'), ex => toast(ex.message)) } : {});
+        } catch (ex) { err.textContent = ex.message; busy = false; ok.disabled = false; }
+      })();
+      return undefined;
+    } });
 }
 function creditsDialog(t) {
   const al = albumOf(t), rows = [['Title', esc(t.title)], ['Artists', credits(t)], ['Album', `<a class="lnk" data-act="go" data-view="album" data-id="${al.id}" data-m="x">${esc(al.title)}</a> • ${esc(al.type)}`],
