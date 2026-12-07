@@ -229,17 +229,28 @@ def sanitize_title_and_extract_num(raw_title, filename=""):
             except Exception: pass
     return clean_title if clean_title else to_clean_str(raw_title, "Unknown Track"), track_num
 
-def extract_primary_artist(artist_val, album_artist_val=None):
+_ARTIST_SPLIT = re.compile(r'\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|&)\s+|\s*[/,;]\s*', re.IGNORECASE)
+
+@functools.lru_cache(maxsize=1 << 16)
+def _primary_artist(artist_val, album_artist_val):
     alb_art = to_clean_str(album_artist_val)
     if alb_art and alb_art.lower() not in ["various artists", "various", "unknown artist", "unknown"]:
-        parts = re.split(r'\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|&)\s+|\s*[/,;]\s*', alb_art, flags=re.IGNORECASE)
+        parts = _ARTIST_SPLIT.split(alb_art)
         if parts and parts[0].strip(): return parts[0].strip()
         return alb_art
     art = to_clean_str(artist_val, "Unknown Artist")
     if not art or art.lower() in ["unknown artist", "unknown"]: return "Unknown Artist"
-    parts = re.split(r'\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|&)\s+|\s*[/,;]\s*', art, flags=re.IGNORECASE)
+    parts = _ARTIST_SPLIT.split(art)
     if parts and parts[0].strip(): return parts[0].strip()
     return art
+
+def extract_primary_artist(artist_val, album_artist_val=None):
+    """The song's main artist (album artist first, featured artists dropped). Remembered per tag text: Discover and the
+    index ask this for every song."""
+    if isinstance(artist_val, list): artist_val = tuple(artist_val)
+    if isinstance(album_artist_val, list): album_artist_val = tuple(album_artist_val)
+    try: return _primary_artist(artist_val, album_artist_val)
+    except TypeError: return _primary_artist.__wrapped__(artist_val, album_artist_val)     # an unhashable tag value
 
 library_cache_lock = threading.RLock()
 library_cache_data = {}
@@ -16403,6 +16414,19 @@ def analysis_enqueue(rel):
 
 def discover_on(): return bool(cfg().get("feature_discover", True))
 
+_disc_songs = {"key": None}
+
+def _discover_songs():
+    """(every, lib) for Discover, worked out once per library version: every local song as rel -> (meta, main artist),
+    and lib, the same without songs under 30 seconds (unless that leaves fewer than 10)."""
+    with library_cache_lock:
+        if _disc_songs["key"] != library_version or _disc_songs.get("tree") is not cached_prebuilt_tree:
+            every = {r: (m, extract_primary_artist(m.get("artist"), m.get("album_artist")))
+                     for r, m in library_cache_data.items() if isinstance(m, dict) and not FED_REMOTE_RE.match(r)}
+            lib = {r: v for r, v in every.items() if float(v[0].get("duration") or 0) >= 30}
+            _disc_songs.update(key=library_version, tree=cached_prebuilt_tree, every=every, lib=lib if len(lib) >= 10 else every)
+        return _disc_songs["every"], _disc_songs["lib"]
+
 @app.route("/api/discover")
 def api_discover():
     u = _me()
@@ -16413,14 +16437,10 @@ def api_discover():
         names = {f: user_card(f)["display_name"] for f in friends}
         likes = [x for x in rec.get("liked_songs") or [] if isinstance(x, str)]
         known = {h.get("rel_path") for h in rec.get("history") or []} | set(likes)
-    with library_cache_lock:
-        every = {r: m for r, m in library_cache_data.items() if isinstance(m, dict) and not FED_REMOTE_RE.match(r)}
-    lib = {r: m for r, m in every.items() if float(m.get("duration") or 0) >= 30}
-    if len(lib) < 10: lib = every
-    artist = lambda m: extract_primary_artist(m.get("artist"), m.get("album_artist"))
+    every, lib = _discover_songs()
     fav = Counter()
     for r in likes:
-        if r in every: fav[artist(every[r])] += 3
+        if r in every: fav[every[r][1]] += 3
     with _db_lock:
         mine = db().execute("SELECT rel, SUM(n) FROM plays WHERE user = ? GROUP BY rel", (u,)).fetchall()
         hot = []
@@ -16430,7 +16450,7 @@ def api_discover():
                                friends + [time.time() - 90 * 86400]).fetchall()
     for r, c in mine:
         known.add(r)
-        if r in every: fav[artist(every[r])] += c
+        if r in every: fav[every[r][1]] += c
     fav.pop("Unknown Artist", None)
     loved = {a for a, _ in fav.most_common(25)}
     by_friend = {}
@@ -16444,7 +16464,7 @@ def api_discover():
         pool = [r for r in lib if r not in known] or list(lib)
     rng, scored = random.Random(), []
     for r in pool:
-        a = artist(lib[r])
+        a = lib[r][1]
         if r in by_friend: w, why = 6.0, {"kind": "friend", "text": f"{names[by_friend[r][0]]} has it on repeat", "user": by_friend[r][0]}
         elif a in loved: w, why = 4.0, {"kind": "artist", "text": f"More from {a}"}
         else: w, why = 1.0, {"kind": "new", "text": "Something new for you"}
@@ -16454,7 +16474,7 @@ def api_discover():
     for _, r, a, why in scored:
         if per_artist[a] >= 2: continue
         per_artist[a] += 1
-        m, (an, _) = lib[r], analysis_cached(r)
+        m, (an, _) = lib[r][0], analysis_cached(r)
         dur = float(m.get("duration") or (an or {}).get("dur") or 0)
         hook = (an or {}).get("hook")
         if hook is None: analysis_enqueue(r)

@@ -5816,6 +5816,26 @@ class TestFastLibraryHelpers(Base):
         lib = server.ss_library()
         self.assertNotIn("shoegaze", server._ss_genre_index(lib)["songs"])  # rebuilt for the new library version
 
+    def test_primary_artist_and_discover_songs(self):
+        f = server.extract_primary_artist
+        for args, want in [(("A feat. B",), "A"), (("A & B", "Various Artists"), "A"), (("X", "Band / Other"), "Band"),
+                           ((None, None), "Unknown Artist"), ((["Solo", "Guest"],), "Solo"), (("unknown",), "Unknown Artist"),
+                           (("Kiro ft Mo",), "Kiro"), (("  ",), "Unknown Artist")]:
+            self.assertEqual(f(*args), want, args)
+            self.assertEqual(f(*args), server._primary_artist.__wrapped__(*(tuple(a) if isinstance(a, list) else a for a in (list(args) + [None])[:2])))
+        self.assertEqual(f({"x": 1}), "{'x': 1}")                       # unhashable tag value: still answered
+        every, lib = server._discover_songs()
+        self.assertIs(server._discover_songs()[0], every)                 # same library: worked out once
+        rel = self.rel("Opening")
+        self.assertEqual(every[rel], (server.library_cache_data[rel], f(server.library_cache_data[rel].get("artist"), server.library_cache_data[rel].get("album_artist"))))
+        old = server.library_cache_data[rel].get("album_artist")
+        try:
+            server.library_cache_data[rel]["album_artist"] = "Somebody New feat. X"
+            server.rebuild_in_memory_tree()
+            self.assertEqual(server._discover_songs()[0][rel][1], "Somebody New")   # rebuilt after a change
+        finally:
+            server.library_cache_data[rel]["album_artist"] = old; server.rebuild_in_memory_tree()
+
     def test_rescan_still_sees_changes(self):
         rel = self.rel("Opening")
         p = server.Path(server.config["music_dir"]) / rel
