@@ -6544,6 +6544,7 @@ def ss_library():
     _SS.update(version=version, artists=artists, albums=albums, songs=songs, by_rel=by_rel)
     return _SS
 
+@functools.lru_cache(maxsize=65536)
 def _iso(ts):
     return datetime.utcfromtimestamp(ts).strftime("%Y-%m-%dT%H:%M:%S.000Z") if ts else None
 
@@ -6572,8 +6573,8 @@ def ss_user_ctx(username):
 
 def ss_song(sid, lib, ctx):
     e = lib["songs"][sid]; t = e["t"]; al = lib["albums"][e["albumId"]]
-    rel = t["rel_path"]; ext = Path(rel).suffix.lower()
-    out = {"id": sid, "parent": e["albumId"], "isDir": False, "title": t.get("title") or Path(rel).stem,
+    rel = t["rel_path"]; ext = os.path.splitext(rel.rsplit("/", 1)[-1])[1].lower()
+    out = {"id": sid, "parent": e["albumId"], "isDir": False, "title": t.get("title") or _stem(rel),
            "album": al["name"], "artist": t.get("display_artist") or t.get("artist") or al["artist"],
            "coverArt": sid if t.get("has_cover") else al["cover"], "contentType": AUDIO_TYPES.get(ext, "audio/mpeg"),
            "suffix": ext.lstrip("."), "path": rel, "albumId": e["albumId"], "artistId": e["artistId"],
@@ -6582,8 +6583,10 @@ def ss_song(sid, lib, ctx):
     if m: out["track"] = int(m.group())
     if t.get("duration"): out["duration"] = int(round(t["duration"]))
     if t.get("mtime"): out["created"] = _iso(t["mtime"])
-    if _ss_genres(t): out["genre"] = _ss_genres(t)[0]
-    if _ss_year(t): out["year"] = _ss_year(t)
+    g = _ss_genres(t)
+    if g: out["genre"] = g[0]
+    y = _ss_year(t)
+    if y: out["year"] = y
     if rel in ctx["liked"]: out["starred"] = _iso(t.get("mtime") or time.time())
     if ctx["plays"].get(rel): out["playCount"] = ctx["plays"][rel]
     if t.get("book"): out["type"] = "audiobook"
@@ -6819,8 +6822,27 @@ def ss_directory(user):
                                           "child": [ss_song(s, lib, ctx) for s in al["songs"]]}})
     raise SSError(70, "Folder not found.")
 
+@functools.lru_cache(maxsize=8192)
+def _ss_genre_split(s):
+    return tuple(g.strip() for g in re.split(r"[;,/|]", s) if g.strip())
+
 def _ss_genres(t):
-    return [g.strip() for g in re.split(r"[;,/|]", t.get("genre") or "") if g.strip()]
+    s = t.get("genre") or ""
+    return _ss_genre_split(s) if isinstance(s, str) else ()
+
+def _ss_genre_index(lib):
+    """Genre -> songs and album ids, worked out once per library version (lib is the _SS maps)."""
+    songs = lib["songs"]; got = lib.get("genre_index")
+    if got and got[0] is songs: return got[1]
+    by_genre, names, albums = {}, Counter(), {}
+    for sid, e in songs.items():
+        for g in _ss_genres(e["t"]):
+            names[g] += 1; albums.setdefault(g, set()).add(e["albumId"])
+        for g in {g.lower() for g in _ss_genres(e["t"])}:
+            by_genre.setdefault(g, []).append(sid)
+    idx = {"songs": by_genre, "list": [{"value": g, "songCount": n, "albumCount": len(albums[g])} for g, n in names.most_common()]}
+    lib["genre_index"] = (songs, idx)
+    return idx
 
 def _ss_year(t):
     y = (t.get("date") or "")[:4]
@@ -6835,12 +6857,7 @@ def _ss_album_tags(alid, lib):
 
 @ss("getGenres")
 def ss_genres(user):
-    lib = ss_library()
-    songs, albums = Counter(), {}
-    for sid, e in lib["songs"].items():
-        for g in _ss_genres(e["t"]):
-            songs[g] += 1; albums.setdefault(g, set()).add(e["albumId"])
-    return ss_response({"genres": {"genre": [{"value": g, "songCount": n, "albumCount": len(albums[g])} for g, n in songs.most_common()]}})
+    return ss_response({"genres": {"genre": [dict(g) for g in _ss_genre_index(ss_library())["list"]]}})
 
 @ss("getArtistInfo", "getArtistInfo2")
 def ss_artist_info(user):
@@ -6929,7 +6946,7 @@ def ss_songs_by_genre(user):
     lib = ss_library(); ctx = ss_user_ctx(user)
     want = _need("genre").strip().lower()
     n, off = _pint("count", 10, 1, 500), _pint("offset", 0, 0, 10 ** 6)
-    sids = [s for s, e in lib["songs"].items() if any(want == g.lower() for g in _ss_genres(e["t"]))]
+    sids = _ss_genre_index(lib)["songs"].get(want, [])
     return ss_response({"songsByGenre": {"song": [ss_song(s, lib, ctx) for s in sids[off:off + n]]}})
 
 @ss("getNowPlaying")

@@ -5787,6 +5787,35 @@ class TestFastLibraryHelpers(Base):
             server.library_cache_data[rel]["title"] = old; server.rebuild_in_memory_tree()
         self.assertNotIn("Renamed Opening", self.c.get("/api/library/cache").get_data(as_text=True))
 
+    def test_subsonic_genre_index(self):
+        from collections import Counter
+        self.assertEqual(server._ss_genres({"genre": " Rock ; Jazz/ Soul|"}), ("Rock", "Jazz", "Soul"))
+        self.assertEqual(server._ss_genres({"genre": ["x"]}), ())
+        self.assertEqual(server._ss_genres({}), ())
+        self.assertEqual(server._iso(0), None)
+        self.assertEqual(server._iso(86400), "1970-01-02T00:00:00.000Z")
+        rel = self.rel("Opening")
+        old = server.library_cache_data[rel].get("genre")
+        try:
+            server.library_cache_data[rel]["genre"] = "Shoegaze; shoegaze; Dream Pop"
+            server.rebuild_in_memory_tree()
+            lib = server.ss_library(); idx = server._ss_genre_index(lib)
+            self.assertIs(server._ss_genre_index(lib), idx)              # same library: worked out once
+            names, albums = Counter(), {}
+            for sid, e in lib["songs"].items():
+                for g in server._ss_genres(e["t"]): names[g] += 1; albums.setdefault(g, set()).add(e["albumId"])
+            self.assertEqual({g["value"]: (g["songCount"], g["albumCount"]) for g in idx["list"]},
+                             {g: (n, len(albums[g])) for g, n in names.items()})
+            sid = lib["by_rel"][rel]
+            self.assertEqual(idx["songs"]["shoegaze"], [sid])             # listed once although tagged twice
+            self.assertEqual(idx["songs"]["dream pop"], [sid])
+            song = server.ss_song(sid, lib, {"liked": set(), "plays": {}})
+            self.assertEqual((song["genre"], song["suffix"]), ("Shoegaze", os.path.splitext(rel)[1].lstrip(".").lower()))
+        finally:
+            server.library_cache_data[rel]["genre"] = old; server.rebuild_in_memory_tree()
+        lib = server.ss_library()
+        self.assertNotIn("shoegaze", server._ss_genre_index(lib)["songs"])  # rebuilt for the new library version
+
     def test_rescan_still_sees_changes(self):
         rel = self.rel("Opening")
         p = server.Path(server.config["music_dir"]) / rel
