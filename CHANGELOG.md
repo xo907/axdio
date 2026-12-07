@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.43.0
 
 - **The phone player works better with a screen reader and keyboard.** The bottom bar is announced as the main navigation and says which page you're on; the mini player's buttons (like, play, devices) are no longer hidden inside one big "Open Now Playing" button; rows of albums and artists on Home can be scrolled from the keyboard; and Space or Enter on a focused button presses that button instead of pausing the music.
 - **The computer player works from the keyboard.** Album and playlist cards, the sidebar, home cards and settings can now be reached with Tab and opened with Enter; switches in Settings flip with Space and keep their place. Screen readers hear every setting's switch by name and whether it's on. Faint grey text (hints, subtitles, the Ctrl K label) is a little lighter so it's easier to read, on the computer and on the phone. Press ? for the list of shortcuts.
