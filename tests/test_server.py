@@ -4447,6 +4447,66 @@ class TestSmartPlaylistRules(Social):
         again = self.c.get(f"/api/smart-playlists/{pl['id']}", headers=self.h).get_json()
         self.assertEqual(again["rules"], pl["rules"])
 
+    def test_subgenres_and_related(self):
+        T = lambda v, op="is", sub=True: dict(f="genre", op=op, v=v, sub=sub)
+        self.assertEqual(self.got(T("rock", sub=False)), {"dont-stop"})
+        self.assertEqual(self.got(T("rock")), {"dont-stop", "hells-bells"})            # Hard Rock is rock
+        self.assertEqual(self.got(T("hard rock")), {"hells-bells"})                    # not the other way round
+        self.assertEqual(self.got(T("rap", sub=False)), set())
+        self.assertEqual(self.got(T("rap")), {"ms-jackson", "ms-fat-booty", "umi-says"})   # rap and hip hop are one family
+        self.assertEqual(self.got(T("dance")), {"get-lucky"})                           # disco
+        self.assertEqual(self.got(T("rock", "not")), self.stems - {"dont-stop", "hells-bells"})
+        g = lambda x, q: server._smart_genre_in(server._smart_gkey(x), server._smart_gkey(q))
+        for x, q in (("Alt Rock", "rock"), ("Shoegaze", "rock"), ("Boom Bap", "hip hop"), ("UK Drill", "hip-hop"), ("Melodic Death Metal", "metal"),
+                     ("Liquid DnB", "electronic"), ("Outrun", "synthwave"), ("Indie Folk", "indie"), ("Post-Rock", "rock"), ("Neo Soul", "R&B"),
+                     ("Xmas", "holiday"), ("Happy Hardcore", "electronic"), ("Latin Trap", "latin"), ("Lo-Fi Hip Hop", "lofi")):
+            self.assertTrue(g(x, q), (x, q))
+        for x, q in (("Rock", "alternative rock"), ("Trip Hop", "hip hop"), ("Happy Hardcore", "punk"), ("Hip Hop", "rock"), ("Soul", "neo soul")):
+            self.assertFalse(g(x, q), (x, q))
+        # Kept with the rule, for genre "is" and "is not" only; rules saved before stay as they were.
+        pl, _ = server.smart_clean({"name": "T", "rules": [T("rock"), T("rock", "has"), dict(f="genre", op="is", v="rock"), dict(f="artist", op="is", v="x", sub=True)]})
+        self.assertEqual([r.get("sub") for r in pl["rules"]], [True, None, False, None])
+
+    def test_untagged_songs_take_their_artists_genres(self):
+        server._artist_genres.update(data={}, waiting=set())
+        server._artist_genres["queue"].clear()
+        server.ARTIST_GENRES_FILE.unlink(missing_ok=True)
+        self.settings(smart_artist_genres_online=False)
+        rel = "st/ms-fat-booty.mp3"
+        server.library_cache_data[rel]["genre"] = ""
+        server.rebuild_in_memory_tree()
+        self.assertIn("ms-fat-booty", self.got(dict(f="genre", op="is", v="hip hop")))      # Mos Def's other song says hip hop
+        asked = []
+        def online(name): asked.append(name); return ["Folk Rock", "Folk"] if name == "Simon & Garfunkel" else []
+        with unittest.mock.patch.object(server, "_artist_genres_online", online):
+            self.assertEqual(self.got(dict(f="genre", op="is", v="folk")), set())
+            self.assertEqual(list(server._artist_genres["queue"]), [])                     # switched off: nothing asked
+            self.settings(smart_artist_genres_online=True)
+            self.assertEqual(self.got(dict(f="genre", op="is", v="folk")), set())         # asked in the background
+            self.assertIn("Simon & Garfunkel", server._artist_genres["queue"])
+            n = len(server._artist_genres["queue"])
+            self.got(dict(f="genre", op="is", v="folk"))
+            self.assertEqual(len(server._artist_genres["queue"]), n)                       # once
+            server._artist_genres_work()
+            self.assertIn("Simon & Garfunkel", asked)
+            asked.clear()
+            self.assertEqual(self.got(dict(f="genre", op="is", v="folk")), {"mrs-robinson"})
+            self.assertEqual(self.got(dict(f="genre", op="is", v="rock", sub=True)), {"mrs-robinson", "dont-stop", "hells-bells"})
+            self.assertNotIn("mrs-robinson", self.got(dict(f="genre", op="not", v="folk")))
+            self.assertEqual(json.loads(server.ARTIST_GENRES_FILE.read_text())["simon and garfunkel"]["g"], ["Folk Rock", "Folk"])
+            server._artist_genres["data"] = None                                           # read back from disk
+            self.assertEqual(self.got(dict(f="genre", op="is", v="folk rock")), {"mrs-robinson"})
+            self.assertEqual(asked, [])
+        with unittest.mock.patch.object(server, "_mb_artist_id", lambda n: "mbid-1"), \
+             unittest.mock.patch.object(server, "http_json", lambda url, **k: {"genres": [{"name": "folk", "count": 2}, {"name": "folk rock", "count": 5}]}):
+            self.assertEqual(server._artist_genres_online("Simon & Garfunkel"), ["Folk Rock", "Folk"])
+        with unittest.mock.patch.object(server, "_mb_artist_id", lambda n: "mbid-1"), \
+             unittest.mock.patch.object(server, "http_json", lambda url, **k: {"genres": [], "tags": [{"name": "seen live", "count": 9}, {"name": "shoegaze", "count": 1}]}):
+            self.assertEqual(server._artist_genres_online("Slowdive"), ["Shoegaze"])
+        server._artist_genres.update(data={}, waiting=set())
+        server.ARTIST_GENRES_FILE.unlink(missing_ok=True)
+        self.settings(smart_artist_genres_online=True)
+
     @property
     def stems(self): return {Path(r).stem for r in self.SONGS}
 
@@ -4961,7 +5021,22 @@ class TestSmartExternal(Social):
         self.assertEqual((off["ext"], off["items"], self.asked), (False, {}, []))
         self.assertFalse(server.smart_get("extfan", off["id"])["ext"])
         # Rules that name nothing look at liked External songs only.
-        self.assertEqual(self.make(rules=[{"f": "genre", "op": "is", "v": "Jazz"}])["items"], {})
+        self.asked.clear()
+        self.assertEqual((self.make(rules=[{"f": "year", "op": "is", "v": 1800}])["items"], self.asked), ({}, []))
+
+    def test_genre_rules_search_the_sources(self):
+        # A genre is looked up on the sources; songs that don't say their genre count as that genre, the library's don't.
+        pl = self.make(rules=[{"f": "genre", "op": "is", "v": "Shoegaze"}])
+        self.assertEqual(self.asked, ["Shoegaze"])
+        self.assertEqual(set(pl["rels"]), {"@far/ft1", "@far/st1"})               # not Opening: the library has it
+        self.asked.clear()
+        self.settings(smart_artist_genres_online=False)
+        self.assertEqual(self.make(rules=[{"f": "genre", "op": "is", "v": "Shoegaze"}, {"f": "artist", "op": "is", "v": "Someone Else"}])["rels"], [])
+        self.assertEqual(self.asked, ["Someone Else"])            # the artist says what to look up (its songs say no genre)
+        self.settings(smart_artist_genres_online=True)
+        self.asked.clear()
+        self.assertEqual(self.make(rules=[{"f": "genre", "op": "not", "v": "Shoegaze"}, {"f": "year", "op": "is", "v": 1800}])["rels"], [])
+        self.assertEqual(self.asked, [])                                          # "is not" isn't looked up
 
     def test_similar_artists_bring_their_songs(self):
         server._similar["data"] = None

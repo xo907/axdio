@@ -4713,6 +4713,8 @@ ADMIN_SCHEMA = [
          "help": "Listeners can make playlists that fill themselves from rules (genre, year, similar artists, when songs were added, how often and how lately they played them, likes, length) and keep up as the library and their listening change. Each listener's are their own; Subsonic apps see them as playlists."},
         {"key": "smart_similar_online", "type": "bool", "label": "Similar artists from ListenBrainz in smart playlists", "default": True,
          "help": "A smart playlist rule like \"similar to Deftones\" asks ListenBrainz (and Last.fm, when there's a Last.fm API key below) which artists people who listen to Deftones also play, and MusicBrainz to find the artist. Only the artist names typed in such rules are sent, nothing about who asked. Answers are kept for a week. Turned off, the rule uses only what this server knows: featured artists, compilations and what its listeners play together."},
+        {"key": "smart_artist_genres_online", "type": "bool", "label": "Genres from MusicBrainz for songs without one", "default": True,
+         "help": "When a smart playlist has a genre rule, songs without a genre tag count as their artist's genres: first what the artist's other songs here are tagged with, else the genres MusicBrainz lists for the artist (looked up in the background, one artist a second, and kept for a month). Only the names of those artists are sent. Turned off, only this server's own tags are used."},
         {"key": "feature_party", "type": "bool", "label": "Listening parties", "default": True,
          "help": "Listeners start a party and everyone who joins (with the code or link, or as a friend) hears the same song at the same moment, with a shared queue, reactions and chat."},
         {"key": "party_external", "type": "bool", "label": "External music in listening parties", "default": True,
@@ -14930,6 +14932,7 @@ def smart_clean(d, keep_id=None):
             if kind == "text":
                 rule["v"] = re.sub(r"\s+", " ", str(r.get("v") or "")).strip()[:200]
                 if not rule["v"]: return None, "Fill in every rule (or take out the empty ones)."
+                if f == "genre" and op in ("is", "not"): rule["sub"] = r.get("sub") is True     # subgenres and close relatives too
             elif kind == "number":
                 rule["v"] = float(r.get("v"))
                 if op == "range": rule["v2"] = float(r.get("v2"))
@@ -15010,6 +15013,95 @@ def _smart_genre(s):
     for a, b in _SMART_GENRE_ALIASES: s = a.sub(b, s)
     return s
 
+def _smart_gkey(name): return _smart_genre(_smart_words(name))
+
+# Genre families, for a genre rule with "subgenres too" on: "Rock" then also takes Alternative Rock, Grunge and Shoegaze,
+# "Hip Hop" takes Boom Bap, Trap and Phonk, and close relatives count as one family (Rap and Hip Hop). A genre's last
+# words name its parent ("Melodic Death Metal" is Death Metal is Metal), a few first words do too ("Indie Folk" is Indie,
+# "Latin Pop" is Latin); the list below adds the ones whose names don't say it. Off, a rule matches the genre it names only.
+_SMART_GENRE_KIDS = {
+    "Rock": "Grunge, Shoegaze, Britpop, Post-Rock, Krautrock, Rockabilly, Madchester, Slowcore, Sadcore, Emo, Rock and Roll",
+    "Alternative": "Grunge, Shoegaze, Britpop, Post-Rock, Emo, Dream Pop, Slowcore, Madchester, Post-Punk, Nu Metal",
+    "Indie": "Bedroom Pop, Dream Pop, Shoegaze, Jangle Pop, Twee Pop, Lo-Fi Indie, Chillwave, Midwest Emo, Slowcore",
+    "Punk": "Hardcore, Post-Punk, Post-Hardcore, Riot Grrrl, Oi!, Emo, Screamo, Cowpunk",
+    "Hardcore": "Post-Hardcore, Screamo, Metalcore, Mathcore, Grindcore, Emocore",
+    "Metal": "Nu Metal, Djent, Grindcore, Metalcore, Deathcore, Mathcore, Blackgaze, Sludge, Doom, Post-Metal",
+    "Emo": "Screamo, Emocore, Emo Rap, Midwest Emo",
+    "Goth": "Gothic Rock, Deathrock, Darkwave, Coldwave, Ethereal Wave, Gothic Metal, Witch House",
+    "Gothic": "Gothic Rock, Deathrock, Darkwave, Coldwave, Ethereal Wave, Gothic Metal",
+    "New Wave": "Synth-Pop, Coldwave, Minimal Wave, Darkwave, New Romantic",
+    "Hip Hop": "Rap, Boom Bap, Trap, Drill, Grime, Crunk, Snap, Hyphy, Bounce, Phonk, G-Funk, Horrorcore, Plugg, Pluggnb, Rage, "
+               "Chillhop, Turntablism, Nerdcore, Afroswing, Jazz Rap, Cloud Rap, Emo Rap, Trap Metal",
+    "Rap": "Hip Hop, Boom Bap, Trap, Drill, Grime, Crunk, Phonk, G-Funk, Horrorcore, Plugg, Rage",
+    "Phonk": "Memphis Rap",
+    "Trap": "Latin Trap, Drill, Plugg, Rage",
+    "Electronic": "Electronica, EDM, Dance, Happy Hardcore, House, Techno, Trance, Drum and Bass, Jungle, Breakbeat, Dubstep, UK Garage, 2-Step, Electro, "
+                  "Synthwave, Ambient, Downtempo, Chillout, IDM, Glitch, Chiptune, Hardstyle, Gabber, Footwork, Juke, Jersey Club, "
+                  "Industrial, EBM, Vaporwave, Chillwave, Trip Hop, Big Beat, Breakcore, Moombahton, Amapiano, Synth-Pop, "
+                  "Electropop, Darkwave, Witch House, Nu-Disco, Future Bass, Bassline, Lounge, Bitpop, Folktronica, Indietronica",
+    "Electronica": "Electronic, IDM, Downtempo, Trip Hop, Ambient",
+    "Dance": "EDM, House, Techno, Trance, Happy Hardcore, Eurodance, Drum and Bass, Hardstyle, UK Garage, Dubstep, Electro, Dance Pop, Disco, Nu-Disco, Italo Disco, Moombahton, Jersey Club",
+    "EDM": "House, Big Room, Electro House, Progressive House, Future House, Trance, Dubstep, Brostep, Future Bass, Hardstyle, Moombahton",
+    "House": "Amapiano, Garage House, Witch House",
+    "Drum and Bass": "Jungle, Neurofunk",
+    "Dubstep": "Brostep, Riddim",
+    "UK Garage": "2-Step, Speed Garage, Bassline, Future Garage",
+    "Synthwave": "Retrowave, Outrun, Darksynth, Dark Synthwave",
+    "Retrowave": "Synthwave, Outrun",
+    "Ambient": "Drone, Space Ambient, New Age",
+    "Industrial": "EBM, Aggrotech, Electro-Industrial, Industrial Techno, Martial Industrial",
+    "Pop": "K-Pop, J-Pop, C-Pop, Mandopop, Cantopop, Synth-Pop, Electropop, Hyperpop, Europop, Dance Pop, Bedroom Pop, Dream Pop, "
+           "Indie Pop, Art Pop, Chamber Pop, Baroque Pop, Teen Pop, City Pop, Power Pop, Alt-Pop",
+    "R&B": "Contemporary R&B, Alternative R&B, Neo Soul, New Jack Swing, Quiet Storm, Pluggnb, K-R&B",
+    "Soul": "Neo Soul, Northern Soul, Southern Soul, Motown, Philly Soul, Psychedelic Soul, Blue-Eyed Soul",
+    "Funk": "P-Funk, G-Funk, Boogie, Electro-Funk",
+    "Disco": "Nu-Disco, Italo Disco, Space Disco, Cosmic Disco, Post-Disco, Hi-NRG",
+    "Jazz": "Bebop, Hard Bop, Post-Bop, Swing, Big Band, Dixieland, Ragtime, Bossa Nova, Fusion, Nu Jazz, Acid Jazz, Jazz Rap, Jazz Funk, Jazz Rock",
+    "Blues": "Boogie-Woogie, Rhythm and Blues",
+    "Country": "Bluegrass, Americana, Honky Tonk, Western Swing, Red Dirt, Nashville Sound, Cowpunk, Alt-Country",
+    "Folk": "Neofolk, Celtic, Sea Shanty, Bluegrass, Folktronica, Singer-Songwriter, Americana",
+    "Classical": "Baroque, Romantic, Opera, Choral, Chamber Music, Symphony, Concerto, Minimalism, Neoclassical, Impressionism, "
+                 "Renaissance, Medieval, Early Music, Gregorian Chant, String Quartet, Art Song, Classical Period, Post-Minimalism, Solo Piano",
+    "Latin": "Salsa, Merengue, Bachata, Cumbia, Reggaeton, Tango, Bolero, Mariachi, Ranchera, Norteño, Banda, Corridos, Regional Mexican, "
+             "Tejano, Samba, Bossa Nova, MPB, Son Cubano, Mambo, Dembow, Vallenato, Sertanejo, Forró, Pagode, Baile Funk",
+    "Reggaeton": "Dembow, Latin Trap",
+    "Reggae": "Dub, Dancehall, Ragga, Lovers Rock, Rocksteady",
+    "African": "Afrobeats, Afrobeat, Amapiano, Highlife, Afro House, Gqom, Kwaito, Soukous, Mbalax, Jùjú, Township, Mbaqanga, Desert Blues, Ethio-Jazz",
+    "Afrobeats": "Afroswing, Amapiano",
+    "Christmas": "Holiday",
+    "Holiday": "Christmas",
+    "Soundtrack": "Film Score, Video Game Music, Anime, Anison, Musical, Show Tunes",
+    "Christian": "Worship, Gospel, Hymns",
+    "Lo-Fi": "Chillhop, Jazzhop, Study Beats, Bedroom Pop",
+    "Experimental": "Noise, Musique Concrete, Sound Collage, Plunderphonics, Glitch, Avant-Garde",
+}
+_SMART_GENRE_LEAD = {"alternative", "indie", "latin", "christian", "lofi", "experimental", "progressive", "gothic", "psychedelic"}
+_SMART_GENRE_OWN_NAME = {"happy hardcore", "uk garage", "speed garage", "future garage", "southern gothic"}   # last words aren't the parent
+_smart_genre_up_map = {}
+for _gp, _gkids in _SMART_GENRE_KIDS.items():
+    for _gk in _gkids.split(","): _smart_genre_up_map.setdefault(_smart_gkey(_gk), set()).add(_smart_gkey(_gp))
+del _gp, _gkids, _gk
+
+import functools
+@functools.lru_cache(maxsize=8192)
+def _smart_genre_up(g):
+    """Every genre a genre (rule words) belongs under, its own name's shorter forms included: "uk drill" → drill, hiphop, rap…"""
+    out, todo = set(), [g]
+    while todo:
+        x = todo.pop()
+        ws = x.split()
+        ups = [] if x in _SMART_GENRE_OWN_NAME else [" ".join(ws[i:]) for i in range(1, len(ws))]
+        ups += list(_smart_genre_up_map.get(x, ()))
+        if len(ws) > 1 and ws[0] in _SMART_GENRE_LEAD: ups.append(ws[0])
+        for u in ups:
+            if u not in out and u != g: out.add(u); todo.append(u)
+    return frozenset(out)
+
+def _smart_genre_in(x, q):
+    """Whether genre `x` is genre `q` or one of its family (both as rule words, spaces as typed)."""
+    if x == q or x.replace(" ", "") == q.replace(" ", ""): return True
+    return q in _smart_genre_up(x)
+
 def _smart_text(f, t):
     rel = t.get("rel_path") or ""
     if f == "artist":
@@ -15045,12 +15137,100 @@ def _smart_number(f, t, listen, lib=None):
     if f == "duration": return float(t["duration"]) / 60 if t.get("duration") else None
     return None
 
+# Songs without a genre tag take their artist's genres: first what the artist's other songs here are tagged with, else
+# (with the admin switch on) MusicBrainz's genres for the artist, looked up in the background a name at a time and kept
+# for a month in config/artist_genres.json, so a rule finds them on the next look. Only those artists' names are sent.
+ARTIST_GENRES_FILE = CONFIG_DIR / "artist_genres.json"
+ARTIST_GENRES_TTL, ARTIST_GENRES_FAIL_TTL, ARTIST_GENRES_QUEUE = 30 * 86400, 86400, 500
+_artist_genres = {"data": None, "queue": collections.deque(), "waiting": set(), "busy": False}
+_artist_genres_lock = threading.Lock()
+
+def _artist_genres_store():
+    if _artist_genres["data"] is None:
+        try: d = json.loads(ARTIST_GENRES_FILE.read_text(encoding="utf-8"))
+        except Exception: d = {}
+        _artist_genres["data"] = d if isinstance(d, dict) else {}
+    return _artist_genres["data"]
+
+def _smart_lib_artist_genres(lib):
+    """{artist (rule words): [genres]} from the library's tagged songs: each artist's most used genres."""
+    if lib.get("_artgenres_v") != lib["version"]:
+        per = collections.defaultdict(Counter)
+        for e in lib["songs"].values():
+            gs = [x.strip() for x in re.split(r"[;,/|]", str(e["t"].get("genre") or "")) if x.strip()]
+            if not gs: continue
+            for a in _smart_text("artist", e["t"]): per[_smart_words(a)].update(gs)
+        out = {}
+        for a, c in per.items():
+            top = c.most_common(1)[0][1]
+            out[a] = [g for g, n in c.most_common(3) if n * 4 >= top]
+        lib["_artgenres"], lib["_artgenres_v"] = out, lib["version"]
+    return lib["_artgenres"]
+
+def smart_artist_genres(t, lib=None):
+    """The genres of a song's artists, for a song with no genre tag of its own ([] when nobody knows yet)."""
+    lib = lib if lib is not None else ss_library()
+    mine, arts = _smart_lib_artist_genres(lib), _smart_text("artist", t)
+    for a in arts:
+        if mine.get(_smart_words(a)): return list(mine[_smart_words(a)])
+    if not arts or not cfg().get("smart_artist_genres_online", True): return []
+    name = str(t.get("display_artist") or arts[0]).strip()
+    key = _smart_words(name)
+    if not key: return []
+    with _artist_genres_lock:
+        hit = _artist_genres_store().get(key)
+        fresh = isinstance(hit, dict) and time.time() - float(hit.get("t") or 0) < (ARTIST_GENRES_TTL if hit.get("g") else ARTIST_GENRES_FAIL_TTL)
+        if not fresh and key not in _artist_genres["waiting"] and len(_artist_genres["queue"]) < ARTIST_GENRES_QUEUE:
+            _artist_genres["waiting"].add(key); _artist_genres["queue"].append(name)
+            start = not _artist_genres["busy"] and not app.config.get("TESTING")
+            if start: _artist_genres["busy"] = True
+        else: start = False
+    if start: threading.Thread(target=_artist_genres_work, name="artist-genres", daemon=True).start()
+    return list(hit.get("g") or []) if isinstance(hit, dict) else []
+
+def _artist_genres_online(name):
+    """MusicBrainz's genres for an artist, most voted first ([] when it has none), or None when it couldn't be asked."""
+    mbid = _mb_artist_id(name)
+    if not mbid: return []
+    d = http_json(f"{MB_API}/artist/{mbid}?inc=genres+tags&fmt=json", host_gap=1.1, timeout=8, retries=1,
+                  agent=f"Axdio/{AXDIO_VERSION} ( https://github.com/xo907/axdio )")
+    if not isinstance(d, dict): return None
+    rows = [x for x in d.get("genres") or [] if isinstance(x, dict) and x.get("name")]
+    if not rows:     # no genres voted yet: its tags that are genres Axdio knows ("seen live" isn't one)
+        known = {_smart_gkey(g) for g in SMART_GENRE_LIST}
+        rows = [x for x in d.get("tags") or [] if isinstance(x, dict) and _smart_gkey(x.get("name")) in known]
+    rows.sort(key=lambda x: -int(x.get("count") or 0))
+    return [str(x["name"]).title() if str(x["name"]).islower() else str(x["name"]) for x in rows[:5]]
+
+def _artist_genres_work():
+    """Looks up the waiting artists' genres one at a time (MusicBrainz asks for a second between calls), then stops."""
+    while True:
+        with _artist_genres_lock:
+            if not _artist_genres["queue"]: _artist_genres["busy"] = False; return
+            name = _artist_genres["queue"].popleft()
+        key = _smart_words(name)
+        try: got = _artist_genres_online(name)
+        except Exception as ex:
+            logging.info("Artist genres for a smart playlist: %s", ex); got = None
+        with _artist_genres_lock:
+            _artist_genres["waiting"].discard(key)
+            store = _artist_genres_store()
+            old = store.get(key) if isinstance(store.get(key), dict) else {}
+            store[key] = {"t": time.time(), "g": got if got is not None else list(old.get("g") or [])}
+            for k in sorted(store, key=lambda k: float(store[k].get("t") or 0))[:max(0, len(store) - 20000)]: store.pop(k, None)
+            try: _save_json_file(ARTIST_GENRES_FILE, store)
+            except Exception as ex: logging.warning("Couldn't save artist genres: %s", ex)
+
 def _smart_match(rule, t, listen, liked, now, lib=None):
     f, op, v, kind = rule["f"], rule["op"], rule.get("v"), SMART_FIELDS[rule["f"]]
     if kind == "text":
         vals, q = [_smart_words(x) for x in _smart_text(f, t)], _smart_words(v)
-        if f == "genre": vals, q = [_smart_genre(x) for x in vals], _smart_genre(q)
-        if op in ("is", "not"):
+        if f == "genre":
+            if not vals: vals = [_smart_words(x) for x in smart_artist_genres(t, lib)]   # untagged: the artist's genres
+            vals, q = [_smart_genre(x) for x in vals], _smart_genre(q)
+        if f == "genre" and op in ("is", "not") and rule.get("sub"):
+            hit = bool(q) and any(_smart_genre_in(x, q) for x in vals)
+        elif op in ("is", "not"):
             key = q.replace(" ", "")
             hit = any(x == q or (key and x.replace(" ", "") == key) for x in vals)
         elif op == "starts": hit = any(x.startswith(q) for x in vals)
@@ -15228,6 +15408,7 @@ def smart_similar_resolve(rule):
 # (_source_call), so a playlist doesn't ask them again on every look. Songs the library has are the library's.
 SMART_EXT_TERMS, SMART_EXT_ALBUMS = 3, 3     # names looked up per playlist; an artist's albums read per source
 SMART_EXT_SIMILAR, SMART_EXT_SIMILAR_SONGS = 12, 10   # "similar to" artists looked up per playlist; their songs taken
+SMART_EXT_GENRES, SMART_EXT_GENRE_SONGS = 2, 30         # genres looked up per playlist; songs taken from each answer
 
 def smart_ext_sources(pl=None):
     """The library sources a smart playlist (or any, without one) takes External songs from, for whoever is asking."""
@@ -15252,8 +15433,15 @@ def _smart_ext_similar(pl):
             if i < len(x) and _smart_words(x[i]) not in seen: seen.add(_smart_words(x[i])); names.append(x[i])
     return names[:SMART_EXT_SIMILAR]
 
-def _smart_ext_items(username, pl, srcs):
-    """Candidate External songs for a playlist: [source song item], liked ones first."""
+def _smart_ext_genres(pl):
+    """The genres a playlist's rules ask for ("genre is Shoegaze", "genre contains phonk"), to search the sources for when
+    nothing more particular (an artist, album or title, similar artists) says what to look up."""
+    out = [str(r.get("v") or "").strip() for r in pl["rules"] if r["f"] == "genre" and r["op"] in ("is", "has", "starts")]
+    return list(dict.fromkeys(g for g in out if len(g) >= 2))[:SMART_EXT_GENRES]
+
+def _smart_ext_items(username, pl, srcs, hints=None):
+    """Candidate External songs for a playlist: [source song item], liked ones first. Songs found by searching for a genre
+    and saying none of their own go in `hints` ({path: that genre}), so the genre rule takes them."""
     by_src = {s["id"]: s for s in srcs}
     with users_lock: likes = ((users_data.get(username) or {}).get("preferences") or {}).get("external_likes")
     out = []
@@ -15279,6 +15467,15 @@ def _smart_ext_items(username, pl, srcs):
                         found += _source_list(src, "song", (page or {}).get("songs") if isinstance(page, dict) else None)
                         break
                 out += found[:SMART_EXT_SIMILAR_SONGS]
+    if not terms and not _smart_ext_similar(pl) or pl.get("match") == "any":     # a genre: what the sources find for it
+        for g in _smart_ext_genres(pl):
+            for src in srcs:
+                d, _ = _source_call(src, src["search"], g, ttl=3600)
+                found = _source_list(src, "song", (d if isinstance(d, dict) else {}).get("songs"), SMART_EXT_GENRE_SONGS)
+                if hints is not None:
+                    for it in found:
+                        if not str(it.get("genre") or "").strip(): hints.setdefault(it["path"], g)
+                out += found
     for f, name in terms:
         want = _norm(name)
         for src in srcs:
@@ -15360,9 +15557,10 @@ def smart_songs(username, pl, ext_out=None, per_rule=None, similar_out=None):
     if srcs:
         with users_lock: ext_liked = ((users_data.get(username) or {}).get("preferences") or {}).get("external_likes")
         liked |= set(ext_liked) if isinstance(ext_liked, dict) else set()
-        keys = _smart_lib_keys(lib)
-        for it in _smart_ext_items(username, pl, srcs):
+        keys, hints = _smart_lib_keys(lib), {}
+        for it in _smart_ext_items(username, pl, srcs, hints):
             t = _smart_ext_song(it)
+            if not t["genre"] and hints.get(t["rel_path"]): t["genre"] = hints[t["rel_path"]]
             if t["rel_path"] in seen or (it.get("rel") and it["rel"] in lib["by_rel"]): continue
             if (_norm(t["title"]), _norm(t["display_artist"])) in keys: continue
             seen.add(t["rel_path"])

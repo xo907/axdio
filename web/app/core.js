@@ -1488,6 +1488,7 @@ function smartRuleText(r) {
   let v = r.f === 'decade' ? `the ${Math.floor(r.v / 10) * 10}s` : r.f === 'duration' ? `${r.v} min` : String(r.v);
   if (r.op === 'range') v = `${r.v} and ${r.v2}${r.f === 'duration' ? ' min' : ''}`;
   if (smartKind(r.f) === 'date') v = count(+r.v, 'day');
+  if (r.f === 'genre' && r.sub) v += ' (and related)';
   return `${label} ${op} ${v}`;
 }
 function smartSummary(p) {
@@ -1567,7 +1568,9 @@ function smartRuleRow(r) {
   else if (kind === 'number') val = `<input class="field" data-k="v" type="number" step="any" inputmode="decimal" value="${esc(r.v ?? '')}" aria-label="Value">${r.op === 'range' ? `<span class="smart-and">and</span><input class="field" data-k="v2" type="number" step="any" inputmode="decimal" value="${esc(r.v2 ?? '')}" aria-label="Up to">` : ''}`;
   else val = `<input class="field" data-k="v" value="${esc(r.v ?? '')}" maxlength="200" aria-label="${kind === 'similar' ? 'Artists, separated by commas' : 'Value'}"${r.f === 'genre' ? ' list="sp-genres"' : r.f === 'artist' || kind === 'similar' ? ' list="sp-artists"' : ''}${kind === 'similar' ? ' placeholder="Artists, separated by commas"' : ''} autocomplete="off">`;
   // Similar artists: how far to go from the named ones, and whether they're in too (a "not like" rule always leaves them out).
-  const more = kind === 'similar' ? `<span class="smart-opts"><select class="field sm" data-k="n" aria-label="How similar">${opt(SMART_SIMILAR_N, r.n || 25)}</select>${r.op === 'not' ? '' : `<label class="smart-check"><input type="checkbox" data-k="self"${r.self === false ? '' : ' checked'}>Include these artists</label>`}</span>` : '';
+  // Genre is / is not: subgenres and close relatives too ("Rock" takes Shoegaze, "Hip Hop" takes Rap). On for new rules.
+  const sub = r.f === 'genre' && (r.op === 'is' || r.op === 'not') ? `<span class="smart-opts"><label class="smart-check" title="Rock also takes Alternative Rock, Grunge and Shoegaze; Hip Hop takes Rap, Trap and Boom Bap"><input type="checkbox" data-k="sub"${r.sub || (r.sub == null && !r.v) ? ' checked' : ''}>Include subgenres and related genres</label></span>` : '';
+  const more = kind === 'similar' ? `<span class="smart-opts"><select class="field sm" data-k="n" aria-label="How similar">${opt(SMART_SIMILAR_N, r.n || 25)}</select>${r.op === 'not' ? '' : `<label class="smart-check"><input type="checkbox" data-k="self"${r.self === false ? '' : ' checked'}>Include these artists</label>`}</span>` : sub;
   return `<div class="smart-rule${kind === 'similar' ? ' smart-similar' : ''}"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button>${more}<span class="smart-n"></span></div>`;
 }
 function smartRuleOf(row) {
@@ -1576,7 +1579,7 @@ function smartRuleOf(row) {
   if (r.op === 'never') return r;
   if (kind === 'bool') r.v = g('v') === '1';
   else if (kind === 'similar') { r.v = g('v').trim(); r.n = +g('n') || 25; const c = row.querySelector('[data-k="self"]'); r.self = c ? c.checked : true; }
-  else if (kind === 'text' || kind === 'format') r.v = g('v').trim();
+  else if (kind === 'text' || kind === 'format') { r.v = g('v').trim(); const c = row.querySelector('[data-k="sub"]'); if (c) r.sub = c.checked; }
   else { r.v = g('v') === '' ? NaN : +g('v'); if (r.op === 'range') r.v2 = g('v2') === '' ? NaN : +g('v2'); }
   return r;
 }
