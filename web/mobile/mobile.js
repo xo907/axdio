@@ -897,7 +897,7 @@ function radioSheet(id) {
 }
 VIEWS.liked = pg => {
   const st = pg.state || (pg.state = { q: '', sort: 'recent' });
-  const all = Src.likedTracks().concat(U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean));
+  const all = likedAll();
   if (st.sort === 'title') all.sort((a, b) => collator.compare(a.title, b.title));
   if (st.sort === 'artist') all.sort((a, b) => collator.compare(a.artist, b.artist));
   if (st.sort === 'album') all.sort((a, b) => collator.compare(albumOf(a).title, albumOf(b).title));
@@ -1934,7 +1934,7 @@ function ctxSheet(k, id) {
     h.save = (b, close) => close().then(() => saveMixAsPlaylist(m));
   } else if (k === 'liked') {
     cover = `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`; title = 'Liked Songs'; sub = count(U.liked.length, 'song');
-    ids = U.liked.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
+    ids = likedAll().filter(t => !t.ext).map(t => t.id);
   }
   const s = Off.summary(ids);
   items += si('queue', 'queue', 'Add to queue') + si('pl', 'pl-add', 'Add to playlist')
@@ -2643,7 +2643,7 @@ const ACT = {
   'lib-sort': () => sortSheet(S.libSort, Object.entries(SORTS), k => { S.libSort = k; saveS(); markDirty(['library'], true); }),
   'lib-view': () => { S.libView = S.libView === 'grid' ? 'list' : 'grid'; saveS(); markDirty(['library'], true); },
   'lib-search': () => { const pg = curPage(); pg.state.searching = !pg.state.searching; pg.state.q = ''; pg.state.focus = pg.state.searching; renderPage(pg); },
-  'liked-sort': () => { const pg = curPage(); sortSheet(pg.state.sort, [['recent', 'Recently added'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album']], k => { pg.state.sort = k; renderPage(pg); }); },
+  'liked-sort': () => { const pg = curPage(); sortSheet(pg.state.sort, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album']], k => { pg.state.sort = k; renderPage(pg); }); },
   'pl-add': () => addSongsSheet(curPage().params.name),
   'pl-add-one': b => { const n = curPage().params.name; addToPlaylist(n, [+b.dataset.t]); toast(`Added to ${n}`); haptic(10); },
   'pl-edit': () => { const pg = curPage(); pg.state.edit = !pg.state.edit; renderPage(pg, true); },

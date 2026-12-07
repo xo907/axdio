@@ -557,7 +557,7 @@ const AXradio = id => window.AX.radioIds(id, 10).slice(1);
 const LIKED = { sort: 'recent' };
 VIEWS.liked = el => {
   if (!L.ready) { el.innerHTML = loading(); return; }
-  const all = Src.likedTracks().concat(U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean));
+  const all = likedAll();
   if (LIKED.sort === 'title') all.sort((a, b) => collator.compare(a.title, b.title));
   if (LIKED.sort === 'artist') all.sort((a, b) => collator.compare(a.artist, b.artist));
   if (LIKED.sort === 'album') all.sort((a, b) => collator.compare(albumOf(a).title, albumOf(b).title));
@@ -565,7 +565,7 @@ VIEWS.liked = el => {
   view.style.setProperty('--c', '80, 56, 160');
   const line = `${avatarHtml()}<b>${esc(U.name || 'You')}</b><span class="dot"></span><span class="muted">${count(all.length, 'song')}</span>`;
   let h = '<div class="vbg"></div>' + vhead('Liked Songs', ctx) + heroHtml({ kind: 'Playlist', cover: `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, title: 'Liked Songs', line })
-    + `<div class="actions">${all.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}<span class="flex1"></span>${all.length > 8 ? `<label class="filter-box">${ic('search')}<input id="liked-filter" placeholder="Search in Liked Songs" autocomplete="off"></label>` : ''}<button class="sort-btn" data-act="liked-sort">${{ recent: 'Recently added', title: 'Title', artist: 'Artist', album: 'Album' }[LIKED.sort]}${ic('down', 'sm')}</button></div><div class="content">`;
+    + `<div class="actions">${all.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}<span class="flex1"></span>${all.length > 8 ? `<label class="filter-box">${ic('search')}<input id="liked-filter" placeholder="Search in Liked Songs" autocomplete="off"></label>` : ''}<button class="sort-btn" data-act="liked-sort">${{ recent: 'Recently liked', title: 'Title', artist: 'Artist', album: 'Album' }[LIKED.sort]}${ic('down', 'sm')}</button></div><div class="content">`;
   h += all.length ? tableShell(ctx, {}) : emptyHtml('heart', 'Songs you like will appear here', 'Save songs by tapping the heart icon.', '<button class="btn light" data-act="go" data-view="search">Find songs</button>');
   el.innerHTML = h + '</div>';
   fillTables(el);
@@ -2879,7 +2879,7 @@ const ACT = {
     if (addToPlaylist(p.name, [+b.dataset.t])) toast(`Added to ${p.name}`);
   },
   'new-playlist': () => createPlaylistDlg(),
-  'liked-sort': b => menuAt(b, [['recent', 'Recently added'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album']].map(([k, l]) => ({ label: l, icon: LIKED.sort === k ? 'check' : 'blank', on: LIKED.sort === k, act: () => { LIKED.sort = k; render(view.scrollTop); } }))),
+  'liked-sort': b => menuAt(b, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album']].map(([k, l]) => ({ label: l, icon: LIKED.sort === k ? 'check' : 'blank', on: LIKED.sort === k, act: () => { LIKED.sort = k; render(view.scrollTop); } }))),
   'artist-more': () => { V.artist.more = !V.artist.more; render(view.scrollTop); },
   'disc-chip': b => { V.artist.disc = b.dataset.f; render(view.scrollTop); },
   'discog-filter': b => { V.discog.f = b.dataset.f; render(view.scrollTop); },

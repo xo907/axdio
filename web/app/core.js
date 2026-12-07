@@ -999,7 +999,7 @@ const Src = {
   liked(t) { return !!(t && t.ext && this.likes.has(t.item.path)); },
   like(t, btn) {
     const on = !this.likes.has(t.item.path);
-    if (on) this.likes.set(t.item.path, t.item); else this.likes.delete(t.item.path);
+    if (on) this.likes.set(t.item.path, { ...t.item, at: Date.now() / 1000 }); else this.likes.delete(t.item.path);
     this.saveLikes();
     $$(`[data-act="like"][data-t="${t.id}"], .pb-like`).filter(b => b.dataset.t != null || curTrack() === t).forEach(b => { b.classList.toggle('liked', on); setUse(b, on ? 'heart-f' : 'heart'); });
     UI.toast(on ? 'Liked. It goes into Liked Songs once it’s in your library' : 'Removed from Liked Songs');
@@ -1030,7 +1030,7 @@ const Src = {
       const t = this.libSong(it);
       if (!t) continue;
       this.likes.delete(path); any = true;
-      if (!U.likedSet.has(t.rel)) { U.likedSet.add(t.rel); U.liked.push(t.rel); }
+      if (!U.likedSet.has(t.rel)) { U.likedSet.add(t.rel); U.liked.push(t.rel); markLiked(t.rel, it.at); }
     }
     if (any) { this.saveLikes(); pushLibrary(); UI.dirty(['liked', 'library'], true); }
   },
@@ -1190,9 +1190,23 @@ async function refreshLibrary() {
    ====================================================================== */
 const U = {
   token: LS.raw(K.token) || '', username: '', name: '', avatar: '', prefs: {}, discord: null, passwordLogin: true, presence: false,
-  liked: [], likedSet: new Set(), playlists: {}, history: [], plays: new Map(), follows: [], saved: [],
+  liked: [], likedAt: {}, likedSet: new Set(), playlists: {}, history: [], plays: new Map(), follows: [], saved: [],
 };
-function setLiked(arr) { U.liked = uniq((arr || []).filter(x => typeof x === 'string')); U.likedSet = new Set(U.liked); }
+function setLiked(arr, at) {
+  U.liked = uniq((arr || []).filter(x => typeof x === 'string')); U.likedSet = new Set(U.liked);
+  const was = at && typeof at === 'object' ? at : U.likedAt || {};
+  U.likedAt = {}; U.liked.forEach(r => { if (typeof was[r] === 'number') U.likedAt[r] = was[r]; });
+}
+// When a song was liked (seconds), kept with the account so Liked Songs is newest first on every device.
+function markLiked(rel, at) { U.likedAt = U.likedAt || {}; U.likedAt[rel] = at || Date.now() / 1000; }
+// Liked Songs, newest first: the library's and the External songs liked before they're in it, by when they were liked
+// (songs liked before times were kept count as oldest, in their old order).
+function likedAll() {
+  const at = U.likedAt || {}, rows = [];
+  U.liked.forEach((r, i) => { const t = L.byRel.get(r); if (t) rows.push([t, at[r] || 0, i]); });
+  [...Src.likes.values()].forEach((x, i) => { const t = Src.track(x); if (t.ext) rows.push([t, x.at || 0, i]); });
+  return rows.sort((a, b) => b[1] - a[1] || b[2] - a[2]).map(x => x[0]);
+}
 function setHistory(arr) {
   U.history = (arr || []).filter(h => h && h.rel_path).map(h => ({ rel_path: h.rel_path, count: h.count || 1, last_played: h.last_played || '' }));
   U.history.sort((a, b) => String(b.last_played).localeCompare(String(a.last_played)));
@@ -1200,25 +1214,25 @@ function setHistory(arr) {
 }
 function loadLocalUser() {
   const loc = LS.get(K.local, {});
-  setLiked(loc.liked); setHistory(loc.history);
+  setLiked(loc.liked, loc.liked_at); setHistory(loc.history);
   U.follows = loc.follows || []; U.saved = loc.saved || [];
   U.playlists = LS.get(K.playlists, {}) || {};
   U.username = ''; U.name = ''; U.avatar = ''; U.prefs = {};
   Collab.set([], true); Smart.set([], true);
 }
 function saveLocalUser() {
-  LS.set(K.local, { liked: U.liked, follows: U.follows, saved: U.saved, history: U.history.slice(0, 300) });
+  LS.set(K.local, { liked: U.liked, liked_at: U.likedAt, follows: U.follows, saved: U.saved, history: U.history.slice(0, 300) });
   LS.set(K.playlists, U.playlists);
 }
 function cacheUser() {
   if (!U.token) return;
-  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, prefs: U.prefs, liked: U.liked, playlists: U.playlists, history: U.history.slice(0, 400), follows: U.follows, saved: U.saved });
+  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, prefs: U.prefs, liked: U.liked, liked_at: U.likedAt, playlists: U.playlists, history: U.history.slice(0, 400), follows: U.follows, saved: U.saved });
 }
 function applyUser(d) {
   U.username = d.username || ''; U.name = d.display_name || d.name || U.username; U.avatar = d.avatar || '';
   U.prefs = d.preferences || d.prefs || {};
   Src.fromPrefs();
-  setLiked(d.liked_songs || d.liked); setHistory(d.history);
+  setLiked(d.liked_songs || d.liked, d.liked_at); setHistory(d.history);
   U.playlists = (d.playlists && typeof d.playlists === 'object' && !Array.isArray(d.playlists)) ? d.playlists : {};
   U.follows = d.follows || U.prefs.followed_artists || [];
   U.saved = d.saved || U.prefs.saved_albums || [];
@@ -1253,7 +1267,7 @@ function pushLibrary() { Live.mine = now(); pushLibraryNow(); }
 const pushLibraryNow = debounce(() => {
   if (!U.token) { saveLocalUser(); return; }
   Live.sending++;
-  api('/api/user/sync', { liked_songs: U.liked, playlists: U.playlists }).catch(() => UI.toast("Couldn't sync your changes — will retry")).finally(() => Live.sending--);
+  api('/api/user/sync', { liked_songs: U.liked, liked_at: U.likedAt, playlists: U.playlists }).catch(() => UI.toast("Couldn't sync your changes — will retry")).finally(() => Live.sending--);
   cacheUser();
 }, 500);
 function pushPrefs() { Live.mine = now(); pushPrefsNow(); }
@@ -1343,11 +1357,12 @@ async function signIn(username, password, register, displayName, inviteCode) {
   return finishSignIn(d, username);
 }
 async function finishSignIn(d, fallbackName) {
-  const local = { liked: U.liked.slice(), follows: U.follows.slice(), saved: U.saved.slice(), ext: [...Src.likes] };
+  const local = { liked: U.liked.slice(), likedAt: { ...(U.likedAt || {}) }, follows: U.follows.slice(), saved: U.saved.slice(), ext: [...Src.likes] };
   U.token = d.token; LS.setRaw(K.token, d.token);
   await syncUser();
   // Carry over anything liked or followed while logged out.
   const before = U.liked.length;
+  local.liked.forEach(r => { if (!U.likedSet.has(r)) markLiked(r, local.likedAt[r]); });
   setLiked(U.liked.concat(local.liked));
   const extraFollows = local.follows.filter(k => !U.follows.includes(k)), extraSaved = local.saved.filter(k => !U.saved.includes(k));
   U.follows = U.follows.concat(extraFollows); U.saved = U.saved.concat(extraSaved);
@@ -1515,7 +1530,7 @@ function toggleLike(t, btn) {
     U.likedSet.delete(t.rel); U.liked = U.liked.filter(r => r !== t.rel);
     UI.toast('Removed from Liked Songs', { action: 'Undo', onAction: () => toggleLike(t) });
   } else {
-    U.likedSet.add(t.rel); U.liked.push(t.rel);
+    U.likedSet.add(t.rel); U.liked.push(t.rel); markLiked(t.rel);
     if (btn) { btn.classList.remove('heart-pop'); void btn.offsetWidth; btn.classList.add('heart-pop'); }
     UI.toast('Added to Liked Songs', { action: 'Change', onAction: () => UI.pickPlaylist([t.id]) });
   }
@@ -1529,7 +1544,7 @@ function setLikedMany(ids, on) {
   ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio);
   if (!ids.length) return;
   const rels = ids.map(id => L.tracks[id].rel);
-  if (on) rels.forEach(r => { if (!U.likedSet.has(r)) { U.likedSet.add(r); U.liked.push(r); } });
+  if (on) rels.forEach(r => { if (!U.likedSet.has(r)) { U.likedSet.add(r); U.liked.push(r); markLiked(r); } });
   else { const s = new Set(rels); U.liked = U.liked.filter(r => !s.has(r)); rels.forEach(r => U.likedSet.delete(r)); }
   pushLibrary(); ids.forEach(refreshLike);
   UI.toast(on ? `Added ${count(ids.length, 'song')} to Liked Songs` : `Removed ${count(ids.length, 'song')} from Liked Songs`);
@@ -3973,7 +3988,7 @@ function itemIds(k, id) {
   if (k === 'spl') return Smart.ids(id);
   if (k === 'plf') return PlFolders.ids(id);
   if (k === 'mix') { const m = getMix(id); return m ? m.ids.filter(x => L.tracks[x]) : []; }
-  if (k === 'liked') return U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
+  if (k === 'liked') return likedAll().filter(t => !t.ext).map(t => t.id);
   if (k === 'downloads') return [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'track') return L.tracks[+id] ? [+id] : [];
   if (k === 'radio') return Radio.ids();

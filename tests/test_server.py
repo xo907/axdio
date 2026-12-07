@@ -398,6 +398,50 @@ class TestStreaming(Base):
             server._start_forget(rel)
 
 
+class TestLikedOrder(Base):
+    def setUp(self):
+        super().setUp()
+        self.settings(registration="open", require_login=False, min_password_length=8, maintenance_mode=False)
+        if "likes" not in server.users_data: self.register("likes")
+        self.h = {"X-Auth-Token": self.token("likes")}
+        with server.users_lock:
+            u = server.users_data["likes"]; u["liked_songs"] = []; u.pop("liked_at", None)
+
+    def sync(self, liked, at=None):
+        body = {"liked_songs": liked}
+        if at is not None: body["liked_at"] = at
+        self.c.post("/api/user/sync", json=body, headers=self.h)
+        return self.c.get("/api/user/sync", headers=self.h).get_json()
+
+    def test_newest_like_last_whatever_order_a_client_sends(self):
+        a, b, c = "x/a.flac", "x/b.flac", "x/c.flac"
+        with unittest.mock.patch.object(server.time, "time", return_value=1_800_000_000): self.sync([a])
+        with unittest.mock.patch.object(server.time, "time", return_value=1_800_000_100): self.sync([a, b])
+        # A device sends its list in another order: the server keeps like order, and new likes go last.
+        with unittest.mock.patch.object(server.time, "time", return_value=1_800_000_200): d = self.sync([c, b, a])
+        self.assertEqual(d["liked_songs"], [a, b, c])
+        self.assertEqual(d["liked_at"], {a: 1_800_000_000, b: 1_800_000_100, c: 1_800_000_200})
+        # Unliked and liked again: newest.
+        self.sync([b, c])
+        with unittest.mock.patch.object(server.time, "time", return_value=1_800_000_300): d = self.sync([a, b, c])
+        self.assertEqual(d["liked_songs"], [b, c, a])
+
+    def test_client_time_and_old_likes_without_times(self):
+        with server.users_lock: server.users_data["likes"]["liked_songs"] = ["old/1.flac", "old/2.flac"]
+        with unittest.mock.patch.object(server.time, "time", return_value=1_800_000_500):
+            # An External song liked earlier on a phone arrived in the library: its like time comes along;
+            # a time from the future is not believed.
+            d = self.sync(["old/2.flac", "new/b.flac", "new/a.flac", "old/1.flac"],
+                          {"new/a.flac": 1_800_000_050, "new/b.flac": 9_999_999_999, "old/1.flac": 5})
+        self.assertEqual(d["liked_songs"], ["old/1.flac", "old/2.flac", "new/a.flac", "new/b.flac"])
+        self.assertNotIn("old/1.flac", d["liked_at"])
+
+    def test_moved_song_keeps_like_time(self):
+        with unittest.mock.patch.object(server.time, "time", return_value=1_800_000_000): self.sync(["x/a.flac"])
+        server.remap_song_paths({"x/a.flac": "y/a.flac"})
+        d = self.c.get("/api/user/sync", headers=self.h).get_json()
+        self.assertEqual((d["liked_songs"], d["liked_at"]), (["y/a.flac"], {"y/a.flac": 1_800_000_000}))
+
 class TestSubsonic(Base):
     def setUp(self):
         super().setUp()
@@ -422,6 +466,12 @@ class TestSubsonic(Base):
         self.call("star", id=song["id"])
         liked = self.c.get("/api/user/sync", headers={"X-Auth-Token": self.tok}).get_json()["liked_songs"]
         self.assertIn(song["path"], liked)
+        other = next(s for s in r["song"] if s["title"] != "Opening")
+        with unittest.mock.patch.object(server.time, "time", return_value=time.time() + 5): self.call("star", id=other["id"])
+        starred = self.call("getStarred2").get_json()["subsonic-response"]["starred2"]["song"]
+        self.assertEqual([s["id"] for s in starred[:2]], [other["id"], song["id"]])   # newest like first
+        self.assertGreater(starred[0]["starred"], starred[1]["starred"])
+        self.call("unstar", id=other["id"])
         album = self.call("getAlbum", id=song["albumId"]).get_json()["subsonic-response"]["album"]
         self.assertEqual(album["songCount"], 2)
         s = self.call("stream", id=song["id"])

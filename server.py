@@ -1697,6 +1697,24 @@ def api_changes_wait():
     return jsonify(res), 200, {"Cache-Control": "no-store"}
 
 # User Auth & Profile Settings Endpoints
+def set_liked(u, rels, times=None):
+    """Save a user's Liked Songs: when each song was liked is kept in liked_at (new ones now, or the time a client
+    sent), and the list stays oldest to newest by it, whatever order a client sends (so newest-first everywhere)."""
+    rels = list(dict.fromkeys(r for r in (rels or []) if isinstance(r, str)))
+    old = u.get("liked_at") if isinstance(u.get("liked_at"), dict) else {}
+    pos = {r: i for i, r in enumerate(u.get("liked_songs") or [])}
+    now = time.time(); at = {}
+    for r in rels:
+        t = old.get(r)
+        if isinstance(t, (int, float)): at[r] = float(t); continue
+        if r in pos: continue                     # liked before times were kept: stays oldest, in its old place
+        c = times.get(r) if isinstance(times, dict) else None
+        at[r] = float(c) if isinstance(c, (int, float)) and 1e9 < c <= now else now
+    rels.sort(key=lambda r: (at.get(r, 0), pos.get(r, len(pos))))
+    u["liked_songs"] = rels
+    u["liked_at"] = at
+    return rels
+
 @app.route("/api/user/sync", methods=["GET", "POST"])
 def user_sync_data():
     username = get_current_user()
@@ -1706,8 +1724,9 @@ def user_sync_data():
         u = users_data.get(username, {})
         if request.method == "POST":
             data = request.json or {}
-            for k in ["liked_songs", "playlists", "offline_tracks"]:
+            for k in ["playlists", "offline_tracks"]:
                 if k in data: u[k] = data[k]
+            if "liked_songs" in data: set_liked(u, data["liked_songs"], data.get("liked_at"))
             save_users(username)
             return jsonify({"success": True})
         return jsonify({
@@ -1715,7 +1734,8 @@ def user_sync_data():
             "display_name": u.get("display_name", username.capitalize()),
             "avatar": u.get("avatar", ""),
             "preferences": u.get("preferences", {}),
-            "liked_songs": u.get("liked_songs", []), "playlists": u.get("playlists", {}),
+            "liked_songs": u.get("liked_songs", []), "liked_at": u.get("liked_at") or {},
+            "playlists": u.get("playlists", {}),
             "offline_tracks": u.get("offline_tracks", []), "history": u.get("history", []),
             "discord": {k: (u.get("discord") or {}).get(k, "") for k in ("username", "name")} if u.get("discord") else None,
             "password_login": u.get("password_login", True) is not False, "presence": bool(u.get("presence")),
@@ -4688,6 +4708,9 @@ def remap_song_paths(moved):
                 vals = u.get(key) or []
                 new = list(dict.fromkeys(moved.get(r, r) for r in vals))
                 if new != vals: u[key] = new; touched = True
+            la = u.get("liked_at")
+            if isinstance(la, dict) and any(r in moved for r in la):
+                u["liked_at"] = {moved.get(r, r): t for r, t in la.items()}; touched = True
             hist = u.get("history") or []
             if any(h.get("rel_path") in moved for h in hist):
                 merged = {}
@@ -6919,6 +6942,7 @@ def ss_user_ctx(username):
         rec = users_data.get(username) or {}
         star = rec.get("subsonic_starred") or {}
         return {"username": username, "liked": set(rec.get("liked_songs", [])),
+                "liked_order": list(rec.get("liked_songs") or []), "liked_at": dict(rec.get("liked_at") or {}),
                 "plays": {h.get("rel_path"): h.get("count", 1) for h in rec.get("history", [])},
                 "albums": set(star.get("albums", [])), "artists": set(star.get("artists", [])),
                 "admin": bool(rec.get("is_admin")),
@@ -6940,7 +6964,7 @@ def ss_song(sid, lib, ctx):
     if g: out["genre"] = g[0]
     y = _ss_year(t)
     if y: out["year"] = y
-    if rel in ctx["liked"]: out["starred"] = _iso(t.get("mtime") or time.time())
+    if rel in ctx["liked"]: out["starred"] = _iso(ctx.get("liked_at", {}).get(rel) or t.get("mtime") or time.time())
     if ctx["plays"].get(rel): out["playCount"] = ctx["plays"][rel]
     if t.get("book"): out["type"] = "audiobook"
     if ctx.get("marks", {}).get(rel): out["bookmarkPosition"] = int(ctx["marks"][rel] * 1000)
@@ -7310,7 +7334,7 @@ def ss_starred(user):
     lib = ss_library(); ctx = ss_user_ctx(user)
     body = {"artist": [ss_artist(a, lib, ctx) for a in ctx["artists"] if a in lib["artists"]],
             "album": [ss_album(a, lib, ctx) for a in ctx["albums"] if a in lib["albums"]],
-            "song": [ss_song(lib["by_rel"][r], lib, ctx) for r in ctx["liked"] if r in lib["by_rel"]]}
+            "song": [ss_song(lib["by_rel"][r], lib, ctx) for r in reversed(ctx["liked_order"]) if r in lib["by_rel"]]}
     key = "starred2" if _method().endswith("2") else "starred"
     return ss_response({key: body})
 
@@ -7543,7 +7567,7 @@ def _star(user, on):
     lib = ss_library()
     with users_lock:
         rec = users_data[user]
-        liked = rec.setdefault("liked_songs", [])
+        liked = list(rec.get("liked_songs") or [])
         star = rec.setdefault("subsonic_starred", {"albums": [], "artists": []})
         for sid in request.values.getlist("id"):
             if sid in lib["songs"]:
@@ -7554,6 +7578,7 @@ def _star(user, on):
             elif sid in lib["artists"]: _toggle(star["artists"], sid, on)
         for sid in request.values.getlist("albumId"): _toggle(star["albums"], sid, on)
         for sid in request.values.getlist("artistId"): _toggle(star["artists"], sid, on)
+        set_liked(rec, liked)
         save_users(user)
     return ss_response()
 
