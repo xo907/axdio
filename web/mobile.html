@@ -30,9 +30,9 @@
   <div id="offline" role="status"><svg class="i"><use href="#i-cloud-off"/></svg>You're offline — only downloaded music will play</div>
 
   <!-- Mini player -->
-  <div id="mini" class="hide" data-act="open-player" role="button" aria-label="Open Now Playing">
+  <div id="mini" class="hide" data-act="open-player">
     <img class="mini-art" id="mini-art" alt="">
-    <div class="mini-meta"><div class="mini-slide" id="mini-slide"><div class="mini-t" id="mini-t"></div><div class="mini-s" id="mini-s"></div></div></div>
+    <div class="mini-meta" role="button" tabindex="0" aria-label="Open Now Playing"><div class="mini-slide" id="mini-slide"><div class="mini-t" id="mini-t"></div><div class="mini-s" id="mini-s"></div></div></div>
     <button class="ib" data-act="devices" aria-label="Connect to a device"><svg class="i md"><use href="#i-devices"/></svg></button>
     <button class="ib" id="mini-like" data-act="like-cur" aria-label="Add to Liked Songs"><svg class="i md"><use href="#i-heart"/></svg></button>
     <button class="ib" data-act="toggle" aria-label="Play"><svg class="i" id="mini-pp" data-pp><use href="#i-play"/></svg></button>
@@ -40,10 +40,10 @@
   </div>
 
   <!-- Bottom navigation -->
-  <nav id="nav" role="tablist" aria-label="Main">
-    <button class="nav-tab on" data-act="tab" data-tab="home" role="tab" aria-selected="true"><svg class="i off-i"><use href="#i-home"/></svg><svg class="i on-i"><use href="#i-home-f"/></svg>Home</button>
-    <button class="nav-tab" data-act="tab" data-tab="search" role="tab" aria-selected="false"><svg class="i off-i"><use href="#i-search"/></svg><svg class="i on-i"><use href="#i-search-f"/></svg>Search</button>
-    <button class="nav-tab" data-act="tab" data-tab="library" role="tab" aria-selected="false"><svg class="i off-i"><use href="#i-lib"/></svg><svg class="i on-i"><use href="#i-lib-f"/></svg>Your Library</button>
+  <nav id="nav" aria-label="Main">
+    <button class="nav-tab on" data-act="tab" data-tab="home" aria-current="page"><svg class="i off-i"><use href="#i-home"/></svg><svg class="i on-i"><use href="#i-home-f"/></svg>Home</button>
+    <button class="nav-tab" data-act="tab" data-tab="search"><svg class="i off-i"><use href="#i-search"/></svg><svg class="i on-i"><use href="#i-search-f"/></svg>Search</button>
+    <button class="nav-tab" data-act="tab" data-tab="library"><svg class="i off-i"><use href="#i-lib"/></svg><svg class="i on-i"><use href="#i-lib-f"/></svg>Your Library</button>
   </nav>
 
   <!-- Now Playing -->

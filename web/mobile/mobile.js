@@ -150,7 +150,7 @@ function showTab(tab) {
   T.tab = tab;
   if (!T.stacks[tab].length) T.stacks[tab].push(mkPage(tab, {}, tab));
   showPage(curPage(), 'fade');
-  $$('.nav-tab').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  $$('.nav-tab').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
 function switchTab(tab) {
   haptic();
@@ -247,7 +247,7 @@ const rowHtml = (it, big) => `<div class="row${big ? ' big' : ''}${it.circle ? '
 const quickHtml = it => `<div class="qt" ${attrs(it)}><div class="qt-art">${it.cover}</div><div class="qt-t clamp2">${esc(it.title)}</div>${EQB}</div>`;
 function shelf(title, items, opts = {}) {
   if (!items.length) return '';
-  return `<div class="sec-h"><div>${opts.kicker ? `<div class="kicker">${esc(opts.kicker)}</div>` : ''}<h2>${esc(title)}</h2></div>${opts.more ? `<button class="more" ${opts.more}>Show all</button>` : ''}</div><div class="shelf${opts.big ? ' big' : ''}">${items.map(cardHtml).join('')}</div>`;
+  return `<div class="sec-h"><div>${opts.kicker ? `<div class="kicker">${esc(opts.kicker)}</div>` : ''}<h2>${esc(title)}</h2></div>${opts.more ? `<button class="more" ${opts.more}>Show all</button>` : ''}</div><div class="shelf${opts.big ? ' big' : ''}" tabindex="0">${items.map(cardHtml).join('')}</div>`;
 }
 function trackRow(t, i, o = {}) {
   const liked = isLiked(t);
@@ -1235,7 +1235,7 @@ function friendsShelf() {
   if (now() - Social.activityAt > 60000) Social.loadActivity();
   const items = Social.activity.filter(a => a.now && L.byRel.get(a.now.rel)).slice(0, 12);
   if (!items.length) return '';
-  return `<div class="sec-h"><h2>Friends are listening to</h2><button class="more" data-act="nav" data-view="friends">See all</button></div><div class="shelf">${items.map(a => {
+  return `<div class="sec-h"><h2>Friends are listening to</h2><button class="more" data-act="nav" data-view="friends">See all</button></div><div class="shelf" tabindex="0">${items.map(a => {
     const t = L.byRel.get(a.now.rel);
     return `<div class="card fr-card" data-act="fa-play" data-rel="${esc(t.rel)}"><div class="card-img">${img(coverUrl(t.rel))}</div><span class="fr-av">${personAvatar(a)}${a.now.live ? '<i class="live"></i>' : ''}</span><div class="card-t ell">${esc(t.title)}</div><div class="card-s ell">${esc(firstName(a.display_name))} • ${a.now.live ? 'now' : ago(a.now.t * 1000)}</div></div>`;
   }).join('')}</div>`;
@@ -2707,7 +2707,10 @@ function playRow(row) {
   playCtx(ctx, +row.dataset.i);
 }
 document.addEventListener('keydown', e => {
-  if (e.target.closest('input, textarea')) return;
+  if (e.target.closest('input, textarea, select')) return;
+  // A focused button or link handles its own Enter/Space; role=button elements get a click.
+  const ctl = (e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button, a[href], [role=button], [role=switch]');
+  if (ctl) { if (!/^(BUTTON|A)$/.test(ctl.tagName)) { e.preventDefault(); ctl.click(); } return; }
   if (e.key === ' ') { e.preventDefault(); togglePlay(); }
   else if (e.key === 'ArrowRight' && e.shiftKey) next();
   else if (e.key === 'ArrowLeft' && e.shiftKey) prev();
