@@ -6024,3 +6024,153 @@ class TestFastLibraryHelpers(Base):
             self.assertEqual(server.library_cache_data[rel]["mtime"], before + 5)
         finally:
             os.utime(p, (before, before)); server.scan_library()
+
+
+class TestYouTubeCookies(Base):
+    """Fresh YouTube cookies from a cookie server (tools/youtube-cookies/axdio-cookies.py, run here against a pretend
+    Firefox profile), and a pretend YouTube that says whether the cookies sent are signed in."""
+    TOKEN = "tok_" + "x" * 30
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        import http.server, importlib.util, sqlite3
+        spec = importlib.util.spec_from_file_location("axdio_cookies", ROOT / "tools" / "youtube-cookies" / "axdio-cookies.py")
+        cls.ex = importlib.util.module_from_spec(spec); spec.loader.exec_module(cls.ex)
+        cls.profile = TMP / "firefox" / "abc.default"
+        cls.profile.mkdir(parents=True)
+        db = sqlite3.connect(cls.profile / "cookies.sqlite")
+        db.execute("CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, originAttributes TEXT NOT NULL DEFAULT '', name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER)")
+        later, soon = int(time.time() + 86400 * 300) * 1000, int(time.time() + 86400 * 300)
+        db.executemany("INSERT INTO moz_cookies (originAttributes, name, value, host, path, expiry, isSecure, isHttpOnly) VALUES (?,?,?,?,?,?,?,?)", [
+            ("", "LOGIN_INFO", "secret-login-value", ".youtube.com", "/", later, 1, 1),
+            ("", "PREF", "f6=40000000", ".youtube.com", "/", soon, 1, 0),                   # seconds, as older Firefox kept them
+            ("", "__Secure-3PSID", "secret-sid-value", ".google.com", "/", later, 1, 1),
+            ("^partitionKey=%28https%2Cexample.com%29", "NID", "partitioned", ".google.com", "/", later, 1, 1),
+            ("", "OLD", "expired", ".youtube.com", "/", 1000, 1, 0),
+            ("", "bank", "not-for-axdio", ".example.com", "/", later, 1, 1),
+        ])
+        db.commit(); db.close()
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cls.ex.make_handler(str(cls.profile), cls.TOKEN, cls.ex.Limiter()))
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+        cls.yt = {"cookies": []}
+        outer = cls
+        class YT(http.server.BaseHTTPRequestHandler):       # signed in when LOGIN_INFO comes along (and isn't turned down)
+            def log_message(self, *a): pass
+            def do_GET(self):
+                sent = self.headers.get("Cookie", "")
+                outer.yt["cookies"].append(sent)
+                ok = "LOGIN_INFO=secret-login-value" in sent and not outer.yt.get("reject")
+                body = ('<script>ytcfg.set({"LOGGED_IN":%s})</script>' % ("true" if ok else "false")).encode()
+                self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(body)
+        cls.ytsrv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), YT)
+        threading.Thread(target=cls.ytsrv.serve_forever, daemon=True).start()
+        cls.yt_url = f"http://127.0.0.1:{cls.ytsrv.server_address[1]}/account"
+
+    @classmethod
+    def tearDownClass(cls):
+        for s in (cls.srv, cls.ytsrv): s.shutdown(); s.server_close()
+
+    def setUp(self):
+        super().setUp()
+        server._ytc["state"] = {}
+        server._ytc_manual[0] = 0
+        self.yt.update(cookies=[], reject=False)
+        if server.YTC_FILE.exists(): server.YTC_FILE.unlink()
+        p = unittest.mock.patch.object(server, "YTC_TEST_URL", self.yt_url)
+        p.start(); self.addCleanup(p.stop)
+        self.addCleanup(self.settings, cookie_server_url="", cookie_server_token="", downloader_youtube_proxy="")
+
+    def use(self, base=None, token=None):
+        self.settings(cookie_server_url=base or self.base, cookie_server_token=token or self.TOKEN)
+
+    def test_cookie_server_hands_out_only_youtube_and_google_cookies_with_the_token(self):
+        import urllib.request, urllib.error
+        with self.assertRaises(urllib.error.HTTPError) as e: urllib.request.urlopen(self.base + "/cookies.txt", timeout=5)
+        self.assertEqual(e.exception.code, 401)
+        get = lambda p: urllib.request.urlopen(urllib.request.Request(self.base + p, headers={"Authorization": "Bearer " + self.TOKEN}), timeout=5).read().decode()
+        h = json.loads(get("/health"))
+        self.assertTrue(h["signed_in"]); self.assertEqual(h["cookies"], 3)
+        self.assertNotIn("secret", json.dumps(h))                         # no values in the health check
+        txt = get("/cookies.txt")
+        rows = [l.split("\t") for l in txt.splitlines() if l and not l.startswith("#")]
+        self.assertEqual(sorted(r[5] for r in rows), ["LOGIN_INFO", "PREF", "__Secure-3PSID"])   # no partitioned, expired or other sites'
+        self.assertTrue(all(len(r) == 7 and int(r[4]) < 10 ** 11 for r in rows))                # expiry in seconds
+        self.assertIn("\tsecret-login-value", txt)
+
+    def test_off_until_set_up(self):
+        a = self.admin()
+        v = a.get("/api/admin/youtube-cookies").get_json()
+        self.assertEqual((v["configured"], v["status"]), (False, "off"))
+        self.assertEqual(a.post("/api/admin/youtube-cookies", json={}).status_code, 400)
+        self.assertIsNone(server.youtube_cookies_path())
+        self.assertFalse(server.youtube_cookies_failed("bot check"))
+        self.assertEqual(self.c.get("/api/admin/youtube-cookies").status_code, 401)   # admins only
+
+    def test_fetches_checks_and_says_cookies_work(self):
+        self.use()
+        a = self.admin()
+        v = a.post("/api/admin/youtube-cookies", json={}).get_json()
+        self.assertEqual((v["status"], v["working"], v["count"]), ("ok", True, 3), v)
+        self.assertEqual(server.youtube_cookies_path(), str(server.YTC_FILE))
+        self.assertEqual(server.YTC_FILE.stat().st_mode & 0o777, 0o600)
+        self.assertIn("LOGIN_INFO=secret-login-value", self.yt["cookies"][-1])     # YouTube was asked with them
+        self.assertNotIn("secret-", json.dumps(v))
+        self.assertNotIn("secret-", server.YTC_STATE_FILE.read_text())
+        self.assertEqual(a.post("/api/admin/youtube-cookies", json={"refresh": True}).status_code, 429)   # just checked
+        server._ytc_manual[0] = 0
+        before = server._ytc_state()["saved_at"]
+        time.sleep(0.01)
+        v = a.post("/api/admin/youtube-cookies", json={"refresh": True}).get_json()
+        self.assertGreater(server._ytc_state()["saved_at"], before)
+        self.assertEqual(v["refresh_why"], "asked for in the admin panel")
+        # Not due yet: a plain check doesn't fetch again
+        saved = server._ytc_state()["saved_at"]
+        server.ytc_run()
+        self.assertEqual(server._ytc_state()["saved_at"], saved)
+
+    def test_plugins_get_fresh_cookies_when_youtube_turns_them_down(self):
+        self.use()
+        events = []
+        server.PLUGIN_EVENTS.setdefault("youtube_cookies", []).append(("t", events.append))
+        self.addCleanup(lambda: server.PLUGIN_EVENTS["youtube_cookies"].clear())
+        api = server.PluginAPI.__new__(server.PluginAPI)
+        self.assertTrue(api.youtube_cookies_failed("Sign in to confirm you're not a bot"))
+        self.assertEqual(api.youtube_cookies(), str(server.YTC_FILE))
+        self.assertIn("not a bot", server._ytc_state()["refresh"]["why"])
+        self.assertFalse(api.youtube_cookies_failed("again"))                # at most every 10 minutes
+        for _ in range(50):
+            if events: break
+            time.sleep(0.05)
+        self.assertEqual(events[0]["path"], str(server.YTC_FILE))
+
+    def test_problems_are_named(self):
+        self.use(token="wrong_" + "y" * 30)
+        self.assertEqual(server.ytc_run()["status"], "token")
+        self.assertFalse(server.YTC_FILE.exists())
+        import socket
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+        self.use(base=f"http://127.0.0.1:{port}")
+        v = server.ytc_run()
+        self.assertEqual(v["status"], "unreachable"); self.assertTrue(v["problem"]); self.assertIn("reach", v["title"])
+        self.use()
+        self.assertEqual(server.ytc_view()["status"], "pending")            # other settings: the old checks don't count
+        self.assertIsNone(server.ytc_view()["last_check"])
+        self.yt["reject"] = True
+        v = server.ytc_run()
+        self.assertEqual((v["status"], v["working"]), ("not_working", False))
+        self.assertTrue(any(e.get("level") == "warn" and "YouTube cookies" in e.get("msg", "") for e in list(server._activity)[-5:]))
+
+    def test_signed_out_browser_is_not_fetched_from(self):
+        import sqlite3
+        db = sqlite3.connect(self.profile / "cookies.sqlite")
+        db.execute("UPDATE moz_cookies SET name='LOGIN_INFO_GONE' WHERE name='LOGIN_INFO'"); db.commit()
+        try:
+            self.use()
+            v = server.ytc_run(refresh=True)
+            self.assertEqual(v["status"], "signed_out")
+            self.assertIn("Sign in to YouTube again", v["hint"])
+            self.assertFalse(server.YTC_FILE.exists())
+        finally:
+            db.execute("UPDATE moz_cookies SET name='LOGIN_INFO' WHERE name='LOGIN_INFO_GONE'"); db.commit(); db.close()

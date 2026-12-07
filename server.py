@@ -4948,6 +4948,15 @@ ADMIN_SCHEMA = [
         {"key": "plugins_github_token", "type": "secret-text", "label": "GitHub access token (optional)", "default": "", "max": 255,
          "help": "Without one, GitHub answers only 60 requests an hour from this server, shared by finding plugins and by installing and updating plugins from GitHub. A fine-grained token without any permissions is enough for public repositories (GitHub → Settings → Developer settings → Personal access tokens). It's only sent to GitHub's API."},
     ]},
+    {"id": "youtube_cookies", "title": "YouTube cookies", "fields": [
+        {"key": "cookie_server_url", "type": "url", "label": "Cookie server", "default": "", "max": 200, "placeholder": "http://100.64.0.5:8739",
+         "help": "A computer where a browser stays signed in to YouTube, running Axdio's cookie server (tools/youtube-cookies in Axdio's repository). Plugins that reach YouTube, like the Downloader, get fresh cookies from it when YouTube stops accepting the ones they have, and every few days. Keep it on a private network, like Tailscale. Empty: off."},
+        {"key": "cookie_server_token", "type": "secret-text", "label": "Cookie server token", "default": "", "max": 200,
+         "help": "The token the cookie server made when it first started (python3 axdio-cookies.py --show-token on that computer). It's only sent to the cookie server."},
+        {"key": "cookie_server_days", "type": "select", "label": "Get fresh cookies", "default": "3",
+         "options": [["1", "Every day"], ["3", "Every 3 days"], ["7", "Once a week"]],
+         "help": "Besides whenever YouTube stops accepting them."},
+    ]},
     {"id": "updates", "title": "Updates", "fields": [
         {"key": "updates_check", "type": "bool", "label": "Check for new versions", "default": True,
          "help": "Looks up the published versions of Axdio a few times a day and tells you (here, and by notification) when there's a new one."},
@@ -13131,6 +13140,16 @@ class PluginAPI:
             return f
         return deco(fn) if fn else deco
 
+    # YouTube cookies (from the cookie server an admin set up, see "YouTube cookies" in server.py)
+    def youtube_cookies(self):
+        """The path of a cookies.txt for YouTube that Axdio keeps fresh, or None when no cookie server is set up."""
+        return youtube_cookies_path()
+
+    def youtube_cookies_failed(self, reason=""):
+        """YouTube turned the cookies down: get fresh ones. True when there are new ones to try once more with. It can
+        take a few seconds; at most every 10 minutes."""
+        return youtube_cookies_failed(reason)
+
     # Telling people
     def log(self, message, level="info"):
         """A line in the admin panel's Activity, under the plugin's name."""
@@ -17487,6 +17506,264 @@ def books_chapters_api():
     return jsonify({"chapters": book_chapters(rel)}), 200, {"Cache-Control": "private, max-age=3600"}
 
 
+# --- YouTube cookies from a cookie server ---
+# YouTube asks most servers to "confirm you're not a bot" unless they send a signed-in browser's cookies, and the
+# cookies.txt an admin exports goes bad after a while. With a cookie server set (tools/youtube-cookies: a tiny program
+# next to a browser that stays signed in), Axdio keeps a fresh copy in config/youtube-cookies/cookies.txt: every few
+# days, and whenever a plugin says YouTube turned its cookies down (api.youtube_cookies_failed()). A health check every
+# 15 minutes says whether the cookie server is reachable and signed in, and now and then whether YouTube accepts the
+# cookies. Cookie values are never logged, shown or sent anywhere but YouTube.
+YTC_DIR = CONFIG_DIR / "youtube-cookies"
+YTC_FILE = YTC_DIR / "cookies.txt"
+YTC_STATE_FILE = YTC_DIR / "state.json"
+YTC_TEST_URL = "https://www.youtube.com/account"   # a signed-in page: its config says LOGGED_IN true or false
+_ytc_lock = threading.Lock()                       # one fetch or check at a time
+_ytc = {"state": None}
+
+
+def _ytc_state():
+    if _ytc["state"] is None:
+        st = _load_json_file(YTC_STATE_FILE, {})
+        _ytc["state"] = st if isinstance(st, dict) else {}
+    return _ytc["state"]
+
+
+def _ytc_save():
+    try: _save_json_file(YTC_STATE_FILE, _ytc_state())
+    except Exception as ex: print(f"[WARN] YouTube cookies: couldn't save the status: {ex}")
+
+
+def ytc_configured():
+    c = cfg()
+    return bool(str(c.get("cookie_server_url") or "").strip() and str(c.get("cookie_server_token") or "").strip())
+
+
+def youtube_cookies_path():
+    """The cookies.txt kept fresh from the cookie server, or None (none set up, or nothing fetched yet)."""
+    try: return str(YTC_FILE) if ytc_configured() and YTC_FILE.is_file() and YTC_FILE.stat().st_size > 0 else None
+    except OSError: return None
+
+
+def _ytc_get(path, limit=2 * 1024 * 1024):
+    """(status, body) of a GET to the cookie server, with its token. Never through a proxy: it's on a private network."""
+    base = str(cfg().get("cookie_server_url") or "").strip().rstrip("/")
+    req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + str(cfg().get("cookie_server_token") or "").strip(),
+                                                       "User-Agent": f"Axdio/{AXDIO_VERSION}"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=15) as r: return r.status, r.read(limit + 1)[:limit]
+    except urllib.error.HTTPError as ex:
+        return ex.code, ex.read(4096)
+
+
+def _ytc_error(code, body):
+    try: return str(json.loads(body).get("error") or "")[:200]
+    except Exception: return f"It answered {code}."
+
+
+def ytc_check_server():
+    """Ask the cookie server whether it's there and signed in to YouTube (no cookies are sent for this)."""
+    st, now = _ytc_state(), time.time()
+    try:
+        code, body = _ytc_get("/health", 64 * 1024)
+        if code == 200:
+            h = json.loads(body)
+            res = {"at": now, "ok": True, "signed_in": bool(h.get("signed_in")), "profile": bool(h.get("profile")),
+                   "error": "" if h.get("ok") else str(h.get("error") or "")[:200]}
+        else:
+            res = {"at": now, "ok": False, "kind": "token" if code in (401, 403) else "error", "error": _ytc_error(code, body)}
+    except Exception as ex:
+        res = {"at": now, "ok": False, "kind": "unreachable", "error": f"{type(ex).__name__}: {str(ex)[:160]}"}
+    st["server"] = res
+    return res
+
+
+def _ytc_cookie_lines(text):
+    return [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#") and len(ln.split("\t")) >= 7]
+
+
+def ytc_fetch(why):
+    """Get fresh cookies from the cookie server into YTC_FILE (atomically). True when they were saved."""
+    st, now = _ytc_state(), time.time()
+    try:
+        code, body = _ytc_get("/cookies.txt")
+        if code != 200: raise ValueError(_ytc_error(code, body))
+        text = body.decode("utf-8", "replace")
+        lines = _ytc_cookie_lines(text)
+        if not any(ln.split("\t")[0].lower().endswith("youtube.com") for ln in lines):
+            raise ValueError("It sent no YouTube cookies.")
+        YTC_DIR.mkdir(parents=True, exist_ok=True)
+        try: os.chmod(YTC_DIR, 0o700)
+        except OSError: pass
+        tmp = YTC_FILE.with_name(YTC_FILE.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text if text.endswith("\n") else text + "\n")
+            f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, YTC_FILE)
+        st["refresh"] = {"at": now, "ok": True, "count": len(lines), "why": why}
+        st["saved_at"] = now
+        st.pop("test", None)          # the old test was of the old cookies
+        activity("system", f"Got fresh YouTube cookies from the cookie server ({why}).")
+        plugin_emit("youtube_cookies", path=str(YTC_FILE), why=why)
+        return True
+    except Exception as ex:
+        msg = str(ex) if isinstance(ex, ValueError) else f"Couldn't reach it ({type(ex).__name__})."
+        st["refresh"] = {"at": now, "ok": False, "error": msg[:200], "why": why}
+        return False
+
+
+def _ytc_proxy():
+    """The proxy YouTube is reached through (the Downloader's setting, or AXDIO_YOUTUBE_PROXY), if any."""
+    p = str(cfg().get("downloader_youtube_proxy") or os.environ.get("AXDIO_YOUTUBE_PROXY") or "").strip()
+    return {"http": p, "https": p} if p else None
+
+
+def ytc_test():
+    """Does YouTube take the cookies? Opens its account page with them: signed in, it says LOGGED_IN true."""
+    st, now = _ytc_state(), time.time()
+    if not YTC_FILE.is_file():
+        st["test"] = {"at": now, "working": None, "error": "No cookies yet."}
+        return st["test"]
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **kw): return None      # signed out, YouTube sends us to Google's sign-in
+    try:
+        lines = _ytc_cookie_lines(YTC_FILE.read_text(encoding="utf-8", errors="replace"))
+        jar = "; ".join(f"{p[5]}={p[6]}" for p in (ln.split("\t") for ln in lines) if p[0].lower().lstrip(".").endswith("youtube.com"))
+        opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler(_ytc_proxy() or {}))
+        req = urllib.request.Request(YTC_TEST_URL, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+                                                            "Accept-Language": "en", "Cookie": jar})
+        try:
+            with opener.open(req, timeout=20) as r:
+                code, url, text = r.status, r.geturl(), r.read(4 * 1024 * 1024).decode("utf-8", "replace")
+        except urllib.error.HTTPError as ex:
+            if ex.code not in (301, 302, 303, 307, 308): raise
+            code, url, text = ex.code, ex.headers.get("Location", ""), ""
+        m = re.search(r'"LOGGED_IN"\s*:\s*(true|false)', text)
+        if m: st["test"] = {"at": now, "working": m.group(1) == "true"}
+        elif "accounts.google.com" in url or "ServiceLogin" in url: st["test"] = {"at": now, "working": False}
+        else: st["test"] = {"at": now, "working": None, "error": f"YouTube answered {code}; couldn't tell."}
+    except Exception as ex:
+        st["test"] = {"at": now, "working": None, "error": f"Couldn't reach YouTube ({type(ex).__name__})."}
+    return st["test"]
+
+
+YTC_STATUS = {
+    "off": ("Not set up", ""),
+    "unreachable": ("Can't reach the cookie server", "Check that the computer with the cookie server is on and that this server can reach it (on Tailscale, both are online and allowed to talk)."),
+    "token": ("The cookie server turned the token down", "Copy the token again: python3 axdio-cookies.py --show-token on the cookie server's computer."),
+    "error": ("The cookie server has a problem", ""),
+    "signed_out": ("Signed out of YouTube on the cookie server", "Sign in to YouTube again in the browser on the cookie server."),
+    "not_working": ("YouTube doesn't accept the cookies", "Open YouTube in the browser on the cookie server (that renews its sign-in), then press Refresh now. If it still says this, sign out and in again there."),
+    "connected": ("Connected", "Not tried on YouTube yet."),
+    "pending": ("Not checked yet", "It's checked within a minute, or press Check now."),
+    "ok": ("Cookies working", ""),
+}
+
+
+def ytc_status():
+    """Where things stand (a YTC_STATUS key), from the last checks."""
+    if not ytc_configured(): return "off"
+    st = _ytc_state()
+    if st.get("for") != _ytc_sig(): return "pending"
+    srv, test = st.get("server") or {}, st.get("test") or {}
+    if srv and not srv.get("ok"): return srv.get("kind") if srv.get("kind") in ("unreachable", "token") else "error"
+    if srv and (srv.get("error") or not srv.get("profile", True)): return "error"
+    if srv and not srv.get("signed_in"): return "signed_out"
+    if test.get("working") is False: return "not_working"
+    if test.get("working") is True: return "ok"
+    return "connected"
+
+
+def ytc_view():
+    st, key = _ytc_state(), ytc_status()
+    title, hint = YTC_STATUS[key]
+    if key == "pending": st = {}
+    srv = st.get("server") or {}
+    if key == "error": hint = srv.get("error") or hint
+    saved = st.get("saved_at") if YTC_FILE.is_file() else None
+    days = int(cfg().get("cookie_server_days") or 3)
+    return {"configured": ytc_configured(), "status": key, "title": title, "hint": hint,
+            "problem": key not in ("off", "ok", "connected", "pending"),
+            "last_check": srv.get("at"), "last_refresh": (st.get("refresh") or {}).get("at"),
+            "refresh_ok": (st.get("refresh") or {}).get("ok"), "refresh_error": (st.get("refresh") or {}).get("error", ""),
+            "refresh_why": (st.get("refresh") or {}).get("why", ""), "count": (st.get("refresh") or {}).get("count"),
+            "saved": saved, "next_refresh": saved + days * 86400 if saved else None,
+            "working": (st.get("test") or {}).get("working"), "tested": (st.get("test") or {}).get("at"),
+            "test_error": (st.get("test") or {}).get("error", "")}
+
+
+def ytc_run(refresh=False, why="", test=True, force_test=False):
+    """One round: is the server there; fresh cookies if asked for (or none yet, or they're due); does YouTube take
+    them (at most hourly unless forced). Notes problems in the Activity once when they start."""
+    with _ytc_lock:
+        if not ytc_configured(): return ytc_view()
+        st, sig = _ytc_state(), _ytc_sig()
+        if st.get("for") != sig:          # another cookie server (or token): the old checks were of that one
+            for k in ("server", "test", "refresh", "saved_at"): st.pop(k, None)
+            st["for"] = sig
+        before = ytc_status()
+        srv = ytc_check_server()
+        days = int(cfg().get("cookie_server_days") or 3)
+        age = time.time() - st["saved_at"] if st.get("saved_at") and YTC_FILE.is_file() else None
+        if srv.get("ok") and srv.get("signed_in") and (refresh or age is None or age > days * 86400):
+            ytc_fetch(why or ("first time" if age is None else "scheduled"))
+        tested = (st.get("test") or {}).get("at") or 0
+        if test and YTC_FILE.is_file() and (force_test or time.time() - tested > 3600):
+            ytc_test()
+        after = ytc_status()
+        if after != before and after not in ("ok", "connected", "off", "pending"):
+            activity("system", f"YouTube cookies: {YTC_STATUS[after][0]}. {YTC_STATUS[after][1]}".strip(), None, "warn")
+        _ytc_save()
+        return ytc_view()
+
+
+def youtube_cookies_failed(reason=""):
+    """A plugin says YouTube turned its cookies down: get fresh ones from the cookie server (at most every 10 minutes).
+    True when fresh cookies were saved, so it's worth trying once more."""
+    if not ytc_configured(): return False
+    last = (_ytc_state().get("refresh") or {}).get("at") or 0
+    if time.time() - last < 600: return False
+    before = (_ytc_state().get("refresh") or {}).get("at")
+    ytc_run(refresh=True, why=("YouTube turned the cookies down" + (f": {reason}" if reason else ""))[:120], test=False)
+    r = _ytc_state().get("refresh") or {}
+    return bool(r.get("ok") and r.get("at") != before)
+
+
+def _ytc_sig():
+    c = cfg()
+    return hashlib.sha256(f"{c.get('cookie_server_url')}\n{c.get('cookie_server_token')}".encode()).hexdigest()[:16]
+
+
+def ytc_loop():
+    """Every 15 minutes, and soon after the cookie server's settings change (the old checks were of another server)."""
+    time.sleep(60)
+    last = 0.0
+    while True:
+        try:
+            if ytc_configured() and not app.config.get("TESTING"):
+                if _ytc_state().get("for") != _ytc_sig(): last = 0.0      # settings changed: check now
+                if time.time() - last >= 900:
+                    last = time.time()
+                    ytc_run()
+        except Exception as ex:
+            print(f"[ERROR] YouTube cookies: {ex}")
+        time.sleep(30)
+
+
+_ytc_manual = [0.0]
+
+@app.route("/api/admin/youtube-cookies", methods=["GET", "POST"])
+def admin_youtube_cookies():
+    """GET: where the cookie server stands. POST {"refresh": bool}: check now (and get fresh cookies), every 20 s at most."""
+    if request.method == "GET": return jsonify(ytc_view())
+    if not ytc_configured(): return jsonify({"error": "Set the cookie server and its token first."}), 400
+    if time.time() - _ytc_manual[0] < 20: return jsonify({"error": "Just checked. Try again in a few seconds."}), 429
+    _ytc_manual[0] = time.time()
+    refresh = bool((request.get_json(silent=True) or {}).get("refresh"))
+    return jsonify(ytc_run(refresh=refresh, why="asked for in the admin panel" if refresh else "", force_test=True))
+
+
 # --- Startup ---
 rebuild_in_memory_tree()   # with music shared by other servers; before plugins and background jobs can read it
 load_users()
@@ -17508,6 +17785,7 @@ threading.Thread(target=daily_loop, daemon=True, name="daily").start()
 threading.Thread(target=fed_sync_loop, daemon=True, name="library-sharing").start()
 threading.Thread(target=plugins_loop, daemon=True, name="plugins").start()
 threading.Thread(target=updates_loop, daemon=True, name="updates").start()
+threading.Thread(target=ytc_loop, daemon=True, name="youtube-cookies").start()
 if (CONFIG_DIR / "python-packages").is_dir():
     print("[INFO] config/python-packages isn't used any more (plugins live in config/plugins). You can delete that folder.")
 cfg()

@@ -1396,6 +1396,53 @@ function drawUpdates() {
     <div class="card-b" style="padding-top:0"><p>${s.reason === 'other-image' || s.reason === 'dev' ? 'To update, rebuild it: <code>git pull</code> and <code>docker compose up -d --build</code>.' : 'To update by hand, run these in the folder with <code>docker-compose.yml</code>:'}</p>${s.reason === 'other-image' || s.reason === 'dev' ? '' : manual}</div></section>`;
 }
 
+/* YouTube cookies from a cookie server: a status card and its settings, for pages of plugins that reach YouTube
+   (the Downloader's). AxdioAdmin.youtubeCookies(el) adds them to the end of el. */
+const YTC_BADGE = { ok: ['ok', 'Working'], connected: ['info', 'Connected'], pending: ['info', 'Not checked'], off: ['', 'Off'], unreachable: ['bad', "Can't reach"],
+  token: ['bad', 'Wrong token'], error: ['bad', 'Problem'], signed_out: ['warn', 'Signed out'], not_working: ['warn', 'Not accepted'] };
+function inDays(t) {
+  const s = t - Date.now() / 1000;
+  if (s < 3600) return 'soon';
+  if (s < 86400) return `in ${Math.round(s / 3600)} h`;
+  return `in ${Math.round(s / 86400)} d`;
+}
+function youtubeCookies(el) {
+  el.insertAdjacentHTML('beforeend', `<section class="card" id="ytc-card"><div class="card-h" style="flex-wrap:wrap;row-gap:10px"><h2>Cookie server</h2><span class="badge" id="ytc-badge">Checking…</span>
+      <div class="row" style="margin-left:auto" id="ytc-acts" hidden><button class="btn ghost sm" data-ytc="check">${ic('refresh', 'sm')}Check now</button><button class="btn ghost sm" data-ytc="refresh">${ic('download', 'sm')}Refresh now</button></div></div>
+    <p class="desc ytc-p">Checking…</p></section>`
+    + settingsCard('youtube_cookies', { title: 'Cookie server settings', desc: 'Fresh cookies from a browser that stays signed in to YouTube, instead of exporting cookies.txt by hand. When a cookie server is set, its cookies are used rather than an uploaded cookies.txt.' }));
+  const body = html => { const card = $('#ytc-card'); card.querySelectorAll('.ytc-p').forEach(n => n.remove()); card.insertAdjacentHTML('beforeend', html); };
+  const draw = v => {
+    const card = $('#ytc-card'); if (!card) return;
+    const [cls, label] = YTC_BADGE[v.status] || ['', v.title];
+    const badge = $('#ytc-badge'); badge.className = 'badge' + (cls ? ' ' + cls : ''); badge.textContent = label;
+    $('#ytc-acts').hidden = !v.configured;
+    if (!v.configured) { body('<p class="desc ytc-p">Not set up. Fill in the cookie server and its token below.</p>'); return; }
+    const facts = [
+      v.last_check ? `Checked ${ago(v.last_check)}` : 'Not checked yet',
+      v.saved ? `fresh cookies ${ago(v.saved)}${v.count ? ` (${nf(v.count)})` : ''}, next ${inDays(v.next_refresh)}` : 'no cookies from it yet',
+      v.working === true ? `YouTube accepted them ${ago(v.tested)}` : v.working === false ? `YouTube turned them down ${ago(v.tested)}` : '',
+    ].filter(Boolean).join(' · ');
+    body(`<p class="desc ytc-p"><b>${esc(v.title)}.</b>${v.hint ? ' ' + esc(v.hint) : ''}</p><p class="desc ytc-p">${esc(facts)}.</p>`
+      + (v.refresh_ok === false && v.last_refresh ? `<p class="desc ytc-p" style="color:#fbbf24">Getting fresh cookies didn't work ${ago(v.last_refresh)}: ${esc(v.refresh_error || 'no reason given')}</p>` : '')
+      + (v.test_error && v.working == null && v.tested ? `<p class="desc ytc-p">${esc(v.test_error)}</p>` : ''));
+  };
+  const load = () => api('/api/admin/youtube-cookies').then(draw).catch(() => {});
+  $('#ytc-card').addEventListener('click', async e => {
+    const b = e.target.closest('[data-ytc]'); if (!b) return;
+    const btns = $$('[data-ytc]'); btns.forEach(x => { x.disabled = true; });
+    b.lastChild.textContent = b.dataset.ytc === 'refresh' ? 'Getting cookies…' : 'Checking…';
+    try {
+      const v = await api('/api/admin/youtube-cookies', { refresh: b.dataset.ytc === 'refresh' });
+      draw(v);
+      toast(v.problem ? v.title : b.dataset.ytc === 'refresh' && v.refresh_ok ? 'Fresh cookies saved' : v.title, v.problem);
+    } catch (err) { fail(err); }
+    finally { btns.forEach(x => { x.disabled = false; }); b.lastChild.textContent = b.dataset.ytc === 'refresh' ? 'Refresh now' : 'Check now'; }
+  });
+  load();
+  every(load, 30000);
+}
+
 /* Security: schema fields + admin credentials */
 function pageSecurity(el) {
   el.innerHTML = settingsCard('security', { title: 'Connections & logins' })
@@ -2041,7 +2088,7 @@ async function loadConfig() {
 /* ---------- Pages from plugins ----------
    A plugin's script (served from /admin/plugins/<id>/) calls AxdioAdmin.page(id, render) to draw its page,
    using the same helpers as the pages here. */
-window.AxdioAdmin = { api, $, $$, esc, ic, nf, ago, toast, fail, every, confirmDlg, dialog, openMenu, plural, fmtBytes, settingsCard, termLine, fillTerm, ST, go,
+window.AxdioAdmin = { api, $, $$, esc, ic, nf, ago, toast, fail, every, confirmDlg, dialog, openMenu, plural, fmtBytes, settingsCard, termLine, fillTerm, ST, go, youtubeCookies,
   page(id, draw) { const p = pageById(id); if (!p) return; p.render = draw; if (ST.page === id) render(); } };
 const pluginScripts = new Set();
 async function loadPluginPages() {

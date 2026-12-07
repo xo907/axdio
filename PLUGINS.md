@@ -211,6 +211,7 @@ the player should accept only POST, PUT or DELETE for that, with JSON bodies.
   - `signed_up`: `user`, `display_name`.
   - `settings`: `keys`, the settings that were saved.
   - `activity`: `kind`, `message`, `who`, `level`, for everything the admin panel's Activity page lists.
+  - `youtube_cookies`: `path`, `why`, when fresh YouTube cookies came from the cookie server.
   - Any event another plugin sends with `api.emit(event, **data)`.
 
   Accept keys you don't use, since events may carry more of them later.
@@ -237,6 +238,11 @@ the player should accept only POST, PUT or DELETE for that, with JSON bodies.
 - `api.music_dir()`, `api.tags(rel)`, `api.write_tags(rel, values, cover=None)` (FLAC, MP3, M4A/M4B, Ogg Vorbis, Opus
   and WAV; other files are left alone), `api.refresh(rel)` (read a song's file again) and `api.rescan()`.
 - `api.setting(key, default)` reads a setting.
+- `api.youtube_cookies()` is the path of a cookies.txt for YouTube that Axdio keeps fresh from the admin's cookie server
+  (see [tools/youtube-cookies](tools/youtube-cookies)), or `None` when there isn't one. When YouTube asks for bot
+  verification or says the cookies are no longer valid, call `api.youtube_cookies_failed(reason)`: it gets fresh ones
+  (at most every 10 minutes, and it can take a few seconds) and returns `True` when it's worth one more try. The
+  `youtube_cookies` event (`path`, `why`) says fresh cookies came in, so drop anything that kept the old ones.
 - `api.log(message, level)` writes to the admin panel's Activity page. `api.notify(title, message)` sends a message to
   the server's Discord or webhook notifications.
 - `api.client(script=None, style=None, where="app")` adds a file from `static/` to the player (`"app"`), the admin panel
@@ -318,6 +324,8 @@ AxdioAdmin.page('my-page', async el => {
 `AxdioAdmin` has the admin panel's helpers:
 - `api`, `toast`, `fail`, `dialog`, `confirmDlg`, `openMenu`, `every` (intervals that stop when the page changes).
 - `settingsCard(sectionId)`, `termLine`, `fillTerm`, `esc`, `ic`, `nf`, `ago`, `plural`, `fmtBytes`, `$`, `$$`, `go`.
+- `youtubeCookies(el)` adds the YouTube cookie server's status card and settings to the end of `el`, for pages of
+  plugins that reach YouTube.
 
 The admin panel's own pages in `web/admin/admin.js` show how they're used. Scripts in the manifest's `admin` list load on
 every page of the panel.

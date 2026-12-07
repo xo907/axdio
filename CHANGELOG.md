@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **YouTube cookies that keep themselves fresh.** YouTube keeps asking servers to "confirm you're not a bot", and a cookies.txt exported by hand stops working after a while. Now a small cookie server can run next to a browser that stays signed in to YouTube (a separate computer or container, set up once: see tools/youtube-cookies), and Axdio gets fresh cookies from it by itself: when YouTube turns the old ones down (the Downloader then tries again straight away) and every few days. Set it up on the Downloader page under **Cookie server**.
+- **See whether the cookies are working.** A Cookie server card on the Downloader page says how things stand: Cookies working, Can't reach the cookie server, Signed out of YouTube on it, or YouTube doesn't accept the cookies, each with what to do about it, plus when it was last checked, when fresh cookies last came and when the next ones are due. **Check now** looks again, **Refresh now** gets fresh cookies at once. Axdio checks by itself every 15 minutes and notes problems on the Activity page. Cookie values are never shown or logged.
+
 ## 2.45.0
 
 - **Axdio in the car with Android Auto (Android app).** The Android app now shows up as a music app in Android Auto and on other car screens, and you can look through your music from the car's screen: Recently played, Liked songs, your playlists, albums (as a grid of covers) and artists. Pick a song and the rest of its album or playlist plays after it; search works from the car too, by typing or by voice. Headphones, smartwatches and other apps that browse media see the same lists.
