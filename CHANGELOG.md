@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.38.0
 
 - **Many more genres in smart playlists.** A genre rule now suggests over 500 genres and styles as you type, not only the ones your songs are tagged with: shoegaze, phonk, UK drill, hyperpop, midwest emo, lo-fi, synthwave, darkwave, amapiano and hundreds more, after your library's own genres. Useful for External music and for music you haven't added yet. You can still type any genre you like.
 - Smart playlist genre rules now know that different spellings and short names mean the same genre: **DnB** is Drum & Bass, **RnB** is R&B, **lofi** is Lo-Fi, **alt rock** is Alternative Rock, **prog** is progressive, **K-Pop**, **OST** and soundtrack, **Rock 'n' Roll** and many more, also inside longer genres ("genre contains drum and bass" finds Liquid DnB). Genres that are only related stay apart: a rule for hip hop doesn't pull in songs tagged rap. Works in the web player, the Android app and Subsonic apps.
