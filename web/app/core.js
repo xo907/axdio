@@ -1452,6 +1452,7 @@ const SMART_FIELDS = [
   ['genre', 'Genre', 'text'], ['artist', 'Artist', 'text'], ['album', 'Album', 'text'], ['title', 'Title', 'text'],
   ['year', 'Year', 'number'], ['decade', 'Decade', 'decade'], ['added', 'Added', 'date'], ['plays', 'Your plays', 'number'],
   ['played', 'Last played', 'date'], ['liked', 'Liked', 'bool'], ['duration', 'Length in minutes', 'number'], ['format', 'Format', 'format'],
+  ['similar', 'Similar artists', 'similar'],
 ];
 const SMART_OPS = {
   text: [['is', 'is'], ['not', 'is not'], ['has', 'contains'], ['hasnot', "doesn't contain"], ['starts', 'starts with']],
@@ -1460,8 +1461,10 @@ const SMART_OPS = {
   decade: [['is', 'is'], ['not', 'is not'], ['gt', 'after'], ['lt', 'before']],
   date: [['last', 'in the last'], ['notlast', 'not in the last']],
   played: [['last', 'in the last'], ['notlast', 'not in the last'], ['never', 'never']],
-  bool: [['is', 'is']], format: [['is', 'is'], ['not', 'is not']],
+  bool: [['is', 'is']], format: [['is', 'is'], ['not', 'is not']], similar: [['is', 'like'], ['not', 'not like']],
 };
+// How many artists a "similar artists" rule takes per artist named: the server snaps to these.
+const SMART_SIMILAR_N = [[10, 'Closest matches'], [25, 'Close matches'], [50, 'Wider']];
 const SMART_SORTS = [['added', 'Recently added'], ['random', 'Shuffled daily'], ['plays', 'Most played'], ['played', 'Recently played'],
   ['year_new', 'Newest releases'], ['year_old', 'Oldest releases'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['longest', 'Longest'], ['shortest', 'Shortest']];
 const SMART_FORMATS = ['FLAC', 'MP3', 'M4A', 'AAC', 'OGG', 'OPUS', 'WAV'];
@@ -1480,6 +1483,7 @@ function smartRuleText(r) {
   const op = (smartOps(r.f).find(o => o[0] === r.op) || [, r.op])[1];
   if (r.f === 'played' && r.op === 'never') return 'never played';
   if (r.f === 'liked') return r.v ? 'liked' : 'not liked';
+  if (r.f === 'similar') return `artists ${r.op === 'not' ? 'not ' : ''}like ${r.v}${r.self === false && r.op !== 'not' ? ` (not ${r.v} themselves)` : ''}`;
   const label = r.f === 'duration' ? 'length' : r.f === 'plays' ? 'plays' : f[1].toLowerCase();
   let v = r.f === 'decade' ? `the ${Math.floor(r.v / 10) * 10}s` : r.f === 'duration' ? `${r.v} min` : String(r.v);
   if (r.op === 'range') v = `${r.v} and ${r.v2}${r.f === 'duration' ? ' min' : ''}`;
@@ -1549,6 +1553,7 @@ function smartForm(p) {
     <div class="smart-row2"><label><span class="lbl">Order</span><select class="field" id="sp-sort">${opt(SMART_SORTS, d.sort)}</select></label>
     <label><span class="lbl">Most songs</span><input class="field" id="sp-limit" type="number" min="0" max="5000" inputmode="numeric" value="${d.limit || ''}" placeholder="No limit"></label></div>
     ${Smart.ext.length ? `<label class="smart-ext"><input type="checkbox" id="sp-ext"${d.ext === false ? '' : ' checked'}><span><b>Include External music</b><small>Songs from ${esc(Smart.ext.join(' and '))} that match, also ones that aren't in the library yet</small></span></label>` : ''}
+    <datalist id="sp-artists">${[...new Set(L.artists.filter(a => a.trackIds.length).map(a => a.name))].slice(0, 3000).map(a => `<option value="${esc(a)}">`).join('')}</datalist>
     <datalist id="sp-genres">${Smart.genres.slice(0, 300).concat(Smart.more).map(g => `<option value="${esc(g)}">`).join('')}</datalist>
     <div class="smart-count" id="sp-count" aria-live="polite"></div><div class="form-err" id="sp-err" role="alert"></div></div>`;
 }
@@ -1560,14 +1565,17 @@ function smartRuleRow(r) {
   else if (kind === 'format') val = `<select class="field" data-k="v" aria-label="Format">${opt(SMART_FORMATS.map(x => [x.toLowerCase(), x]), String(r.v || 'flac').toLowerCase())}</select>`;
   else if (kind === 'date') val = r.op === 'never' ? '' : `<span class="smart-unit"><input class="field" data-k="v" type="number" min="1" max="36500" inputmode="numeric" value="${esc(r.v ?? 30)}" aria-label="Days"><span>days</span></span>`;
   else if (kind === 'number') val = `<input class="field" data-k="v" type="number" step="any" inputmode="decimal" value="${esc(r.v ?? '')}" aria-label="Value">${r.op === 'range' ? `<span class="smart-and">and</span><input class="field" data-k="v2" type="number" step="any" inputmode="decimal" value="${esc(r.v2 ?? '')}" aria-label="Up to">` : ''}`;
-  else val = `<input class="field" data-k="v" value="${esc(r.v ?? '')}" maxlength="200" aria-label="Value"${r.f === 'genre' ? ' list="sp-genres"' : ''} autocomplete="off">`;
-  return `<div class="smart-rule"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button><span class="smart-n"></span></div>`;
+  else val = `<input class="field" data-k="v" value="${esc(r.v ?? '')}" maxlength="200" aria-label="${kind === 'similar' ? 'Artists, separated by commas' : 'Value'}"${r.f === 'genre' ? ' list="sp-genres"' : r.f === 'artist' || kind === 'similar' ? ' list="sp-artists"' : ''}${kind === 'similar' ? ' placeholder="Artists, separated by commas"' : ''} autocomplete="off">`;
+  // Similar artists: how far to go from the named ones, and whether they're in too (a "not like" rule always leaves them out).
+  const more = kind === 'similar' ? `<span class="smart-opts"><select class="field sm" data-k="n" aria-label="How similar">${opt(SMART_SIMILAR_N, r.n || 25)}</select>${r.op === 'not' ? '' : `<label class="smart-check"><input type="checkbox" data-k="self"${r.self === false ? '' : ' checked'}>Include these artists</label>`}</span>` : '';
+  return `<div class="smart-rule${kind === 'similar' ? ' smart-similar' : ''}"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button>${more}<span class="smart-n"></span></div>`;
 }
 function smartRuleOf(row) {
   const g = k => { const e = row.querySelector(`[data-k="${k}"]`); return e ? e.value : ''; };
   const r = { f: g('f'), op: g('op') }, kind = smartKind(r.f);
   if (r.op === 'never') return r;
   if (kind === 'bool') r.v = g('v') === '1';
+  else if (kind === 'similar') { r.v = g('v').trim(); r.n = +g('n') || 25; const c = row.querySelector('[data-k="self"]'); r.self = c ? c.checked : true; }
   else if (kind === 'text' || kind === 'format') r.v = g('v').trim();
   else { r.v = g('v') === '' ? NaN : +g('v'); if (r.op === 'range') r.v2 = g('v2') === '' ? NaN : +g('v2'); }
   return r;
@@ -1578,7 +1586,7 @@ function smartFormInit(root, id) {
     limit: Math.max(0, Math.min(5000, parseInt(q('#sp-limit').value, 10) || 0)), rules: [...rules.querySelectorAll('.smart-rule')].map(smartRuleOf) });
   const problem = d => {
     for (const r of d.rules) {
-      if ((smartKind(r.f) === 'text') && !r.v) return 'Fill in every rule, or take out the empty ones.';
+      if ((smartKind(r.f) === 'text' || smartKind(r.f) === 'similar') && !r.v) return 'Fill in every rule, or take out the empty ones.';
       if (Number.isNaN(r.v) || Number.isNaN(r.v2)) return 'Use a number in every number rule.';
     }
     return '';
@@ -1592,7 +1600,11 @@ function smartFormInit(root, id) {
       if (mine !== seq) return;
       // With more than one rule, each says how many songs it lets through, so the one leaving songs out is easy to spot.
       const rows = [...rules.querySelectorAll('.smart-rule')], per = r.per_rule || [];
-      rows.forEach((row, i) => { const n = row.querySelector('.smart-n'); if (n) n.textContent = rows.length > 1 && per[i] != null ? (per[i] ? `${count(per[i], 'song')} ${per[i] === 1 ? 'matches' : 'match'}` : 'No songs match') + ' this rule on its own' : ''; });
+      rows.forEach((row, i) => {
+        const n = row.querySelector('.smart-n'); if (!n) return;
+        const own = rows.length > 1 && per[i] != null ? (per[i] ? `${count(per[i], 'song')} ${per[i] === 1 ? 'matches' : 'match'}` : 'No songs match') + ' this rule on its own' : '';
+        n.textContent = [smartWho((r.similar || {})[i]), own].filter(Boolean).join('. ');
+      });
       out.textContent = r.count ? `${count(r.count, 'song')} ${r.count === 1 ? 'matches' : 'match'} right now${r.external ? ` (${r.external} External)` : ''}${r.duration ? ` • ${fmtLong(r.duration)}` : ''}` : 'No songs match right now';
     } catch (e) { if (mine === seq) out.textContent = ''; }
   }, 350);
@@ -1608,7 +1620,9 @@ function smartFormInit(root, id) {
     else if (row && k === 'op') redraw(row, true);
     err.textContent = ''; preview();
   });
-  root.addEventListener('input', () => { err.textContent = ''; preview(); });
+  // A similar artists rule looks names up on the server: only once the name is typed (on leaving the field, Enter or a
+  // pick from the list), not for every letter.
+  root.addEventListener('input', e => { err.textContent = ''; if (!e.target.closest('.smart-similar')) preview(); });
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-sp], [data-sp-preset]'); if (!b) return;
     if (b.dataset.spPreset != null) {
@@ -1633,6 +1647,16 @@ function smartFormInit(root, id) {
       try { return await Smart.save(d, id); } catch (e) { err.textContent = e.message; return null; }
     },
   };
+}
+// Who a "similar artists" rule found: the ones with songs here first. "From what this server knows" when the lookup
+// on ListenBrainz is off or had nothing.
+function smartWho(x) {
+  if (!x) return '';
+  const from = x.from === 'library' ? ' (from what this server knows)' : '';
+  if (!x.count) return 'No similar artists found for these names';
+  if (!x.here_count) return `${count(x.count, 'similar artist')} found${from}, none with songs here yet: ${x.others.slice(0, 5).join(', ')}`;
+  const shown = x.here.slice(0, 6), rest = x.here_count - shown.length;
+  return `${count(x.count, 'similar artist')} found${from}. With songs here: ${shown.join(', ')}${rest > 0 ? ` and ${nf(rest)} more` : ''}`;
 }
 const fmtLong = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} hr ${m} min` : `${m} min`; };
 

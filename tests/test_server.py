@@ -4801,6 +4801,114 @@ class TestExternalBadge(Base):
         self.assertFalse(feats()["ext_badge"])
 
 
+class TestSmartSimilar(Social):
+    """"Similar to" rules: the artists people who listen to the named ones also play (ListenBrainz, Last.fm), kept for a
+    week, or the server's own relations when the lookup is off or finds nothing; songs by them, in the library and from
+    External sources."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("alike")
+        self.one, self.two, self.three = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        self.reset()
+        self.asked = []
+        self.answers = {"seed band": [("Other Artist", 1.0), ("Nobody Here", 0.8)], "test artist": [("Other Artist", 1.0)],
+                        "other artist": [("Test Artist", 1.0)]}
+        def online(name):
+            self.asked.append(name)
+            return self.answers.get(server._smart_words(name))
+        self.patch = unittest.mock.patch.object(server, "_similar_online", online)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.settings(smart_similar_online=True)
+        self.reset()
+
+    def reset(self):
+        server._similar["data"] = None
+        server.SIMILAR_FILE.unlink(missing_ok=True)
+
+    def rels(self, *rules, **d):
+        r = self.c.post("/api/smart-playlists/preview", json={"rules": list(rules), "ext": False, **d}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        r = self.c.post("/api/smart-playlists", json={"name": "Alike", "rules": list(rules), "ext": False, **d}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        return set(r.get_json()["rels"])
+
+    def test_rule_is_checked(self):
+        pl, err = server.smart_clean({"name": "T", "rules": [{"f": "similar", "op": "is", "v": " Deftones ", "n": 30}]})
+        self.assertEqual(pl["rules"], [{"f": "similar", "op": "is", "v": "Deftones", "n": 25, "self": True}])
+        pl, _ = server.smart_clean({"name": "T", "rules": [{"f": "similar", "op": "not", "v": "X", "n": 400, "self": False}]})
+        self.assertEqual((pl["rules"][0]["n"], pl["rules"][0]["self"]), (50, False))
+        self.assertEqual(server.smart_clean({"name": "T", "rules": [{"f": "similar", "op": "is", "v": ""}]})[1], "Fill in every rule (or take out the empty ones).")
+        self.assertEqual(server.smart_clean({"name": "T", "rules": [{"f": "similar", "op": "gt", "v": "X"}]})[1], "One of the rules isn't something Axdio knows.")
+        self.assertEqual(server.smart_clean({"name": "T", "rules": [{"f": "similar", "op": "is", "v": "X", "n": "lots"}]})[1], "Use a number in every number rule.")
+
+    def test_songs_by_similar_artists(self):
+        sim = lambda v, **k: dict(f="similar", op="is", v=v, **k)
+        self.assertEqual(self.rels(sim("Test Artist")), {self.one, self.two, self.three})          # them and who's like them
+        self.assertEqual(self.rels(sim("test artist", self=False)), {self.three})                   # spelling doesn't matter
+        self.assertEqual(self.rels(sim("Seed Band")), {self.three})                                  # an artist the library lacks
+        self.assertEqual(self.rels(dict(sim("Seed Band"), op="not")), {self.one, self.two})
+        self.assertEqual(self.rels(sim("Test Artist"), {"f": "artist", "op": "not", "v": "Test Artist"}), {self.three})
+        self.assertEqual(self.rels(sim("Seed Band, Other Artist", self=False)), {self.one, self.two})   # two artists, not them
+        self.assertEqual(self.rels(sim("Unknown Act")), set())                                      # no answer, nothing related here
+        # Kept: the same names aren't asked again, also after a restart (on disk); the saved rule stays as typed.
+        self.assertEqual(sorted(set(self.asked)), ["Other Artist", "Seed Band", "Test Artist", "Unknown Act"])
+        n = len(self.asked)
+        server._similar["data"] = None
+        self.rels(sim("Test Artist"))
+        self.assertEqual(len(self.asked), n)
+        saved = json.loads(server.SIMILAR_FILE.read_text())
+        self.assertEqual(saved["seed band"]["names"], ["Other Artist", "Nobody Here"])
+        self.assertFalse(saved["unknown act"]["ok"])
+        mine = self.c.get("/api/smart-playlists", headers=self.h).get_json()["playlists"]
+        self.assertIn([{"f": "similar", "op": "is", "v": "Test Artist", "n": 25, "self": True}], [p["rules"] for p in mine])
+        self.assertTrue(all(set(r) == {"f", "op", "v", "n", "self"} for p in mine for r in p["rules"] if r["f"] == "similar"))
+        # A failed look is tried again after an hour; the last good answer stays while the services are away.
+        saved["seed band"]["t"] -= server.SIMILAR_TTL + 1
+        server.SIMILAR_FILE.write_text(json.dumps(saved)); server._similar["data"] = None
+        self.answers["seed band"] = None
+        self.assertEqual(self.rels(sim("Seed Band")), {self.three})
+        self.assertEqual(self.asked[-1], "Seed Band")
+
+    def test_lookup_off_uses_the_servers_own_relations(self):
+        self.settings(smart_similar_online=False)
+        with unittest.mock.patch.object(server, "_similar_local", lambda name: ["Other Artist"] if server._smart_words(name) == "test artist" else []):
+            self.assertEqual(self.rels({"f": "similar", "op": "is", "v": "Test Artist", "self": False}), {self.three})
+            self.assertEqual(self.rels({"f": "similar", "op": "is", "v": "Seed Band"}), set())
+        self.assertEqual(self.asked, [])                                                            # nothing left the server
+        self.assertFalse(server.SIMILAR_FILE.exists())
+
+    def test_preview_says_who_is_in(self):
+        r = self.c.post("/api/smart-playlists/preview", headers=self.h, json={"rules": [{"f": "similar", "op": "is", "v": "Seed Band"},
+                                                                                       {"f": "genre", "op": "not", "v": "Polka"}]}).get_json()
+        self.assertEqual(r["count"], 1)
+        self.assertEqual(r["similar"], {"0": {"from": "listenbrainz", "count": 2, "here_count": 1, "here": ["Other Artist"], "others": ["Seed Band", "Nobody Here"]}})
+
+    def test_online_answers_are_merged(self):
+        self.patch.stop()
+        lb = [{"name": "Korn", "score": 5000}, {"name": "Deftones", "score": 9000}, {"name": "Chevelle", "score": 2500}]
+        lf = {"similarartists": {"artist": [{"name": "Chevelle", "match": "1"}, {"name": "Hum", "match": "0.7"}, {"name": "korn", "match": "0.5"}]}}
+        try:
+            with unittest.mock.patch.object(server, "_mb_artist_id", lambda n: "mbid-1"), \
+                 unittest.mock.patch.object(server, "_http_json", lambda url, **k: lb), \
+                 unittest.mock.patch.object(server, "_lastfm", lambda *a, **k: lf):
+                self.settings(lastfm_api_key="")
+                self.assertEqual(server._similar_online("Deftones"), [("Korn", 0.556), ("Chevelle", 0.278)])   # not itself
+                self.settings(lastfm_api_key="k")
+                self.assertEqual(server._similar_online("Deftones"), [("Chevelle", 1.0), ("Korn", 0.556), ("Hum", 0.7)])
+            with unittest.mock.patch.object(server, "_mb_artist_id", lambda n: None), \
+                 unittest.mock.patch.object(server, "_lastfm", lambda *a, **k: {"error": 6}):
+                self.assertIsNone(server._similar_online("Nobody"))
+            with unittest.mock.patch.object(server, "http_json", lambda url, **k: {"artists": [
+                    {"id": "a", "name": "Deftones Tribute", "score": 100}, {"id": "b", "name": "Deftones", "score": 98}]}):
+                self.assertEqual(server._mb_artist_id("deftones"), "b")
+        finally:
+            self.settings(lastfm_api_key="")
+            self.patch.start()
+
+
 class TestSmartExternal(Social):
     """Smart playlists take in External music (a library source's songs) when the source is on and the listener may
     use it: liked External songs and what the source has for the names the rules ask for, checked against every rule;
@@ -4854,6 +4962,19 @@ class TestSmartExternal(Social):
         self.assertFalse(server.smart_get("extfan", off["id"])["ext"])
         # Rules that name nothing look at liked External songs only.
         self.assertEqual(self.make(rules=[{"f": "genre", "op": "is", "v": "Jazz"}])["items"], {})
+
+    def test_similar_artists_bring_their_songs(self):
+        server._similar["data"] = None
+        server.SIMILAR_FILE.unlink(missing_ok=True)
+        with unittest.mock.patch.object(server, "_similar_online", lambda name: [("Test Artist", 1.0)] if name == "Seed Band" else None):
+            pl = self.make(rules=[{"f": "similar", "op": "is", "v": "Seed Band"}])
+            self.assertEqual(set(pl["rels"]), {self.one, self.two, "@far/ft1", "@far/dc1"})       # top songs, not Someone Else's
+            self.assertIn("Test Artist", self.asked)
+            self.asked.clear()
+            pl = self.make(rules=[{"f": "similar", "op": "is", "v": "Seed Band"}, {"f": "artist", "op": "is", "v": "Nobody"}])
+            self.assertEqual((pl["rels"], self.asked), ([], ["Nobody"]))    # all rules: the artist rule's name is enough
+        server._similar["data"] = None
+        server.SIMILAR_FILE.unlink(missing_ok=True)
 
     def test_liked_external_songs(self):
         art = "/api/sources/far/art?u=x&s=y"

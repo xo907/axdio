@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Smart playlists: similar artists.** A new rule, **Similar artists like**, takes one or more artists ("Deftones, Burial") and finds the artists that people who listen to them also play, then puts their songs in the playlist. Choose how far it goes (**Closest matches**, **Close matches** or **Wider**) and whether the artists you named are in it too. It works with every other rule: "artists like Deftones, artist is not Deftones, year after 2010", or **not like** to leave a sound out. While you edit, the rule says how many similar artists it found and which of them have songs in your library. With External music on, it also brings in the top songs of those artists from the source, also ones that aren't in the library yet. You make it in the web player, on a computer or a phone, and the playlist plays wherever your smart playlists do, Subsonic apps included. The similar artists come from ListenBrainz (and Last.fm too when the admin has set a Last.fm API key), with MusicBrainz to find the right artist when several share a name. Only the artist names in the rule are sent, nothing about who asked, and answers are kept for a week. Admins can turn the lookup off under **Features → Similar artists from ListenBrainz in smart playlists**; the rule then uses what the server knows itself (featured artists, compilations and what its listeners play together).
+
 ## 2.38.0
 
 - **Many more genres in smart playlists.** A genre rule now suggests over 500 genres and styles as you type, not only the ones your songs are tagged with: shoegaze, phonk, UK drill, hyperpop, midwest emo, lo-fi, synthwave, darkwave, amapiano and hundreds more, after your library's own genres. Useful for External music and for music you haven't added yet. You can still type any genre you like.

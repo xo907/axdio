@@ -1655,7 +1655,7 @@ _http_lock = threading.Lock()
 _http_next = {}
 _http_blocked_until = {}
 
-def http_json(url, host_gap=0.15, timeout=15, retries=3):
+def http_json(url, host_gap=0.15, timeout=15, retries=3, agent=None):
     host = urllib.parse.urlparse(url).netloc
     if _http_blocked_until.get(host, 0) > time.time(): return None
     for attempt in range(retries):
@@ -1665,7 +1665,7 @@ def http_json(url, host_gap=0.15, timeout=15, retries=3):
             _http_next[host] = slot + host_gap
         if slot > now: time.sleep(slot - now)
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Axdio Music Server)"})
+            req = urllib.request.Request(url, headers={"User-Agent": agent or "Mozilla/5.0 (Axdio Music Server)"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = json.loads(r.read().decode("utf-8"))
             err = data.get("error") if isinstance(data, dict) else None
@@ -4710,7 +4710,9 @@ ADMIN_SCHEMA = [
          "help": "How much each listener can have stored in chats at once. Unsending, disappearing messages and deleting old messages free it up. 0 means no limit."},
         {"key": "feature_collab", "type": "bool", "label": "Collaborative playlists", "default": True, "help": "Playlist owners can invite friends to add, remove and reorder songs."},
         {"key": "feature_smartpl", "type": "bool", "label": "Smart playlists", "default": True,
-         "help": "Listeners can make playlists that fill themselves from rules (genre, year, when songs were added, how often and how lately they played them, likes, length) and keep up as the library and their listening change. Each listener's are their own; Subsonic apps see them as playlists."},
+         "help": "Listeners can make playlists that fill themselves from rules (genre, year, similar artists, when songs were added, how often and how lately they played them, likes, length) and keep up as the library and their listening change. Each listener's are their own; Subsonic apps see them as playlists."},
+        {"key": "smart_similar_online", "type": "bool", "label": "Similar artists from ListenBrainz in smart playlists", "default": True,
+         "help": "A smart playlist rule like \"similar to Deftones\" asks ListenBrainz (and Last.fm, when there's a Last.fm API key below) which artists people who listen to Deftones also play, and MusicBrainz to find the artist. Only the artist names typed in such rules are sent, nothing about who asked. Answers are kept for a week. Turned off, the rule uses only what this server knows: featured artists, compilations and what its listeners play together."},
         {"key": "feature_party", "type": "bool", "label": "Listening parties", "default": True,
          "help": "Listeners start a party and everyone who joins (with the code or link, or as a friend) hears the same song at the same moment, with a shared queue, reactions and chat."},
         {"key": "party_external", "type": "bool", "label": "External music in listening parties", "default": True,
@@ -14905,9 +14907,9 @@ def api_stats():
 # keeps up by itself. The apps show them with the other playlists, and Subsonic apps see them as normal playlists.
 SMART_MAX, SMART_RULES_MAX, SMART_LIMIT_MAX = 100, 20, 5000
 SMART_FIELDS = {"genre": "text", "artist": "text", "album": "text", "title": "text", "year": "number", "decade": "number",
-                "added": "date", "plays": "number", "played": "date", "liked": "bool", "duration": "number", "format": "text"}
+                "added": "date", "plays": "number", "played": "date", "liked": "bool", "duration": "number", "format": "text", "similar": "similar"}
 SMART_OPS = {"text": ("is", "not", "has", "hasnot", "starts"), "number": ("is", "not", "gt", "lt", "range"),
-             "date": ("last", "notlast", "never"), "bool": ("is",)}
+             "date": ("last", "notlast", "never"), "bool": ("is",), "similar": ("is", "not")}
 SMART_SORTS = ("added", "title", "artist", "album", "year_new", "year_old", "plays", "played", "longest", "shortest", "random")
 
 def smartpl_on(): return bool(cfg().get("feature_smartpl", True))
@@ -14936,6 +14938,12 @@ def smart_clean(d, keep_id=None):
             elif kind == "date":
                 if op != "never": rule["v"] = max(1, min(36500, int(float(r.get("v")))))
                 elif f != "played": return None, "Only “Last played” can be “never”."
+            elif kind == "similar":
+                rule["v"] = re.sub(r"\s+", " ", str(r.get("v") or "")).strip()[:200]
+                if not rule["v"]: return None, "Fill in every rule (or take out the empty ones)."
+                n = int(float(r.get("n") or SMART_SIMILAR_N[1]))
+                rule["n"] = min(SMART_SIMILAR_N, key=lambda x: abs(x - n))
+                rule["self"] = r.get("self") is not False
             else: rule["v"] = bool(r.get("v"))
         except (TypeError, ValueError, OverflowError): return None, "Use a number in every number rule."
         rules.append(rule)
@@ -15065,7 +15073,153 @@ def _smart_match(rule, t, listen, liked, now, lib=None):
         if op == "never": return not ts
         recent = bool(ts) and ts >= now - v * 86400
         return recent if op == "last" else not recent
+    if kind == "similar":
+        hit = any(_smart_words(x) in (rule.get("_names") or ()) for x in _smart_text("artist", t))
+        return not hit if op == "not" else hit
     return (t["rel_path"] in liked) == bool(v)
+
+# "Similar to" rules: the artists people who listen to the named ones also play. ListenBrainz knows that from everyone's
+# listens (no key needed; MusicBrainz finds the artist's id first), Last.fm too when the admin gave it an API key. Only the
+# names typed in the rule leave the server, and the answers are kept for a week (a failed look for an hour), on disk, so
+# a playlist doesn't ask again every time it's opened. With the lookup off or nothing found, the artists this server
+# relates (featured credits, compilations, what its listeners play together) are used instead.
+SIMILAR_FILE = CONFIG_DIR / "similar_artists.json"
+SIMILAR_TTL, SIMILAR_FAIL_TTL, SIMILAR_KEEP = 7 * 86400, 3600, 100
+SMART_SIMILAR_N = (10, 25, 50)        # how many like each artist: closest, close, wider
+MB_API = "https://musicbrainz.org/ws/2"
+LB_LABS = "https://labs.api.listenbrainz.org/similar-artists/json"
+LB_SIMILAR_ALGO = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30"
+_similar = {"data": None}
+_similar_lock = threading.Lock()
+_similar_name_locks = collections.defaultdict(threading.Lock)
+
+def _similar_store():
+    if _similar["data"] is None:
+        try: d = json.loads(SIMILAR_FILE.read_text(encoding="utf-8"))
+        except Exception: d = {}
+        _similar["data"] = d if isinstance(d, dict) else {}
+    return _similar["data"]
+
+def _mb_artist_id(name):
+    """MusicBrainz's id for an artist name. Of the artists with that very name (spelling aside) or alias, the one most
+    people listen to (ListenBrainz), so "Crosses" is Chino Moreno's band and not a namesake; else a sure best match."""
+    q = urllib.parse.urlencode({"query": f'artist:"{name}" OR alias:"{name}"', "fmt": "json", "limit": 15})
+    d = http_json(f"{MB_API}/artist?{q}", host_gap=1.1, timeout=8, retries=1, agent=f"Axdio/{AXDIO_VERSION} ( https://github.com/xo907/axdio )")
+    arts = [a for a in (d or {}).get("artists") or [] if isinstance(a, dict) and a.get("id")] if isinstance(d, dict) else []
+    want = _smart_words(name)
+    same = [a for a in arts if _smart_words(a.get("name")) == want
+            or any(_smart_words(x.get("name")) == want for x in a.get("aliases") or [] if isinstance(x, dict))][:8]
+    if len(same) > 1:
+        try: pop = _http_json(f"{LB_API}/popularity/artist", {"artist_mbids": [a["id"] for a in same]}, {"Content-Type": "application/json"}, timeout=8)
+        except Exception: pop = None
+        users = {p.get("artist_mbid"): int(p.get("total_user_count") or 0) for p in pop if isinstance(p, dict)} if isinstance(pop, list) else {}
+        same.sort(key=lambda a: -users.get(a["id"], 0))     # stable: MusicBrainz's order when ListenBrainz can't say
+    best = same[0] if same else (arts[0] if arts and int(arts[0].get("score") or 0) >= 95 else None)
+    return best["id"] if best else None
+
+def _similar_online(name):
+    """[(artist, how alike 0–1)] from ListenBrainz and Last.fm, most alike first, or None when neither answered."""
+    lists, answered = [], False
+    mbid = _mb_artist_id(name)
+    if mbid:
+        q = urllib.parse.urlencode({"artist_mbids": mbid, "algorithm": LB_SIMILAR_ALGO})
+        try: d = _http_json(f"{LB_LABS}?{q}", timeout=10)
+        except Exception: d = None
+        if isinstance(d, list):
+            answered = True
+            rows = [(str(a.get("name") or ""), float(a.get("score") or 0)) for a in d if isinstance(a, dict) and a.get("name")]
+            top = max([s for _, s in rows] or [1]) or 1
+            lists.append([(n, s / top) for n, s in rows])
+    if cfg().get("lastfm_api_key"):
+        try: d = _lastfm("artist.getSimilar", {"artist": name, "limit": SIMILAR_KEEP, "autocorrect": 1}, signed=False)
+        except Exception: d = None
+        arts = ((d or {}).get("similarartists") or {}).get("artist") if isinstance(d, dict) else None
+        if isinstance(arts, list):
+            answered = True
+            out = []
+            for a in arts:
+                try: out.append((str(a.get("name") or ""), float(a.get("match") or 0)))
+                except (TypeError, ValueError, AttributeError): pass
+            lists.append([x for x in out if x[0]])
+    if not answered: return None
+    merged, own = {}, _smart_words(name)
+    for rows in lists:   # taken in turn from each list, so both have their say; the best score of the two is kept
+        for i, (n, s) in enumerate(rows):
+            k = _smart_words(n)
+            if not k or k == own: continue
+            rank = merged.get(k, (n, 0, 1e9))
+            merged[k] = (rank[0], max(rank[1], s), min(rank[2], i))
+    order = sorted(merged.values(), key=lambda x: (x[2], -x[1]))
+    return [(n, round(s, 3)) for n, s, _ in order[:SIMILAR_KEEP]]
+
+def _similar_local(name):
+    """The artists this server relates to one (featured credits, compilations, listeners who play both), most first."""
+    try: R = share_relations()
+    except Exception: return []
+    key = str(name or "").strip().lower()
+    rel = R["rel"].get(key)
+    if rel is None:
+        want = _smart_words(name)
+        key = next((a for a in R["rel"] if _smart_words(a) == want), None)
+        rel = R["rel"].get(key) if key else None
+    return [a for a, _ in (rel or Counter()).most_common(SIMILAR_KEEP)]
+
+def similar_artist_names(name):
+    """The artists most like one, most alike first: ([names], where from: "listenbrainz" or "library")."""
+    key = _smart_words(name)
+    if not key: return [], "library"
+    if cfg().get("smart_similar_online", True):
+        with _similar_name_locks[key]:      # one look per name at a time; the others wait for its answer
+            with _similar_lock: hit = _similar_store().get(key)
+            fresh = isinstance(hit, dict) and time.time() - float(hit.get("t") or 0) < (SIMILAR_TTL if hit.get("ok") else SIMILAR_FAIL_TTL)
+            if not fresh:
+                got = _similar_online(name)
+                hit = {"t": time.time(), "ok": got is not None, "names": [n for n, _ in got or []]}
+                if got is None and isinstance(_similar_store().get(key), dict) and _similar_store()[key].get("names"):
+                    hit["names"] = _similar_store()[key]["names"]      # keep the last good answer while the services are away
+                with _similar_lock:
+                    store = _similar_store()
+                    store[key] = hit
+                    for k in sorted(store, key=lambda k: float(store[k].get("t") or 0))[:max(0, len(store) - 2000)]: store.pop(k, None)
+                    try: _save_json_file(SIMILAR_FILE, store)
+                    except Exception as ex: logging.warning("Couldn't save similar artists: %s", ex)
+        if hit.get("names"): return list(hit["names"]), "listenbrainz"
+    return _similar_local(name), "library"
+
+def _smart_lib_artists(lib):
+    """Every artist the library's songs credit, as rule words."""
+    if lib.get("_artnames_v") != lib["version"]:
+        lib["_artnames"] = {_smart_words(x) for e in lib["songs"].values() for x in _smart_text("artist", e["t"])}
+        lib["_artnames_v"] = lib["version"]
+    return lib["_artnames"]
+
+def smart_similar_artists(v):
+    """The artists a "similar to" rule names: "Deftones, Crosses" is two; a name with a comma in it the library has
+    (Tyler, the Creator) stays one."""
+    whole = re.sub(r"\s+", " ", str(v or "")).strip()
+    if "," not in whole and ";" not in whole: return [whole] if whole else []
+    if _smart_words(whole) in _smart_lib_artists(ss_library()): return [whole]
+    return list(dict.fromkeys(p.strip() for p in re.split(r"[,;]", whole) if p.strip()))[:10]
+
+def smart_similar_resolve(rule):
+    """A "similar to" rule's artists, most alike first (the named ones themselves first when they're included), and
+    where the list came from."""
+    named = smart_similar_artists(rule.get("v"))
+    n = rule.get("n") or SMART_SIMILAR_N[1]
+    out, srcs = [], set()
+    for name in named:
+        names, src = similar_artist_names(name)
+        srcs.add(src)
+        out.append(names[:n])
+    order = list(named) if rule.get("self", True) else []
+    for i in range(max([len(x) for x in out] or [0])):     # one from each named artist's list in turn
+        order += [x[i] for x in out if i < len(x)]
+    seen, names = set(), []
+    skip = set() if rule.get("self", True) else {_smart_words(x) for x in named}
+    for x in order:
+        k = _smart_words(x)
+        if k and k not in seen and k not in skip: seen.add(k); names.append(x)
+    return names, ("listenbrainz" if "listenbrainz" in srcs else "library")
 
 # External music: with a library source turned on (the Downloader's, say) and usable by the listener, a smart playlist
 # also takes in songs that aren't in the library yet, unless it's told not to ("ext": false). They're the listener's
@@ -15073,6 +15227,7 @@ def _smart_match(rule, t, listen, liked, now, lib=None):
 # Radiohead), each checked against every rule like a library song. Sources' answers are kept a while for everyone
 # (_source_call), so a playlist doesn't ask them again on every look. Songs the library has are the library's.
 SMART_EXT_TERMS, SMART_EXT_ALBUMS = 3, 3     # names looked up per playlist; an artist's albums read per source
+SMART_EXT_SIMILAR, SMART_EXT_SIMILAR_SONGS = 12, 10   # "similar to" artists looked up per playlist; their songs taken
 
 def smart_ext_sources(pl=None):
     """The library sources a smart playlist (or any, without one) takes External songs from, for whoever is asking."""
@@ -15088,6 +15243,15 @@ def _smart_ext_terms(pl):
     if pl.get("match") != "any": terms = sorted(terms, key=lambda x: order.index(x[0]))[:1]
     return terms[:SMART_EXT_TERMS]
 
+def _smart_ext_similar(pl):
+    """The artists whose songs a playlist's "similar to" rules bring in from the sources: the most alike first, a few."""
+    lists = [r.get("_list") or [] for r in pl["rules"] if r["f"] == "similar" and r["op"] == "is"]
+    names, seen = [], set()
+    for i in range(max([len(x) for x in lists] or [0])):
+        for x in lists:
+            if i < len(x) and _smart_words(x[i]) not in seen: seen.add(_smart_words(x[i])); names.append(x[i])
+    return names[:SMART_EXT_SIMILAR]
+
 def _smart_ext_items(username, pl, srcs):
     """Candidate External songs for a playlist: [source song item], liked ones first."""
     by_src = {s["id"]: s for s in srcs}
@@ -15100,7 +15264,22 @@ def _smart_ext_items(username, pl, srcs):
             if not item: continue
             if str(it.get("cover") or "").startswith(f"/api/sources/{m.group(1)}/art?"): item["cover"] = it["cover"]  # signed already
             out.append(item)
-    for f, name in _smart_ext_terms(pl):
+    terms = _smart_ext_terms(pl)
+    if not terms or pl.get("match") == "any":     # songs by the artists a "similar to" rule found: their top songs
+        for name in _smart_ext_similar(pl):
+            want = _norm(name)
+            for src in srcs:
+                d, _ = _source_call(src, src["search"], name, ttl=3600)
+                d = d if isinstance(d, dict) else {}
+                found = [s for s in _source_list(src, "song", d.get("songs"), 20) if _norm((s.get("artists") or [""])[0]) == want]
+                if src.get("artist"):
+                    for ar in _source_list(src, "artist", d.get("artists"), 5):
+                        if _norm(ar.get("name")) != want: continue
+                        page, _ = _source_call(src, src["artist"], ar["id"], ttl=3600)
+                        found += _source_list(src, "song", (page or {}).get("songs") if isinstance(page, dict) else None)
+                        break
+                out += found[:SMART_EXT_SIMILAR_SONGS]
+    for f, name in terms:
         want = _norm(name)
         for src in srcs:
             d, _ = _source_call(src, src["search"], name, ttl=900)
@@ -15141,7 +15320,20 @@ def _smart_ext_song(it):
             "date": str(it.get("year") or it.get("date") or "")[:10], "genre": str(it.get("genre") or ""), "mtime": 0,
             "track_number": str(it.get("track") or ""), "_item": it}
 
-def smart_songs(username, pl, ext_out=None, per_rule=None):
+def smart_resolved(pl, similar_out=None):
+    """The playlist with each "similar to" rule's artists worked out (as "_names", a copy: the saved rules stay as they
+    are); with `similar_out`, {rule's place: {"artists": [...], "from": ...}} for the editor."""
+    if not any(r["f"] == "similar" for r in pl["rules"]) or pl.get("_resolved"): return pl
+    rules = []
+    for i, r in enumerate(pl["rules"]):
+        if r["f"] == "similar":
+            names, src = smart_similar_resolve(r)
+            r = dict(r, _names=frozenset(_smart_words(x) for x in names), _list=names)
+            if similar_out is not None: similar_out[i] = {"artists": names, "from": src, "named": smart_similar_artists(r.get("v"))}
+        rules.append(r)
+    return dict(pl, rules=rules, _resolved=True)
+
+def smart_songs(username, pl, ext_out=None, per_rule=None, similar_out=None):
     """The songs in a smart playlist right now, as rel paths in its order: the library's, and External songs ("@<source>/<id>")
     when the playlist takes them; those songs' items (as the sources gave them) go into `ext_out`. With a `per_rule` list,
     how many songs each rule lets through on its own is counted into it (the editor shows it next to the rule)."""
@@ -15150,6 +15342,7 @@ def smart_songs(username, pl, ext_out=None, per_rule=None):
     needs_listening = any(r["f"] in ("plays", "played") for r in pl["rules"]) or pl["sort"] in ("plays", "played")
     listen = _smart_listening(username) if needs_listening else {}
     now, test = time.time(), (all if pl.get("match") != "any" else any)
+    pl = smart_resolved(pl, similar_out)
     seen, hits = set(), []
     if per_rule is not None: per_rule[:] = [0] * len(pl["rules"])
     def passes(t):
@@ -15192,9 +15385,9 @@ def smart_songs(username, pl, ext_out=None, per_rule=None):
     if ext_out is not None: ext_out.update((t["rel_path"], t["_item"]) for t in hits if t.get("_item"))
     return [t["rel_path"] for t in hits]
 
-def smart_view(username, pl, per_rule=None):
+def smart_view(username, pl, per_rule=None, similar_out=None):
     ext = {}
-    rels = smart_songs(username, pl, ext, per_rule)
+    rels = smart_songs(username, pl, ext, per_rule, similar_out)
     lib = ss_library()
     secs = sum(float(lib["songs"][lib["by_rel"][r]]["t"].get("duration") or 0) for r in rels if r in lib["by_rel"])
     secs += sum(float(it.get("duration") or 0) for it in ext.values() if isinstance(it.get("duration"), (int, float)))
@@ -15228,10 +15421,19 @@ def smart_playlists_preview():
     u = _me()
     pl, err = smart_clean(dict(request.get_json(silent=True) or {}, name="Preview"), keep_id="preview")
     if err: return jsonify({"error": err}), 400
-    per_rule = []
-    v = smart_view(u, pl, per_rule)
+    per_rule, similar = [], {}
+    v = smart_view(u, pl, per_rule, similar)
+    # For each "similar to" rule, the artists it found, the ones with songs here first, so the editor can say who's in.
+    have = set(_smart_lib_artists(ss_library()))
+    have.update(_smart_words(a) for it in v["items"].values() for a in it.get("artists") or [] if a)
+    sim = {}
+    for i, x in similar.items():
+        here = [a for a in x["artists"] if _smart_words(a) in have]
+        named = {_smart_words(a) for a in x["named"]}
+        sim[str(i)] = {"from": x["from"], "count": len([a for a in x["artists"] if _smart_words(a) not in named]), "here_count": len(here), "here": here[:12],
+                       "others": [a for a in x["artists"] if _smart_words(a) not in have][:12]}
     return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50], "external": len(v["items"]),
-                    "per_rule": per_rule})
+                    "per_rule": per_rule, "similar": sim})
 
 @app.route("/api/smart-playlists/<pid>", methods=["GET", "POST", "DELETE"])
 def smart_playlist_api(pid):
