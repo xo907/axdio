@@ -21,9 +21,12 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.SettableFuture
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.xo.axdio.AxdioApp
@@ -66,8 +69,8 @@ fun currentQuality(context: Context, prefs: Prefs): Quality {
  * Streams go through a 1 GB on-disk cache, so replays and seeking back don't download again.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
     private lateinit var player: ExoPlayer
     private val app get() = AxdioApp.instance
 
@@ -122,10 +125,8 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val bitmaps = CacheBitmapLoader(DataSourceBitmapLoader(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()), upstream))
-        session = MediaSession.Builder(this, player)
-            .setSessionActivity(open)
-            .setBitmapLoader(bitmaps)
-            .setCallback(object : MediaSession.Callback {
+        // A library session: Android Auto, car screens and other media browsers can look through the library too (see Browse.kt).
+        session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
                 // Android asks to resume (the play button of headphones or the car, the media controls) after the app was closed.
                 override fun onPlaybackResumption(s: MediaSession, c: MediaSession.ControllerInfo): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     val saved = savedQueue() ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
@@ -133,8 +134,34 @@ class PlaybackService : MediaSessionService() {
                 }
                 // Items sent from the app (or Bluetooth / Android Auto) arrive without their URL; add it here.
                 override fun onAddMediaItems(s: MediaSession, c: MediaSession.ControllerInfo, items: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> =
-                    Futures.immediateFuture(items.map { resolve(it) }.toMutableList())
+                    later { items.map { resolve(Browse.plain(it)) }.toMutableList() }
+                // A song picked in the car plays its list (album, playlist, Liked…) from that song.
+                override fun onSetMediaItems(s: MediaSession, c: MediaSession.ControllerInfo, items: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    if (items.size != 1) return super.onSetMediaItems(s, c, items, startIndex, startPositionMs)
+                    return later {
+                        val (list, at) = Browse.expand(items, startIndex) ?: (items to startIndex)
+                        MediaSession.MediaItemsWithStartPosition(list.map { resolve(it) }, if (list === items) startIndex else at,
+                            if (list === items) startPositionMs else C.TIME_UNSET)
+                    }
+                }
+
+                override fun onGetLibraryRoot(s: MediaLibrarySession, b: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> =
+                    Futures.immediateFuture(LibraryResult.ofItem(Browse.rootItem(), params))
+                override fun onGetItem(s: MediaLibrarySession, b: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> =
+                    later { Browse.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE) }
+                override fun onGetChildren(s: MediaLibrarySession, b: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+                    later {
+                        if (!app.prefs.signedIn) return@later LibraryResult.ofError(LibraryResult.RESULT_ERROR_SESSION_AUTHENTICATION_EXPIRED)
+                        val all = Browse.children(parentId) ?: return@later LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+                        LibraryResult.ofItemList(paged(all, page, pageSize), params)
+                    }
+                override fun onSearch(s: MediaLibrarySession, b: MediaSession.ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> =
+                    later { s.notifySearchResultChanged(b, query, Browse.search(query).size, params); LibraryResult.ofVoid() }
+                override fun onGetSearchResult(s: MediaLibrarySession, b: MediaSession.ControllerInfo, query: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+                    later { LibraryResult.ofItemList(paged(Browse.search(query), page, pageSize), params) }
             })
+            .setSessionActivity(open)
+            .setBitmapLoader(bitmaps)
             .build()
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_stat_axdio) })
         // What was playing when the app was last closed, paused where it was (it starts with the play button).
@@ -238,7 +265,23 @@ class PlaybackService : MediaSessionService() {
         return item.buildUpon().setUri(app.api.streamUrl(item.mediaId, q)).setCustomCacheKey("${q.key}|${item.mediaId}").build()
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    /** Answers once the library and likes kept on the phone are read (the car may wake the app up from cold). */
+    private fun <T> later(work: () -> T): ListenableFuture<T> {
+        val f = SettableFuture.create<T>()
+        scope.launch {
+            app.repo.awaitUser()
+            try { f.set(work()) } catch (e: Exception) { f.setException(e) }
+        }
+        return f
+    }
+
+    private fun paged(all: List<MediaItem>, page: Int, size: Int): List<MediaItem> {
+        if (size <= 0 || size == Int.MAX_VALUE) return all
+        val from = page.toLong() * size
+        return if (from >= all.size) emptyList() else all.subList(from.toInt(), minOf(all.size, (from + size).toInt()))
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Swiping the app away keeps the music going; if nothing is playing, stop the service too.

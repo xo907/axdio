@@ -30,6 +30,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Axdio">
 
+        <!-- Android Auto: Axdio shows up as a music app in the car (the library is browsed through PlaybackService). -->
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -75,7 +78,9 @@
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 
