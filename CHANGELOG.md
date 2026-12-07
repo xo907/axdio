@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Checked in Safari's own engine on iPhone SE, iPhone 15, iPhone 15 Pro Max and iPad sizes**, in the browser and as a Home Screen app: the bottom bar, mini player, Now Playing, the Add to Home Screen guide, the launch screen and every main page fit and work there.
+- The **Friends** button on your profile no longer shows a green dot when nobody has sent you a friend request.
+- On an iPad held upright (or a narrow computer window), the search box at the top says **Search** instead of a hint cut off mid-sentence.
+
 ## 2.42.0
 
 - **Axdio on an iPhone or iPad, day to day.** The lock screen and Control Center now show **previous** and **next song** while music plays, instead of skip-10-seconds buttons (iPhones show one pair or the other). Audiobooks get **15 seconds back** and **30 seconds ahead** there, like in the book player. On a radio station, the lock screen no longer offers to seek in a live stream.

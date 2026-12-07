@@ -3005,7 +3005,9 @@ byId('fs').addEventListener('click', e => { const l = e.target.closest('#fs-line
 
 // Top-bar search: typing searches live; the URL follows so results survive reloads and back/forward.
 const qi = byId('q');
-qi.addEventListener('focus', () => { if (!V.route || V.route.view !== 'search') go('search', { q: qi.value }); });
+// A narrow top bar (iPad upright, small windows) cuts the long hint off mid-sentence: say just "Search" there.
+new ResizeObserver(() => { qi.placeholder = qi.clientWidth && qi.clientWidth < 300 ? 'Search' : 'What do you want to play?'; }).observe(qi);
+qi.addEventListener('focus',() => { if (!V.route || V.route.view !== 'search') go('search', { q: qi.value }); });
 qi.addEventListener('input', debounce(() => {
   byId('q-clear').hidden = !qi.value;
   if (V.route && V.route.view === 'search') { history.replaceState({ idx: NAV.idx, scroll: 0 }, '', ROUTES.search({ q: qi.value })); render(0); }
