@@ -414,7 +414,7 @@ body.remote .fp-rvol { display: flex; }
 #player.open, #lyrics.open, #queue.open { transform: none; visibility: visible; transition: transform .38s var(--ease-out), visibility 0s; }
 #player.dragging { transition: none; }
 .fp-bg { position: absolute; inset: 0; background: linear-gradient(180deg, rgb(var(--pc, 60, 60, 60)) 0%, rgba(var(--pc, 60, 60, 60), .55) 45%, var(--bg) 100%); transition: background .6s; }
-.fp-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.fp-scroll { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .fp-scroll::-webkit-scrollbar { display: none; }
 .fp-main { min-height: 100%; height: calc(100dvh + var(--vpx)); display: flex; flex-direction: column; padding: calc(var(--sat) + 6px) 24px calc(var(--sab) + 14px); }
 .fp-top { display: flex; align-items: center; gap: 8px; height: 52px; flex-shrink: 0; margin: 0 -12px; }
@@ -480,6 +480,8 @@ body.buffering .spin { display: block; }
 .fp-bottom .ib.lit { color: var(--accent); }
 .fp-bottom .grp { display: flex; align-items: center; gap: 4px; }
 .fp-dev { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--accent); max-width: 55vw; }
+/* A long device name shortens with … instead of pushing the right-hand buttons off the screen. */
+.fp-bottom .grp:first-child { flex: 1 1 auto; min-width: 0; } .fp-bottom .grp + .grp { flex-shrink: 0; } .fp-dev { min-width: 0; overflow: hidden; }
 .fp-dev .ell { min-width: 0; }
 .fp-cards { padding: 4px 16px calc(var(--sab) + 40px); display: flex; flex-direction: column; gap: 16px; }
 .fp-card { border-radius: 12px; overflow: hidden; background: rgba(0,0,0,.28); }
@@ -666,7 +668,8 @@ body.is-offline #offline { transform: none; }
   .quick { grid-template-columns: repeat(3, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  .fp-title { text-overflow: ellipsis; } .fp-title span { display: inline; padding-right: 0; }   /* long titles end in … instead of scrolling */
 }
 
 /* Server settings */
@@ -1043,3 +1046,7 @@ body.book .seek .wv { opacity: 0; }
 
 /* iPhone and iPad: 16 px text fields, so Safari doesn't zoom the page in when one is tapped. */
 .ios input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]), .ios textarea, .ios select { font-size: 16px !important; }
+
+/* Read by screen readers, not shown */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+#fs:focus, #player:focus, #lyrics:focus, #queue:focus, .modal:focus, .sheet:focus, .dialog:focus, .cm:focus, [role="dialog"][tabindex="-1"]:focus { outline: none; }

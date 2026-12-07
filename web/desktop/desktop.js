@@ -25,6 +25,7 @@ const {
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
   avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   Src, isLiked, relYear, relDate, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen,
+  REDUCED, smooth, holdFocus,
 } = window.AX;
 
 /* ======================================================================
@@ -97,7 +98,7 @@ function go(viewName, params = {}, opts = {}) {
   if (viewName === 'liked') touchRecent('liked');
   if (viewName === 'radio') touchRecent('radio');
   if (['genre', 'decade', 'folder'].includes(viewName)) touchRecent(viewName + ':' + (params.id || ''));
-  if (url === location.pathname + location.search && !opts.force) { view.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (url === location.pathname + location.search && !opts.force) { view.scrollTo({ top: 0, behavior: smooth() }); return; }
   try { history.replaceState(Object.assign({}, history.state, { scroll: view.scrollTop }), ''); } catch (e) { /* ignore */ }
   if (opts.replace) history.replaceState({ idx: NAV.idx, scroll: 0 }, '', url);
   else { NAV.idx++; NAV.max = NAV.idx; sessionStorage.setItem('axdio_nav_max', NAV.max); history.pushState({ idx: NAV.idx, scroll: 0 }, '', url); }
@@ -1462,7 +1463,7 @@ function onLyricLine(i, force) {
     $$('.ll', box).forEach((n, k) => { n.classList.toggle('on', k === i); n.classList.toggle('past', k < i); });
   });
   const lv = byId('lyr-view');
-  if (lv && i >= 0 && now() - lyrTouched > 3500) { const line = lv.querySelector(`[data-ly="${i}"]`); if (line) view.scrollTo({ top: line.offsetTop - view.clientHeight * .35, behavior: force ? 'auto' : 'smooth' }); }
+  if (lv && i >= 0 && now() - lyrTouched > 3500) { const line = lv.querySelector(`[data-ly="${i}"]`); if (line) view.scrollTo({ top: line.offsetTop - view.clientHeight * .35, behavior: force ? 'auto' : smooth() }); }
   const np = byId('np-lyr');
   if (np) { const pl = i >= 0 ? np.querySelector(`[data-ly="${i}"]`) : null; np.style.transform = `translateY(${pl ? -Math.max(0, pl.offsetTop - 60) : 0}px)`; }
   const fl = byId('fs-lines');
@@ -1497,11 +1498,13 @@ function openFs() {
   if (FS.open) { fsEnter(); return; }
   FS.open = true; fsEnter();   // ask first, while the click still counts as a user gesture
   byId('fs').classList.add('open'); byId('fs').setAttribute('aria-hidden', 'false'); renderFs(); onVolume();
+  FS.letGo = holdFocus(byId('fs'), { focus: false }); byId('fs').focus({ preventScroll: true });
   fsViz(); fsWake(); fsTick(); clearInterval(FS.clock); FS.clock = setInterval(fsTick, 1000);
 }
 function closeFs() {
   if (!FS.open) return;
   FS.open = false; byId('fs').classList.remove('open', 'idle'); byId('fs').setAttribute('aria-hidden', 'true');
+  if (FS.letGo) { FS.letGo(); FS.letGo = null; }
   fsLeave();
   if (FS.scene) FS.scene.stop();
   clearInterval(FS.clock); clearTimeout(FS.idle);
@@ -1603,9 +1606,21 @@ function renderPip() {
 /* ======================================================================
    7. Menus, dialogs, toasts, tooltips, drag & drop
    ====================================================================== */
-let MENUS = [];
-function closeMenus(depth = 0) { MENUS.splice(depth).forEach(m => m.remove()); }
+let MENUS = [], menuBack = null, kbUsed = false;
+document.addEventListener('keydown', () => { kbUsed = true; }, true);
+document.addEventListener('pointerdown', () => { kbUsed = false; }, true);
+// Closing a menu puts keyboard focus back on what opened it (unless something else took it meanwhile).
+function closeMenus(depth = 0) {
+  const had = MENUS.length > depth;
+  MENUS.splice(depth).forEach(m => m.remove());
+  if (!had) return;
+  const a = document.activeElement, lost = !a || a === document.body || !a.isConnected;
+  if (depth > 0 && lost && MENUS[depth - 1]) { const b = MENUS[depth - 1].querySelector('.cm-i.hl') || MENUS[depth - 1]; b.focus({ preventScroll: true }); }
+  else if (depth === 0 && lost && menuBack && menuBack.isConnected) menuBack.focus({ preventScroll: true });
+  if (depth === 0) menuBack = null;
+}
 function openMenu(x, y, items, depth = 0, anchor = null) {
+  if (depth === 0 && !MENUS.length) menuBack = document.activeElement;
   closeMenus(depth);
   items = items.filter(it => it && !(it.feat && !feat(it.feat)));
   const m = document.createElement('div');
@@ -1637,7 +1652,10 @@ function openMenu(x, y, items, depth = 0, anchor = null) {
     closeMenus();
     if (it.act) it.act();
   });
+  m.tabIndex = -1;
   const find = m.querySelector('.cm-find input');
+  // Opened from the keyboard (Enter on a button, the menu key, a submenu by arrow): start on the first item.
+  if (!find && kbUsed) { const f = m.querySelector('.cm-i[data-k]:not([disabled])'); if (f) { f.classList.add('hl'); f.focus({ preventScroll: true }); } }
   if (find) {
     find.focus();
     find.addEventListener('input', () => { const q = norm(find.value); $$('.cm-i[data-k]', m).forEach(b => { const it = items[+b.dataset.k]; if (it.filterable) b.hidden = !!q && !norm(it.label).includes(q); }); });
@@ -1649,6 +1667,7 @@ function menuKeys(e) {
   const m = MENUS[MENUS.length - 1]; if (!m) return false;
   const btns = $$('.cm-i[data-k]:not([disabled])', m).filter(b => !b.hidden), cur = btns.findIndex(b => b.classList.contains('hl'));
   if (e.key === 'Escape') { e.preventDefault(); closeMenus(MENUS.length - 1); return true; }
+  if (e.key === 'Tab') { closeMenus(); return false; }   // focus goes back to the opener, then Tab moves on from there
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = btns[(cur + (e.key === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length]; btns.forEach(b => b.classList.remove('hl')); if (n) { n.classList.add('hl'); n.focus(); } return true; }
   if (e.key === 'Enter' && cur >= 0) { e.preventDefault(); btns[cur].click(); return true; }
   if (e.key === 'ArrowRight' && cur >= 0) { e.preventDefault(); btns[cur].dispatchEvent(new MouseEvent('click', { bubbles: true })); return true; }
@@ -1772,7 +1791,8 @@ function modal(o) {
     wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(o.title)}"><div class="modal-h"><h3>${esc(o.title)}</h3><button class="icon-btn" data-m="x" aria-label="Close">${ic('close')}</button></div>${o.body || ''}${o.ok === null ? '' : `<div class="btns">${o.cancel === null ? '' : `<button class="btn ghost" data-m="cancel">${esc(o.cancel || 'Cancel')}</button>`}<button class="btn ${o.danger ? 'danger' : 'light'}" data-m="ok">${esc(o.ok || 'OK')}</button></div>`}</div>`;
     document.body.appendChild(wrap);
     closeMenus(); hideTip();
-    const done = v => { wrap.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const box = wrap.querySelector('.modal'), release = holdFocus(box, { focus: false });
+    const done = v => { wrap.remove(); document.removeEventListener('keydown', key, true); release(); resolve(v); };
     const okVal = () => (o.value ? o.value(wrap) : true);
     wrap.addEventListener('mousedown', e => { if (e.target === wrap) done(null); });
     wrap.addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (!b) return; if (b.dataset.m === 'ok') { const v = okVal(); if (v !== undefined) done(v); } else done(null); });
@@ -1782,6 +1802,7 @@ function modal(o) {
     };
     document.addEventListener('keydown', key, true);
     if (o.init) o.init(wrap, done); else { const b = wrap.querySelector('[data-m="ok"]'); if (b) b.focus(); }
+    if (!box.contains(document.activeElement)) box.focus({ preventScroll: true });
   });
 }
 const promptDlg = ({ title, value = '', ok = 'Save', label = 'Name', placeholder = '' }) => modal({
@@ -2983,7 +3004,9 @@ let kbPending = 0;
 const kbMark = () => { kbPending = 0; for (const n of document.querySelectorAll(KB_SEL)) { if (n.closest('[aria-hidden="true"]')) continue; n.tabIndex = 0;
   // Cards and entries that open a page are links (they also hold their own play/more buttons); the rest are buttons.
   if (!n.getAttribute('role')) n.setAttribute('role', n.dataset.view || n.dataset.act === 'open' || n.dataset.act === 'go' || n.querySelector('button, a, input') ? 'link' : 'button');
-  if (!n.getAttribute('aria-label') && !n.textContent.trim() && (n.dataset.tip || n.title)) n.setAttribute('aria-label', n.dataset.tip || n.title); } };
+  if (!n.getAttribute('aria-label') && !n.textContent.trim() && (n.dataset.tip || n.title)) n.setAttribute('aria-label', n.dataset.tip || n.title); }
+  // Icon-only buttons named only by their tooltip ("More options", "Shuffle"…) get that name for screen readers too.
+  for (const n of document.querySelectorAll('button[data-tip]:not([aria-label])')) if (!n.textContent.trim()) n.setAttribute('aria-label', n.dataset.tip); };
 new MutationObserver(() => { if (!kbPending) kbPending = requestAnimationFrame(kbMark); }).observe(document.body, { childList: true, subtree: true });
 kbMark();
 document.addEventListener('keydown', e => {

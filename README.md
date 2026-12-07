@@ -36,6 +36,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Smart transitions: silence between songs is skipped, crossfades follow each song's own fade-out, albums that run into the next track stay gapless, and volume can be matched from song to song
 - Data saver: stream 320, 192 or 128 kbps MP3 instead of lossless files, with a separate setting for mobile data
 - Connect: see your other devices and move playback between them
+- Keyboard and screen readers: every part of the computer player works from the keyboard (press ? for shortcuts), dialogs, menus and Now Playing keep focus inside and hand it back when they close, screen readers hear what every button does and where a song is, and the players hold still when the device asks for reduced motion
 - Works with Subsonic apps (Symfonium, Feishin, DSub, Substreamer, play:Sub, Tempo and more)
 - Scrobbling to ListenBrainz and Last.fm
 - Sign in with Discord, and show what you're playing as your Discord status (song, artist, album, artwork and time left)

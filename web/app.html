@@ -92,7 +92,7 @@
   </div>
 
   <!-- Full screen -->
-  <div id="fs" aria-hidden="true">
+  <div id="fs" role="dialog" aria-modal="true" aria-label="Now Playing" aria-hidden="true">
     <div class="fs-bg" id="fs-bg"></div><canvas class="viz" id="fs-viz"></canvas><div class="fs-shade"></div>
     <div class="fs-clock" id="fs-clock" aria-hidden="true"><b></b><small></small></div>
     <div class="fs-top">
@@ -123,6 +123,7 @@
   <div id="offline" role="status"><svg class="i"><use href="#i-cloud-off"/></svg>You're offline — only downloaded music will play</div>
   <div class="remote-strip" id="remote-strip" data-act="devices" role="button" tabindex="0" aria-label="Choose where to play"></div>
   <div id="toast" aria-live="polite"></div>
+  <div id="np-say" class="sr-only" role="status" aria-live="polite"></div>
   <div class="drag-ghost" id="drag-ghost"></div>
 
   <!-- Axdio Debian AMOLED terminal boot overlay (log lines are written as startup really happens) -->

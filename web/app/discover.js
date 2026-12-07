@@ -108,7 +108,7 @@ function toggle() {
 }
 function step(d) {
   const next = F.el.querySelector(`[data-i="${Math.max(0, F.i + d)}"]`);
-  if (next) next.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (next) next.scrollIntoView({ behavior: AX.smooth(), block: 'start' });
 }
 function like(i, fromTap) {
   const it = F.items[i], t = it && L.byRel.get(it.rel); if (!t) return;

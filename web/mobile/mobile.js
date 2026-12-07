@@ -33,6 +33,7 @@ const {
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, share, trackLink, albumLink, artistLink, setOnline, avatarHtml, itAlbum,
   itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds,
   itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort, Src, isLiked, relYear, relDate,
+  REDUCED, smooth, holdFocus,
 } = window.AX;
 
 /* ======================================================================
@@ -162,7 +163,7 @@ function switchTab(tab) {
     const st = T.stacks[tab];
     if (st.length > 1) { while (st.length > 1) popPage(tab, st.length === 2); return; }
     const pg = curPage();
-    if (pg.el.scrollTop > 0) pg.el.scrollTo({ top: 0, behavior: 'smooth' });
+    if (pg.el.scrollTop > 0) pg.el.scrollTo({ top: 0, behavior: smooth() });
     else if (tab === 'search') openPage('find');
     return;
   }
@@ -338,7 +339,8 @@ VIEWS.home = pg => {
   h += appBanner();
   iosGuideOnce();
   h += `<div class="quick">${quick.slice(0, quick.length >= 6 ? (quick.length >= 8 ? 8 : 6) : quick.length).map(quickHtml).join('')}</div>`;
-  if (window.AX.homeCards) h += `<div class="hc-wrap">${window.AX.homeCards()}</div>`;
+  // On the phone the cards are a row that scrolls sideways, so it can be focused and scrolled from the keyboard.
+  if (window.AX.homeCards) h += `<div class="hc-wrap">${window.AX.homeCards().replace('<div class="hcards">', '<div class="hcards" tabindex="0" role="region" aria-label="Highlights">')}</div>`;
   h += friendsShelf();
 
   const jump = RECENTS.map(r => itFromKey(r.k)).filter(it => it && !quick.slice(0, 8).some(q => q.ck === it.ck)).slice(0, 12);
@@ -1713,7 +1715,10 @@ function addToCollabSheet(id) {
 function openLayer(el, entryClose) {
   byId('layers').appendChild(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('open')));
-  const entry = { kind: 'layer', close: () => { el.classList.remove('open'); setTimeout(() => el.remove(), 320); if (entryClose) entryClose(); } };
+  // Keyboard and screen-reader focus moves into the sheet or dialog, stays there, and comes back when it closes.
+  const box = el.querySelector('.sheet, .dialog') || el, release = holdFocus(box, { focus: false });
+  setTimeout(() => { if (box.isConnected && !box.contains(document.activeElement)) box.focus({ preventScroll: true }); }, 0);
+  const entry = { kind: 'layer', close: () => { el.classList.remove('open'); setTimeout(() => el.remove(), 320); release(); if (entryClose) entryClose(); } };
   H.push(entry);
   return entry;
 }
@@ -2243,12 +2248,13 @@ function openOverlay(name) {
   if (overlay[name]) return;
   const node = el[name];
   node.classList.add('open'); node.setAttribute('aria-hidden', 'false');
+  const release = holdFocus(node, { focus: false }); node.focus({ preventScroll: true });
   if (name === 'player') { document.body.classList.add('fp-open'); requestAnimationFrame(fitTitle); renderCards(); themePlayer(); }
   if (name === 'queue') renderQueue();
   if (name === 'lyrics') { renderLyrics(); requestAnimationFrame(() => syncLyrics(true)); }
   overlay[name] = { kind: 'layer', close: () => {
     overlay[name] = null;
-    node.classList.remove('open', 'dragging'); node.style.transform = ''; node.setAttribute('aria-hidden', 'true');
+    node.classList.remove('open', 'dragging'); node.style.transform = ''; node.setAttribute('aria-hidden', 'true'); release();
     if (name === 'player') { document.body.classList.remove('fp-open'); setThemeColor('#121212'); fpViz(); }
   } };
   H.push(overlay[name]);
@@ -2283,8 +2289,9 @@ function fitTitle() {
   const box = el.fpTitle, span = box.firstElementChild;
   box.classList.remove('marquee');
   const over = span.scrollWidth - box.clientWidth;
-  if (over > 4) { box.style.setProperty('--shift', `-${over + 48}px`); box.style.setProperty('--dur', `${Math.max(6, (over + 48) / 28)}s`); box.classList.add('marquee'); }
+  if (over > 4 && !REDUCED.matches) { box.style.setProperty('--shift', `-${over + 48}px`); box.style.setProperty('--dur', `${Math.max(6, (over + 48) / 28)}s`); box.classList.add('marquee'); }
 }
+REDUCED.addEventListener('change', () => { if (overlay.player) fitTitle(); });
 // AX.UI.track — core has already marked playing rows, like buttons, the tab title and the media session.
 function onTrackChange(t) {
   el.mini.classList.toggle('hide', !t);
@@ -2406,7 +2413,7 @@ function lyricLine(i, force) {
     $$('.ll', box).forEach((n, k) => { n.classList.toggle('on', k === i); n.classList.toggle('past', k < i); });
   });
   const line = i >= 0 ? el.lyBody.querySelector(`[data-ly="${i}"]`) : null;
-  if (overlay.lyrics && line && now() - lyTouchedAt > 3500) el.lyBody.scrollTo({ top: line.offsetTop - el.lyBody.clientHeight * .32, behavior: force ? 'auto' : 'smooth' });
+  if (overlay.lyrics && line && now() - lyTouchedAt > 3500) el.lyBody.scrollTo({ top: line.offsetTop - el.lyBody.clientHeight * .32, behavior: force ? 'auto' : smooth() });
   const peek = byId('lyr-peek');
   if (peek) { const pl = i >= 0 ? peek.querySelector(`[data-ly="${i}"]`) : null; peek.style.transform = `translateY(${pl ? -Math.max(0, pl.offsetTop - 70) : 0}px)`; }
 }

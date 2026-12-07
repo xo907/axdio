@@ -726,7 +726,7 @@ body.is-offline #offline { transform: translate(-50%, 0); }
   .hero > .hero-meta { align-self: stretch; }   /* full width when stacked: the title sizes itself to it */
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 
 /* Late additions */
@@ -1218,3 +1218,7 @@ body.book .seek .wv { opacity: 0; }
    setting the volume of another device (Connect). */
 .ios .q-kbd { display: none; }
 .ios body:not(.remote) #vol, .ios body:not(.remote) #fs-vol, .ios body:not(.remote) #fs-vol-pct { display: none; }
+
+/* Read by screen readers, not shown */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+#fs:focus, #player:focus, #lyrics:focus, #queue:focus, .modal:focus, .sheet:focus, .dialog:focus, .cm:focus, [role="dialog"][tabindex="-1"]:focus { outline: none; }

@@ -46,6 +46,54 @@ const haptic = (ms = 8) => {
   const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : userActed;
   if (active && navigator.vibrate) { try { navigator.vibrate(ms); } catch (e) { /* unsupported */ } }
 };
+// "Reduce motion" on the device: JS scrolling jumps instead of gliding, moving visuals hold still.
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
+const smooth = () => (REDUCED.matches ? 'auto' : 'smooth');
+// Keyboard focus stays inside an open dialog, sheet or menu (Tab and Shift+Tab wrap round) and goes back to
+// what had it before when it closes. holdFocus(root) returns the function that lets go.
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const TRAPS = [];
+const focusables = root => [...root.querySelectorAll(FOCUSABLE)].filter(n => n.getClientRects().length && !n.closest('[hidden], [inert], [aria-hidden="true"]'));
+function holdFocus(root, o = {}) {
+  const t = { root, back: document.activeElement };
+  TRAPS.push(t); root._held = true;
+  if (!root.hasAttribute('tabindex')) root.tabIndex = -1;
+  if (o.focus !== false && !root.contains(document.activeElement)) (focusables(root)[0] || root).focus({ preventScroll: true });
+  return () => {
+    const i = TRAPS.indexOf(t); if (i < 0) return;
+    TRAPS.splice(i, 1);
+    const a = document.activeElement;
+    if (t.back && t.back.isConnected && t.back !== document.body && (!a || a === document.body || root.contains(a))) t.back.focus({ preventScroll: true });
+  };
+}
+// Full-screen pages from the feature files (Rewind, Stats, Discover, Daily, Charts, Achievements…) are dialogs
+// added straight to the page: they get the same treatment when they appear and let go when they're removed.
+const DLG = '[role="dialog"], [role="alertdialog"]';
+function watchDialogs(host) {
+  if (!host) return;
+  new MutationObserver(list => {
+    for (const m of list) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        const d = n.matches(DLG) ? n : n.querySelector(DLG);
+        if (!d || d._held || d.getAttribute('aria-hidden') === 'true') continue;
+        if (!d.hasAttribute('aria-modal')) d.setAttribute('aria-modal', 'true');
+        n._letGo = holdFocus(d, { focus: false });   // the dialog itself takes focus: no keyboard popping up on phones
+        if (!d.contains(document.activeElement)) d.focus({ preventScroll: true });
+      }
+      for (const n of m.removedNodes) if (n._letGo) { n._letGo(); n._letGo = null; }
+    }
+  }).observe(host, { childList: true });
+}
+document.addEventListener('DOMContentLoaded', () => { watchDialogs(document.body); watchDialogs(byId('layers')); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+  const t = TRAPS[TRAPS.length - 1];
+  if (!t || !t.root.isConnected) return;
+  const list = focusables(t.root), i = list.indexOf(document.activeElement);
+  if (!list.length) { e.preventDefault(); t.root.focus(); return; }
+  if (e.shiftKey ? i <= 0 : i < 0 || i === list.length - 1) { e.preventDefault(); list[e.shiftKey ? list.length - 1 : 0].focus(); }
+}, true);
 function hashStr(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function rng(seed) {
   let a = typeof seed === 'number' ? seed : hashStr(String(seed));
@@ -3171,6 +3219,15 @@ function trackChanged() {
   Radio.changed(t);
   Book.changed(t);
   UI.track(t);
+  sayNowPlaying(t);
+}
+// With Now Playing open, a screen reader says the new song when it changes (once, politely, not on every page).
+let saidRel = null;
+function sayNowPlaying(t) {
+  const box = byId('np-say');
+  if (!box || !t || t.rel === saidRel) return;
+  saidRel = t.rel;
+  if (document.querySelector('#fs.open, #player.open')) box.textContent = `Now playing: ${t.title}${t.artist ? ', by ' + t.artist : ''}`;
 }
 // Liked: in Liked Songs, or (a source's song not in the library yet) liked to go in there once it is.
 const isLiked = t => !!t && (U.likedSet.has(t.rel) || Src.liked(t));
@@ -3193,12 +3250,23 @@ function updatePlayButtons() {
 }
 function updateModes() {
   const shuf = Remote.on ? !!Remote.st.shuffle : P.shuffle, rep = Remote.on ? Remote.st.repeat | 0 : P.repeat;
-  $$('[data-shuf]').forEach(b => b.classList.toggle('on', shuf));
-  $$('[data-rep]').forEach(b => { b.classList.toggle('on', rep > 0); b.classList.toggle('rep-2', rep === 2); });
+  $$('[data-shuf]').forEach(b => { b.classList.toggle('on', shuf); b.setAttribute('aria-pressed', shuf); });
+  const repLabel = ['Repeat', 'Repeat: on (all songs)', 'Repeat: on (this song)'][rep] || 'Repeat';
+  $$('[data-rep]').forEach(b => { b.classList.toggle('on', rep > 0); b.classList.toggle('rep-2', rep === 2); b.setAttribute('aria-label', repLabel); });
   UI.modes();
 }
 let progRaf = 0;
 function progLoop() { UI.progress(false); syncLyrics(); progRaf = !audio.paused && !document.hidden ? requestAnimationFrame(progLoop) : 0; }
+// Screen readers hear the seek bars as "1:23 of 3:45" and volume as a percentage, not a number out of 1000.
+function rangeTexts() {
+  for (const k of ['pb', 'fs', 'fp', 'ly']) {
+    const r = byId(k + '-range'), c = byId(k + '-cur'), d = byId(k + '-dur');
+    if (r && c && d) { const v = `${c.textContent} of ${d.textContent}`; if (r.getAttribute('aria-valuetext') !== v) r.setAttribute('aria-valuetext', v); }
+  }
+  for (const id of ['vol', 'fs-vol', 'fp-rvol-r']) { const r = byId(id); if (r) { const v = `${Math.round(+r.value)}%`; if (r.getAttribute('aria-valuetext') !== v) r.setAttribute('aria-valuetext', v); } }
+}
+setInterval(() => { if (!document.hidden) rangeTexts(); }, 1000);
+document.addEventListener('input', e => { if (e.target.type === 'range') setTimeout(rangeTexts, 0); }, true);
 function syncPlayState() {
   updatePlayButtons();
   if (!audio.paused) { if (!progRaf) progLoop(); P.everPlayed = true; }
@@ -4423,7 +4491,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
 
 window.AX = {
   UI, IOS, STANDALONE, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE,
-  byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
+  byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, REDUCED, smooth, holdFocus, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,

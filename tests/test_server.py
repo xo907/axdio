@@ -115,6 +115,18 @@ class TestBasics(Base):
         m = self.c.get("/manifest.json").get_json()
         self.assertTrue(all(i["src"].startswith("/api/app-icon?v=") and i["sizes"] == "512x512" for i in m["icons"]))
 
+    def test_now_playing_is_a_labelled_dialog(self):
+        """Screen readers treat Now Playing (computer full screen, phone player, lyrics, queue) as a labelled dialog that
+        hides the page behind it, and both players have the quiet region that says the next song."""
+        pages = (("/", "Mozilla/5.0 (X11; Linux x86_64) Chrome/120", ['id="fs" role="dialog" aria-modal="true" aria-label="Now Playing"']),
+                 ("/mobile", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+                  [f'id="{k}" role="dialog" aria-modal="true" aria-label="{v}"' for k, v in (("player", "Now Playing"), ("lyrics", "Lyrics"), ("queue", "Queue"))]))
+        for page, ua, needles in pages:
+            html = self.c.get(page, headers={"User-Agent": ua}).get_data(as_text=True)
+            for n in needles:
+                self.assertIn(n, html, page)
+            self.assertIn('id="np-say" class="sr-only" role="status" aria-live="polite"', html, page)
+
     def test_health_and_headers(self):
         r = self.c.get("/api/health")
         self.assertEqual(r.status_code, 200)

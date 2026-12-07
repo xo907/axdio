@@ -6,7 +6,7 @@
 'use strict';
 const AX = window.AX;
 if (!AX || AX.Vis) return;
-const { FX, IOS, S, saveS, clamp, isPlaying } = AX;
+const { FX, IOS, S, saveS, clamp, isPlaying, REDUCED } = AX;
 
 /* ---- Palette: four distinct colours of an album cover ---- */
 const palCache = new Map();
@@ -59,6 +59,11 @@ const E = {
     } catch (e) { this.an = null; }
     return !!this.an;
   },
+  // "Reduce motion": one calm, still picture instead of a moving one.
+  calm() {
+    this.bass = .3; this.mid = .3; this.high = .2; this.beat = 0;
+    for (let i = 0; i < 64; i++) this.spec[i] = .22 * (1 - i / 90);
+  },
   sample(t) {
     const playing = isPlaying();
     let live = false;
@@ -103,14 +108,17 @@ const scenes = new Set();
 let raf = 0;
 function loop(ms) {
   raf = 0;
-  const t = ms / 1000;
+  const still = REDUCED.matches, t = still ? 0 : ms / 1000;
   let any = false;
-  E.sample(t);
-  for (const sc of scenes) if (sc.running && sc.canvas.isConnected) { sc.draw(t); any = true; }
-  if (any && !document.hidden) raf = requestAnimationFrame(loop);
+  if (still) E.calm(); else E.sample(t);
+  for (const sc of scenes) if (sc.running && sc.canvas.isConnected) { if (still) sc.mix = 1; sc.draw(t); any = true; }
+  // Held still, a frame is drawn only when something changes (new song, resize, setting).
+  if (any && !document.hidden && !still) raf = requestAnimationFrame(loop);
 }
 const kick = () => { if (!raf && !document.hidden) raf = requestAnimationFrame(loop); };
 document.addEventListener('visibilitychange', kick);
+REDUCED.addEventListener('change', kick);
+window.addEventListener('resize', () => { if (REDUCED.matches) kick(); });
 
 // A point on a rounded rectangle's outline (f = 0..1 clockwise from top centre) and its outward normal.
 function edge(f, hw, hh, r) {
@@ -143,6 +151,7 @@ class Scene {
     const cols = src ? await palette(src) : null;
     if (!cols) return;
     this.from = this.current(); this.to = cols; this.mix = 0;
+    kick();
   }
   current() { const m = this.mix; return this.to.map((c, i) => c.map((v, k) => this.from[i][k] + (v - this.from[i][k]) * m)); }
   start() {
@@ -212,7 +221,7 @@ class Scene {
         }
       }
       // The artwork swells a little on every beat (the separate `scale` property leaves the page's own transforms alone).
-      art.style.scale = this.opts.pulse === false ? '' : (1 + .026 * E.beat + .01 * E.bass).toFixed(4);
+      art.style.scale = this.opts.pulse === false || REDUCED.matches ? '' : (1 + .026 * E.beat + .01 * E.bass).toFixed(4);
     }
   }
 }

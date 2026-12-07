@@ -120,7 +120,7 @@ function show(i) {
   box.querySelectorAll('[data-count]').forEach(countUp);
 }
 function countUp(el) {
-  const to = +el.dataset.count || 0, t0 = performance.now(), dur = 1400;
+  const to = +el.dataset.count || 0, t0 = performance.now(), dur = AX.REDUCED.matches ? 0 : 1400;
   const step = t => { const p = Math.min(1, (t - t0) / dur); el.textContent = nf(Math.round(to * (1 - Math.pow(1 - p, 3)))); if (p < 1 && el.isConnected) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }

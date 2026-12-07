@@ -47,7 +47,7 @@
   </nav>
 
   <!-- Now Playing -->
-  <section id="player" aria-label="Now Playing" aria-hidden="true">
+  <section id="player" role="dialog" aria-modal="true" aria-label="Now Playing" aria-hidden="true">
     <div class="fp-bg"></div><canvas class="viz" id="fp-viz"></canvas>
     <div class="fp-scroll" id="fp-scroll">
       <div class="fp-main">
@@ -90,7 +90,7 @@
   </section>
 
   <!-- Full-screen lyrics -->
-  <section id="lyrics" aria-label="Lyrics" aria-hidden="true">
+  <section id="lyrics" role="dialog" aria-modal="true" aria-label="Lyrics" aria-hidden="true">
     <div class="lyr-h">
       <button class="ib" data-act="close-lyrics" aria-label="Close lyrics"><svg class="i lg"><use href="#i-down"/></svg></button>
       <div class="meta"><div class="t ell" id="ly-t"></div><div class="s" id="ly-s"></div></div>
@@ -105,7 +105,7 @@
   </section>
 
   <!-- Queue -->
-  <section id="queue" aria-label="Queue" aria-hidden="true">
+  <section id="queue" role="dialog" aria-modal="true" aria-label="Queue" aria-hidden="true">
     <div class="q-h">
       <button class="ib" data-act="close-queue" aria-label="Close queue"><svg class="i lg"><use href="#i-down"/></svg></button>
       <div class="meta"><div class="t">Queue</div><div class="s" id="q-from" style="justify-content:center"></div></div>
@@ -125,6 +125,7 @@
 
   <div id="layers"></div>
   <div id="toast" role="status" aria-live="polite"></div>
+  <div id="np-say" class="sr-only" role="status" aria-live="polite"></div>
 
   <!-- Axdio Debian AMOLED terminal boot overlay (log lines are written by mobile.js as startup really happens) -->
   <div id="axdio-loading-overlay" style="position:fixed;inset:0;background:#000;z-index:999999;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;">
