@@ -1600,6 +1600,26 @@ def api_devices_transfer():
         _dev_queue(user, target_id, {"type": "transfer_playback", "playback": playback, "timestamp": now, "at": now})
     return jsonify({"success": True})
 
+# Playlist folders (the players keep them in preferences.pl_folders): a list of {id, name, items, created}, items being
+# 'playlist:<name>', 'cpl:<id>' or 'spl:<id>'. Kept tidy and bounded here; a playlist is in one folder at most.
+# Subsonic apps don't see folders.
+PL_FOLDERS_MAX, PL_FOLDER_ITEMS_MAX = 200, 2000
+
+def clean_pl_folders(raw):
+    out, seen, ids = [], set(), set()
+    for f in raw if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or len(out) >= PL_FOLDERS_MAX: continue
+        fid, name = str(f.get("id") or "")[:40], str(f.get("name") or "").strip()[:100]
+        if not fid or not name or fid in ids: continue
+        items = []
+        for ck in f.get("items") if isinstance(f.get("items"), list) else []:
+            if isinstance(ck, str) and re.match(r"^(playlist|cpl|spl):.", ck) and len(ck) <= 300 and ck not in seen and len(items) < PL_FOLDER_ITEMS_MAX:
+                seen.add(ck); items.append(ck)
+        created = f.get("created")
+        ids.add(fid)
+        out.append({"id": fid, "name": name, "items": items, "created": int(created) if isinstance(created, (int, float)) and not isinstance(created, bool) else 0})
+    return out
+
 # --- Live library changes: what's changed on one device shows up on the others at once ---
 # Every save of an account (save_users) compares the parts its players show (likes, playlists, settings, history…)
 # with the last save and, when one changed, adds a numbered entry to the account's change list naming what changed
@@ -1721,7 +1741,9 @@ def user_profile_endpoint():
                     drop_avatar_file(u)
                     u["avatar"] = av[:500]
             if "preferences" in data and isinstance(data["preferences"], dict):
-                u.setdefault("preferences", {}).update(data["preferences"])
+                prefs = dict(data["preferences"])
+                if "pl_folders" in prefs: prefs["pl_folders"] = clean_pl_folders(prefs["pl_folders"])
+                u.setdefault("preferences", {}).update(prefs)
             save_users(username)
             return jsonify({"success": True, "display_name": u.get("display_name"), "preferences": u.get("preferences")})
 

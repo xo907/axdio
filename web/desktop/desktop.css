@@ -169,6 +169,16 @@ a { color: inherit; text-decoration: none; }
 .li .spk { color: var(--accent); display: none; }
 .li.ctx-playing .li-t { color: var(--accent); }
 body.is-playing .li.ctx-playing .spk { display: block; }
+/* Playlist folders: a chevron that turns when open; the folder's playlists sit indented under it. */
+.plf-chev { color: var(--text-2); display: inline-flex; transition: transform .15s; }
+.li.plf.open .plf-chev { transform: rotate(90deg); }
+.li.plf:hover .plf-chev { color: var(--text); }
+.li.child { margin-left: 20px; }
+.side-list.drop { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 6px; }
+#side.grid .li.child { margin-left: 0; }
+#side.grid .plf-chev { display: none; }
+#shell.side-min .li.child { margin-left: 0; }
+#shell.side-min .plf-chev { display: none; }
 #side.grid .side-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px; align-content: start; }
 #side.grid .li { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }
 #side.grid .li-art { width: 100%; height: auto; aspect-ratio: 1; }

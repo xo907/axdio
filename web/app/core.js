@@ -1305,7 +1305,7 @@ const Live = {
       const d = await api('/api/user/sync').catch(() => null);
       if (!d || !d.authenticated || !U.token) return;
       const was = { liked: U.likedSet, pl: JSON.stringify(U.playlists), follows: U.follows.join('\n'), saved: U.saved.join('\n'),
-                    ext: [...Src.likes.keys()].join('\n'), hist: U.history[0] && U.history[0].rel_path, name: U.name + '\n' + U.avatar };
+                    ext: [...Src.likes.keys()].join('\n'), plf: JSON.stringify(PlFolders.list()), hist: U.history[0] && U.history[0].rel_path, name: U.name + '\n' + U.avatar };
       applyUser(d); cacheUser();
       const changed = [...was.liked].filter(r => !U.likedSet.has(r)).concat(U.liked.filter(r => !was.liked.has(r)));
       const extChanged = [...Src.likes.keys()].join('\n') !== was.ext;
@@ -1315,6 +1315,7 @@ const Live = {
         if (P.cur != null) refreshLike(P.cur);
         UI.dirty(['liked', 'library'], true); UI.dirty(['home', 'artist', 'profile']);
       }
+      if (JSON.stringify(PlFolders.list()) !== was.plf) UI.dirty(['library', 'plf', 'home'], true);
       if (JSON.stringify(U.playlists) !== was.pl) UI.dirty(['playlist', 'library', 'home', 'profile'], true);
       if (U.follows.join('\n') !== was.follows || U.saved.join('\n') !== was.saved) {
         $$('[data-follow]').forEach(b => { const ar = L.artists[b.dataset.follow]; if (!ar) return; const on = U.follows.includes(ar.key); b.classList.toggle('on', on); b.textContent = on ? 'Following' : 'Follow'; });
@@ -1593,15 +1594,71 @@ function plRename(name, nn) {
   U.playlists = out;
   RECENTS.forEach(r => { if (r.k === 'playlist:' + name) r.k = 'playlist:' + nn; });
   LS.set(K.recents, RECENTS);
+  PlFolders.rekey('playlist:' + name, 'playlist:' + nn);
   pushLibrary();
   UI.dirty(['playlist', 'library', 'home', 'profile'], true);
   return '';
 }
 function plDelete(name) {
   delete U.playlists[name];
+  PlFolders.forget('playlist:' + name);
   pushLibrary();
   UI.dirty(['library', 'home', 'profile', 'playlist'], true);
 }
+/* Playlist folders: groups of playlists in Your Library. They're kept with the account's settings
+   (preferences.pl_folders) so every device shows the same folders; signed out, they stay on this device. A folder
+   holds keys like 'playlist:<name>', 'cpl:<id>' and 'spl:<id>'; a playlist is in one folder at most, and one that's
+   gone is skipped (and dropped on the next save). Subsonic apps don't know folders and keep seeing a flat list.
+   Which folders are open in the sidebar is remembered per device. */
+const PlFolders = {
+  MAX: 200, NAME: 100, OPEN: 'axdio_pl_folders_open', LOCAL: 'axdio_pl_folders',
+  list() {
+    const raw = U.token ? U.prefs && U.prefs.pl_folders : LS.get(this.LOCAL, []);
+    return Array.isArray(raw) ? raw.filter(f => f && typeof f.id === 'string' && typeof f.name === 'string' && Array.isArray(f.items)) : [];
+  },
+  get(id) { return this.list().find(f => f.id === id) || null; },
+  alive(ck) { return /^(playlist|cpl|spl):/.test(ck) && !!itFromKey(ck); },
+  members(f) { return f ? f.items.filter(ck => this.alive(ck)) : []; },
+  of(ck) { return this.list().find(f => f.items.includes(ck)) || null; },
+  inAny() { const s = new Set(); this.list().forEach(f => f.items.forEach(ck => s.add(ck))); return s; },
+  save(list) {
+    list = list.map(f => ({ id: f.id, name: f.name, items: f.items.filter(ck => this.alive(ck)), created: f.created || 0 }));
+    if (U.token) { U.prefs.pl_folders = list; pushPrefs(); } else LS.set(this.LOCAL, list);
+    UI.dirty(['library', 'plf', 'home'], true);
+  },
+  // Returns { id } or { error }.
+  create(name, cks = []) {
+    name = String(name || '').trim().slice(0, this.NAME);
+    if (!name) return { error: 'Give your folder a name' };
+    const list = this.list();
+    if (list.length >= this.MAX) return { error: 'You have the most folders there can be' };
+    const id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    list.forEach(f => { f.items = f.items.filter(ck => !cks.includes(ck)); });
+    list.push({ id, name, items: cks.slice(), created: Math.floor(Date.now() / 1000) });
+    this.save(list); this.setOpen(id, true);
+    return { id };
+  },
+  rename(id, name) {
+    name = String(name || '').trim().slice(0, this.NAME);
+    if (!name) return 'Give your folder a name';
+    const list = this.list(), f = list.find(x => x.id === id); if (!f) return '';
+    f.name = name; this.save(list); return '';
+  },
+  // The folder goes; its playlists go back to Your Library.
+  remove(id) { this.save(this.list().filter(f => f.id !== id)); },
+  // Puts a playlist in a folder (or, with no folder, back in Your Library).
+  move(ck, id) {
+    const list = this.list();
+    list.forEach(f => { f.items = f.items.filter(x => x !== ck); });
+    const f = id && list.find(x => x.id === id); if (f) f.items.push(ck);
+    this.save(list);
+  },
+  forget(ck) { if (this.of(ck)) this.move(ck, null); },
+  rekey(a, b) { const list = this.list(), f = list.find(x => x.items.includes(a)); if (!f) return; f.items = f.items.map(x => (x === a ? b : x)); this.save(list); },
+  isOpen(id) { return (LS.get(this.OPEN, []) || []).includes(id); },
+  setOpen(id, on) { const s = new Set(LS.get(this.OPEN, []) || []); if (on) s.add(id); else s.delete(id); LS.set(this.OPEN, [...s].filter(x => this.get(x))); },
+  ids(id) { return uniq(this.members(this.get(id)).flatMap(ck => { const it = itFromKey(ck); return it ? itemIds(it.k, it.id) : []; })); },
+};
 /* Playlist import and export. Import: a playlist file from another app (M3U/M3U8, CSV such as a Spotify export,
    XSPF, or lines of "Artist - Title") goes to the server, which says which library song each line is; the player
    shows what was found and saves it as a normal playlist. Export: any list of songs as M3U8 or CSV. */
@@ -1729,6 +1786,7 @@ const Collab = {
     const p = await this.create(name, (U.playlists[name] || []).slice(), collaborators);
     RECENTS.forEach(r => { if (r.k === 'playlist:' + name) r.k = 'cpl:' + p.id; });
     LS.set(K.recents, RECENTS);
+    PlFolders.rekey('playlist:' + name, 'cpl:' + p.id);
     plDelete(name);
     return p;
   },
@@ -3862,6 +3920,10 @@ function itCollab(p) {
   return { k: 'cpl', id: p.id, title: p.name, sub: `Playlist • ${others ? `You + ${count(others, 'other')}` : 'Collaborative'} • ${count(rels.length, 'song')}`,
     cover: plCover(rels), ck: 'cpl:' + p.id, ts: 0, collab: true };
 }
+function itPlFolder(f) {
+  const n = PlFolders.members(f).length;
+  return { k: 'plf', id: f.id, title: f.name, sub: `Folder • ${count(n, 'playlist')}`, cover: `<div class="cover-glyph">${ic('folder')}</div>`, ck: 'plf:' + f.id, ts: f.created || 0, folder: true };
+}
 function itSmart(p) {
   return { k: 'spl', id: p.id, title: p.name, sub: `Smart playlist • ${count(p.rels.length, 'song')}`, cover: Smart.cover(p), ck: 'spl:' + p.id, ts: (p.created || 0), smart: true };
 }
@@ -3887,6 +3949,7 @@ function itFromKey(k) {
   if (kind === 'playlist') return U.playlists[ref] ? itPlaylist(ref) : null;
   if (kind === 'cpl') { const p = Collab.get(ref); return p ? itCollab(p) : null; }
   if (kind === 'spl') { const p = Smart.get(ref); return p ? itSmart(p) : null; }
+  if (kind === 'plf') { const f = PlFolders.get(ref); return f ? itPlFolder(f) : null; }
   if (kind === 'mix') { const m = getMix(ref); return m ? itMix(m) : null; }
   if (kind === 'liked') return U.liked.length ? itLiked() : null;
   if (kind === 'downloads') return Off.set.size ? itDownloads() : null;
@@ -3908,6 +3971,7 @@ function itemIds(k, id) {
   if (k === 'playlist') return (U.playlists[id] || []).map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'cpl') return Collab.ids(id);
   if (k === 'spl') return Smart.ids(id);
+  if (k === 'plf') return PlFolders.ids(id);
   if (k === 'mix') { const m = getMix(id); return m ? m.ids.filter(x => L.tracks[x]) : []; }
   if (k === 'liked') return U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
   if (k === 'downloads') return [...Off.set].map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
@@ -3927,6 +3991,7 @@ function itemCtx(k, id) {
   if (k === 'artist') { const ar = L.artists[+id]; return makeCtx('artist', ar.key, ar.name, ids, 'artist:' + ar.key); }
   if (k === 'playlist') return makeCtx('playlist', id, id, ids, 'playlist:' + id);
   if (k === 'cpl') { const p = Collab.get(id); return makeCtx('playlist', 'cpl:' + id, p ? p.name : 'Playlist', ids, 'cpl:' + id); }
+  if (k === 'plf') { const f = PlFolders.get(id); return makeCtx('list', 'plf:' + id, f ? f.name : 'Folder', ids, 'plf:' + id); }
   if (k === 'spl') { const p = Smart.get(id); return makeCtx('playlist', 'spl:' + id, p ? p.name : 'Smart playlist', ids, 'spl:' + id); }
   if (k === 'mix') { const m = getMix(id); return makeCtx('mix', m.id, m.name, ids, 'mix:' + m.id); }
   if (k === 'liked') return makeCtx('liked', '', 'Liked Songs', ids, 'liked');
@@ -4127,7 +4192,15 @@ function libItems(filter, q, sort = 'recent') {
     Smart.list.filter(p => p.rels.some(r => Off.set.has(r))).forEach(p => add(itSmart(p)));
     albums.forEach(id => add(itAlbum(L.albums[id])));
   }
-  let list = out;
+  let list = out.filter(it => it.k !== 'plf');
+  // Playlists in a folder show inside it; folders come right after the pinned items, A to Z.
+  let folders = [];
+  if (!filter || filter === 'playlists') {
+    const inF = PlFolders.inAny();
+    if (!q) list = list.filter(it => !inF.has(it.ck));
+    folders = PlFolders.list().map(itPlFolder).sort((a, b) => collator.compare(a.title, b.title));
+    if (q) { const nq = norm(q); folders = folders.filter(it => norm(it.title).includes(nq)); }
+  }
   if (q) { const nq = norm(q); list = list.filter(it => norm(it.title + ' ' + it.sub).includes(nq)); }
   const pinned = list.filter(it => it.pinned), rest = list.filter(it => !it.pinned);
   const fav = it => (it.k === 'artist' && U.follows.includes(L.artists[it.id].key)) || (it.k === 'album' && U.saved.includes(L.albums[it.id].key));
@@ -4135,7 +4208,16 @@ function libItems(filter, q, sort = 'recent') {
   else if (sort === 'added') rest.sort((a, b) => (b.ts || recentTs(b.ck) / 1000) - (a.ts || recentTs(a.ck) / 1000));
   else if (filter === 'artists' || filter === 'albums') rest.sort((a, b) => (recentTs(b.ck) - recentTs(a.ck)) || (fav(b) - fav(a)));
   else rest.sort((a, b) => (recentTs(b.ck) - recentTs(a.ck)) || (fav(b) - fav(a)));
-  return pinned.concat(rest);
+  return pinned.concat(folders, rest);
+}
+// The library list with each open folder's playlists right after it (marked .child), for the sidebar.
+function libWithFolders(items) {
+  const out = [];
+  for (const it of items) {
+    out.push(it);
+    if (it.k === 'plf' && PlFolders.isOpen(it.id)) PlFolders.members(PlFolders.get(it.id)).forEach(ck => { const c = itFromKey(ck); if (c) out.push(Object.assign(c, { child: it.id })); });
+  }
+  return out;
 }
 const emptyHtml = (icon, title, text, btn = '') => `<div class="empty">${ic(icon)}<h2>${esc(title)}</h2><p>${esc(text)}</p>${btn}</div>`;
 const COMP_RE = /\b(dj mix|mixed|compilation|vol(ume)?\.?\s*\d|best of|greatest hits|anthology|edition \d)/i;
@@ -4590,7 +4672,7 @@ window.AX = {
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, pushLibrary, pushPrefs, Collab, Live,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
@@ -4598,7 +4680,7 @@ window.AX = {
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
-  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   boot,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release

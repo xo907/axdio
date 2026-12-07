@@ -537,6 +537,24 @@ class TestAvatars(Base):
         self.assertEqual(self.c.get(url2).status_code, 404)
         self.assertEqual(server.users_data["ivy"]["avatar"], "")
 
+    def test_playlist_folders_kept_tidy(self):
+        self.register("fay")
+        h = {"X-Auth-Token": self.token("fay")}
+        raw = [{"id": "f1", "name": "  Road  ", "items": ["playlist:Drive", "cpl:abc", "playlist:Drive", "bogus", 5], "created": 1700000000},
+               {"id": "f2", "name": "Work", "items": ["playlist:Drive", "spl:s1"]},          # Drive is in f1 already
+               {"id": "f1", "name": "Same id"}, {"id": "", "name": "No id"}, {"id": "f3", "name": " "}, "junk"]
+        r = self.c.post("/api/user/profile", json={"preferences": {"pl_folders": raw, "theme_accent": "#123456"}}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        got = self.c.get("/api/user/sync", headers=h).get_json()["preferences"]
+        self.assertEqual(got["pl_folders"], [{"id": "f1", "name": "Road", "items": ["playlist:Drive", "cpl:abc"], "created": 1700000000},
+                                             {"id": "f2", "name": "Work", "items": ["spl:s1"], "created": 0}])
+        self.assertEqual(got["theme_accent"], "#123456")
+        many = [{"id": "x%d" % i, "name": "F%d" % i, "items": []} for i in range(server.PL_FOLDERS_MAX + 5)]
+        self.c.post("/api/user/profile", json={"preferences": {"pl_folders": many}}, headers=h)
+        self.assertEqual(len(server.users_data["fay"]["preferences"]["pl_folders"]), server.PL_FOLDERS_MAX)
+        self.c.post("/api/user/profile", json={"preferences": {"pl_folders": "nope"}}, headers=h)
+        self.assertEqual(server.users_data["fay"]["preferences"]["pl_folders"], [])
+
     def test_turned_off(self):
         self.register("jay")
         h = {"X-Auth-Token": self.token("jay")}

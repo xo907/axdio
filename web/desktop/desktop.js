@@ -16,14 +16,14 @@ const {
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, PlIO,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, stageTrack,
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
-  avatarHtml, libItems, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   Src, isLiked, relYear, relDate, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen,
   REDUCED, smooth, holdFocus,
 } = window.AX;
@@ -112,6 +112,7 @@ function openItem(k, id) {
   else if (k === 'playlist') go('playlist', { name: id });
   else if (k === 'cpl') go('cpl', { id });
   else if (k === 'spl') go('spl', { id });
+  else if (k === 'plf') { PlFolders.setOpen(id, !PlFolders.isOpen(id)); drawSideList(); }
   else if (k === 'mix') go('mix', { id });
   else if (k === 'liked') go('liked');
   else if (k === 'downloads') go('downloads');
@@ -1170,7 +1171,7 @@ function removeSelected(name, cpl) {
 const SIDE = { f: S.sideFilter || '', q: '', find: false };
 const SIDE_MIN_W = 280;   // narrowest expanded library where the header and compact chips still fit on one line
 const SORTS = { recent: 'Recents', added: 'Recently added', alpha: 'Alphabetical' };
-const liHtml = it => `<div class="li${it.circle ? ' circle' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${openAttrs(it)} draggable="true"${S.sideMin ? ` data-tip="${esc(it.title)}"` : ''}><div class="li-art">${it.cover}</div><div class="li-meta"><div class="li-t">${esc(it.title)}</div><div class="li-s">${it.pinned ? `<span class="pin">${ic('pin')}</span>` : ''}<span class="ell">${esc(it.sub)}</span></div></div><span class="spk">${ic('volume', 'sm')}</span></div>`;
+const liHtml = it => `<div class="li${it.circle ? ' circle' : ''}${it.folder ? ' plf' + (PlFolders.isOpen(it.id) ? ' open' : '') : ''}${it.child ? ' child' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${openAttrs(it)} draggable="true"${S.sideMin ? ` data-tip="${esc(it.title)}"` : ''}><div class="li-art">${it.cover}</div><div class="li-meta"><div class="li-t">${esc(it.title)}</div><div class="li-s">${it.pinned ? `<span class="pin">${ic('pin')}</span>` : ''}<span class="ell">${esc(it.sub)}</span></div></div>${it.folder ? `<span class="plf-chev" aria-hidden="true">${ic('chevron-right', 'sm')}</span>` : `<span class="spk">${ic('volume', 'sm')}</span>`}</div>`;
 const SIDE_TABS = [['playlists', 'Playlists'], ['artists', 'Artists'], ['albums', 'Albums'], ['downloaded', 'Downloads']];
 function renderSide() {
   const side = byId('side'), min = S.sideMin;
@@ -1218,7 +1219,7 @@ function drawSideList() {
   const box = byId('side-list'); if (!box) return;
   if (sideDispose) { sideDispose(); sideDispose = null; }
   if (!L.ready) { box.innerHTML = '<div class="li"><div class="li-art sk"></div><div class="li-meta"><div class="sk" style="height:14px;width:60%"></div></div></div>'.repeat(6); return; }
-  const items = libItems(SIDE.f, SIDE.q, S.libSort);
+  const items = libWithFolders(libItems(SIDE.f, SIDE.q, S.libSort));
   box.innerHTML = '';
   if (!items.length) { box.innerHTML = `<div class="side-empty"><b>${SIDE.q ? 'No matches' : 'Nothing here yet'}</b><p>${SIDE.q ? 'Try a different search.' : 'Save albums, follow artists and make playlists to fill this up.'}</p></div>`; return; }
   sideDispose = chunkRender(box, box, items.length, i => liHtml(items[i]), 80);
@@ -1704,6 +1705,32 @@ function playlistSub(ids) {
     ...collabs.map(p => ({ label: p.name, icon: hasC(p) ? 'check' : 'people', on: hasC(p), filterable: true, act: () => { if (hasC(p)) toast(`Already in ${p.name}`); else { Collab.add(p.id, ids); toast(`Added to ${p.name}`); } } })),
   ];
 }
+// Playlist folders: put a playlist in a folder (or take it out), make, rename and delete folders.
+function folderItem(ck) {
+  const cur = PlFolders.of(ck), list = PlFolders.list().slice().sort((a, b) => collator.compare(a.name, b.name));
+  return { label: 'Move to folder', icon: 'folder', sub: () => [
+    list.length > 6 ? { find: 'Find a folder' } : null,
+    { label: 'New folder', icon: 'plus', act: () => createFolderDlg([ck]) },
+    cur ? { label: 'Remove from folder', icon: 'close', act: () => { PlFolders.move(ck, null); toast(`Removed from ${cur.name}`); } } : null,
+    list.length ? { sep: true } : null,
+    ...list.map(f => ({ label: f.name, icon: cur && cur.id === f.id ? 'check' : 'folder', on: !!cur && cur.id === f.id, filterable: true, act: () => { if (cur && cur.id === f.id) return; PlFolders.move(ck, f.id); toast(`Moved to ${f.name}`); } }))] };
+}
+async function createFolderDlg(cks = []) {
+  const name = await promptDlg({ title: 'Create folder', value: 'New Folder', ok: 'Create' });
+  if (!name) return;
+  const r = PlFolders.create(name, cks);
+  toast(r.error || (cks.length ? `Moved to ${name.trim()}` : `Created ${name.trim()}`));
+}
+async function renameFolderDlg(f) {
+  const name = await promptDlg({ title: 'Rename folder', value: f.name, ok: 'Save' });
+  if (name == null) return;
+  const err = PlFolders.rename(f.id, name); if (err) toast(err);
+}
+async function deleteFolderDlg(f) {
+  const n = PlFolders.members(f).length;
+  if (!(await confirmDlg({ title: 'Delete folder?', text: n ? `${f.name} will be deleted on all your devices. Its ${count(n, 'playlist')} go back to Your Library.` : `${f.name} will be deleted on all your devices.`, ok: 'Delete', danger: true }))) return;
+  PlFolders.remove(f.id); toast(`Deleted ${f.name}`);
+}
 // Export a list of songs as a playlist file other apps (and Axdio's import) read.
 const exportItem = (ids, name) => (PlIO.rows(ids).length ? { label: 'Export playlist', icon: 'share', sub: () => [
   { label: 'M3U8 file', note: 'Music players', act: () => PlIO.m3u(name, ids) }, { label: 'CSV file', note: 'Spreadsheets', act: () => PlIO.csv(name, ids) }] } : null);
@@ -1789,9 +1816,10 @@ function itemMenu(k, id) {
       { label: 'Discography', icon: 'album', act: () => go('discog', { key: ar.key }) }, { sep: true }, { feat: 'sharing', label: 'Copy artist link', icon: 'copy', act: () => share(ar.name, ar.name, artistLink(ar)) },
       chatOn() ? { label: 'Send to a friend', icon: 'send', act: () => sendToDialog(attachArtist(ar)) } : null];
   }
-  if (k === 'playlist') return [...head, dlItem(ids, id), exportItem(ids, id), { sep: true }, { label: 'Edit details', icon: 'edit', act: () => renamePlaylistDlg(id) }, collabOn() ? { label: 'Invite collaborators', icon: 'person-add', act: () => inviteDialog({ personal: id }) } : null, { label: 'Delete', icon: 'trash', danger: true, act: () => deletePlaylistDlg(id) }];
-  if (k === 'cpl') { const pl = Collab.get(id); return pl ? [...head, dlItem(ids, pl.name), exportItem(ids, pl.name), { sep: true }, ...cplMenu(pl)] : []; }
-  if (k === 'spl') { const pl = Smart.get(id); return pl ? [...head, dlItem(ids, pl.name), exportItem(ids, pl.name), { sep: true }, ...splMenu(pl, ids)] : []; }
+  if (k === 'plf') { const f = PlFolders.get(id); return f ? [...head, { sep: true }, { label: PlFolders.isOpen(id) ? 'Close folder' : 'Open folder', icon: 'folder', act: () => openItem('plf', id) }, { label: 'Rename', icon: 'edit', act: () => renameFolderDlg(f) }, { label: 'Delete folder', icon: 'trash', danger: true, act: () => deleteFolderDlg(f) }] : []; }
+  if (k === 'playlist') return [...head, dlItem(ids, id), exportItem(ids, id), folderItem('playlist:' + id), { sep: true }, { label: 'Edit details', icon: 'edit', act: () => renamePlaylistDlg(id) }, collabOn() ? { label: 'Invite collaborators', icon: 'person-add', act: () => inviteDialog({ personal: id }) } : null, { label: 'Delete', icon: 'trash', danger: true, act: () => deletePlaylistDlg(id) }];
+  if (k === 'cpl') { const pl = Collab.get(id); return pl ? [...head, dlItem(ids, pl.name), exportItem(ids, pl.name), folderItem('cpl:' + id), { sep: true }, ...cplMenu(pl)] : []; }
+  if (k === 'spl') { const pl = Smart.get(id); return pl ? [...head, dlItem(ids, pl.name), exportItem(ids, pl.name), folderItem('spl:' + id), { sep: true }, ...splMenu(pl, ids)] : []; }
   if (k === 'mix') { const m = getMix(id); return m ? [...head, { label: 'Save as playlist', icon: 'add', act: () => createPlaylistDlg(ids, m.name) }, dlItem(ids, m.name)] : []; }
   if (k === 'liked' || k === 'downloads') return [...head, k === 'liked' ? dlItem(ids, 'Liked Songs') : null, k === 'liked' ? exportItem(ids, 'Liked Songs') : null];
   if (k === 'track') return trackMenu([+id]);
@@ -2144,7 +2172,7 @@ document.addEventListener('mouseout', e => { const t = e.target.closest('[data-t
 document.addEventListener('mousedown', hideTip, true);
 
 // Drag songs (or whole albums/playlists) onto a playlist, Liked Songs, the queue, or within a playlist.
-const DRAG = { ids: null, from: null };
+const DRAG = { ids: null, from: null, ck: null };
 document.addEventListener('dragstart', e => {
   const row = e.target.closest && e.target.closest('.tr[data-t]');
   const item = !row && e.target.closest && e.target.closest('[draggable][data-k]');
@@ -2155,21 +2183,24 @@ document.addEventListener('dragstart', e => {
     ids = SEL.ids();
     DRAG.from = tt.dataset.pl || tt.dataset.cpl ? { pl: tt.dataset.pl, cpl: tt.dataset.cpl, tt, idx: [...SEL.set].sort((a, b) => a - b) } : null;
     $$('.tr.sel').forEach(r => r.classList.add('dragging-src'));
-  } else if (item) { ids = itemIds(item.dataset.k, item.dataset.id); DRAG.from = null; }
+  } else if (item) { ids = itemIds(item.dataset.k, item.dataset.id); DRAG.from = null; DRAG.ck = ['playlist', 'cpl', 'spl'].includes(item.dataset.k) ? item.dataset.ck : null; }
   else return;
-  if (!ids.length) { e.preventDefault(); return; }
+  if (!ids.length && !DRAG.ck) { e.preventDefault(); return; }
   DRAG.ids = ids;
   e.dataTransfer.effectAllowed = 'copyMove';
   e.dataTransfer.setData('text/plain', ids.slice(0, 50).map(id => `${L.tracks[id].title} — ${L.tracks[id].artist}`).join('\n'));
   const ghost = byId('drag-ghost');
-  ghost.textContent = ids.length === 1 ? L.tracks[ids[0]].title : count(ids.length, 'song');
+  ghost.textContent = DRAG.ck ? item.querySelector('.li-t, .card-t').textContent : ids.length === 1 ? L.tracks[ids[0]].title : count(ids.length, 'song');
   e.dataTransfer.setDragImage(ghost, -12, -8);
   hideTip();
 });
-document.addEventListener('dragend', () => { DRAG.ids = null; DRAG.from = null; clearDropMarks(); $$('.dragging-src').forEach(n => n.classList.remove('dragging-src')); });
+document.addEventListener('dragend', () => { DRAG.ids = null; DRAG.from = null; DRAG.ck = null; clearDropMarks(); $$('.dragging-src').forEach(n => n.classList.remove('dragging-src')); });
 const clearDropMarks = () => $$('.drop, .drop-above, .drop-below, .rp-drop').forEach(n => n.classList.remove('drop', 'drop-above', 'drop-below', 'rp-drop'));
 function dropTarget(target, y) {
   const li = target.closest('.li[data-k], .card[data-k]');
+  // A playlist dragged onto a folder goes in it; onto the library's empty space, out of its folder.
+  if (DRAG.ck && li && li.dataset.k === 'plf') return { kind: 'plf', el: li, name: li.dataset.id };
+  if (DRAG.ck && !li && target.closest('#side-list') && PlFolders.of(DRAG.ck)) return { kind: 'unfolder', el: byId('side-list') };
   if (li && ['playlist', 'cpl', 'liked', 'downloads'].includes(li.dataset.k)) return { kind: li.dataset.k, el: li, name: li.dataset.id };
   if (target.closest('#right') && RP.mode === 'queue') return { kind: 'queue', el: byId('rp-body') };
   const row = target.closest('.tr'), tt = row && row.closest('.tt[data-pl], .tt[data-cpl]');
@@ -2191,7 +2222,9 @@ document.addEventListener('drop', e => {
   clearDropMarks();
   if (!t) return;
   e.preventDefault();
-  if (t.kind === 'playlist') { const n = addToPlaylist(t.name, ids); toast(n ? `Added ${n === 1 ? '1 song' : count(n, 'song')} to ${t.name}` : `Already in ${t.name}`); }
+  if (t.kind === 'plf') { const f = PlFolders.get(t.name), cur = PlFolders.of(DRAG.ck); if (f && !(cur && cur.id === f.id)) { PlFolders.move(DRAG.ck, f.id); toast(`Moved to ${f.name}`); } }
+  else if (t.kind === 'unfolder') { const cur = PlFolders.of(DRAG.ck); PlFolders.move(DRAG.ck, null); if (cur) toast(`Removed from ${cur.name}`); }
+  else if (t.kind === 'playlist') { const n = addToPlaylist(t.name, ids); toast(n ? `Added ${n === 1 ? '1 song' : count(n, 'song')} to ${t.name}` : `Already in ${t.name}`); }
   else if (t.kind === 'cpl') { const pl = Collab.get(t.name), n = Collab.add(t.name, ids); toast(n ? `Added ${n === 1 ? '1 song' : count(n, 'song')} to ${pl ? pl.name : 'the playlist'}` : 'Already there'); }
   else if (t.kind === 'liked') setLikedMany(ids, true);
   else if (t.kind === 'downloads') { const n = Off.enqueue(ids.map(id => L.tracks[id].rel)); toast(n ? `Downloading ${count(n, 'song')}` : 'Already downloaded'); }
@@ -2864,6 +2897,7 @@ const ACT = {
     Smart.on() ? { label: 'Smart playlist', icon: 'tune', note: 'Fills itself from rules you choose', act: () => smartDialog() } : null,
     Radio.on() && (Radio.canAdd || Radio.canShare) ? { label: 'Radio station', icon: 'radio', note: 'Add an internet radio station', act: () => radioDialog() } : null,
     collabOn() ? { label: 'Collaborative playlist', icon: 'people', act: () => newCollabDialog() } : null,
+    { label: 'Playlist folder', icon: 'folder', note: 'Group your playlists', act: () => createFolderDlg() },
     { label: 'Import playlist', icon: 'arrow-dn', note: 'From a file another app saved', act: () => importPlaylistDlg() },
     (P.cur != null) ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(uniq([P.cur, ...P.queue, ...upcoming(100).map(u => u.id)]), 'My queue') } : null]),
   'me-menu': b => menuAt(b, U.token
