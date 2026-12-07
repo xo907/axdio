@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xo.axdio.data.Track
+import com.xo.axdio.playback.DlState
 import com.xo.axdio.ui.AppState
 import com.xo.axdio.ui.LocalApp
 import com.xo.axdio.ui.components.AlbumShelf
@@ -206,8 +207,12 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
         coverRel = if (kind == Collection.PLAYLIST) tracks.firstOrNull()?.rel else null,
         coverIcon = when (kind) { Collection.LIKED -> Icons.Rounded.Favorite; Collection.HISTORY -> Icons.Rounded.History; Collection.DOWNLOADS -> Icons.Rounded.DownloadForOffline; else -> Icons.AutoMirrored.Rounded.QueueMusic },
         header = {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val used = if (kind == Collection.DOWNLOADS) remember(dl) { app.downloads.bytesUsed() } else 0L
             Meta(listOfNotNull(if (kind == Collection.PLAYLIST) "Playlist" else null, plural(tracks.size, "song"),
-                tracks.takeIf { it.isNotEmpty() }?.let { fmtTotal(it.sumOf { t -> t.durationSec }) }).joinToString(" · "))
+                tracks.takeIf { it.isNotEmpty() }?.let { fmtTotal(it.sumOf { t -> t.durationSec }) },
+                if (used > 0) android.text.format.Formatter.formatShortFileSize(ctx, used) else null).joinToString(" · "))
+            if (kind == Collection.DOWNLOADS) DownloadStatus(rels, dl)
             Spacer(Modifier.height(8.dp))
             if (tracks.isNotEmpty()) PlayButtons({ app.play(tracks) }, { app.shuffle(tracks) }) {
                 if (kind != Collection.HISTORY) DownloadAllButton(tracks)
@@ -247,6 +252,33 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
         confirmButton = { TextButton(onClick = { delete = false; app.nav.popBackStack(); app.repo.deletePlaylist(name); app.repo.toast("Deleted $name") }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { delete = false }) { Text("Cancel", color = TextMid) } },
     )
+}
+
+/** On the Downloads screen: what's still on its way or failed, with Retry and Cancel. Hidden when everything is saved. */
+@Composable
+private fun DownloadStatus(rels: List<String>, dl: Map<String, DlState>) {
+    val app = LocalApp.current
+    val failed = rels.filter { dl[it] == DlState.Failed }
+    val pending = rels.filter { dl[it] == DlState.Queued || dl[it] is DlState.Running }
+    if (failed.isEmpty() && pending.isEmpty()) return
+    val online by app.downloads.online.collectAsState()
+    val waitWifi = pending.isNotEmpty() && app.repo.prefs.downloadWifiOnly && !app.downloads.onWifi()
+    val running = pending.count { dl[it] is DlState.Running }
+    val line = listOfNotNull(
+        when {
+            pending.isEmpty() -> null
+            !online -> "${plural(pending.size, "song")} waiting for a connection"
+            waitWifi -> "${plural(pending.size, "song")} waiting for Wi-Fi"
+            running > 0 -> "Downloading ${plural(pending.size, "song")}"
+            else -> "${plural(pending.size, "song")} waiting"
+        },
+        if (failed.isNotEmpty()) "${failed.size} failed" else null,
+    ).joinToString(" · ")
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(line, style = MaterialTheme.typography.bodySmall, color = TextMid, modifier = Modifier.weight(1f))
+        if (failed.isNotEmpty()) TextButton(onClick = { app.downloads.download(failed); app.repo.toast("Trying ${plural(failed.size, "song")} again") }) { Text("Retry") }
+        if (pending.isNotEmpty()) TextButton(onClick = { app.downloads.remove(pending); app.repo.toast("Download cancelled") }) { Text("Cancel", color = TextMid) }
+    }
 }
 
 /** A colourful square tile for Liked Songs and History, used in the library and on Home. */
