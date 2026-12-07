@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.41.0
 
 - **Add Axdio to your iPhone's or iPad's Home Screen, step by step.** The first time you open the player in Safari on an iPhone or iPad, a short guide shows how: tap Share (with a picture of the button, and where to find it on an iPhone, an iPad, or in Chrome and other browsers), choose **Add to Home Screen**, tap **Add**. It comes up by itself once; after that it's under **How** on the Home banner, in Settings, and behind **Install app** on an iPad. In a browser inside another app (Instagram and the like), it says to open the page in Safari first.
 - The Home Screen icon is now a proper square Axdio icon on iPhones and iPads (before, without an uploaded app icon, iOS used a screenshot of the page). An uploaded app icon still replaces it, and so does an uploaded favicon if it's a PNG big enough for a Home Screen.
