@@ -6518,7 +6518,7 @@ def _sid(prefix, text):
 
 def ss_library():
     """ID maps for the API, rebuilt whenever the library index changes."""
-    if _SS["version"] == library_version: return _SS
+    if _SS["version"] == library_version and _SS.get("tree") is cached_prebuilt_tree: return _SS
     with library_cache_lock:
         tree, version = cached_prebuilt_tree, library_version
     artists, albums, songs, by_rel = {}, {}, {}, {}
@@ -6541,7 +6541,7 @@ def ss_library():
             if alid not in albums:
                 albums[alid] = al
                 ar["albums"].append(alid)
-    _SS.update(version=version, artists=artists, albums=albums, songs=songs, by_rel=by_rel)
+    _SS.update(version=version, tree=tree, artists=artists, albums=albums, songs=songs, by_rel=by_rel)
     return _SS
 
 @functools.lru_cache(maxsize=65536)
