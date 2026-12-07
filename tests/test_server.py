@@ -4221,6 +4221,18 @@ class TestSmartPlaylists(Social):
         self.assertEqual(r.status_code, 200, r.get_json())
         return r.get_json()["rels"]
 
+    def test_standard_genre_suggestions(self):
+        d = self.c.get("/api/smart-playlists", headers=self.h).get_json()
+        self.assertIn("Jazz", d["genres"])
+        more = d["more_genres"]
+        self.assertGreater(len(more), 400)
+        for g in ("Shoegaze", "Phonk", "UK Drill", "Hyperpop", "Midwest Emo", "Lo-Fi", "Synthwave", "Darkwave"): self.assertIn(g, more)
+        keys = [server._smart_words(g) for g in more]
+        self.assertEqual(len(keys), len(set(keys)))                    # each spelling once
+        self.assertNotIn("jazz", keys); self.assertNotIn("soul", keys)  # the library's own genres are not repeated
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(self.rels({"f": "genre", "op": "is", "v": "Shoegaze"}), [])   # a genre the library lacks is fine
+
     def test_genre_tags_are_read(self):
         d = TMP / "genre-test"; d.mkdir(exist_ok=True)
         f = d / "g.flac"

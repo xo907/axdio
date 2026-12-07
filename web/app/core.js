@@ -1494,14 +1494,14 @@ function smartSummary(p) {
   return s;
 }
 const Smart = {
-  list: [], byId: new Map(), genres: [], ext: [],
+  list: [], byId: new Map(), genres: [], more: [], ext: [],
   set(arr, quiet) {
     this.list = Array.isArray(arr) ? arr : [];
     this.byId = new Map(this.list.map(p => [p.id, p]));
-    if (U.token) LS.set(K.smart, { list: this.list, genres: this.genres, ext: this.ext });
+    if (U.token) LS.set(K.smart, { list: this.list, genres: this.genres, more: this.more, ext: this.ext });
     if (!quiet) UI.dirty(['library', 'spl', 'home', 'profile'], true);
   },
-  loadCached() { const c = U.token ? LS.get(K.smart, {}) : {}; this.genres = c.genres || []; this.ext = c.ext || []; this.set(c.list || [], true); },
+  loadCached() { const c = U.token ? LS.get(K.smart, {}) : {}; this.genres = c.genres || []; this.more = c.more || []; this.ext = c.ext || []; this.set(c.list || [], true); },
   on() { return !!U.token && feat('smartpl'); },
   at: 0,
   // Plays and likes move smart playlists: opening one catches up when the last look is more than a few seconds old.
@@ -1511,7 +1511,7 @@ const Smart = {
     this.at = now();
     try {
       const d = await api('/api/smart-playlists');
-      this.genres = d.genres || []; this.ext = d.external || [];
+      this.genres = d.genres || []; this.more = d.more_genres || []; this.ext = d.external || [];
       const before = JSON.stringify(this.list), after = d.playlists || [];
       if (JSON.stringify(after) !== before) this.set(after);
     } catch (e) { /* offline: keep the cached copy */ }
@@ -1549,7 +1549,7 @@ function smartForm(p) {
     <div class="smart-row2"><label><span class="lbl">Order</span><select class="field" id="sp-sort">${opt(SMART_SORTS, d.sort)}</select></label>
     <label><span class="lbl">Most songs</span><input class="field" id="sp-limit" type="number" min="0" max="5000" inputmode="numeric" value="${d.limit || ''}" placeholder="No limit"></label></div>
     ${Smart.ext.length ? `<label class="smart-ext"><input type="checkbox" id="sp-ext"${d.ext === false ? '' : ' checked'}><span><b>Include External music</b><small>Songs from ${esc(Smart.ext.join(' and '))} that match, also ones that aren't in the library yet</small></span></label>` : ''}
-    <datalist id="sp-genres">${Smart.genres.slice(0, 300).map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+    <datalist id="sp-genres">${Smart.genres.slice(0, 300).concat(Smart.more).map(g => `<option value="${esc(g)}">`).join('')}</datalist>
     <div class="smart-count" id="sp-count" aria-live="polite"></div><div class="form-err" id="sp-err" role="alert"></div></div>`;
 }
 function smartRuleRow(r) {

@@ -15178,8 +15178,9 @@ def smart_get(username, pid):
 def smart_playlists_api():
     u = _me()
     if request.method == "GET":
-        return jsonify({"playlists": [smart_view(u, p) for p in smart_list(u)], "genres": smart_genres(),
-                        "external": [s["name"] for s in smart_ext_sources()]})
+        genres = smart_genres()
+        return jsonify({"playlists": [smart_view(u, p) for p in smart_list(u)], "genres": genres,
+                        "more_genres": smart_genre_list(genres), "external": [s["name"] for s in smart_ext_sources()]})
     pl, err = smart_clean(request.get_json(silent=True))
     if err: return jsonify({"error": err}), 400
     with users_lock:
@@ -15219,6 +15220,76 @@ def smart_playlist_api(pid):
         save_users(u)
     return jsonify(smart_view(u, new))
 
+# A standard list of genres and styles (MusicBrainz/Discogs-like) for the rule editor's suggestions, so a genre rule can
+# be written for music the library doesn't have tagged yet (External music, a future album). Free text still works.
+SMART_GENRE_LIST = tuple(g.strip() for g in """
+Rock, Alternative Rock, Indie Rock, Hard Rock, Classic Rock, Soft Rock, Prog Rock, Progressive Rock, Psychedelic Rock,
+Garage Rock, Post-Rock, Math Rock, Noise Rock, Art Rock, Glam Rock, Southern Rock, Blues Rock, Folk Rock, Country Rock,
+Stoner Rock, Space Rock, Krautrock, Surf Rock, Rockabilly, Heartland Rock, Arena Rock, Grunge, Post-Grunge, Britpop,
+Shoegaze, Dream Pop, Slowcore, Sadcore, Jangle Pop, Power Pop, Indie Pop, Twee Pop, Indie Folk, Lo-Fi Indie, Madchester,
+Punk, Punk Rock, Pop Punk, Skate Punk, Hardcore, Hardcore Punk, Post-Hardcore, Melodic Hardcore, Post-Punk,
+Post-Punk Revival, Gothic Rock, Deathrock, Darkwave, Coldwave, Minimal Wave, New Wave, No Wave, Ska, Ska Punk,
+Two Tone, Emo, Midwest Emo, Screamo, Emo Rap, Emocore, Folk Punk, Celtic Punk, Street Punk, Oi!, Crust Punk, Riot Grrrl,
+Metal, Heavy Metal, Thrash Metal, Death Metal, Melodic Death Metal, Black Metal, Atmospheric Black Metal, Doom Metal,
+Sludge Metal, Stoner Metal, Power Metal, Speed Metal, Symphonic Metal, Gothic Metal, Folk Metal, Viking Metal,
+Progressive Metal, Djent, Nu Metal, Alternative Metal, Metalcore, Deathcore, Mathcore, Grindcore, Industrial Metal,
+Post-Metal, Groove Metal, Glam Metal, Drone Metal, Blackgaze, Rap Metal, Funk Metal,
+Pop, Dance Pop, Electropop, Synth-Pop, Teen Pop, Art Pop, Chamber Pop, Baroque Pop, Sophisti-Pop, Bubblegum Pop,
+Hyperpop, Bedroom Pop, Indie Electronic, Chillwave, Vaporwave, Future Funk, City Pop, J-Pop, K-Pop, C-Pop, Mandopop,
+Cantopop, Europop, Eurodance, Italo Disco, Schlager, Chanson, French Pop, Latin Pop, Pop Rock, Power Ballad, Soft Pop,
+Adult Contemporary, Yacht Rock, Sunshine Pop, Psychedelic Pop, Neo-Psychedelia, Electroclash, Nu-Disco,
+Hip Hop, Rap, East Coast Hip Hop, West Coast Hip Hop, Southern Hip Hop, Boom Bap, Golden Age Hip Hop,
+Gangsta Rap, G-Funk, Hardcore Hip Hop, Conscious Hip Hop, Political Hip Hop, Alternative Hip Hop, Abstract Hip Hop,
+Jazz Rap, Experimental Hip Hop, Underground Hip Hop, Trap, Drill, UK Drill, Chicago Drill, Brooklyn Drill, Grime,
+UK Hip Hop, Crunk, Snap, Hyphy, Bounce, Phonk, Drift Phonk, Memphis Rap, Horrorcore, Cloud Rap, Mumble Rap, SoundCloud Rap,
+Rage, Plugg, Pluggnb, Lo-Fi Hip Hop, Chillhop, Trip Hop, Instrumental Hip Hop, Turntablism, Pop Rap, Latin Trap,
+French Hip Hop, German Hip Hop, Afroswing, Christian Hip Hop, Nerdcore,
+R&B, Contemporary R&B, Alternative R&B, Neo Soul, Soul, Northern Soul, Southern Soul, Motown, Philly Soul, Psychedelic Soul,
+Funk, P-Funk, Disco, Post-Disco, Boogie, New Jack Swing, Quiet Storm, Gospel, Doo-Wop, Rhythm and Blues,
+Electronic, Electronica, Dance, EDM, House, Deep House, Tech House, Progressive House, Acid House, Chicago House,
+Garage House, Future House, Bass House, Tropical House, Electro House, Big Room, French House, Afro House, Amapiano,
+Lo-Fi House, Microhouse, Minimal Techno, Techno, Detroit Techno, Acid Techno, Hard Techno, Industrial Techno, Dub Techno,
+Trance, Progressive Trance, Uplifting Trance, Psytrance, Goa Trance, Hard Trance, Hardstyle, Hardcore Techno, Gabber,
+Happy Hardcore, Drum and Bass, Liquid Drum and Bass, Neurofunk, Jungle, Breakbeat, Big Beat, Breakcore, UK Garage,
+2-Step, Speed Garage, Bassline, Dubstep, Brostep, Riddim, Future Bass, Future Garage, Footwork, Juke, Jersey Club,
+Baltimore Club, Electro, Electro-Funk, Synthwave, Retrowave, Outrun, Darksynth, Dark Synthwave, Cyberpunk, Witch House,
+EBM, Industrial, Aggrotech, Futurepop, Ambient, Dark Ambient, Ambient Techno, Space Ambient, Drone, Downtempo, Chillout,
+Lounge, Nu Jazz, Glitch, IDM, Glitch Hop, Wonky, Leftfield, Experimental, Noise, Harsh Noise, Musique Concrete,
+Sound Collage, Plunderphonics, Hauntology, Lo-Fi, Bitpop, Chiptune, 8-Bit, Video Game Music, Moombahton, Dancehall,
+Reggaeton, Dembow, Baile Funk, Funk Carioca, Kuduro, Gqom, Afrobeats, Afrobeat, Highlife, Soukous, Jùjú, Mbalax,
+Reggae, Roots Reggae, Dub, Lovers Rock, Rocksteady, Ragga, Calypso, Soca, Zouk, Kompa,
+Jazz, Smooth Jazz, Cool Jazz, Bebop, Hard Bop, Post-Bop, Modal Jazz, Free Jazz, Avant-Garde Jazz, Jazz Fusion,
+Jazz Funk, Acid Jazz, Soul Jazz, Swing, Big Band, Dixieland, Ragtime, Vocal Jazz, Latin Jazz, Bossa Nova, Gypsy Jazz,
+Spiritual Jazz, ECM Jazz, Contemporary Jazz,
+Blues, Delta Blues, Chicago Blues, Electric Blues, Texas Blues, Country Blues, Jump Blues, Boogie-Woogie,
+Country, Classic Country, Outlaw Country, Alt-Country, Americana, Bluegrass, Honky Tonk, Country Pop, Bro-Country,
+Red Dirt, Western Swing, Nashville Sound, Cowpunk, Folk, Contemporary Folk, Traditional Folk, Singer-Songwriter,
+Freak Folk, Psych Folk, Neofolk, Anti-Folk, Chamber Folk, Celtic, Irish Folk, Sea Shanty, Appalachian Folk, Folktronica,
+Classical, Baroque, Renaissance, Medieval, Romantic, Classical Period, Modern Classical, Contemporary Classical,
+Minimalism, Neoclassical, Impressionism, Opera, Choral, Chamber Music, Symphony, Concerto, Piano, Solo Piano,
+String Quartet, Art Song, Sacred Music, Gregorian Chant, Early Music, Avant-Garde, Post-Minimalism, Film Score,
+Soundtrack, Video Game Soundtrack, Anime, Musical, Show Tunes, Cabaret, Easy Listening, Exotica, Space Age Pop,
+Latin, Salsa, Merengue, Bachata, Cumbia, Vallenato, Tango, Bolero, Mariachi, Ranchera, Norteño, Banda, Corridos,
+Corridos Tumbados, Regional Mexican, Tejano, Son Cubano, Mambo, Cha-Cha-Chá, Samba, MPB, Pagode, Sertanejo, Forró,
+Axé, Tropicália, Flamenco, Fado, Rumba, Latin Rock, Rock en Español,
+World, Worldbeat, Arabic, Raï, Turkish Pop, Arabesque, Bollywood, Indian Classical, Hindustani Classical, Carnatic,
+Filmi, Bhangra, Qawwali, Ghazal, Desi Hip Hop, Punjabi, K-Indie, K-R&B, J-Rock, Visual Kei, Enka, Anison,
+Gamelan, Throat Singing, Klezmer, Balkan, Turbo-Folk, Polka, Nordic Folk, African, Ethio-Jazz,
+Desert Blues, Township, Mbaqanga, Kwaito,
+Christian, Contemporary Christian, Worship, Christian Rock, Spirituals, Christmas, Holiday, Children's Music, Lullaby,
+New Age, Meditation, Healing, Nature Sounds, Spoken Word, Audiobook, Podcast, Comedy, Poetry, Field Recording,
+ASMR, Sound Effects, White Noise, Acoustic, Instrumental, Cover, Live, Remix, Mashup, A Cappella, Barbershop,
+Novelty, Parody, Marching Band, Military, Brass Band, Hymns, Oldies, Rock and Roll, Surf, Beach Music,
+Ballad, Torch Song, Crooner, Traditional Pop, Vocal, Standards, Slowed and Reverb, Nightcore,
+Sped Up, Jazzhop, Study Beats, Sleep, Workout, Party, Dark Pop, Alt-Pop, Pop Soul, Blue-Eyed Soul, Southern Gothic,
+Dark Folk, Dark Cabaret, Post-Industrial, Martial Industrial, Ethereal Wave, Heavenly Voices, Neoclassical Darkwave,
+Trap Metal, Electronicore, Crunkcore, Easycore, Pop Metal, Alternative Dance, Indie Dance, Dance-Punk,
+Synth-Punk, Electro-Industrial, Zeuhl, Canterbury Scene, Rock in Opposition, Avant-Prog, Jazz Rock,
+Fusion, Funk Rock, Rap Rock, Christian Metal, Sludge, Doom, Stoner, Ambient Pop,
+Ambient Folk, Lo-Fi Pop, Indietronica, Glitch Pop, Hypnagogic Pop, Space Disco,
+Cosmic Disco, Balearic, Library Music,
+""".replace("\n", " ").split(",") if g.strip())
+
 def smart_genres():
     """The library's genres, most songs first (for the rule editor's suggestions)."""
     lib = ss_library()
@@ -15229,6 +15300,15 @@ def smart_genres():
                 if g.strip(): c[g.strip()] += 1
         lib["_genres"], lib["_genres_v"] = c, lib["version"]
     return [g for g, _ in lib["_genres"].most_common(300)]
+
+def smart_genre_list(have=()):
+    """The standard genres the library doesn't already have (same spelling rules as genre rules), A to Z."""
+    seen = {_smart_words(g) for g in have}
+    out = []
+    for g in SMART_GENRE_LIST:
+        k = _smart_words(g)
+        if k and k not in seen: seen.add(k); out.append(g)
+    return sorted(out, key=_smart_words)
 
 # ============================================================
 # SMART TRANSITIONS: loudness and silence of each song
