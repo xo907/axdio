@@ -20,7 +20,7 @@ const {
   albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX,
   PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
@@ -1842,7 +1842,8 @@ function ctxSheet(k, id) {
   } else if (k === 'playlist') {
     const rels = U.playlists[id]; if (!rels) return;
     cover = plCover(rels); title = id; sub = `Playlist • ${count(rels.length, 'song')}`; ids = rels.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
-    items = si('rename', 'edit', 'Rename playlist') + si('add', 'pl-add', 'Add songs') + (collabOn() ? si('invite', 'person-add', 'Invite collaborators') : '') + si('delete', 'trash', 'Delete playlist', { danger: true });
+    items = si('rename', 'edit', 'Rename playlist') + si('add', 'pl-add', 'Add songs') + (collabOn() ? si('invite', 'person-add', 'Invite collaborators') : '') + exportSi(ids) + si('delete', 'trash', 'Delete playlist', { danger: true });
+    h.export = (b, close) => close().then(() => exportSheet(id, ids));
     h.invite = (b, close) => close().then(() => inviteSheet({ personal: id }));
     h.rename = (b, close) => close().then(() => renamePlaylist(id));
     h.add = (b, close) => close().then(() => addSongsSheet(id));
@@ -1852,8 +1853,9 @@ function ctxSheet(k, id) {
     const owner = Collab.owns(pl);
     cover = plCover(Collab.rels(id)); title = pl.name; sub = `Collaborative • ${count(pl.tracks.length, 'song')}`; ids = Collab.ids(id);
     items = si('add', 'pl-add', 'Add songs') + (owner ? si('invite', 'person-add', 'Invite friends') + si('rename', 'edit', 'Rename playlist') : '')
-      + (chatOn() ? si('send', 'send', 'Send to a friend') : '') + (owner ? si('delete', 'trash', 'Delete playlist', { danger: true }) : si('leave', 'logout', 'Leave playlist', { danger: true }));
+      + (chatOn() ? si('send', 'send', 'Send to a friend') : '') + exportSi(ids) + (owner ? si('delete', 'trash', 'Delete playlist', { danger: true }) : si('leave', 'logout', 'Leave playlist', { danger: true }));
     h.add = (b, close) => close().then(() => addToCollabSheet(id));
+    h.export = (b, close) => close().then(() => exportSheet(pl.name, ids));
     h.invite = (b, close) => close().then(() => inviteSheet({ cid: id }));
     h.rename = async (b, close) => { await close(); const n = await promptDlg({ title: 'Rename playlist', value: pl.name, ok: 'Save' }); if (n) Collab.op(id, { op: 'rename', name: n }).catch(() => {}); };
     h.send = (b, close) => close().then(() => sendTo({ k: 'cpl', id, title: pl.name }));
@@ -1862,7 +1864,8 @@ function ctxSheet(k, id) {
   } else if (k === 'spl') {
     const pl = Smart.get(id); if (!pl) return;
     cover = Smart.cover(pl); title = pl.name; sub = `Smart playlist • ${count(pl.rels.length, 'song')}`; ids = Smart.ids(id);
-    items = si('edit', 'tune', 'Edit rules') + (ids.length ? si('copy', 'add', 'Save a copy as a playlist') : '') + si('delete', 'trash', 'Delete smart playlist', { danger: true });
+    items = si('edit', 'tune', 'Edit rules') + (ids.length ? si('copy', 'add', 'Save a copy as a playlist') : '') + exportSi(ids) + si('delete', 'trash', 'Delete smart playlist', { danger: true });
+    h.export = (b, close) => close().then(() => exportSheet(pl.name, ids));
     h.edit = (b, close) => close().then(() => smartSheet(id));
     h.copy = (b, close) => close().then(() => createPlaylist(ids.slice(), pl.name));
     h.delete = (b, close) => close().then(() => deleteSmart(pl));
@@ -1934,6 +1937,40 @@ async function deletePlaylist(name) {
   if (pg && pg.view === 'playlist' && pg.params.name === name) goBack();
   plDelete(name);
   toast(`Deleted ${name}`);
+}
+// Export: a list of songs as a playlist file other apps (and Axdio's import) read.
+const exportSi = ids => (PlIO.rows(ids).length ? si('export', 'share', 'Export playlist') : '');
+function exportSheet(name, ids) {
+  openSheet(`<div class="sheet-title">Export ${esc(name)}</div><div class="sheet-body">${si('m3u', 'note', 'M3U8 file', { note: 'Music players' })}${si('csv', 'list', 'CSV file', { note: 'Spreadsheets' })}</div>`, {
+    m3u: (b, close) => { PlIO.m3u(name, ids); close(); },
+    csv: (b, close) => { PlIO.csv(name, ids); close(); },
+  });
+}
+// Import: pick a playlist file, see how many of its songs are in the library (and which aren't), name it, save it.
+async function importPlaylist() {
+  const file = await PlIO.pick();
+  if (!file) return;
+  let d;
+  try { d = await PlIO.read(file); } catch (e) { toast(e.message); return; }
+  const none = !d.ids.length;
+  const sum = none ? `None of the ${count(d.total, 'song')} in ${esc(file.name)} are in your library.` : d.ids.length === d.total ? `All ${count(d.total, 'song')} found in your library.` : `Found ${d.ids.length} of ${count(d.total, 'song')} in your library. The ones that aren't are left out.`;
+  const miss = d.missing.length ? `<div class="imp-mh"><span>Not in your library (${d.missing.length})</span><button class="btn ghost sm" data-sa="copy">Copy list</button></div>`
+    + `<ol class="imp-list">${d.missing.slice(0, 500).map(s => `<li><span class="ell">${esc(s.title)}</span>${s.artist ? `<span class="ell muted">${esc(s.artist)}</span>` : ''}</li>`).join('')}</ol>`
+    + (d.missing.length > 500 ? `<div class="muted imp-more">and ${d.missing.length - 500} more</div>` : '') : '';
+  const body = `<div class="rs-form"><p class="imp-sum">${sum}</p>` + (none ? '' : `<label class="lbl" for="imp-name">Name</label><input class="field" id="imp-name" maxlength="80" value="${esc(PlIO.freeName(d.name))}">`)
+    + '<div class="form-err" id="imp-err" role="alert"></div>' + miss + '</div>';
+  const sh = openSheet(`<div class="sheet-title">Import playlist</div><div class="sheet-body smart-body">${body}</div><div class="sheet-foot smart-foot">${none ? '<button class="btn light" data-sa="cancel">Close</button>' : '<button class="btn ghost" data-sa="cancel">Cancel</button><button class="btn light" data-sa="save">Create playlist</button>'}</div>`, {
+    cancel: (b, close) => close(),
+    copy: () => navigator.clipboard.writeText(PlIO.missingText(d)).then(() => toast('Copied the list'), () => toast("Couldn't copy")),
+    save: async (b, close) => {
+      const name = sh.el.querySelector('#imp-name').value.trim(), err = sh.el.querySelector('#imp-err');
+      const e = plCreate(name, d.ids);
+      if (e) { err.textContent = e; return; }
+      await close();
+      toast(`Created ${name} with ${count(d.ids.length, 'song')}`);
+      afterLayers(() => openPage('playlist', { name }));
+    },
+  }, { tall: d.missing.length > 8 });
 }
 async function saveMixAsPlaylist(m) { await createPlaylist(m.ids.slice(), m.name); }
 function addSongsSheet(name) {
@@ -2530,8 +2567,8 @@ const ACT = {
   'new-playlist': () => {
     const collab = collabOn() && Social.friends().length;
     const radio = Radio.on() && (Radio.canAdd || Radio.canShare);
-    if (!collab && !Smart.on() && !radio) { createPlaylist([]); return; }
-    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${Smart.on() ? si('spl', 'tune', 'Smart playlist', { note: 'Fills itself' }) : ''}${collab ? si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' }) : ''}${radio ? si('rs', 'radio', 'Radio station', { note: 'From the internet' }) : ''}</div>`, {
+    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${Smart.on() ? si('spl', 'tune', 'Smart playlist', { note: 'Fills itself' }) : ''}${collab ? si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' }) : ''}${radio ? si('rs', 'radio', 'Radio station', { note: 'From the internet' }) : ''}${si('imp', 'arrow-dn', 'Import playlist', { note: 'From a file' })}</div>`, {
+      imp: (b, close) => { importPlaylist(); close(); },      // the file picker has to open from the tap itself (iPhone)
       pl: (b, close) => close().then(() => createPlaylist([])), cpl: (b, close) => close().then(newCollab), spl: (b, close) => close().then(() => smartSheet()), rs: (b, close) => close().then(() => radioSheet()),
     });
   },

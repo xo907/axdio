@@ -16,7 +16,7 @@ const {
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
@@ -1690,6 +1690,9 @@ function playlistSub(ids) {
     ...collabs.map(p => ({ label: p.name, icon: hasC(p) ? 'check' : 'people', on: hasC(p), filterable: true, act: () => { if (hasC(p)) toast(`Already in ${p.name}`); else { Collab.add(p.id, ids); toast(`Added to ${p.name}`); } } })),
   ];
 }
+// Export a list of songs as a playlist file other apps (and Axdio's import) read.
+const exportItem = (ids, name) => (PlIO.rows(ids).length ? { label: 'Export playlist', icon: 'share', sub: () => [
+  { label: 'M3U8 file', note: 'Music players', act: () => PlIO.m3u(name, ids) }, { label: 'CSV file', note: 'Spreadsheets', act: () => PlIO.csv(name, ids) }] } : null);
 function dlItem(ids, name) {
   const s = Off.summary(ids), done = s.total && s.done === s.total;
   return { feat: 'offline', label: done ? 'Remove download' : s.busy ? 'Cancel download' : 'Download', icon: done ? 'dl-f' : 'dl', on: done, act: () => toggleCtxDownload(makeCtx('list', 'dl:' + name, name, ids)) };
@@ -1772,11 +1775,11 @@ function itemMenu(k, id) {
       { label: 'Discography', icon: 'album', act: () => go('discog', { key: ar.key }) }, { sep: true }, { feat: 'sharing', label: 'Copy artist link', icon: 'copy', act: () => share(ar.name, ar.name, artistLink(ar)) },
       chatOn() ? { label: 'Send to a friend', icon: 'send', act: () => sendToDialog(attachArtist(ar)) } : null];
   }
-  if (k === 'playlist') return [...head, dlItem(ids, id), { sep: true }, { label: 'Edit details', icon: 'edit', act: () => renamePlaylistDlg(id) }, collabOn() ? { label: 'Invite collaborators', icon: 'person-add', act: () => inviteDialog({ personal: id }) } : null, { label: 'Delete', icon: 'trash', danger: true, act: () => deletePlaylistDlg(id) }];
-  if (k === 'cpl') { const pl = Collab.get(id); return pl ? [...head, dlItem(ids, pl.name), { sep: true }, ...cplMenu(pl)] : []; }
-  if (k === 'spl') { const pl = Smart.get(id); return pl ? [...head, dlItem(ids, pl.name), { sep: true }, ...splMenu(pl, ids)] : []; }
+  if (k === 'playlist') return [...head, dlItem(ids, id), exportItem(ids, id), { sep: true }, { label: 'Edit details', icon: 'edit', act: () => renamePlaylistDlg(id) }, collabOn() ? { label: 'Invite collaborators', icon: 'person-add', act: () => inviteDialog({ personal: id }) } : null, { label: 'Delete', icon: 'trash', danger: true, act: () => deletePlaylistDlg(id) }];
+  if (k === 'cpl') { const pl = Collab.get(id); return pl ? [...head, dlItem(ids, pl.name), exportItem(ids, pl.name), { sep: true }, ...cplMenu(pl)] : []; }
+  if (k === 'spl') { const pl = Smart.get(id); return pl ? [...head, dlItem(ids, pl.name), exportItem(ids, pl.name), { sep: true }, ...splMenu(pl, ids)] : []; }
   if (k === 'mix') { const m = getMix(id); return m ? [...head, { label: 'Save as playlist', icon: 'add', act: () => createPlaylistDlg(ids, m.name) }, dlItem(ids, m.name)] : []; }
-  if (k === 'liked' || k === 'downloads') return [...head, k === 'liked' ? dlItem(ids, 'Liked Songs') : null];
+  if (k === 'liked' || k === 'downloads') return [...head, k === 'liked' ? dlItem(ids, 'Liked Songs') : null, k === 'liked' ? exportItem(ids, 'Liked Songs') : null];
   if (k === 'track') return trackMenu([+id]);
   if (k === 'station') return radioMenu(id);
   if (k === 'radio') return [...head, (Radio.canAdd || Radio.canShare) ? { label: 'Add a station', icon: 'plus', act: () => radioDialog() } : null];
@@ -1817,6 +1820,34 @@ async function createPlaylistDlg(ids = [], suggested) {
   const err = plCreate(name, ids);
   if (err) { toast(err); return; }
   toast(ids.length ? `Added to ${name}` : `Created ${name}`);
+  go('playlist', { name });
+}
+// Import: pick a playlist file, see how many of its songs are in the library (and which aren't), name it, save it.
+async function importPlaylistDlg() {
+  const file = await PlIO.pick();
+  if (!file) return;
+  let d;
+  try { d = await PlIO.read(file); } catch (e) { toast(e.message); return; }
+  const none = !d.ids.length;
+  const miss = d.missing.length ? `<div class="imp-miss"><div class="imp-mh"><span>Not in your library (${d.missing.length})</span><button class="btn ghost sm" data-imp="copy">Copy list</button></div>`
+    + `<ol class="imp-list">${d.missing.slice(0, 500).map(s => `<li><span class="ell">${esc(s.title)}</span>${s.artist ? `<span class="ell muted">${esc(s.artist)}</span>` : ''}</li>`).join('')}</ol>`
+    + (d.missing.length > 500 ? `<div class="muted imp-more">and ${d.missing.length - 500} more</div>` : '') + '</div>' : '';
+  const name = await modal({
+    title: 'Import playlist', ok: none ? null : 'Create playlist',
+    body: `<p class="imp-sum">${none ? `None of the ${count(d.total, 'song')} in ${esc(file.name)} are in your library.` : d.ids.length === d.total ? `All ${count(d.total, 'song')} found in your library.` : `Found ${d.ids.length} of ${count(d.total, 'song')} in your library. The ones that aren't are left out.`}</p>`
+      + (none ? '' : `<label class="lbl">Name</label><input class="field" maxlength="80" value="${esc(PlIO.freeName(d.name))}">`) + miss
+      + (none ? `<div class="btns"><button class="btn light" data-m="cancel">Close</button></div>` : ''),
+    init: w => {
+      const i = w.querySelector('input'); if (i) { i.focus(); i.select(); } else w.querySelector('[data-m="cancel"]').focus();
+      const c = w.querySelector('[data-imp="copy"]');
+      if (c) c.addEventListener('click', () => navigator.clipboard.writeText(PlIO.missingText(d)).then(() => toast('Copied the list'), () => toast("Couldn't copy")));
+    },
+    value: w => { const v = w.querySelector('input').value.trim(); if (!v) { toast('Give your playlist a name'); return undefined; } if (U.playlists[v]) { toast('A playlist with that name already exists'); return undefined; } return v; },
+  });
+  if (!name) return;
+  const err = plCreate(name, d.ids);
+  if (err) { toast(err); return; }
+  toast(`Created ${name} with ${count(d.ids.length, 'song')}`);
   go('playlist', { name });
 }
 async function renamePlaylistDlg(name) {
@@ -2819,6 +2850,7 @@ const ACT = {
     Smart.on() ? { label: 'Smart playlist', icon: 'tune', note: 'Fills itself from rules you choose', act: () => smartDialog() } : null,
     Radio.on() && (Radio.canAdd || Radio.canShare) ? { label: 'Radio station', icon: 'radio', note: 'Add an internet radio station', act: () => radioDialog() } : null,
     collabOn() ? { label: 'Collaborative playlist', icon: 'people', act: () => newCollabDialog() } : null,
+    { label: 'Import playlist', icon: 'arrow-dn', note: 'From a file another app saved', act: () => importPlaylistDlg() },
     (P.cur != null) ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(uniq([P.cur, ...P.queue, ...upcoming(100).map(u => u.id)]), 'My queue') } : null]),
   'me-menu': b => menuAt(b, U.token
     ? [{ head: U.name || U.username }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('stats') && window.AX.Stats ? { label: 'Your stats', icon: 'stats', act: () => window.AX.Stats.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]

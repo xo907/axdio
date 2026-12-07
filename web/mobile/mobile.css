@@ -1050,3 +1050,11 @@ body.book .seek .wv { opacity: 0; }
 /* Read by screen readers, not shown */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 #fs:focus, #player:focus, #lyrics:focus, #queue:focus, .modal:focus, .sheet:focus, .dialog:focus, .cm:focus, [role="dialog"][tabindex="-1"]:focus { outline: none; }
+
+/* Import playlist: what wasn't found */
+.imp-sum { color: var(--text-2); font-size: 14px; line-height: 1.45; margin: 0 0 14px; }
+.imp-mh { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 700; margin: 8px 0 8px; }
+.imp-list { list-style: none; background: rgba(255,255,255,.04); border-radius: 6px; padding: 6px 0; margin: 0; }
+.imp-list li { display: flex; flex-direction: column; padding: 6px 12px; font-size: 14px; min-width: 0; }
+.imp-list li .muted { font-size: 13px; }
+.imp-more { font-size: 13px; margin-top: 8px; }

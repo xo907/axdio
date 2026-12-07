@@ -1570,6 +1570,68 @@ function plDelete(name) {
   pushLibrary();
   UI.dirty(['library', 'home', 'profile', 'playlist'], true);
 }
+/* Playlist import and export. Import: a playlist file from another app (M3U/M3U8, CSV such as a Spotify export,
+   XSPF, or lines of "Artist - Title") goes to the server, which says which library song each line is; the player
+   shows what was found and saves it as a normal playlist. Export: any list of songs as M3U8 or CSV. */
+const PlIO = {
+  accept: '.m3u,.m3u8,.csv,.tsv,.txt,.xspf,audio/x-mpegurl,audio/mpegurl,text/csv,text/plain',
+  // Opens the file picker; resolves with the chosen file, or null.
+  pick() {
+    return new Promise(resolve => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = PlIO.accept; inp.style.display = 'none';
+      inp.addEventListener('change', () => { resolve(inp.files[0] || null); inp.remove(); });
+      inp.addEventListener('cancel', () => { resolve(null); inp.remove(); });
+      document.body.appendChild(inp); inp.click();
+    });
+  },
+  // The server's reading of a file: {name, total, found, songs: [{title, artist, rel|null}]}, with ids for found songs.
+  async read(file) {
+    if (file.size > 2 * 1024 * 1024) throw new Error('That file is too big for a playlist (2 MB at most).');
+    const fd = new FormData(); fd.append('file', file, file.name);
+    const headers = {}; if (U.token) headers['X-Auth-Token'] = U.token;
+    const res = await fetch('/api/playlists/import', { method: 'POST', headers, body: fd, cache: 'no-store' });
+    let d = null; try { d = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok) throw new Error((d && d.error) || "Couldn't read that file");
+    d.songs.forEach(s => { const t = s.rel && L.byRel.get(s.rel); s.id = t ? t.id : null; });
+    d.ids = uniq(d.songs.map(s => s.id).filter(id => id != null));
+    d.missing = d.songs.filter(s => s.id == null);
+    return d;
+  },
+  // A free playlist name: "Name", else "Name (2)" and so on.
+  freeName(name) {
+    name = String(name || '').trim().slice(0, 80) || 'Imported playlist';
+    if (!U.playlists[name]) return name;
+    for (let i = 2; ; i++) if (!U.playlists[`${name} (${i})`]) return `${name} (${i})`;
+  },
+  // Plain text summary of what wasn't found, one song per line (to copy).
+  missingText(d) { return d.missing.map(s => s.artist ? `${s.artist} - ${s.title}` : s.title).join('\n'); },
+  rows(ids) {
+    return ids.map(id => L.tracks[id]).filter(t => t && !t.ext && !t.radio).map(t => ({
+      t, album: (L.albums[t.albumId] || {}).name || '', dur: Math.round(t.dur || 0),
+    }));
+  },
+  save(text, name, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = (String(name || 'Playlist').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim() || 'Playlist') + (type.includes('csv') ? '.csv' : '.m3u8');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  },
+  // M3U8 with the songs' paths in the music folder (other players on the same files find them; Axdio's import does too).
+  m3u(name, ids) {
+    const line = s => String(s).replace(/[\r\n]+/g, ' ');
+    const out = ['#EXTM3U', '#PLAYLIST:' + line(name)];
+    for (const r of PlIO.rows(ids)) out.push(`#EXTINF:${r.dur || -1},${line(r.t.artist)} - ${line(r.t.title)}`, r.album ? '#EXTALB:' + line(r.album) : null, r.t.rel);
+    PlIO.save(out.filter(x => x != null).join('\n') + '\n', name, 'audio/x-mpegurl');
+  },
+  csv(name, ids) {
+    const q = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+    const out = ['Title,Artist,Album,Path'];
+    for (const r of PlIO.rows(ids)) out.push([r.t.title, r.t.artist, r.album, r.t.rel].map(q).join(','));
+    PlIO.save('﻿' + out.join('\r\n') + '\r\n', name, 'text/csv');
+  },
+};
 
 /* Collaborative playlists: the owner invites friends and everyone on it edits the same list on the server.
    Edits are applied here first so the apps feel instant, then sent; the server merges edits by song path. */
@@ -4496,7 +4558,7 @@ window.AX = {
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab, Live,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,

@@ -4313,6 +4313,74 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestPlaylistImport(Social):
+    """Playlist files from other apps, read and matched to the library's songs."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("importer")
+        self.one, self.two, self.three = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+
+    def imp(self, text, filename="list.txt", status=200):
+        r = self.c.post("/api/playlists/import", json={"text": text, "filename": filename}, headers=self.h)
+        self.assertEqual(r.status_code, status, r.get_json())
+        return r.get_json()
+
+    def test_needs_sign_in(self):
+        self.assertEqual(server.app.test_client().post("/api/playlists/import", json={"text": "Test Artist - Opening"}).status_code, 401)
+
+    def test_m3u_by_path_and_by_extinf(self):
+        text = ("#EXTM3U\n#PLAYLIST:Road trip\n#EXTINF:12,Test Artist - Opening\n/home/someone/Music/Test Artist/First Album/01 - Opening.flac\n"
+                "#EXTINF:9,Test Artist - Second Song (Remastered 2011)\nC:\\Users\\x\\Elsewhere\\second.mp3\n"
+                "#EXTINF:200,Nobody - Not Here\nnot/here.mp3\n")
+        d = self.imp(text, "trip.m3u8")
+        self.assertEqual(d["name"], "Road trip")
+        self.assertEqual([s["rel"] for s in d["songs"]], [self.one, self.two, None])
+        self.assertEqual((d["found"], d["total"]), (2, 3))
+        self.assertEqual(d["songs"][2], {"title": "Not Here", "artist": "Nobody", "rel": None})
+
+    def test_m3u_paths_only(self):
+        d = self.imp("Other Artist/Other Album/01 - Something Else.flac\n../Music/Test Artist/First Album/02 - Second Song.flac\n", "x.m3u")
+        self.assertEqual([s["rel"] for s in d["songs"]], [self.three, self.two])
+        self.assertEqual(d["name"], "x")
+
+    def test_spotify_csv(self):
+        text = ('"Track URI","Track Name","Artist Name(s)","Album Name","Duration (ms)"\n'
+                '"spotify:track:1","Opening","Test Artist, Someone Else","First Album","12000"\n'
+                '"spotify:track:2","Something Else - 2009 Remaster","Other Artist","Other Album","7250"\n'
+                '"spotify:track:3","Opening","Wrong Artist","","12000"\n')
+        d = self.imp(text, "My_Spotify_List.csv")
+        self.assertEqual([s["rel"] for s in d["songs"]], [self.one, self.three, None])   # another artist's "Opening" isn't ours
+        self.assertEqual(d["name"], "My Spotify List")
+
+    def test_axdio_csv_round_trip(self):
+        text = "\ufeffTitle,Artist,Album,Path\r\nSecond Song,Test Artist,First Album,Test Artist/First Album/02 - Second Song.flac\r\n"
+        self.assertEqual([s["rel"] for s in self.imp(text, "a.csv")["songs"]], [self.two])
+
+    def test_xspf(self):
+        text = ('<?xml version="1.0"?><playlist version="1" xmlns="http://xspf.org/ns/0/"><title>Mine &amp; yours</title><trackList>'
+                '<track><title>Something Else</title><creator>Other Artist</creator><duration>7250</duration></track>'
+                '<track><location>file:///music/Test%20Artist/First%20Album/01%20-%20Opening.flac</location></track></trackList></playlist>')
+        d = self.imp(text, "p.xspf")
+        self.assertEqual(d["name"], "Mine & yours")
+        self.assertEqual([s["rel"] for s in d["songs"]], [self.three, self.one])
+
+    def test_plain_lines(self):
+        text = "1. Test Artist - Opening\nSecond Song - Test Artist\nSomething Else by Other Artist\n- Something Else\nOpening (Remix)\n# a comment\n"
+        d = self.imp(text)
+        self.assertEqual([s["rel"] for s in d["songs"]], [self.one, self.two, self.three, self.three, None])  # a remix stays a remix
+
+    def test_errors(self):
+        self.assertIn("No songs", self.imp("\n\n", status=400)["error"])
+        self.assertIn("too big", self.imp("x" * (server.IMPORT_MAX_BYTES + 10), status=400)["error"])
+
+    def test_file_upload(self):
+        r = self.c.post("/api/playlists/import", headers=self.h, content_type="multipart/form-data",
+                        data={"file": (io.BytesIO("Test Artist - Opening\nTest Artist - Second Song".encode("cp1252")), "Weekend.txt")})
+        d = r.get_json()
+        self.assertEqual(r.status_code, 200, d)
+        self.assertEqual((d["name"], d["found"]), ("Weekend", 2))
+
+
 class TestSmartPlaylists(Social):
     """Playlists that fill themselves from rules, in the apps and for Subsonic apps."""
     def setUp(self):

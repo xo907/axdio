@@ -16131,6 +16131,170 @@ def smart_genre_list(have=()):
     return sorted(out, key=_smart_words)
 
 # ============================================================
+# PLAYLIST IMPORT: playlists from other apps, matched to the library
+# ============================================================
+# A playlist file from another app (M3U/M3U8, CSV such as Exportify's Spotify export or Axdio's own, XSPF, or a
+# plain list of "Artist - Title" lines) is read into songs, and each is matched to a song in the library: by its
+# file path when the list has one and it's in the library, else by title (without "feat." and "Remastered" noise,
+# but a remix stays a remix) and artist. The app shows what was found and what wasn't, and saves the playlist itself.
+IMPORT_MAX_BYTES, IMPORT_MAX_SONGS = 2 * 1024 * 1024, PL_MAX_TRACKS
+_IMPORT_CSV_COLS = {"title": ("track name", "title", "song", "track", "name", "song name", "track title"),
+                    "artist": ("artist name(s)", "artist name", "artist", "artists", "artist(s)", "performer", "creator"),
+                    "album": ("album name", "album", "album title", "release"),
+                    "duration": ("duration (ms)", "duration_ms", "duration", "length", "time"),
+                    "path": ("path", "file", "location", "filename")}
+
+def _import_secs(v, ms=False):
+    """'215', '215000' (ms), '3:35' or '1:02:03' -> seconds, or 0."""
+    v = str(v or "").strip()
+    if not v: return 0
+    try:
+        if ":" in v:
+            n = 0
+            for part in v.split(":"): n = n * 60 + float(part)
+            return int(n)
+        n = float(v)
+        return int(n / 1000) if ms or n > 36000 else int(n)
+    except ValueError: return 0
+
+def _import_dash(text):
+    """'Artist - Title' -> (artist, title); a line without ' - ' is just a title."""
+    a, sep, t = str(text or "").partition(" - ")
+    return (a.strip(), t.strip()) if sep and a.strip() and t.strip() else ("", str(text or "").strip())
+
+def _import_from_path(path):
+    """A song from a file path alone: its name without the track number, the folder above as album and the one above
+    that as artist, when the path has them."""
+    parts = [x for x in re.split(r"[\\/]+", path) if x]
+    if not parts: return {}
+    stem = re.sub(r"^\s*(?:\d{1,2}[-.])?\d{1,3}\s*(?:[-._)]\s*|\s+)", "", Path(parts[-1]).stem).strip() or Path(parts[-1]).stem
+    artist, title = _import_dash(stem)
+    return {"title": title, "artist": artist or (parts[-3] if len(parts) >= 3 else ""), "album": parts[-2] if len(parts) >= 2 else ""}
+
+def playlist_import_parse(text, filename=""):
+    """(name or "", songs) from a playlist file's text. Each song is {"title", "artist", "album", "duration", "path"}."""
+    text = str(text or "").lstrip("﻿")
+    ext, name, songs = Path(filename or "").suffix.lower(), "", []
+    head = text[:2000].lower()
+    if ext == ".xspf" or "<playlist" in head and "xspf" in head:
+        def tag(block, t):
+            m = re.search(rf"<{t}>(.*?)</{t}>", block, re.S | re.I)
+            return _html.unescape(m.group(1)).strip() if m else ""
+        m = re.search(r"<title>(.*?)</title>", text.split("<trackList", 1)[0], re.S | re.I)
+        name = _html.unescape(m.group(1)).strip() if m else ""
+        for block in re.findall(r"<track>(.*?)</track>", text, re.S | re.I):
+            loc = urllib.parse.unquote(re.sub(r"^file://", "", tag(block, "location"), flags=re.I))
+            songs.append({"title": tag(block, "title"), "artist": tag(block, "creator"), "album": tag(block, "album"),
+                          "duration": _import_secs(tag(block, "duration"), ms=True), "path": loc})
+    elif ext in (".m3u", ".m3u8") or head.startswith("#extm3u"):
+        info = None
+        for line in text.splitlines():
+            line = line.strip()
+            if not line: continue
+            if line.upper().startswith("#PLAYLIST:"): name = line[10:].strip()
+            elif line.upper().startswith("#EXTINF:"):
+                dur, _, label = line[8:].partition(",")
+                artist, title = _import_dash(label)
+                info = {"title": title, "artist": artist, "album": "", "duration": _import_secs(dur.split()[0] if dur.split() else ""),
+                        "alts": [(title, artist), ("", label.strip())] if artist else []}
+            elif line.upper().startswith("#EXTALB:") and info is not None: info["album"] = line[8:].strip()
+            elif not line.startswith("#"):
+                path = urllib.parse.unquote(re.sub(r"^file://", "", line, flags=re.I)) if re.match(r"(?i)file://", line) else line
+                song = info or dict(_import_from_path(path), duration=0)
+                if not song.get("title"): song = dict(song, **{k: v for k, v in _import_from_path(path).items() if v})
+                songs.append(dict(song, path=path)); info = None
+    else:
+        import csv
+        first = next((l for l in text.splitlines() if l.strip()), "")
+        delim = "\t" if first.count("\t") > max(first.count(","), first.count(";")) else (";" if first.count(";") > first.count(",") else ",")
+        rows = list(csv.reader(io.StringIO(text), delimiter=delim)) if ext in (".csv", ".tsv") or first.count(delim) else []
+        header = [c.strip().lower() for c in rows[0]] if rows else []
+        cols = {k: next((header.index(n) for n in names if n in header), None) for k, names in _IMPORT_CSV_COLS.items()}
+        if rows and cols["title"] is not None:
+            for r in rows[1:]:
+                get = lambda k: r[cols[k]].strip() if cols[k] is not None and cols[k] < len(r) else ""
+                if not get("title"): continue
+                songs.append({"title": get("title"), "artist": get("artist"), "album": get("album"),
+                              "duration": _import_secs(get("duration"), ms="ms" in header[cols["duration"]] if cols["duration"] is not None else False),
+                              "path": get("path")})
+        else:
+            for line in text.splitlines():
+                line = re.sub(r"^\s*(?:\d{1,4}[.)]\s+|[-*•]\s+)", "", line).strip()
+                if not line or line.startswith("#"): continue
+                m = re.match(r"(?i)^(.+?)\s+by\s+(.+)$", line) if " - " not in line else None
+                artist, title = (m.group(2).strip(), m.group(1).strip()) if m else _import_dash(line)
+                alts = [(title, artist)] if artist and not m else []           # "Title - Artist" lists exist too
+                songs.append({"title": title, "artist": artist, "album": "", "duration": 0, "path": "", "alts": alts + [("", line)]})
+    return name[:200], songs[:IMPORT_MAX_SONGS]
+
+def _import_index():
+    """The library by title and by file path ending, rebuilt when the library changes."""
+    lib = ss_library()
+    if lib.get("_import_v") == lib["version"]: return lib["_import"]
+    by_title, by_path = {}, {}
+    for e in lib["songs"].values():
+        t = e["t"]
+        key, marks = title_key(t.get("title"))
+        if key: by_title.setdefault(key, []).append((t, marks, artist_keys([t.get("display_artist") or "", t.get("artist") or "", t.get("album_artist") or ""])))
+        parts = t["rel_path"].lower().split("/")
+        for n in (1, 2, 3):
+            if len(parts) >= n: by_path.setdefault("/".join(parts[-n:]), []).append(t["rel_path"])
+    lib["_import"], lib["_import_v"] = (by_title, by_path), lib["version"]
+    return lib["_import"]
+
+def playlist_import_match(songs):
+    """The library song (rel path) each imported song is, or None: by path first, then by title and artist."""
+    by_title, by_path = _import_index()
+    out = []
+    for s in songs:
+        rel = None
+        parts = [x.lower() for x in re.split(r"[\\/]+", s.get("path") or "") if x]
+        for n in (3, 2):                                 # "Artist/Album/file" or "Album/file" (a bare file name is too loose)
+            hits = by_path.get("/".join(parts[-n:])) if len(parts) >= n else None
+            if hits and len(set(hits)) == 1: rel = hits[0]; break
+        for artist, title in [(s.get("artist") or "", s.get("title") or "")] + list(s.get("alts") or []):
+            if rel: break
+            if title: rel = _import_by_title(by_title, title, artist, s)
+        out.append(rel)
+    return out
+
+def _import_by_title(by_title, title, artist, s):
+    key, marks = title_key(title)
+    akeys = artist_keys(artist)
+    best = None
+    for t, tmarks, tkeys in by_title.get(key, ()):
+        if tmarks != marks or (akeys and not akeys & tkeys): continue
+        score = (2 if s.get("album") and _norm(s["album"]) == _norm(t.get("album")) else 0) \
+              + (1 if s.get("duration") and abs(int(t.get("duration") or 0) - s["duration"]) <= 3 else 0) - (1 if t.get("book") else 0)
+        if best is None or score > best[0]: best = (score, t["rel_path"], 1)
+        elif score == best[0]: best = (score, best[1], best[2] + 1)
+    # With an artist named, the best of that artist's songs; with a title alone, only a title no other song has.
+    return best[1] if best and (akeys or best[2] == 1) else None
+
+@app.route("/api/playlists/import", methods=["POST"])
+def playlist_import_api():
+    _me()
+    f = request.files.get("file")
+    if f:
+        raw, filename = f.read(IMPORT_MAX_BYTES + 1), f.filename or ""
+    else:
+        body = request.get_json(silent=True) or {}
+        raw, filename = str(body.get("text") or "").encode("utf-8", "replace"), str(body.get("filename") or "")
+    if len(raw) > IMPORT_MAX_BYTES: return jsonify({"error": "That file is too big for a playlist (2 MB at most)."}), 400
+    text = next((raw.decode(enc) for enc in ("utf-8-sig", "cp1252", "latin-1") if _decodes(raw, enc)), "")
+    name, songs = playlist_import_parse(text, filename)
+    if not songs: return jsonify({"error": "No songs found in that file. Axdio reads M3U, M3U8, CSV, XSPF and plain lists of \"Artist - Title\" lines."}), 400
+    rels = playlist_import_match(songs)
+    name = name or re.sub(r"[_]+", " ", Path(filename).stem).strip()[:200] or "Imported playlist"
+    return jsonify({"name": name, "total": len(songs), "found": sum(1 for r in rels if r),
+                    "songs": [{"title": s.get("title") or Path(s.get("path") or "").name, "artist": s.get("artist") or "", "rel": r}
+                              for s, r in zip(songs, rels)]})
+
+def _decodes(raw, enc):
+    try: raw.decode(enc); return True
+    except UnicodeDecodeError: return False
+
+# ============================================================
 # SMART TRANSITIONS: loudness and silence of each song
 # ============================================================
 # The apps trim silence at the start and end of songs, time crossfades to where a song really ends (its fade-out),
