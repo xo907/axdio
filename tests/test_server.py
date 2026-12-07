@@ -4,7 +4,7 @@ Run inside the app image (it has Flask, mutagen and ffmpeg):
     docker build -t axdio .
     docker run --rm -v "$PWD":/src -w /src --entrypoint python axdio -m unittest discover -s tests -v
 """
-import array, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
+import array, calendar, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -2712,6 +2712,83 @@ class TestRewind(Social):
         finally:
             self.settings(feature_collab=True)
         self.assertEqual(self.c.get("/api/social/playlists", headers=h).status_code, 200)
+
+
+class TestListeningStats(Social):
+    def plays(self, user, *rows):
+        with server._db_lock:
+            server.db().executemany("INSERT INTO plays (user, ts, rel, secs, n, b) VALUES (?, ?, ?, ?, ?, ?)",
+                                    [(user, ts, rel, secs, n, b) for ts, rel, secs, n, b in rows])
+
+    def test_all_time_numbers(self):
+        h = self.user("viv")
+        one, two, three = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        saved = {r: dict(server.library_cache_data[r]) for r in (one, two, three)}
+        try:
+            server.library_cache_data[one].update(genre="Hip-Hop; Jazz", date="1994-05-02")
+            server.library_cache_data[two].update(genre="hip hop", date="")      # no year of its own: the album's
+            server.library_cache_data[three].update(genre="Unknown", date="2011")
+            for rel, n in ((one, 3), (two, 1), (three, 2)):
+                for _ in range(n): self.c.post("/api/user/record_play", json={"rel_path": rel}, headers=h)
+            r = self.c.get("/api/stats?range=all&tz=0", headers=h).get_json()
+        finally:
+            for rel, e in saved.items(): server.library_cache_data[rel] = e
+        self.assertEqual((r["plays"], r["songs"], r["artists"], r["albums"]), (6, 3, 2, 2))
+        self.assertEqual(r["minutes"], round((12.0 * 3 + 9.5 + 7.25 * 2) / 60))
+        self.assertEqual(sum(map(sum, r["heat"])), 6)
+        self.assertEqual((r["active_days"], r["streak"], r["longest_streak"]), (1, 1, 1))
+        self.assertEqual((r["new_songs"], r["new_artists"], r["new_rate"]), (3, 2, 100))
+        self.assertEqual(r["top_songs"][0]["rel"], one)
+        self.assertEqual((r["top_artists"][0]["name"], r["top_artists"][0]["plays"]), ("Test Artist", 4))
+        self.assertEqual([(g["key"], g["name"]) for g in r["genres"]], [("hiphop", "Hip-Hop"), ("jazz", "Jazz")])   # spellings merged, "Unknown" left out
+        self.assertEqual([d["decade"] for d in r["decades"]], [1990, 2010])
+        self.assertEqual(r["library"]["played"], 3)
+        self.assertEqual(r["step"], "month")
+        self.assertEqual(sum(t["min"] for t in r["timeline"]), r["minutes"])
+        self.assertEqual(sum(t["new"] for t in r["timeline"]), 3)
+        self.assertNotIn("prev_minutes", r)
+        self.assertFalse(r["old"])
+
+    def test_year_last_30_days_and_old_history(self):
+        h = self.user("wes")
+        one, two = self.rel("Opening"), self.rel("Second Song")
+        now = time.time()
+        y = time.gmtime(now).tm_year
+        jan = calendar.timegm((y - 3, 1, 15, 21, 0, 0))
+        self.plays("wes", (jan, one, 600, 1, 0), (jan + 86400, one, 600, 1, 0), (jan + 2 * 86400, two, 300, 2, 0),
+                   (calendar.timegm((y - 4, 6, 1, 12, 0, 0)), two, 120, 5, 1),                               # brought in from old history
+                   (now - 3 * 86400, two, 60, 1, 0), (now - 2 * 86400, two, 60, 1, 0), (now - 40 * 86400, one, 60, 1, 0))
+        r = self.c.get(f"/api/stats?range=year&y={y - 3}&tz=0", headers=h).get_json()
+        self.assertEqual((r["plays"], r["minutes"], r["longest_streak"], r["prev_minutes"]), (4, 30, 3, 10))
+        self.assertEqual([t["min"] for t in r["timeline"]][:2], [30, 0])
+        self.assertEqual(len(r["timeline"]), 12)
+        self.assertEqual(r["heat"][time.gmtime(jan).tm_wday][21], 1)
+        self.assertEqual(r["busiest"], {"date": f"{y - 3}-01-15", "minutes": 10})
+        self.assertEqual(r["new_songs"], 2)          # the old history's song isn't counted as a find
+        old = self.c.get(f"/api/stats?range=year&y={y - 4}&tz=0", headers=h).get_json()
+        self.assertEqual((old["plays"], old["minutes"], sum(map(sum, old["heat"])), old["active_days"], old["new_songs"]), (5, 10, 0, 0, 0))
+        self.assertTrue(old["old"])
+        m = self.c.get("/api/stats?range=30d&tz=0", headers=h).get_json()
+        self.assertEqual((m["plays"], m["step"], len(m["timeline"])), (2, "day", 30))
+        self.assertEqual(m["timeline"][-1]["k"], m["today"])
+        self.assertEqual(m["prev_minutes"], 1)
+        self.assertIn(y - 4, m["years"])
+        everything = self.c.get("/api/stats?range=nonsense&tz=0", headers=h).get_json()
+        self.assertEqual((everything["range"], everything["plays"]), ("all", 12))
+        self.assertEqual(self.c.get("/api/stats?range=year&y=1800", headers=h).status_code, 400)
+
+    def test_only_your_own_and_the_switch(self):
+        ha, hb = self.friends("xia", "yan")
+        self.c.post("/api/user/record_play", json={"rel_path": self.rel("Opening")}, headers=ha)
+        self.assertEqual(self.c.get("/api/stats?u=xia", headers=hb).get_json()["plays"], 0)   # no way to ask for someone else's
+        self.assertEqual(server.app.test_client().get("/api/stats").status_code, 401)
+        try:
+            self.settings(feature_stats=False)
+            self.assertEqual(self.c.get("/api/stats", headers=ha).status_code, 403)
+            self.assertFalse(self.c.get("/api/branding").get_json()["settings"]["features"]["stats"])
+        finally:
+            self.settings(feature_stats=True)
+        self.assertEqual(self.c.get("/api/stats", headers=ha).get_json()["plays"], 1)
 
 
 class TestSmartTransitions(Base):

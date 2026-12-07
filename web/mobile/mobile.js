@@ -1157,7 +1157,7 @@ VIEWS.profile = pg => {
   const plays = U.history.reduce((s, h) => s + h.count, 0);
   let h = topbar(U.name || U.username) + `<div class="wash"></div><div class="prof-hero">${feat('avatars') ? `<button class="prof-av" data-act="edit-profile" aria-label="Edit profile">${avatarHtml('lg')}</button>` : avatarHtml('lg')}<h1>${esc(U.name || U.username)}</h1><div class="muted">@${esc(U.username)}</div>`
     + `<div class="prof-stats"><div><b>${nf(Object.keys(U.playlists).length)}</b><span>PLAYLISTS</span></div><div><b>${nf(U.liked.length)}</b><span>LIKED</span></div><div><b>${nf(U.follows.length)}</b><span>FOLLOWING</span></div><div><b>${nf(plays)}</b><span>PLAYS</span></div></div>`
-    + `<div style="display:flex;gap:10px;margin-top:10px"><button class="pill-btn" data-act="edit-profile">Edit profile</button>${socialOn() ? `<button class="pill-btn soc" data-act="nav" data-view="friends">Friends${(Social.me.friends || []).length ? ' · ' + Social.me.friends.length : ''}<span class="soc-badge" data-b="req"></span></button>` : ''}<button class="pill-btn" data-act="change-pw">Change password</button></div></div>`;
+    + `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:10px"><button class="pill-btn" data-act="edit-profile">Edit profile</button>${feat('stats') && window.AX.Stats ? '<button class="pill-btn" data-act="stats">Your stats</button>' : ''}${socialOn() ? `<button class="pill-btn soc" data-act="nav" data-view="friends">Friends${(Social.me.friends || []).length ? ' · ' + Social.me.friends.length : ''}<span class="soc-badge" data-b="req"></span></button>` : ''}<button class="pill-btn" data-act="change-pw">Change password</button></div></div>`;
   const tops = topArtists(10);
   h += shelf('Top artists this month', tops.map(itArtist), { kicker: 'Only visible to you' });
   const recentIds = uniq(U.history.map(x => L.byRel.get(x.rel_path)).filter(Boolean).map(t => t.id)).slice(0, 5);
@@ -2843,7 +2843,7 @@ Object.assign(UI, {
   party(v) { document.querySelectorAll('[data-act="party"]').forEach(b => b.classList.toggle('on', !!v)); },
   openParty() { if (!(curPage() && curPage().view === 'party')) afterLayers(() => openPage('party')); },
   book: onBook, track: onTrackChange, queue: refreshQueue, progress: updateProgress, lyrics: renderLyrics, lyricLine,
-  remote: showRemote, volume: showVolume, appOffer: onAppOffer, dirty: markDirty, refresh: refreshAll, toast, confirm: confirmDlg, pickPlaylist: playlistPicker, social: onSocial,
+  remote: showRemote, volume: showVolume, appOffer: onAppOffer, dirty: markDirty, refresh: refreshAll, toast, confirm: confirmDlg, pickPlaylist: playlistPicker, social: onSocial, openItem,
 });
 Object.assign(window.AX, { H, T, openPage, toast });   // debug handles
 boot().catch(err => {
@@ -2861,7 +2861,7 @@ boot().catch(err => {
     const el = document.getElementById(id); if (el && !el.hasAttribute(attr)) el.setAttribute(attr, '');
   });
   // A page cached from an older version may not load the shared scripts yet: fetch whatever is missing first.
-  const need = [!window.AX && '/web/app/core.js?v=3.2.0', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
+  const need = [!window.AX && '/web/app/core.js?v=3.2.0', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Stats) && '/web/app/stats.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
   const next = () => {
     const src = need.shift();
     if (!src) { axdioMobile(); return; }

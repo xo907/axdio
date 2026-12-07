@@ -4729,6 +4729,8 @@ ADMIN_SCHEMA = [
          "help": "Listeners earn XP and levels from listening, keep a daily streak going and unlock badges (Night Owl, Explorer, Album Purist…). Friends see each other's level, streak and best badges when they share their listening."},
         {"key": "feature_rewind", "type": "bool", "label": "Rewind", "default": True,
          "help": "Each listener gets their month and year in music: minutes, top artists and songs, listening habits and a card to share. Only they can see their numbers."},
+        {"key": "feature_stats", "type": "bool", "label": "Listening stats", "default": True,
+         "help": "Each listener gets a stats page: minutes, top artists, albums, songs, genres and decades, when they listen and how much is new to them, for all time, a year or the last 30 days. Only they can see their numbers."},
         {"key": "feature_smart", "type": "bool", "label": "Smart transitions", "default": True,
          "help": "Trims silence between songs, times crossfades to where each song really ends and can even out volume. Each song is measured once with ffmpeg the first time it's played or queued (a few seconds of CPU at low priority)."},
         {"key": "feature_waveform", "type": "bool", "label": "Waveform seek bar", "default": True,
@@ -5399,7 +5401,7 @@ def get_public_settings():
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social", "folders")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
-                           rewind=rewind_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
+                           rewind=rewind_on(), stats=stats_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
                            ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on())
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
@@ -5532,6 +5534,8 @@ def admin_v2_gates():
         return jsonify({"error": "Discover is turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/daily") and not c.get("feature_daily", True):
         return jsonify({"error": "Axdio Daily is turned off on this server.", "disabled": True}), 403
+    if p.startswith("/api/stats") and not c.get("feature_stats", True):
+        return jsonify({"error": "Listening stats are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/rewind") and not c.get("feature_rewind", True):
         return jsonify({"error": "Rewind is turned off on this server.", "disabled": True}), 403
     if not c.get("feature_connect", True) and p.startswith("/api/devices/"):
@@ -14749,6 +14753,148 @@ def api_rewind():
         years = [int(r[0]) for r in db().execute("SELECT DISTINCT CAST(strftime('%Y', ts - ?, 'unixepoch') AS INTEGER) FROM plays WHERE user = ? ORDER BY 1 DESC", (tz * 60, u))]
     return jsonify(dict(stats, period=period, label=label, year=y, month=m, years=years,
                         name=(users_data.get(u) or {}).get("display_name") or u))
+
+# ============================================================
+# LISTENING STATS: each listener's own numbers, all time, by year or the last 30 days
+# ============================================================
+# Built from the same play log as Rewind and only ever shown to the listener they belong to: there is no friends' or
+# admin view of them. Plays brought in once from the old listening history (flagged `b`) count towards totals and tops,
+# but not towards when someone listens (clock, days, streaks, the timeline) or what was new to them, since only the
+# last time each of those songs was played is known.
+STATS_RANGES = ("30d", "year", "all")
+_STATS_GENRE_JUNK = {"unknown", "none", "genre", "na", "other", "misc"}
+
+def stats_on(): return bool(cfg().get("feature_stats", True))
+
+def _genre_key(name):
+    """The same key the player's genre pages use: "Hip-Hop", "hip hop" and "HipHop" are one genre."""
+    k = "".join(c for c in str(name or "").lower() if c.isalnum())
+    return "" if k in _STATS_GENRE_JUNK else k
+
+def listening_stats(u, rng, year, tz):
+    now = time.time()
+    local = lambda ts: datetime.utcfromtimestamp(ts - tz * 60)
+    day_start = lambda d: (datetime(d.year, d.month, d.day) - datetime(1970, 1, 1)).total_seconds() + tz * 60
+    today = local(now).date()
+    if rng == "30d":
+        first_day = today - timedelta(days=29)
+        start, end = day_start(first_day), day_start(today + timedelta(days=1))
+        prev = (start - 30 * 86400, start)
+    elif rng == "year":
+        start, end = day_start(datetime(year, 1, 1)), day_start(datetime(year + 1, 1, 1))
+        prev = (day_start(datetime(year - 1, 1, 1)), start)
+    else:
+        start, end, prev = float("-inf"), float("inf"), None
+    with _db_lock:
+        rows = db().execute("SELECT ts, rel, secs, n, b FROM plays WHERE user = ? ORDER BY ts", (u,)).fetchall()
+    lib, metas = ss_library(), {}
+    def meta(rel):
+        if rel not in metas:
+            m = library_entry(rel)
+            if isinstance(m, dict):
+                a = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+                gs = {}
+                for part in re.split(r"[;,/|]", m.get("genre") or ""):
+                    k = _genre_key(part)
+                    if k: gs.setdefault(k, part.strip())
+                y = _smart_year(dict(m, rel_path=rel), lib)
+                album = (m.get("album") or "").strip()
+                metas[rel] = {"artist": None if a == "Unknown Artist" else a, "genres": gs, "decade": y // 10 * 10 if y else None,
+                              "album": (album, m.get("album_artist") or m.get("artist") or "") if album else None}
+            else: metas[rel] = None
+        return metas[rel]
+    first_song, first_artist, all_days, years = {}, {}, set(), set()
+    songs, song_secs, artists, art_secs, art_rel = Counter(), Counter(), Counter(), Counter(), {}
+    albums, alb_rel, genres, genre_names, decades = Counter(), {}, Counter(), collections.defaultdict(Counter), Counter()
+    heat, days, buckets = [[0] * 24 for _ in range(7)], Counter(), Counter()
+    total = plays = prev_secs = 0
+    old = False
+    for ts, rel, secs, n, b in rows:
+        m = meta(rel)
+        if m is None: continue
+        d = local(ts)
+        years.add(d.year)
+        if b: old = True
+        else:
+            all_days.add(d.date())
+            first_song.setdefault(rel, ts)
+            if m["artist"]: first_artist.setdefault(m["artist"], ts)
+        if prev and prev[0] <= ts < prev[1]: prev_secs += secs * n
+        if not (start <= ts < end): continue
+        plays += n; total += secs * n
+        songs[rel] += n; song_secs[rel] += secs * n
+        if m["artist"]:
+            artists[m["artist"]] += n; art_secs[m["artist"]] += secs * n; art_rel.setdefault(m["artist"], rel)
+        if m["album"]:
+            albums[m["album"]] += n; alb_rel.setdefault(m["album"], rel)
+        for k, name in m["genres"].items():
+            genres[k] += secs * n; genre_names[k][name] += n
+        if m["decade"]: decades[m["decade"]] += secs * n
+        if not b:
+            heat[d.weekday()][d.hour] += n
+            days[d.date()] += secs * n
+            buckets[d.date() if rng == "30d" else (d.year, d.month)] += secs * n
+    mins = lambda s: round(s / 60)
+    # The timeline: days for the last 30 days, months for a year, months (or years, past three) for all time.
+    if rng == "30d":
+        keys = [first_day + timedelta(days=i) for i in range(30)]
+        kfmt, kof = (lambda k: k.isoformat()), (lambda d: d.date())
+    else:
+        if rng == "year": keys = [(year, mo) for mo in range(1, 13)]
+        else:
+            ks = sorted(buckets)
+            y0, m0 = ks[0] if ks else (today.year, today.month)
+            keys = [(y0 + (m0 - 1 + i) // 12, (m0 - 1 + i) % 12 + 1) for i in range((today.year - y0) * 12 + today.month - m0 + 1)]
+        kfmt, kof = (lambda k: f"{k[0]}-{k[1]:02d}"), (lambda d: (d.year, d.month))
+    new_in = Counter(kof(local(ts)) for rel, ts in first_song.items() if start <= ts < end)
+    timeline = [{"k": kfmt(k), "min": mins(buckets[k]), "new": new_in[k]} for k in keys]
+    step = "day" if rng == "30d" else "month"
+    if rng == "all" and len(timeline) > 36:
+        by_year = {}
+        for t in timeline:
+            yr = by_year.setdefault(t["k"][:4], {"k": t["k"][:4], "min": 0, "new": 0})
+            yr["min"] += t["min"]; yr["new"] += t["new"]
+        timeline, step = list(by_year.values()), "year"
+    new_songs = sum(1 for rel in songs if start <= first_song.get(rel, -1) < end)
+    new_artists = sum(1 for a in artists if start <= first_artist.get(a, -1) < end)
+    out = {"range": rng, "year": year, "years": sorted(years, reverse=True), "today": today.isoformat(),
+           "minutes": mins(total), "plays": plays, "songs": len(songs), "artists": len(artists), "albums": len(albums),
+           "active_days": len(days), "per_day": mins(total / len(days)) if days else 0,
+           "since": local(min(first_song.values())).date().isoformat() if first_song else None, "old": old,
+           "heat": heat, "timeline": timeline, "step": step,
+           "new_songs": new_songs, "new_artists": new_artists, "new_rate": round(100 * new_songs / len(songs)) if songs else 0,
+           "top_songs": [_song(r, plays=c, minutes=mins(song_secs[r])) for r, c in songs.most_common(10)],
+           "top_artists": [{"name": a, "plays": c, "minutes": mins(art_secs[a]), "rel": art_rel[a]} for a, c in artists.most_common(10)],
+           "top_albums": [{"title": k[0], "artist": k[1], "plays": c, "rel": alb_rel[k]} for k, c in albums.most_common(10)],
+           "genres": [{"key": k, "name": genre_names[k].most_common(1)[0][0], "minutes": mins(s), "share": round(100 * s / total) if total else 0}
+                      for k, s in genres.most_common(10)],
+           "decades": [{"decade": dd, "minutes": mins(s), "share": round(100 * s / total) if total else 0} for dd, s in sorted(decades.items())]}
+    if prev is not None: out["prev_minutes"] = mins(prev_secs)
+    if days:
+        best_run, run, last = 1, 0, None
+        for dd in sorted(days):
+            run = run + 1 if last and (dd - last).days == 1 else 1
+            best_run, last = max(best_run, run), dd
+        out["longest_streak"] = best_run
+        day, s = max(days.items(), key=lambda kv: kv[1])
+        out["busiest"] = {"date": day.isoformat(), "minutes": mins(s)}
+    cur, dd = 0, today if today in all_days else today - timedelta(days=1)
+    while dd in all_days: cur, dd = cur + 1, dd - timedelta(days=1)
+    out["streak"] = cur
+    if rng == "all":
+        in_lib = [r for r in songs if r in lib["by_rel"]]
+        out["library"] = {"played": len(in_lib), "total": len(lib["songs"])}
+    return out
+
+@app.route("/api/stats")
+def api_stats():
+    u = _me()
+    tz = max(-900, min(900, request.args.get("tz", 0, type=int)))
+    rng = request.args.get("range", "all")
+    if rng not in STATS_RANGES: rng = "all"
+    year = request.args.get("y", datetime.utcfromtimestamp(time.time() - tz * 60).year, type=int)
+    if not 2000 <= year <= 2100: return jsonify({"error": "Pick a year between 2000 and 2100."}), 400
+    return jsonify(listening_stats(u, rng, year, tz))
 
 # ============================================================
 # SMART PLAYLISTS: playlists that fill themselves from rules

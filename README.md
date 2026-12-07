@@ -31,6 +31,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Sing along: turn the vocals down live and sing to big synced lyrics
 - Moments: share a song from an exact second, as a link or in a chat
 - Immersive Now Playing: visuals painted from the album cover that react to the music, plus an ambient full-screen mode for TVs
+- Your stats: your own listening numbers for the last 30 days, a year or all time: minutes over time, the weekdays and hours you listen most, top artists, albums, songs, genres and decades, and how much was new to you (only you can see them)
 - Rewind: your month or year in music as story cards (minutes, top artists and songs, your listening clock, streaks and new finds), with a card to save, share or send to a friend
 - Smart transitions: silence between songs is skipped, crossfades follow each song's own fade-out, albums that run into the next track stay gapless, and volume can be matched from song to song
 - Data saver: stream 320, 192 or 128 kbps MP3 instead of lossless files, with a separate setting for mobile data
