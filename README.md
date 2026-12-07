@@ -12,7 +12,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - A waveform seek bar: the song's shape, its loud and quiet parts, drawn in the seek bar with the played part filled in
 - Liked songs, playlists and history that sync across devices; downloads for offline listening
 - Browse by genre, decade and folder: genre and decade pages with their albums, artists and songs, and the music folder the way it's organised on disk (admins can turn folders off)
-- Smart playlists: rules such as genre (with hundreds of genres and styles suggested as you type, subgenres and related genres if you like, and songs without a genre tag counted by their artist's), artist (featured artists included), similar artists (the artists people who listen to the ones you name also play, from ListenBrainz), decade, recently added, most played or not played in a while, and the playlist keeps itself up to date, with External music (a library source such as the Downloader) included when the server has one
+- Smart playlists: rules such as genre (with hundreds of genres and styles suggested as you type, subgenres and related genres if you like, and songs without a genre tag counted by their artist's), artist (featured artists included), similar artists (the artists people who listen to the ones you name also play, from ListenBrainz, and their side projects if you like), decade, recently added, most played or not played in a while, and the playlist keeps itself up to date, with External music (a library source such as the Downloader) included when the server has one
 - Audiobooks: books play in order and pick up where you stopped on any device, with chapters (from the file or a cue sheet), back 15 and forward 30 seconds, playback speed and a sleep timer that stops at the end of the chapter; Subsonic apps share the same bookmarks
 - Internet radio: stations for everyone and your own, played through your server, with the song that's on when the station sends it (also in Subsonic apps)
 - Share links for songs, albums and artists that show the title, artist and artwork in Discord, iMessage, Slack and other apps, and open a page where anyone can listen (after signing in, on a private server)
@@ -371,7 +371,7 @@ Axdio sends no telemetry, and the apps load nothing from other sites (fonts are 
 | Other Axdio servers | You share libraries with them (songs, artwork and the song list travel between the two servers) |
 | Discord | Someone signs in with Discord. The Discord status helper runs on the listener's computer and talks to your server and their Discord app |
 | ListenBrainz, Last.fm | A listener connected their account |
-| MusicBrainz, ListenBrainz (and Last.fm with an API key) | A smart playlist has a "Similar artists like" rule (the artist names typed in it are sent), or a genre rule meets songs without a genre tag whose artist has no tagged songs here (those artists' names are sent); answers are kept for a week or a month (turn off under **Features**) |
+| MusicBrainz, ListenBrainz (and Last.fm with an API key) | A smart playlist has a "Similar artists like" rule (the artist names typed in it are sent; with **Side projects too**, MusicBrainz is also asked for those artists' band members), or a genre rule meets songs without a genre tag whose artist has no tagged songs here (those artists' names are sent); answers are kept for a week or a month (turn off under **Features**) |
 | Your Discord or webhook URL | You configured notifications |
 | Whatever a plugin needs | You installed that plugin (see its README) |
 

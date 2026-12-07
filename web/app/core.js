@@ -1483,7 +1483,7 @@ function smartRuleText(r) {
   const op = (smartOps(r.f).find(o => o[0] === r.op) || [, r.op])[1];
   if (r.f === 'played' && r.op === 'never') return 'never played';
   if (r.f === 'liked') return r.v ? 'liked' : 'not liked';
-  if (r.f === 'similar') return `artists ${r.op === 'not' ? 'not ' : ''}like ${r.v}${r.self === false && r.op !== 'not' ? ` (not ${r.v} themselves)` : ''}`;
+  if (r.f === 'similar') return `artists ${r.op === 'not' ? 'not ' : ''}like ${r.v}${r.self === false && r.op !== 'not' ? ` (not ${r.v} themselves)` : ''}${r.side && r.op !== 'not' ? ', side projects too' : ''}`;
   const label = r.f === 'duration' ? 'length' : r.f === 'plays' ? 'plays' : f[1].toLowerCase();
   let v = r.f === 'decade' ? `the ${Math.floor(r.v / 10) * 10}s` : r.f === 'duration' ? `${r.v} min` : String(r.v);
   if (r.op === 'range') v = `${r.v} and ${r.v2}${r.f === 'duration' ? ' min' : ''}`;
@@ -1570,7 +1570,7 @@ function smartRuleRow(r) {
   // Similar artists: how far to go from the named ones, and whether they're in too (a "not like" rule always leaves them out).
   // Genre is / is not: subgenres and close relatives too ("Rock" takes Shoegaze, "Hip Hop" takes Rap). On for new rules.
   const sub = r.f === 'genre' && (r.op === 'is' || r.op === 'not') ? `<span class="smart-opts"><label class="smart-check" title="Rock also takes Alternative Rock, Grunge and Shoegaze; Hip Hop takes Rap, Trap and Boom Bap"><input type="checkbox" data-k="sub"${r.sub || (r.sub == null && !r.v) ? ' checked' : ''}>Include subgenres and related genres</label></span>` : '';
-  const more = kind === 'similar' ? `<span class="smart-opts"><select class="field sm" data-k="n" aria-label="How similar">${opt(SMART_SIMILAR_N, r.n || 25)}</select>${r.op === 'not' ? '' : `<label class="smart-check"><input type="checkbox" data-k="self"${r.self === false ? '' : ' checked'}>Include these artists</label>`}</span>` : sub;
+  const more = kind === 'similar' ? `<span class="smart-opts"><select class="field sm" data-k="n" aria-label="How similar">${opt(SMART_SIMILAR_N, r.n || 25)}</select>${r.op === 'not' ? '' : `<label class="smart-check"><input type="checkbox" data-k="self"${r.self === false ? '' : ' checked'}>Include these artists</label><label class="smart-check" title="Band members' other bands and solo work: Deftones brings Crosses, Team Sleep and Palms"><input type="checkbox" data-k="side"${r.side ? ' checked' : ''}>Side projects too</label>`}</span>` : sub;
   return `<div class="smart-rule${kind === 'similar' ? ' smart-similar' : ''}"><select class="field" data-k="f" aria-label="Field">${opt(SMART_FIELDS.map(x => [x[0], x[1]]), r.f)}</select><select class="field" data-k="op" aria-label="How">${opt(smartOps(r.f), r.op)}</select><span class="smart-val">${val}</span><button type="button" class="icon-btn smart-x" data-sp="rm" aria-label="Remove rule">${ic('close', 'sm')}</button>${more}<span class="smart-n"></span></div>`;
 }
 function smartRuleOf(row) {
@@ -1578,7 +1578,7 @@ function smartRuleOf(row) {
   const r = { f: g('f'), op: g('op') }, kind = smartKind(r.f);
   if (r.op === 'never') return r;
   if (kind === 'bool') r.v = g('v') === '1';
-  else if (kind === 'similar') { r.v = g('v').trim(); r.n = +g('n') || 25; const c = row.querySelector('[data-k="self"]'); r.self = c ? c.checked : true; }
+  else if (kind === 'similar') { r.v = g('v').trim(); r.n = +g('n') || 25; const c = row.querySelector('[data-k="self"]'), sd = row.querySelector('[data-k="side"]'); r.self = c ? c.checked : true; if (sd && sd.checked) r.side = true; }
   else if (kind === 'text' || kind === 'format') { r.v = g('v').trim(); const c = row.querySelector('[data-k="sub"]'); if (c) r.sub = c.checked; }
   else { r.v = g('v') === '' ? NaN : +g('v'); if (r.op === 'range') r.v2 = g('v2') === '' ? NaN : +g('v2'); }
   return r;
@@ -1656,10 +1656,11 @@ function smartFormInit(root, id) {
 function smartWho(x) {
   if (!x) return '';
   const from = x.from === 'library' ? ' (from what this server knows)' : '';
-  if (!x.count) return 'No similar artists found for these names';
-  if (!x.here_count) return `${count(x.count, 'similar artist')} found${from}, none with songs here yet: ${x.others.slice(0, 5).join(', ')}`;
+  const side = x.side && x.side.length ? `Side projects here: ${x.side.slice(0, 6).join(', ')}${x.side.length > 6 ? ` and ${nf(x.side.length - 6)} more` : ''}. ` : '';
+  if (!x.count) return `${side}No similar artists found for these names`;
+  if (!x.here_count) return `${side}${count(x.count, 'similar artist')} found${from}, none with songs here yet: ${x.others.slice(0, 5).join(', ')}`;
   const shown = x.here.slice(0, 6), rest = x.here_count - shown.length;
-  return `${count(x.count, 'similar artist')} found${from}. With songs here: ${shown.join(', ')}${rest > 0 ? ` and ${nf(rest)} more` : ''}`;
+  return `${side}${count(x.count, 'similar artist')} found${from}. With songs here: ${shown.join(', ')}${rest > 0 ? ` and ${nf(rest)} more` : ''}`;
 }
 const fmtLong = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} hr ${m} min` : `${m} min`; };
 

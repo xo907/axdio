@@ -14947,6 +14947,7 @@ def smart_clean(d, keep_id=None):
                 n = int(float(r.get("n") or SMART_SIMILAR_N[1]))
                 rule["n"] = min(SMART_SIMILAR_N, key=lambda x: abs(x - n))
                 rule["self"] = r.get("self") is not False
+                if op == "is" and r.get("side") is True: rule["side"] = True     # band members' other bands and solo work too
             else: rule["v"] = bool(r.get("v"))
         except (TypeError, ValueError, OverflowError): return None, "Use a number in every number rule."
         rules.append(rule)
@@ -14973,8 +14974,10 @@ def _smart_listening(username):
 
 # Text rules compare words the way people type them: case, accents, punctuation and spacing don't count ("beyonce" is
 # Beyoncé, "acdc" and "AC DC" are AC/DC, "hip hop" is Hip-Hop, "dont" is Don’t, "&" is "and"). A song's artists are
-# everyone it credits ("Daft Punk feat. Pharrell Williams" is by both), its genres each part of a list tag ("Rock; Pop").
+# everyone it credits ("Daft Punk feat. Pharrell Williams" is by both, "Song (feat. X)" in the title counts too), its
+# genres each part of a list tag ("Rock; Pop").
 _SMART_ART_SPLIT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|x|&)\s+|\s*[/,;+]\s*", re.IGNORECASE)
+_SMART_TITLE_CREDIT = re.compile(r"[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)[)\]]", re.IGNORECASE)
 _SMART_YEAR = re.compile(r"(?<!\d)(1[0-9]{3}|20[0-9]{2})(?!\d)")
 
 def _smart_words(s):
@@ -14995,7 +14998,8 @@ _SMART_GENRE_ALIASES = tuple((re.compile(r"(?<![a-z0-9])(?:" + a + r")(?![a-z0-9
     (r"alt", "alternative"), (r"prog", "progressive"), (r"trad", "traditional"),
     (r"nu metal|numetal", "numetal"), (r"post rock|postrock", "postrock"), (r"post punk|postpunk", "postpunk"),
     (r"post hardcore|posthardcore", "posthardcore"), (r"synth pop|synthpop", "synthpop"), (r"synth wave|synthwave", "synthwave"),
-    (r"dark wave|darkwave", "darkwave"), (r"new wave|newwave", "newwave"), (r"electro pop|electropop", "electropop"),
+    (r"dark wave|darkwave", "darkwave"), (r"cold wave|coldwave", "coldwave"), (r"jazz hop|jazzhop", "jazzhop"),
+    (r"chill out|chillout", "chillout"), (r"chill hop|chillhop", "chillhop"), (r"new wave|newwave", "newwave"), (r"electro pop|electropop", "electropop"),
     (r"k pop|kpop|korean pop", "kpop"), (r"j pop|jpop|japanese pop", "jpop"), (r"j rock|jrock|japanese rock", "jrock"),
     (r"c pop|cpop|mandopop", "cpop"), (r"uk garage|ukg", "uk garage"), (r"edm|electronic dance music", "edm"),
     (r"ost|original soundtrack|soundtracks|film soundtrack|movie soundtrack", "soundtrack"),
@@ -15020,9 +15024,10 @@ def _smart_gkey(name): return _smart_genre(_smart_words(name))
 # words name its parent ("Melodic Death Metal" is Death Metal is Metal), a few first words do too ("Indie Folk" is Indie,
 # "Latin Pop" is Latin); the list below adds the ones whose names don't say it. Off, a rule matches the genre it names only.
 _SMART_GENRE_KIDS = {
-    "Rock": "Grunge, Shoegaze, Britpop, Post-Rock, Krautrock, Rockabilly, Madchester, Slowcore, Sadcore, Emo, Rock and Roll",
+    "Rock": "Alternative, Grunge, Shoegaze, Britpop, Post-Rock, Post-Punk, Krautrock, Rockabilly, Madchester, Slowcore, Sadcore, Emo, Rock and Roll",
     "Alternative": "Grunge, Shoegaze, Britpop, Post-Rock, Emo, Dream Pop, Slowcore, Madchester, Post-Punk, Nu Metal",
     "Indie": "Bedroom Pop, Dream Pop, Shoegaze, Jangle Pop, Twee Pop, Lo-Fi Indie, Chillwave, Midwest Emo, Slowcore",
+    "Post-Punk": "Gothic Rock, Deathrock, Coldwave, Darkwave, Dance-Punk, No Wave, Minimal Wave",
     "Punk": "Hardcore, Post-Punk, Post-Hardcore, Riot Grrrl, Oi!, Emo, Screamo, Cowpunk",
     "Hardcore": "Post-Hardcore, Screamo, Metalcore, Mathcore, Grindcore, Emocore",
     "Metal": "Nu Metal, Djent, Grindcore, Metalcore, Deathcore, Mathcore, Blackgaze, Sludge, Doom, Post-Metal",
@@ -15073,6 +15078,8 @@ _SMART_GENRE_KIDS = {
     "Soundtrack": "Film Score, Video Game Music, Anime, Anison, Musical, Show Tunes",
     "Christian": "Worship, Gospel, Hymns",
     "Lo-Fi": "Chillhop, Jazzhop, Study Beats, Bedroom Pop",
+    "Chillout": "Chill, Chillwave, Chillhop, Chillstep, Lo-Fi, Jazzhop, Downtempo, Ambient, Trip Hop, Lounge, Balearic, Nu Jazz",
+    "Chill": "Chillout",
     "Experimental": "Noise, Musique Concrete, Sound Collage, Plunderphonics, Glitch, Avant-Garde",
 }
 _SMART_GENRE_LEAD = {"alternative", "indie", "latin", "christian", "lofi", "experimental", "progressive", "gothic", "psychedelic"}
@@ -15097,6 +15104,16 @@ def _smart_genre_up(g):
             if u not in out and u != g: out.add(u); todo.append(u)
     return frozenset(out)
 
+# Christmas songs often carry the genre of their artist (Pop, Synthwave), so with "related genres" on, a song whose title
+# or album says Christmas, or is a well-known carol, counts as Christmas: "genre is not Christmas" keeps them out.
+_SMART_SEASON = re.compile(r"(?<![a-z0-9])(?:christmas|xmas|x mas|navidad|jingle bells?|jingle bell rock|silent night|holy night|"
+                           r"santa claus|santa baby|sleigh ride|let it snow|rudolph|mistletoe|deck the halls?|little drummer boy|"
+                           r"winter wonderland|frosty the snowman|o come all ye faithful|hark the herald|o tannenbaum|feliz navidad|"
+                           r"we wish you a merry|god rest ye|away in a manger|first noel|o little town of bethlehem)(?![a-z0-9])")
+
+def _smart_seasonal(t):
+    return bool(_SMART_SEASON.search(_smart_words(t.get("title")) + " | " + _smart_words(t.get("album"))))
+
 def _smart_genre_in(x, q):
     """Whether genre `x` is genre `q` or one of its family (both as rule words, spaces as typed)."""
     if x == q or x.replace(" ", "") == q.replace(" ", ""): return True
@@ -15106,6 +15123,7 @@ def _smart_text(f, t):
     rel = t.get("rel_path") or ""
     if f == "artist":
         names = [t.get("display_artist"), t.get("artist")]
+        names += [x for m in _SMART_TITLE_CREDIT.findall(str(t.get("title") or "")) for x in _SMART_ART_SPLIT.split(m)]   # "Song (feat. X)"
         for n in list(names): names += _SMART_ART_SPLIT.split(n) if n else []
         return [x for x in dict.fromkeys(str(n or "").strip() for n in names) if x]
     if f == "genre":
@@ -15229,6 +15247,7 @@ def _smart_match(rule, t, listen, liked, now, lib=None):
             if not vals: vals = [_smart_words(x) for x in smart_artist_genres(t, lib)]   # untagged: the artist's genres
             vals, q = [_smart_genre(x) for x in vals], _smart_genre(q)
         if f == "genre" and op in ("is", "not") and rule.get("sub"):
+            if _smart_seasonal(t): vals = vals + ["christmas"]      # "Silent Night 1985" on a synthwave album is Christmas too
             hit = bool(q) and any(_smart_genre_in(x, q) for x in vals)
         elif op in ("is", "not"):
             key = q.replace(" ", "")
@@ -15366,6 +15385,61 @@ def similar_artist_names(name):
         if hit.get("names"): return list(hit["names"]), "listenbrainz"
     return _similar_local(name), "library"
 
+# Side projects: for a band, its members (as solo artists) and their other bands; for a person, the bands they're in
+# ("Deftones" brings Crosses, Team Sleep and Palms through Chino Moreno). From MusicBrainz's artist relationships, kept
+# a month with the similar artists (a failed look for an hour). Only the names in the rule are sent.
+SIDE_TTL, SIDE_MEMBERS, SIDE_MAX = 30 * 86400, 6, 24
+
+def _mb_artist_rels(mbid):
+    d = http_json(f"{MB_API}/artist/{urllib.parse.quote(mbid)}?inc=artist-rels&fmt=json", host_gap=1.1, timeout=8, retries=1,
+                  agent=f"Axdio/{AXDIO_VERSION} ( https://github.com/xo907/axdio )")
+    if not isinstance(d, dict): return None
+    return [r for r in d.get("relations") or [] if isinstance(r, dict) and r.get("type") == "member of band"
+            and isinstance(r.get("artist"), dict) and r["artist"].get("id")], str(d.get("type") or "")
+
+def _mb_name(a):
+    """An artist's name as people type it: "†††" is filed as Crosses."""
+    n = str(a.get("name") or "").strip()
+    return n if _smart_words(n) else str(a.get("sort-name") or "").strip()
+
+def _side_projects_online(name):
+    """[names] of a band's members and their other bands, or a person's bands; None when MusicBrainz didn't answer."""
+    mbid = _mb_artist_id(name)
+    if not mbid: return []
+    got = _mb_artist_rels(mbid)
+    if got is None: return None
+    rels, kind = got
+    out = []
+    if kind == "Person": out = [_mb_name(r["artist"]) for r in rels if r.get("direction") == "forward"]
+    else:
+        members = {}
+        for r in sorted((r for r in rels if r.get("direction") == "backward"), key=lambda r: r.get("ended") is True):   # current members first
+            members.setdefault(r["artist"]["id"], r["artist"])
+        for m in list(members.values())[:SIDE_MEMBERS]:
+            mine = _mb_artist_rels(m["id"])
+            bands = [_mb_name(r["artist"]) for r in (mine or ([], ""))[0] if r.get("direction") == "forward" and r["artist"].get("id") != mbid]
+            out += bands + [_mb_name(m)]
+    own = _smart_words(name)
+    return [x for x in dict.fromkeys(str(n or "").strip() for n in out) if x and _smart_words(x) != own][:SIDE_MAX]
+
+def side_project_names(name):
+    """A band's members' other bands and solo work, or a person's bands: [names] (empty with the lookup off)."""
+    key = _smart_words(name)
+    if not key or not cfg().get("smart_similar_online", True): return []
+    skey = "side:" + key
+    with _similar_name_locks[skey]:
+        with _similar_lock: hit = _similar_store().get(skey)
+        if isinstance(hit, dict) and time.time() - float(hit.get("t") or 0) < (SIDE_TTL if hit.get("ok") else SIMILAR_FAIL_TTL):
+            return list(hit.get("names") or [])
+        got = _side_projects_online(name)
+        old = hit.get("names") if isinstance(hit, dict) else None
+        hit = {"t": time.time(), "ok": got is not None, "names": got if got is not None else (old or [])}
+        with _similar_lock:
+            _similar_store()[skey] = hit
+            try: _save_json_file(SIMILAR_FILE, _similar_store())
+            except Exception as ex: logging.warning("Couldn't save side projects: %s", ex)
+    return list(hit["names"])
+
 def _smart_lib_artists(lib):
     """Every artist the library's songs credit, as rule words."""
     if lib.get("_artnames_v") != lib["version"]:
@@ -15381,9 +15455,9 @@ def smart_similar_artists(v):
     if _smart_words(whole) in _smart_lib_artists(ss_library()): return [whole]
     return list(dict.fromkeys(p.strip() for p in re.split(r"[,;]", whole) if p.strip()))[:10]
 
-def smart_similar_resolve(rule):
-    """A "similar to" rule's artists, most alike first (the named ones themselves first when they're included), and
-    where the list came from."""
+def smart_similar_resolve(rule, side_out=None):
+    """A "similar to" rule's artists, most alike first (the named ones themselves first when they're included, then
+    their side projects when asked for), and where the list came from. The side projects also go into `side_out`."""
     named = smart_similar_artists(rule.get("v"))
     n = rule.get("n") or SMART_SIMILAR_N[1]
     out, srcs = [], set()
@@ -15392,6 +15466,10 @@ def smart_similar_resolve(rule):
         srcs.add(src)
         out.append(names[:n])
     order = list(named) if rule.get("self", True) else []
+    if rule.get("side") and rule.get("op", "is") == "is":
+        side = [side_project_names(name) for name in named]
+        for i in range(max([len(x) for x in side] or [0])): order += [x[i] for x in side if i < len(x)]
+        if side_out is not None: side_out.extend(dict.fromkeys(x for xs in side for x in xs))
     for i in range(max([len(x) for x in out] or [0])):     # one from each named artist's list in turn
         order += [x[i] for x in out if i < len(x)]
     seen, names = set(), []
@@ -15524,9 +15602,10 @@ def smart_resolved(pl, similar_out=None):
     rules = []
     for i, r in enumerate(pl["rules"]):
         if r["f"] == "similar":
-            names, src = smart_similar_resolve(r)
+            side = []
+            names, src = smart_similar_resolve(r, side)
             r = dict(r, _names=frozenset(_smart_words(x) for x in names), _list=names)
-            if similar_out is not None: similar_out[i] = {"artists": names, "from": src, "named": smart_similar_artists(r.get("v"))}
+            if similar_out is not None: similar_out[i] = {"artists": names, "from": src, "named": smart_similar_artists(r.get("v")), "side": side}
         rules.append(r)
     return dict(pl, rules=rules, _resolved=True)
 
@@ -15628,8 +15707,11 @@ def smart_playlists_preview():
     for i, x in similar.items():
         here = [a for a in x["artists"] if _smart_words(a) in have]
         named = {_smart_words(a) for a in x["named"]}
-        sim[str(i)] = {"from": x["from"], "count": len([a for a in x["artists"] if _smart_words(a) not in named]), "here_count": len(here), "here": here[:12],
-                       "others": [a for a in x["artists"] if _smart_words(a) not in have][:12]}
+        side = {_smart_words(a) for a in x.get("side") or []} - named
+        sim[str(i)] = {"from": x["from"], "count": len([a for a in x["artists"] if _smart_words(a) not in named | side]),
+                       "here_count": len([a for a in here if _smart_words(a) not in side | named]), "here": [a for a in here if _smart_words(a) not in side | named][:12],
+                       "others": [a for a in x["artists"] if _smart_words(a) not in have | side | named][:12]}
+        if x.get("side"): sim[str(i)]["side"] = [a for a in x["side"] if _smart_words(a) in have and _smart_words(a) not in named][:12]
     return jsonify({"count": len(v["rels"]), "duration": v["duration"], "rels": v["rels"][:50], "external": len(v["items"]),
                     "per_rule": per_rule, "similar": sim})
 

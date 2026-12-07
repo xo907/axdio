@@ -4861,6 +4861,66 @@ class TestExternalBadge(Base):
         self.assertFalse(feats()["ext_badge"])
 
 
+class TestSmartEverydayPlaylists(Social):
+    """Playlists people actually make, on tags as real libraries have them: each case here was wrong or empty once."""
+    SONGS = {
+        "ev/nightcall.mp3": dict(title="Vampires", artist="The Midnight", album="Endless Summer", genre="Synthwave", date="2016", duration=216.0),
+        "ev/silent.mp3": dict(title="Silent Night 1985", artist="Various Artists", album="Neon Nights", genre="Synthwave", date="2019", duration=203.0),
+        "ev/jingle.mp3": dict(title="Neon Drive", artist="Various Artists", album="A Synthwave Christmas", genre="Synthwave", date="2019", duration=254.0),
+        "ev/last-christmas.mp3": dict(title="Last Christmas", artist="Wham!", album="Last Christmas", genre="Pop", date="1984", duration=280.0),
+        "ev/holiday.mp3": dict(title="Holiday", artist="Madonna", album="Madonna", genre="Pop", date="1983", duration=370.0),
+        "ev/forgot.mp3": dict(title="Forgot About Dre (feat. Eminem)", artist="Dr. Dre", album="2001", genre="Rap", date="1999", duration=222.0),
+        "ev/next.mp3": dict(title="The Next Episode", artist="Dr. Dre", album="2001", genre="Rap", date="1999", duration=161.0),
+        "ev/vivien.mp3": dict(title="Vivien [with Chino Moreno]", artist="Crosses", album="Goodnight", genre="Witch House", date="2022", duration=222.0),
+        "ev/live.mp3": dict(title="Intro (Live)", artist="Crosses", album="Goodnight", genre="Witch House", date="2022", duration=60.0),
+        "ev/feather.mp3": dict(title="Feather", artist="Nujabes", album="Modal Soul", genre="Jazz Hop", date="2005", duration=180.0),
+        "ev/kerala.mp3": dict(title="Kerala", artist="Bonobo", album="Migration", genre="Downtempo", date="2017", duration=230.0),
+        "ev/gallowdance.mp3": dict(title="Gallowdance", artist="Lebanon Hanover", album="Tomb for Two", genre="Cold Wave", date="2013", duration=260.0),
+        "ev/shadowplay.mp3": dict(title="Shadowplay", artist="Joy Division", album="Unknown Pleasures", genre="Post-Punk", date="1979", duration=183.0),
+        "ev/karma.mp3": dict(title="Karma Police", artist="Radiohead", album="OK Computer", genre="Alternative", date="1997", duration=262.0),
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("everyday")
+        for rel, d in self.SONGS.items():
+            server.library_cache_data[rel] = dict(d, mtime=time.time() - 86400, track_number="1")
+        server.rebuild_in_memory_tree()
+
+    def tearDown(self):
+        for rel in self.SONGS: server.library_cache_data.pop(rel, None)
+        server.rebuild_in_memory_tree()
+
+    def got(self, *rules, match="all"):
+        pl, err = server.smart_clean({"name": "T", "rules": list(rules), "match": match, "ext": False})
+        self.assertIsNone(err, rules)
+        return {Path(x).stem for x in server.smart_songs("everyday", pl) if x in self.SONGS}
+
+    def test_featured_artists_in_titles(self):
+        A = lambda op, v: dict(f="artist", op=op, v=v)
+        self.assertEqual(self.got(A("not", "Eminem"), A("is", "Dr. Dre")), {"next"})           # "(feat. Eminem)" is Eminem's too
+        self.assertEqual(self.got(A("is", "eminem")), {"forgot"})
+        self.assertEqual(self.got(A("is", "Chino Moreno")), {"vivien"})                         # "[with Chino Moreno]"
+        self.assertEqual(self.got(A("is", "Live")), set())                                      # "(Live)" credits nobody
+
+    def test_christmas_songs_by_title_and_album(self):
+        G = lambda op, v, sub=True: dict(f="genre", op=op, v=v, sub=sub)
+        self.assertEqual(self.got(G("is", "synthwave"), G("not", "christmas")), {"nightcall"})  # a carol, a Christmas album: out
+        self.assertEqual(self.got(G("is", "christmas")), {"silent", "jingle", "last-christmas"})
+        self.assertEqual(self.got(G("is", "holiday")), {"silent", "jingle", "last-christmas"})  # Madonna's Holiday isn't one
+        self.assertEqual(self.got(G("is", "christmas", sub=False)), set())                      # off: only the tag counts
+
+    def test_mood_and_family_genres(self):
+        G = lambda v: dict(f="genre", op="is", v=v, sub=True)
+        self.assertEqual(self.got(G("chill")), {"feather", "kerala"})                           # Jazz Hop, Downtempo
+        self.assertEqual(self.got(G("chillout")), {"feather", "kerala"})
+        self.assertEqual(self.got(G("lofi")), {"feather"})                                      # jazz hop = jazzhop
+        self.assertEqual(self.got(G("goth")), {"gallowdance", "vivien", "live"})                # cold wave = coldwave; witch house
+        self.assertEqual(self.got(G("post punk")), {"gallowdance", "shadowplay"})
+        self.assertTrue({"shadowplay", "karma"} <= self.got(G("rock")))                        # post-punk and plain "Alternative"
+        self.assertEqual(self.got(dict(G("chill"), sub=False)), set())
+
+
 class TestSmartSimilar(Social):
     """"Similar to" rules: the artists people who listen to the named ones also play (ListenBrainz, Last.fm), kept for a
     week, or the server's own relations when the lookup is off or finds nothing; songs by them, in the library and from
@@ -4904,6 +4964,36 @@ class TestSmartSimilar(Social):
         self.assertEqual(server.smart_clean({"name": "T", "rules": [{"f": "similar", "op": "gt", "v": "X"}]})[1], "One of the rules isn't something Axdio knows.")
         self.assertEqual(server.smart_clean({"name": "T", "rules": [{"f": "similar", "op": "is", "v": "X", "n": "lots"}]})[1], "Use a number in every number rule.")
 
+    def test_side_projects(self):
+        side = {"test artist": ["Side Band", "Other Artist"]}
+        asked = []
+        def online(name): asked.append(name); return side.get(server._smart_words(name), [])
+        sim = lambda v, **k: dict(f="similar", op="is", v=v, n=10, **k)
+        prev = lambda *rules: set(self.c.post("/api/smart-playlists/preview", json={"rules": list(rules), "ext": False}, headers=self.h).get_json()["rels"])
+        self.answers = {}
+        with unittest.mock.patch.object(server, "_side_projects_online", online), unittest.mock.patch.object(server, "_similar_local", lambda n: []):
+            self.assertEqual(prev(sim("Test Artist")), {self.one, self.two})                     # off: them only (nothing similar)
+            self.assertEqual(asked, [])
+            self.assertEqual(prev(sim("Test Artist", side=True)), {self.one, self.two, self.three})
+            r = self.c.post("/api/smart-playlists/preview", json={"rules": [sim("Test Artist", side=True)], "ext": False}, headers=self.h).get_json()
+            self.assertEqual(r["similar"]["0"]["side"], ["Other Artist"])                       # the ones with songs here
+            self.assertEqual(r["similar"]["0"]["count"], 0)                                     # side projects aren't "similar"
+            self.assertEqual(asked, ["Test Artist"])                                            # kept, not asked again
+            self.assertEqual(json.loads(server.SIMILAR_FILE.read_text())["side:test artist"]["names"], ["Side Band", "Other Artist"])
+            pl, _ = server.smart_clean({"name": "T", "rules": [sim("X", side=True), dict(sim("X", side=True), op="not")]})
+            self.assertEqual([r.get("side") for r in pl["rules"]], [True, None])                # "not like" has no side projects
+            self.settings(smart_similar_online=False)
+            self.assertEqual(server.side_project_names("Someone Else"), [])
+            self.assertEqual(asked, ["Test Artist"])
+        # MusicBrainz: a band's members' other bands and the members themselves; "†††" is filed as Crosses.
+        rels = {"band": ([{"type": "member of band", "direction": "backward", "artist": {"id": "m1", "name": "Chino Moreno"}},
+                          {"type": "member of band", "direction": "backward", "ended": True, "artist": {"id": "m2", "name": "Old Member"}}], "Group"),
+                "m1": ([{"type": "member of band", "direction": "forward", "artist": {"id": "x", "name": "†††", "sort-name": "Crosses"}},
+                        {"type": "member of band", "direction": "forward", "artist": {"id": "band", "name": "Deftones"}}], "Person"),
+                "m2": ([{"type": "member of band", "direction": "forward", "artist": {"id": "y", "name": "Quicksand"}}], "Person")}
+        with unittest.mock.patch.object(server, "_mb_artist_id", lambda n: "band"), unittest.mock.patch.object(server, "_mb_artist_rels", rels.get):
+            self.assertEqual(server._side_projects_online("Deftones"), ["Crosses", "Chino Moreno", "Quicksand", "Old Member"])
+
     def test_songs_by_similar_artists(self):
         sim = lambda v, **k: dict(f="similar", op="is", v=v, **k)
         self.assertEqual(self.rels(sim("Test Artist")), {self.one, self.two, self.three})          # them and who's like them
@@ -4944,7 +5034,7 @@ class TestSmartSimilar(Social):
         r = self.c.post("/api/smart-playlists/preview", headers=self.h, json={"rules": [{"f": "similar", "op": "is", "v": "Seed Band"},
                                                                                        {"f": "genre", "op": "not", "v": "Polka"}]}).get_json()
         self.assertEqual(r["count"], 1)
-        self.assertEqual(r["similar"], {"0": {"from": "listenbrainz", "count": 2, "here_count": 1, "here": ["Other Artist"], "others": ["Seed Band", "Nobody Here"]}})
+        self.assertEqual(r["similar"], {"0": {"from": "listenbrainz", "count": 2, "here_count": 1, "here": ["Other Artist"], "others": ["Nobody Here"]}})
 
     def test_online_answers_are_merged(self):
         self.patch.stop()
