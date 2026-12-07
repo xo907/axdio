@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.42.1
 
 - **Checked in Safari's own engine on iPhone SE, iPhone 15, iPhone 15 Pro Max and iPad sizes**, in the browser and as a Home Screen app: the bottom bar, mini player, Now Playing, the Add to Home Screen guide, the launch screen and every main page fit and work there.
 - The **Friends** button on your profile no longer shows a green dot when nobody has sent you a friend request.
