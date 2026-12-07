@@ -14971,6 +14971,37 @@ def _smart_words(s):
     s = "".join(c for c in s if not unicodedata.combining(c)).replace("&", " and ")
     return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"[’'`´]", "", s)).split())
 
+# Genres go by many names. A genre rule treats the usual spellings and short forms of one genre as the same words:
+# "dnb" is Drum & Bass, "RnB" is R&B, "lofi" is Lo-Fi, "alt rock" is Alternative Rock, "kpop" is K-Pop. Only true
+# synonyms: related genres (rap and hip hop, say) stay apart. Works inside longer genres too ("liquid dnb").
+_SMART_GENRE_ALIASES = tuple((re.compile(r"(?<![a-z0-9])(?:" + a + r")(?![a-z0-9])"), b) for a, b in (
+    (r"dnb|d and b|d n b|drum n bass|drum bass|drumnbass|drum and bass", "drum and bass"),
+    (r"rnb|r n b|r and b|randb|rhythm n blues|rhythm and blues", "rnb"),
+    (r"lo fi|low fi|lofi", "lofi"),
+    (r"hip hop|hiphop", "hiphop"),
+    (r"trip hop|triphop", "triphop"),
+    (r"rock n roll|rock and roll|rocknroll|rock roll|rock n rol", "rock and roll"),
+    (r"alt", "alternative"), (r"prog", "progressive"), (r"trad", "traditional"),
+    (r"nu metal|numetal", "numetal"), (r"post rock|postrock", "postrock"), (r"post punk|postpunk", "postpunk"),
+    (r"post hardcore|posthardcore", "posthardcore"), (r"synth pop|synthpop", "synthpop"), (r"synth wave|synthwave", "synthwave"),
+    (r"dark wave|darkwave", "darkwave"), (r"new wave|newwave", "newwave"), (r"electro pop|electropop", "electropop"),
+    (r"k pop|kpop|korean pop", "kpop"), (r"j pop|jpop|japanese pop", "jpop"), (r"j rock|jrock|japanese rock", "jrock"),
+    (r"c pop|cpop|mandopop", "cpop"), (r"uk garage|ukg", "uk garage"), (r"edm|electronic dance music", "edm"),
+    (r"ost|original soundtrack|soundtracks|film soundtrack|movie soundtrack", "soundtrack"),
+    (r"singer songwriter|singersongwriter", "singersongwriter"), (r"xmas|christmas music", "christmas"),
+    (r"hard core|hardcore", "hardcore"), (r"dub step|dubstep", "dubstep"), (r"chill out|chillout", "chillout"),
+    (r"down tempo|downtempo", "downtempo"), (r"acidjazz", "acid jazz"), (r"neo soul|neosoul", "neosoul"),
+    (r"emo rap|emorap", "emo rap"), (r"cloud rap|cloudrap", "cloud rap"), (r"afro beats|afrobeats", "afrobeats"),
+    (r"reggaeton|reggaetón|regueton", "reggaeton"), (r"bossa nova|bossanova", "bossa nova"),
+    (r"hi nrg|hinrg|high energy", "hinrg"), (r"psy trance|psytrance|psychedelic trance", "psytrance"),
+    (r"sci fi|scifi", "scifi"), (r"shoe gaze|shoegazing", "shoegaze"),
+))
+
+def _smart_genre(s):
+    """A genre's words with the usual spellings of each genre made one (from _smart_words)."""
+    for a, b in _SMART_GENRE_ALIASES: s = a.sub(b, s)
+    return s
+
 def _smart_text(f, t):
     rel = t.get("rel_path") or ""
     if f == "artist":
@@ -15010,6 +15041,7 @@ def _smart_match(rule, t, listen, liked, now, lib=None):
     f, op, v, kind = rule["f"], rule["op"], rule.get("v"), SMART_FIELDS[rule["f"]]
     if kind == "text":
         vals, q = [_smart_words(x) for x in _smart_text(f, t)], _smart_words(v)
+        if f == "genre": vals, q = [_smart_genre(x) for x in vals], _smart_genre(q)
         if op in ("is", "not"):
             key = q.replace(" ", "")
             hit = any(x == q or (key and x.replace(" ", "") == key) for x in vals)
@@ -15303,10 +15335,10 @@ def smart_genres():
 
 def smart_genre_list(have=()):
     """The standard genres the library doesn't already have (same spelling rules as genre rules), A to Z."""
-    seen = {_smart_words(g) for g in have}
+    seen = {_smart_genre(_smart_words(g)) for g in have}
     out = []
     for g in SMART_GENRE_LIST:
-        k = _smart_words(g)
+        k = _smart_genre(_smart_words(g))
         if k and k not in seen: seen.add(k); out.append(g)
     return sorted(out, key=_smart_words)
 

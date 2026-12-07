@@ -4233,6 +4233,31 @@ class TestSmartPlaylists(Social):
         self.assertEqual(keys, sorted(keys))
         self.assertEqual(self.rels({"f": "genre", "op": "is", "v": "Shoegaze"}), [])   # a genre the library lacks is fine
 
+    def test_genre_aliases(self):
+        g = lambda x: server._smart_genre(server._smart_words(x))
+        for a, b in (("DnB", "Drum & Bass"), ("drum n bass", "Drum and Bass"), ("RnB", "R&B"), ("Rhythm & Blues", "r&b"), ("lofi", "Lo-Fi"),
+                     ("alt rock", "Alternative Rock"), ("Prog Metal", "progressive metal"), ("kpop", "K-Pop"), ("Hip-Hop", "hiphop"),
+                     ("Rock 'n' Roll", "rock and roll"), ("OST", "Soundtrack"), ("Synth-Pop", "synthpop"), ("Xmas", "Christmas")):
+            self.assertEqual(g(a), g(b), (a, b))
+        for a, b in (("rap", "hip hop"), ("rock", "post-rock"), ("alternative", "alt-country"), ("soul", "neo soul"), ("hardcore", "hard rock")):
+            self.assertNotEqual(g(a), g(b), (a, b))
+        self.assertEqual(g("alternative"), "alternative")      # whole words only
+        server.library_cache_data[self.one]["genre"] = "Liquid DnB; R&B"
+        server.library_cache_data[self.two]["genre"] = "Alt Rock"
+        server.library_cache_data[self.three]["genre"] = "Rap"
+        server.rebuild_in_memory_tree()
+        self.assertEqual(self.rels({"f": "genre", "op": "has", "v": "drum and bass"}), [self.one])
+        self.assertEqual(self.rels({"f": "genre", "op": "is", "v": "rnb"}), [self.one])
+        self.assertEqual(self.rels({"f": "genre", "op": "is", "v": "Alternative Rock"}), [self.two])
+        self.assertEqual(self.rels({"f": "genre", "op": "has", "v": "rock"}), [self.two])
+        self.assertEqual(self.rels({"f": "genre", "op": "is", "v": "hip hop"}), [])                 # rap stays its own genre
+        self.assertEqual(set(self.rels({"f": "genre", "op": "not", "v": "R and B"})), {self.two, self.three})
+        self.assertEqual(self.rels({"f": "genre", "op": "starts", "v": "alternative"}), [self.two])
+        more = self.c.get("/api/smart-playlists", headers=self.h).get_json()["more_genres"]
+        self.assertNotIn("Alternative Rock", more)   # the library has it as "Alt Rock"
+        self.assertIn("Drum and Bass", more)         # only "Liquid DnB" is in the library
+        self.assertIn("Shoegaze", more)
+
     def test_genre_tags_are_read(self):
         d = TMP / "genre-test"; d.mkdir(exist_ok=True)
         f = d / "g.flac"
