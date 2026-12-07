@@ -23,7 +23,7 @@ function homeCard() {
   const sub = !v || v.empty ? 'Name today\'s song from one second of it'
     : v.done ? (v.solved ? `Solved in ${v.tries.length} · ` : 'Missed today · ') + `next song in ${hms(v.next_in, true)}`
     : v.tries.length ? `${6 - v.tries.length} tries left. Keep going!` : 'Can you name today\'s song in one second?';
-  return `<div class="hcard dy-hc" data-dy="open" role="button" aria-label="Play Axdio Daily"><span class="dy-hc-ic">${wave(true)}</span>`
+  return `<div class="hcard dy-hc" data-dy="open" role="button"><span class="dy-hc-ic">${wave(true)}</span>`
     + `<span class="hcard-t"><small>Axdio Daily${v && v.number ? ' #' + v.number : ''}${st && st.streak ? ` · ${st.streak}-day streak` : ''}</small><b>${v && v.done ? (v.solved ? 'Nailed it' : 'So close') : 'Guess the song'}</b><span>${esc(sub)}</span></span>`
     + `<span class="hcard-go">${ic(v && v.done ? 'chevron-right' : 'play')}</span></div>`;
 }

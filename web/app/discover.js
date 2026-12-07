@@ -13,7 +13,7 @@ function homeCard() {
   if (!on() || L.tracks.length < 5) return '';
   const pics = L.tracks.filter(t => t.hc && !(U.plays && U.plays.get(t.rel))).slice(0, 40), k = new Date().getDate();
   const covers = [0, 1, 2].map(n => pics[(k * 7 + n * 13) % Math.max(1, pics.length)]).filter(Boolean).map(t => coverUrl(t.rel));
-  return `<div class="hcard dc-hc" data-dc="open" role="button" aria-label="Open Discover"><span class="dc-hc-art">${[...new Set(covers)].map((c, n) => `<img src="${esc(c)}" alt="" style="--n:${n}" loading="lazy">`).join('') || ic('compass')}</span>`
+  return `<div class="hcard dc-hc" data-dc="open" role="button"><span class="dc-hc-art">${[...new Set(covers)].map((c, n) => `<img src="${esc(c)}" alt="" style="--n:${n}" loading="lazy">`).join('') || ic('compass')}</span>`
     + `<span class="hcard-t"><small>Discover</small><b>Songs you've never heard</b><span>Swipe through, like what you love</span></span><span class="hcard-go">${ic('compass')}</span></div>`;
 }
 

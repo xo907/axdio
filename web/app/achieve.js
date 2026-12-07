@@ -61,7 +61,7 @@ function homeCard() {
   const toNext = d.level_to - d.xp;
   const sub = d.streak && !d.played_today ? `Play a song today to keep your ${d.streak}-day streak` : `${toNext.toLocaleString()} XP to level ${d.level + 1}`;
   const unlocked = d.badges.filter(b => b.tier).length;
-  return `<div class="hcard ach-hc" data-ach="open" role="button" aria-label="Your level and achievements">${ring(d, 26)}`
+  return `<div class="hcard ach-hc" data-ach="open" role="button">${ring(d, 26)}`
     + `<span class="hcard-t"><small>${unlocked} of ${d.badges.length} badges${d.streak ? ` · ${d.streak}-day streak` : ''}</small><b>Level ${d.level}</b><span>${esc(sub)}</span></span>`
     + `${d.streak ? `<span class="ach-flame${d.played_today ? '' : ' cold'}">${ic('flame')}<b>${d.streak}</b></span>` : `<span class="hcard-go">${ic('trophy')}</span>`}</div>`;
 }

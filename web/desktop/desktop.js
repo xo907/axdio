@@ -845,7 +845,13 @@ function desktopDiscordRow() {
     sub: on ? `On: while Discord is open on this computer, your status shows the song, artist and artwork.${DSK_DISCORD.connected === false ? ' Discord isn\'t open right now.' : ''}` : 'Built into Axdio for Windows: nothing else to install. Your status shows the song, artist and artwork while you listen.',
     ctl: tog(on) });
 }
-const setRow = ({ act, title, sub, ctl, attrs = '' }) => `<div class="set-row"${act ? ` data-act="${act}" style="cursor:pointer"` : ''} ${attrs}><div class="meta"><div class="t">${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>${ctl || ''}</div>`;
+// A row whose only control is a switch is the switch, for the keyboard and screen readers: named by its title.
+const setRow = ({ act, title, sub, ctl, attrs = '' }) => {
+  const sw = act && ctl && /^<span class="tog[^"]*" role="switch" aria-checked="(true|false)"><\/span>$/.exec(ctl);
+  if (sw) { ctl = ctl.replace(/ role="switch" aria-checked="(true|false)"/, ' aria-hidden="true"'); attrs += ` role="switch" aria-checked="${sw[1]}" aria-label="${esc(title)}"`; }
+  return setRowHtml({ act, title, sub, ctl, attrs });
+};
+const setRowHtml = ({ act, title, sub, ctl, attrs = '' }) => `<div class="set-row"${act ? ` data-act="${act}" style="cursor:pointer"` : ''} ${attrs}><div class="meta"><div class="t">${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>${ctl || ''}</div>`;
 const tog = on => `<span class="tog${on ? ' on' : ''}" role="switch" aria-checked="${!!on}"></span>`;
 VIEWS.settings = el => {
   const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim().toLowerCase();
@@ -904,7 +910,7 @@ VIEWS.settings = el => {
     + (F.subsonic ? setRow({ title: 'Subsonic-compatible apps', sub: 'Symfonium (Android), Substreamer and play:Sub (iPhone), Feishin and Sonixd (computer), DSub, Tempo and more can play from this server', ctl: '<button class="btn ghost sm" data-act="subsonic">Set up</button>' }) : '');
   h += `<div class="set-sec">Playback</div>`
     + setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', ctl: tog(S.autoplay) })
-    + (IOS ? setRow({ title: 'Crossfade and gapless playback', sub: 'Not on iPad: Safari plays one song at a time, so each song starts after the last one ends. Use Axdio on a computer or an Android phone for these.' }) : setRow({ title: 'Crossfade songs', sub: 'Blend the end of one song into the start of the next', ctl: `<div class="slider-row"><input type="range" class="range" id="set-xf" min="0" max="12" step="1" value="${S.crossfade}" style="--pct:${S.crossfade / 12 * 100}%"><span id="set-xf-v">${S.crossfade ? S.crossfade + ' s' : 'Off'}</span></div>` })
+    + (IOS ? setRow({ title: 'Crossfade and gapless playback', sub: 'Not on iPad: Safari plays one song at a time, so each song starts after the last one ends. Use Axdio on a computer or an Android phone for these.' }) : setRow({ title: 'Crossfade songs', sub: 'Blend the end of one song into the start of the next', ctl: `<div class="slider-row"><input type="range" class="range" id="set-xf" aria-label="Crossfade length in seconds" min="0" max="12" step="1" value="${S.crossfade}" style="--pct:${S.crossfade / 12 * 100}%"><span id="set-xf-v">${S.crossfade ? S.crossfade + ' s' : 'Off'}</span></div>` })
     + setRow({ act: 'set-gapless', title: 'Gapless playback', sub: 'Buffer the next song early so albums and DJ mixes flow without silence', ctl: tog(S.gapless) }))
     + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: IOS ? 'Skip silence at the start and end of songs' : 'Skip silence between songs, stretch crossfades over a song\'s own fade-out, and keep albums that flow together gapless', ctl: tog(S.smart !== false) })
       + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the level of the rest, so nothing jumps out', ctl: tog(!!S.matchVol) })) : '')
@@ -2969,6 +2975,29 @@ document.addEventListener('contextmenu', e => {
   if (it) { e.preventDefault(); openMenu(e.clientX, e.clientY, itemMenu(it.dataset.k, it.dataset.id)); return; }
   if (e.target.closest('#bar .pb-left, #rp .np-art')) { const t = curTrack(); if (t) { e.preventDefault(); openMenu(e.clientX, e.clientY, trackMenu([t.id])); } }
 });
+// Keyboard: the player's clickable cards, rows and sidebar entries are plain elements with data-act / data-view
+// (one click handler for all), so make them reachable with Tab and pressable with Enter or Space like buttons.
+// Track rows keep their own keys (arrows, Enter plays), set in tableKeys.
+const KB_SEL = '[data-act]:not(button):not(a):not(input):not(select):not(textarea):not(label):not([tabindex]), [data-view]:not(button):not(a):not([tabindex]), [role="button"]:not(button):not([tabindex]), [role="switch"]:not(button):not([tabindex])';
+let kbPending = 0;
+const kbMark = () => { kbPending = 0; for (const n of document.querySelectorAll(KB_SEL)) { if (n.closest('[aria-hidden="true"]')) continue; n.tabIndex = 0;
+  // Cards and entries that open a page are links (they also hold their own play/more buttons); the rest are buttons.
+  if (!n.getAttribute('role')) n.setAttribute('role', n.dataset.view || n.dataset.act === 'open' || n.dataset.act === 'go' || n.querySelector('button, a, input') ? 'link' : 'button');
+  if (!n.getAttribute('aria-label') && !n.textContent.trim() && (n.dataset.tip || n.title)) n.setAttribute('aria-label', n.dataset.tip || n.title); } };
+new MutationObserver(() => { if (!kbPending) kbPending = requestAnimationFrame(kbMark); }).observe(document.body, { childList: true, subtree: true });
+kbMark();
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const t = e.target;
+    if (t && t.tabIndex === 0 && t.matches && t.matches('[data-act], [data-view], [role="button"], [role="switch"]') && !t.matches('button, a, input, select, textarea, label')) {
+      e.preventDefault(); e.stopPropagation();
+      const key = t.dataset.act ? `[data-act="${CSS.escape(t.dataset.act)}"]` : t.dataset.view ? `[data-view="${CSS.escape(t.dataset.view)}"]` : '';
+      t.click();
+      // A setting that redraws its page takes the focused row with it: put focus back on the new one.
+      if (key) requestAnimationFrame(() => { if (!t.isConnected && document.activeElement === document.body) { const n = document.querySelector(key); if (n) { kbMark(); n.focus({ preventScroll: true }); } } });
+    }
+  }
+}, true);
 document.addEventListener('keydown', e => {
   if (MENUS.length && menuKeys(e)) return;
   if (document.querySelector('.modal-wrap')) return;

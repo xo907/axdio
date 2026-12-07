@@ -15,7 +15,7 @@
   --line: rgba(255, 255, 255, .1);
   --text: #fff;
   --text-2: #b3b3b3;
-  --text-3: #7c7c7c;
+  --text-3: #929292;
   --danger: #f3727f;
   --top-h: 64px;
   --bar-h: 80px;
@@ -419,7 +419,7 @@ body.is-playing .eqb i { animation: eqb .9s ease-in-out infinite; }
 .rows-plain .row.circle .row-art { border-radius: 50%; }
 .empty { text-align: center; padding: 64px 24px; color: var(--text-2); }
 .empty .i { width: 64px; height: 64px; color: var(--text-3); margin: 0 auto 16px; }
-.empty h3 { color: #fff; font-size: 24px; font-weight: 800; margin-bottom: 8px; letter-spacing: -.02em; }
+.empty h2, .empty h3 { color: #fff; font-size: 24px; font-weight: 800; margin-bottom: 8px; letter-spacing: -.02em; }
 .empty p { margin-bottom: 24px; }
 .day-h { font-size: 15px; font-weight: 700; color: var(--text-2); padding: 24px 16px 8px; }
 
@@ -729,6 +729,7 @@ body.is-offline #offline { transform: translate(-50%, 0); }
 /* Late additions */
 #q:focus ~ .q-kbd, #q:not(:placeholder-shown) ~ .q-kbd { display: none; }
 #bar.idle .pb-left, #bar.idle .pb-prog { opacity: .35; pointer-events: none; }
+#bar.idle .pb-prog > span { visibility: hidden; }
 .cm-i .sub-arrow .i { width: 16px; height: 16px; }
 .pb-t .lnk { font-weight: 600; }
 .top-card .hover-play[aria-label="Pause"], .card .hover-play[aria-label="Pause"] { opacity: 1; transform: none; }

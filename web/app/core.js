@@ -3902,7 +3902,7 @@ function libItems(filter, q, sort = 'recent') {
   else rest.sort((a, b) => (recentTs(b.ck) - recentTs(a.ck)) || (fav(b) - fav(a)));
   return pinned.concat(rest);
 }
-const emptyHtml = (icon, title, text, btn = '') => `<div class="empty">${ic(icon)}<h3>${esc(title)}</h3><p>${esc(text)}</p>${btn}</div>`;
+const emptyHtml = (icon, title, text, btn = '') => `<div class="empty">${ic(icon)}<h2>${esc(title)}</h2><p>${esc(text)}</p>${btn}</div>`;
 const COMP_RE = /\b(dj mix|mixed|compilation|vol(ume)?\.?\s*\d|best of|greatest hits|anthology|edition \d)/i;
 // Long lists render in chunks as they scroll into view. Returns a disposer.
 function chunkRender(root, container, n, render, step = 50) {

@@ -15,7 +15,7 @@
   --line: rgba(255, 255, 255, .1);
   --text: #fff;
   --text-2: #b3b3b3;
-  --text-3: #818181;
+  --text-3: #929292;
   --danger: #f3727f;
   --nav-h: 54px;
   --mini-h: 56px;
@@ -270,7 +270,7 @@ a { color: inherit; }
 .sentinel { height: 1px; }
 .empty { text-align: center; padding: 48px 32px; color: var(--text-2); }
 .empty .i { width: 56px; height: 56px; color: var(--text-3); margin: 0 auto 14px; }
-.empty h3 { color: #fff; font-size: 20px; font-weight: 800; margin-bottom: 8px; letter-spacing: -.01em; }
+.empty h2, .empty h3 { color: #fff; font-size: 20px; font-weight: 800; margin-bottom: 8px; letter-spacing: -.01em; }
 .empty p { font-size: 14px; margin-bottom: 20px; }
 .list-foot { padding: 18px 16px 0; font-size: 13px; color: var(--text-2); }
 
