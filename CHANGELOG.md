@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.42.0
 
 - **Axdio on an iPhone or iPad, day to day.** The lock screen and Control Center now show **previous** and **next song** while music plays, instead of skip-10-seconds buttons (iPhones show one pair or the other). Audiobooks get **15 seconds back** and **30 seconds ahead** there, like in the book player. On a radio station, the lock screen no longer offers to seek in a live stream.
 - On an iPhone or iPad, the equalizer, volume boost and normalization start again by themselves after a phone call, Siri or another app's sound, when you come back to Axdio, and at your next tap, instead of the song playing on in silence. Settings says plainly that Safari can quiet these effects while the screen is locked, so you can leave them off for lock-screen listening.
