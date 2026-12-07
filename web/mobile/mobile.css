@@ -17,7 +17,7 @@
   --text-2: #b3b3b3;
   --text-3: #818181;
   --danger: #f3727f;
-  --nav-h: 58px;
+  --nav-h: 54px;
   --mini-h: 56px;
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
@@ -34,7 +34,7 @@ html, body {
   -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
 }
 body { font-size: 14px; line-height: 1.35; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
 button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input { font: inherit; color: inherit; user-select: text; -webkit-user-select: text; }
 input[type=search], input[type=text], input[type=password], input:not([type]) { font-size: 16px !important; }  /* <16px makes iOS zoom on focus */
@@ -290,7 +290,7 @@ body.is-playing .eqb i { animation: eqb .9s ease-in-out infinite; }
 .liked-page { --c: 80, 56, 160; }
 
 /* Artist hero */
-.art-hero { position: relative; height: min(46vh, 400px); min-height: 280px; overflow: hidden; }
+.art-hero { position: relative; height: min(46vh, 400px); height: min(46svh, 400px); min-height: 280px; overflow: hidden; }
 .art-hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%;
   transform: translateY(calc(var(--scroll, 0) * .35px)) scale(1.02); }
 .art-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.25) 0%, rgba(0,0,0,0) 35%, rgba(18,18,18,.65) 80%, var(--bg) 100%); }
@@ -344,8 +344,8 @@ body.is-playing .eqb i { animation: eqb .9s ease-in-out infinite; }
 
 /* ---------- Mini player ---------- */
 #mini {
-  position: fixed; left: 8px; right: 8px; bottom: calc(var(--nav-h) + var(--sab) + 4px); height: var(--mini-h); z-index: 90;
-  display: flex; align-items: center; gap: 10px; padding: 0 4px 0 8px; border-radius: 8px; overflow: hidden;
+  position: fixed; left: 8px; right: 8px; bottom: calc(var(--nav-h) + var(--sab) + 6px); height: var(--mini-h); z-index: 90;
+  display: flex; align-items: center; gap: 10px; padding: 0 2px 0 8px; border-radius: 8px; overflow: hidden;
   background: rgb(var(--mc, 58, 58, 58)); box-shadow: 0 8px 24px rgba(0,0,0,.5); cursor: pointer;
   transform: translateY(0); transition: transform .3s var(--ease), opacity .3s, background-color .6s; touch-action: pan-y;
 }
@@ -362,7 +362,7 @@ body.is-playing .eqb i { animation: eqb .9s ease-in-out infinite; }
 .fp-rvol { display: none; align-items: center; gap: 10px; flex-shrink: 0; margin: 2px 0 0; color: rgba(255,255,255,.75); }
 .fp-rvol .i { width: 20px; height: 20px; flex-shrink: 0; }
 body.remote .fp-rvol { display: flex; }
-#mini .ib { width: 40px; height: 40px; color: #fff; }
+#mini .ib { width: 44px; height: 44px; color: #fff; touch-action: manipulation; }
 #mini .ib.liked { color: var(--accent); }
 .mini-prog { position: absolute !important; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 1px; background: rgba(255,255,255,.25); overflow: hidden; }
 .mini-prog i { position: absolute; inset: 0; background: #fff; transform-origin: left; transform: scaleX(0); }
@@ -371,11 +371,15 @@ body.remote .fp-rvol { display: flex; }
 #nav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 80; height: calc(var(--nav-h) + var(--sab)); padding-bottom: var(--sab);
   display: flex; align-items: stretch;
-  background: linear-gradient(to top, rgba(0,0,0,.98) 0%, rgba(0,0,0,.94) 55%, rgba(0,0,0,.72) 80%, rgba(0,0,0,0) 100%);
+  /* A bar of its own, flush with the bottom edge and the home indicator, like a phone's own tab bar:
+     the page scrolls under it, blurred, and a hairline marks its edge (no fade into the page). */
+  background: rgba(18, 18, 18, .97); box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .12);
+  transform: translateZ(0);   /* own layer: iOS doesn't repaint it in steps while the page scrolls */
 }
-#nav::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 90px; pointer-events: none;
-  background: linear-gradient(to top, rgba(18,18,18,.85), rgba(18,18,18,0)); }
-.nav-tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: .01em; }
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  #nav { background: rgba(18, 18, 18, .82); -webkit-backdrop-filter: saturate(160%) blur(22px); backdrop-filter: saturate(160%) blur(22px); }
+}
+.nav-tab { flex: 1; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; touch-action: manipulation; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: .01em; }
 .nav-tab .i { width: 25px; height: 25px; }
 .nav-tab .on-i { display: none; }
 .nav-tab.on { color: #fff; }
@@ -480,7 +484,7 @@ body.buffering .spin { display: block; }
 .lyr-h .meta { text-align: center; }
 .lyr-h .meta .t { font-size: 14px; font-weight: 700; }
 .lyr-h .meta .s { justify-content: center; color: rgba(255,255,255,.75); }
-.lyr-body { flex: 1; overflow-y: auto; padding: 24px 24px 45vh; scrollbar-width: none; mask-image: linear-gradient(transparent 0, #000 6%, #000 88%, transparent); -webkit-mask-image: linear-gradient(transparent 0, #000 6%, #000 88%, transparent); }
+.lyr-body { flex: 1; overflow-y: auto; padding: 24px 24px 45vh; padding-bottom: 45svh; scrollbar-width: none; mask-image: linear-gradient(transparent 0, #000 6%, #000 88%, transparent); -webkit-mask-image: linear-gradient(transparent 0, #000 6%, #000 88%, transparent); }
 .lyr-body::-webkit-scrollbar { display: none; }
 .ll { font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1.28; padding: 8px 0; color: rgba(0,0,0,.62); transition: color .3s, opacity .3s; cursor: pointer; }
 .ll.past { color: rgba(255,255,255,.72); }
@@ -719,6 +723,9 @@ html[data-off~="sharing"] [data-sa="share"], html[data-off~="sharing"] [data-act
 
 /* Chat page: full screen, the composer at the bottom */
 body.in-chat #nav, body.in-chat #mini { display: none !important; }
+/* While the on-screen keyboard is up (typing in search, a form, a sheet), the bottom bar and mini player step
+   aside instead of riding up on top of the keyboard. */
+body.kb #nav, body.kb #mini { visibility: hidden; }
 .page.chat:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--sab); }
 .page.chat .topbar { position: relative; margin-bottom: 0; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .chat-top .ct-who { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }

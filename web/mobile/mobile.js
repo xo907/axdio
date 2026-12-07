@@ -2606,6 +2606,20 @@ function longPress(target) {
   else if (k === 'station') stationSheet(target.dataset.id);
   else if (k === 'track') trackSheet(L.tracks[+target.dataset.id]);
 }
+// On-screen keyboard: while a text field has focus on a touch screen, body.kb hides the bottom bar and mini player
+// (iOS keeps fixed bars on the page behind the keyboard and shows them floating mid-screen as it scrolls the page up).
+// When the keyboard goes away, iOS can leave the whole page scrolled up by its height: put it back.
+const TYPING = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type]), input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], input[type=tel]';
+const isTyping = el => !!(el && el.matches && el.matches(TYPING) && !el.readOnly && !el.disabled);
+const touchScreen = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })();
+if (touchScreen) {
+  document.addEventListener('focusin', e => { if (isTyping(e.target)) document.body.classList.add('kb'); });
+  document.addEventListener('focusout', () => setTimeout(() => {
+    if (isTyping(document.activeElement)) return;   // moved to the next field: the keyboard stays up
+    document.body.classList.remove('kb');
+    if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0);
+  }, 60));
+}
 const PRESSABLE = '.trk[data-t], .row[data-k], .card[data-k], .qt[data-k], .top-res[data-k]';
 document.addEventListener('touchstart', e => {
   if (e.touches.length > 1) return;

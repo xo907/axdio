@@ -7,7 +7,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 ## Features
 
 **Listening**
-- Desktop and mobile web apps you can install to the home screen, with gapless playback, crossfade, EQ, volume boost and normalization
+- Desktop and mobile web apps you can install to the home screen, with gapless playback, crossfade, EQ, volume boost and normalization; on an iPhone the bottom bar and mini player sit like a native app's (flush with the home indicator, the page scrolling under them, out of the way while you type)
 - Synced lyrics (from your own .lrc files first, then LRCLIB), a queue, a sleep timer, radio and mixes built from your library, and search
 - A waveform seek bar: the song's shape, its loud and quiet parts, drawn in the seek bar with the played part filled in
 - Liked songs, playlists and history that sync across devices; downloads for offline listening
