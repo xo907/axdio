@@ -12,6 +12,7 @@ import os, sys, re, json, time, threading, subprocess, shutil, base64, urllib.pa
 from pathlib import Path
 from datetime import datetime
 from functools import wraps
+import functools
 from collections import Counter
 import zlib
 
@@ -204,18 +205,25 @@ def to_clean_str(val, fallback=""):
         return " / ".join(str(v).strip() for v in val if v) if val else fallback
     return str(val).strip() if str(val).strip() else fallback
 
+_TITLE_JUNK = re.compile(r'(?i)[\(\[](?:official\s*(?:video|audio|music\s*video|visualizer|lyric\s*video|hd|4k)|lyrics?|explicit|remastered|audio|video|prod\.[^\)\]]+)[\)\]]')
+_LEAD_NUM = re.compile(r'^(\d{1,3})[\s\.\-_:]+(.+)$')
+
+def _stem(rel):
+    """Path(rel).stem without building a Path (the index does this for every song)."""
+    return os.path.splitext(str(rel).rsplit("/", 1)[-1])[0]
+
 def sanitize_title_and_extract_num(raw_title, filename=""):
     clean_title = to_clean_str(raw_title, "")
     track_num = None
-    clean_title = re.sub(r'(?i)[\(\[](?:official\s*(?:video|audio|music\s*video|visualizer|lyric\s*video|hd|4k)|lyrics?|explicit|remastered|audio|video|prod\.[^\)\]]+)[\)\]]', '', clean_title).strip()
-    m = re.match(r'^(\d{1,3})[\s\.\-_:]+(.+)$', clean_title)
+    if "(" in clean_title or "[" in clean_title: clean_title = _TITLE_JUNK.sub('', clean_title).strip()
+    m = _LEAD_NUM.match(clean_title) if clean_title[:1].isdigit() else None
     if m:
         try:
             track_num = int(m.group(1))
             clean_title = m.group(2).strip()
         except Exception: pass
     if track_num is None and filename:
-        m_fn = re.match(r'^(\d{1,3})[\s\.\-_:]+(.+)$', Path(filename).stem)
+        m_fn = _LEAD_NUM.match(_stem(filename))
         if m_fn:
             try: track_num = int(m_fn.group(1))
             except Exception: pass
@@ -259,7 +267,7 @@ def rebuild_in_memory_tree():
             alb_art = to_clean_str(item.get("album_artist"), "")
             main_art = extract_primary_artist(raw_art, alb_art)
             alb = to_clean_str(item.get("album"), "Singles")
-            clean_title, inferred_num = sanitize_title_and_extract_num(to_clean_str(item.get("title"), Path(rel_path).stem), rel_path)
+            clean_title, inferred_num = sanitize_title_and_extract_num(to_clean_str(item.get("title"), _stem(rel_path)), rel_path)
 
             artists.setdefault(main_art, {}).setdefault(alb, [])
             track_entry = dict(item)
@@ -460,19 +468,21 @@ def scan_library():
     current, added, updated = set(), 0, 0
     new_rels, changed_rels = [], []
     reread = not REREAD_MARK.exists()
+    top = str(music_dir); top_sep = os.path.join(top, "")
     try:
         for root, dirs, files in os.walk(music_dir):
             dirs[:] = [d for d in dirs if not d.startswith((".", "@"))]
             for name in files:
                 if name.startswith(".") or os.path.splitext(name)[1].lower() not in AUDIO_TYPES: continue
-                p = Path(root) / name
-                rel = str(p.relative_to(music_dir))
+                full = os.path.join(root, name)
+                rel = os.path.relpath(full, top) if not full.startswith(top_sep) else full[len(top_sep):]
                 current.add(rel)
-                try: mtime = p.stat().st_mtime
+                try: mtime = os.stat(full).st_mtime
                 except OSError: continue
-                with library_cache_lock: existing = library_cache_data.get(rel)
+                existing = library_cache_data.get(rel)      # a dict read; entries are only replaced whole
                 if (existing and existing.get("mtime") == mtime and not existing.get("unread") and "date" in existing and "genre" in existing
                         and not (reread and _looks_unread(existing, rel))): continue
+                p = Path(full)
                 entry = extract_tags_for_file(p, rel)   # slow file IO stays outside the lock
                 if existing and existing.get("cover_v"): entry["cover_v"] = existing["cover_v"]     # see TAG EDITOR
                 with library_cache_lock: library_cache_data[rel] = entry
@@ -14997,7 +15007,13 @@ _SMART_TITLE_CREDIT = re.compile(r"[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([
 _SMART_YEAR = re.compile(r"(?<!\d)(1[0-9]{3}|20[0-9]{2})(?!\d)")
 
 def _smart_words(s):
-    s = unicodedata.normalize("NFKD", str(s or "")).casefold()
+    return _smart_words_of(s if type(s) is str else str(s or ""))
+
+# Smart playlists read the same titles, albums and genres for every song on every view: the plain forms are kept
+# (pure functions of the text), so a rule over 20,000 songs takes milliseconds instead of seconds.
+@functools.lru_cache(maxsize=1 << 17)
+def _smart_words_of(s):
+    s = unicodedata.normalize("NFKD", s).casefold()
     s = "".join(c for c in s if not unicodedata.combining(c)).replace("&", " and ")
     return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"[’'`´]", "", s)).split())
 
@@ -15028,6 +15044,7 @@ _SMART_GENRE_ALIASES = tuple((re.compile(r"(?<![a-z0-9])(?:" + a + r")(?![a-z0-9
     (r"sci fi|scifi", "scifi"), (r"shoe gaze|shoegazing", "shoegaze"),
 ))
 
+@functools.lru_cache(maxsize=1 << 14)
 def _smart_genre(s):
     """A genre's words with the usual spellings of each genre made one (from _smart_words)."""
     for a, b in _SMART_GENRE_ALIASES: s = a.sub(b, s)
@@ -15107,6 +15124,7 @@ del _gp, _gkids, _gk
 
 import functools
 @functools.lru_cache(maxsize=8192)
+@functools.lru_cache(maxsize=1 << 14)
 def _smart_genre_up(g):
     """Every genre a genre (rule words) belongs under, its own name's shorter forms included: "uk drill" → drill, hiphop, rap…"""
     out, todo = set(), [g]
@@ -17107,16 +17125,27 @@ def book_rules():
     """What makes a song a book, from the settings (None when audiobooks are off)."""
     c = cfg()
     if not c.get("feature_books", True): return None
-    split = lambda v: {x.strip().lower() for x in re.split(r"[,;\n]", str(v or "")) if x.strip()}
+    split = lambda v: frozenset(x.strip().lower() for x in re.split(r"[,;\n]", str(v or "")) if x.strip())
     return {"folders": split(c.get("book_folders")), "genres": split(c.get("book_genres"))}
+
+# The index asks this for every song: the answers per folder and per genre tag are kept (few of each).
+@functools.lru_cache(maxsize=1 << 14)
+def _book_folder(folder, folders):
+    return any(p.strip().lower() in folders for p in folder.split("/"))
+
+@functools.lru_cache(maxsize=4096)
+def _book_genre(g, genres):
+    return any(x.strip().lower() in genres for x in re.split(r"[;,/]", g))
 
 def is_book(rel, item, rules):
     if not rules: return False
-    if str(rel).lower().endswith(".m4b"): return True
-    if rules["folders"] and any(p.strip().lower() in rules["folders"] for p in str(rel).replace("\\", "/").split("/")[:-1]):
-        return True
+    rel = str(rel)
+    if rel.lower().endswith(".m4b"): return True
+    if rules["folders"]:
+        rel = rel.replace("\\", "/")
+        if "/" in rel and _book_folder(rel.rsplit("/", 1)[0], frozenset(rules["folders"])): return True
     g = str((item or {}).get("genre") or "")
-    return bool(g and rules["genres"] and any(x.strip().lower() in rules["genres"] for x in re.split(r"[;,/]", g)))
+    return bool(g and rules["genres"] and _book_genre(g, frozenset(rules["genres"])))
 
 def _ch_time(v):
     """"01:02:03.5", "62:03" or seconds as seconds (None when it isn't a time)."""

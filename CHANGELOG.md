@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Faster on big libraries.** Measured on a 20,000-song library on a Raspberry Pi: smart playlists open and preview about 6 times faster (4 seconds down to 0.7), checking the music folder for new and changed songs when nothing changed takes half a second instead of 2.7, and rebuilding the library after a change takes half the time (1.9 seconds down to 0.9).
 - **Smart playlists: rule groups.** A smart playlist can now say "this or that, and the rest": **Add group** puts in a box of rules of which **any** one is enough (or **all** must match), next to the other rules. "Never played, and genre is Synthwave or artist is Kavinsky" or "liked, and any of: Shoegaze, Dream Pop, Slowcore" are one playlist now instead of several. Each group says how many songs it lets through, and each of its rules how many it does on its own. With External music on, every artist in an "any of" group is looked up.
 - **See the songs while you edit.** The smart playlist editor shows the first songs of the playlist as you change the rules, not only how many there are.
 - **Why is this song here, or why isn't it?** Tap a song in the editor's preview to see each rule, whether the song matches it and what the song has for it ("Genre: Alternative Metal", "Last played 12 days ago", "Year: 1968"). To find out why a song is missing, type its name under **Why isn't a song here?** and tap it: it says which rule leaves it out, or that the playlist's **Most songs** limit stops before it. Works on a computer and on a phone.

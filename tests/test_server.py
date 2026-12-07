@@ -5736,3 +5736,44 @@ class TestTagEditor(Social):
             self.c.post("/api/tags/undo", json={"ids": d.get_json()["ids"]}, headers=self.ha)
             t = server.read_track_tags(p)
             self.assertEqual((t["title"], t["album"], t["discnumber"], t["has_cover"]), (was["title"], was["album"], "", False), ext)
+
+
+class TestFastLibraryHelpers(Base):
+    """The faster index and scan paths (performance pass) give the same answers as before."""
+
+    def test_stem_and_titles(self):
+        from pathlib import Path
+        for rel in ["A/B/01 - Song.flac", "x.mp3", "A/.hidden.mp3", "A/b.c/track.tar.mp3", "noext", "A/B/02. Two.m4a"]:
+            self.assertEqual(server._stem(rel), Path(rel).stem, rel)
+        self.assertEqual(server.sanitize_title_and_extract_num("Song (Official Video)", "A/03 - x.mp3"), ("Song", 3))
+        self.assertEqual(server.sanitize_title_and_extract_num("07 - Intro", ""), ("Intro", 7))
+        self.assertEqual(server.sanitize_title_and_extract_num("  Plain  ", "A/Plain.mp3"), ("Plain", None))
+        self.assertEqual(server.sanitize_title_and_extract_num("(Lyrics)", ""), ("(Lyrics)", None))
+
+    def test_is_book(self):
+        rules = {"folders": {"audiobooks"}, "genres": {"audiobook", "spoken word"}}
+        self.assertTrue(server.is_book("Audiobooks/Author/1.mp3", {}, rules))
+        self.assertTrue(server.is_book("Music\\Audiobooks\\1.mp3", {}, rules))
+        self.assertFalse(server.is_book("Audiobooks.mp3", {}, rules))
+        self.assertTrue(server.is_book("A/1.mp3", {"genre": "Rock; Spoken Word"}, rules))
+        self.assertFalse(server.is_book("A/1.mp3", {"genre": "Rock"}, rules))
+        self.assertTrue(server.is_book("A/1.m4b", {}, rules))
+        self.assertFalse(server.is_book("Audiobooks/1.mp3", {}, None))
+
+    def test_smart_words_cached_same(self):
+        self.assertEqual(server._smart_words("Beyoncé & AC/DC"), "beyonce and ac dc")
+        self.assertEqual(server._smart_words(None), "")
+        self.assertEqual(server._smart_words(1999), "1999")
+        self.assertEqual(server._smart_words(["x"]), server._smart_words("['x']"))
+
+    def test_rescan_still_sees_changes(self):
+        rel = self.rel("Opening")
+        p = server.Path(server.config["music_dir"]) / rel
+        before = server.library_cache_data[rel]["mtime"]
+        os.utime(p, (before + 5, before + 5))
+        try:
+            server.scan_library()
+            self.assertEqual(server.SCAN["updated"], 1)
+            self.assertEqual(server.library_cache_data[rel]["mtime"], before + 5)
+        finally:
+            os.utime(p, (before, before)); server.scan_library()
