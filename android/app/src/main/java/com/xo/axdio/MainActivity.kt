@@ -170,7 +170,11 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     DisposableEffect(lifecycle) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_START) scope.launch { repo.refresh() } }
+        // While it's on screen, likes and playlists changed on another device show up at once (Repository.live).
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_START) { scope.launch { repo.refresh() }; repo.live(true) }
+            if (e == Lifecycle.Event.ON_STOP) repo.live(false)
+        }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }

@@ -1411,6 +1411,82 @@ def api_devices_transfer():
         _dev_queue(user, target_id, {"type": "transfer_playback", "playback": playback, "timestamp": now, "at": now})
     return jsonify({"success": True})
 
+# --- Live library changes: what's changed on one device shows up on the others at once ---
+# Every save of an account (save_users) compares the parts its players show (likes, playlists, settings, history…)
+# with the last save and, when one changed, adds a numbered entry to the account's change list naming what changed
+# and which device changed it (the X-Axdio-Device header the players send). The players wait for the next number
+# with a long poll (GET /api/changes/wait, like Connect's) and fetch again only what changed, ignoring their own
+# changes. Numbers start from the time the server started, so a player that was away longer than the list remembers,
+# or from before a restart, is told to fetch everything again ("reset").
+CHANGE_KINDS = {"liked_songs": "liked", "subsonic_starred": "liked", "playlists": "playlists", "smart_playlists": "smart",
+                "preferences": "prefs", "history": "history", "offline_tracks": "downloads", "book_progress": "books",
+                "display_name": "profile", "avatar": "profile"}
+CHANGE_ALL = sorted(set(CHANGE_KINDS.values()) | {"collab", "friends"})
+CHANGES_WAIT = 25          # seconds a long poll waits before answering "nothing new"
+CHANGES_KEPT = 100         # entries kept per account
+_chg_cv = threading.Condition()
+_chg_base = int(time.time() * 1000)
+_chg = {}                  # username -> {"seq": n, "log": deque of (seq, kinds, device)}
+_chg_fp = {}               # username -> {key: fingerprint of what was last saved}
+
+def change_device():
+    """The device that's making this request's changes (its Connect id), if it said."""
+    return str(request.headers.get("X-Axdio-Device") or "")[:80] if has_request_context() else ""
+
+def changes_note(user, kinds, device=None):
+    """Tell the account's players that these parts of it changed."""
+    kinds = sorted(set(k for k in kinds if k))
+    if not user or not kinds: return
+    device = change_device() if device is None else device
+    with _chg_cv:
+        c = _chg.setdefault(user, {"seq": _chg_base, "log": collections.deque(maxlen=CHANGES_KEPT)})
+        c["seq"] += 1
+        c["log"].append((c["seq"], kinds, device))
+        _chg_cv.notify_all()
+
+def _chg_fingerprints(rec):
+    return {k: hash(json.dumps(rec.get(k), sort_keys=True, default=str)) for k in CHANGE_KINDS}
+
+def changes_saved(user, rec, old_blob):
+    """An account was just saved: note the parts its players show that changed (called by save_users)."""
+    try:
+        new = _chg_fingerprints(rec)
+        old = _chg_fp.get(user)
+        if old is None and old_blob:
+            try: old = _chg_fingerprints(json.loads(old_blob))
+            except ValueError: old = None
+        _chg_fp[user] = new
+        if old is not None: changes_note(user, [CHANGE_KINDS[k] for k in new if new[k] != old.get(k)])
+    except Exception as ex:
+        print(f"[WARN] Noting changes failed: {ex}")
+
+def _chg_view(user, since, device):
+    c = _chg.get(user) or {"seq": _chg_base, "log": ()}
+    seq, log = c["seq"], list(c["log"])
+    if since < 0: return {"seq": seq, "kinds": [], "reset": False}
+    oldest = log[0][0] - 1 if log else seq
+    if since > seq or since < oldest: return {"seq": seq, "kinds": CHANGE_ALL, "reset": True}
+    kinds = set()
+    for n, ks, dev in log:
+        if n > since and not (device and dev == device): kinds.update(ks)
+    return {"seq": seq, "kinds": sorted(kinds), "reset": False}
+
+@app.route("/api/changes/wait")
+def api_changes_wait():
+    """Long poll: answers as soon as the account changes after `since` (or after 25 s) with the new number and what
+    changed ({"seq", "kinds", "reset"}), leaving out the changes `device` made itself. Without `since`, answers at once
+    with the number to start from."""
+    user = get_current_user()
+    if not user: return jsonify({"error": "Sign in to sync your library"}), 401
+    since = request.args.get("since", type=int, default=-1)
+    device = str(request.args.get("device") or "")[:80]
+    deadline = time.time() + CHANGES_WAIT
+    with _chg_cv:
+        while since >= 0 and (_chg.get(user) or {}).get("seq", _chg_base) == since and time.time() < deadline:
+            _chg_cv.wait(timeout=min(10, max(0.05, deadline - time.time())))
+        res = _chg_view(user, since, device)
+    return jsonify(res), 200, {"Cache-Control": "no-store"}
+
 # User Auth & Profile Settings Endpoints
 @app.route("/api/user/sync", methods=["GET", "POST"])
 def user_sync_data():
@@ -5268,7 +5344,9 @@ def save_users(only=None):
             conn.execute("ROLLBACK")
             print(f"[ERROR] Saving accounts failed: {ex}")
             return
-        for u, b in changed: _saved_rows[u] = b
+        for u, b in changed:
+            changes_saved(u, users_data.get(u) or {}, _saved_rows.get(u))
+            _saved_rows[u] = b
         for u in removed: _saved_rows.pop(u, None)
 
 def device_label(ua):
@@ -8329,6 +8407,7 @@ def bump(users, *areas):
         if not u: continue
         d = _sv.setdefault(u, {k: _SV_BASE for k in "fcpl"})
         for a in areas: d[a] += 1
+        changes_note(u, [{"p": "collab", "f": "friends"}.get(a) for a in areas])
 
 def rate_ok(key, limit, window):
     now = time.time()

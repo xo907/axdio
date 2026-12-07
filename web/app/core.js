@@ -1151,6 +1151,7 @@ async function api(path, body, method) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (U.token) headers['X-Auth-Token'] = U.token;
+  if (DEVICE_ID) headers['X-Axdio-Device'] = DEVICE_ID;    // so this device's own changes don't come back to it (Live)
   const res = await fetch(path, { method: method || (body !== undefined ? 'POST' : 'GET'), headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: 'no-store' });
   let data = null;
   try { data = await res.json(); } catch (e) { /* non-JSON body */ }
@@ -1168,18 +1169,88 @@ async function syncUser() {
     return true;
   } catch (e) { return false; }
 }
-const pushLibrary = debounce(() => {
+function pushLibrary() { Live.mine = now(); pushLibraryNow(); }
+const pushLibraryNow = debounce(() => {
   if (!U.token) { saveLocalUser(); return; }
-  api('/api/user/sync', { liked_songs: U.liked, playlists: U.playlists }).catch(() => UI.toast("Couldn't sync your changes — will retry"));
+  Live.sending++;
+  api('/api/user/sync', { liked_songs: U.liked, playlists: U.playlists }).catch(() => UI.toast("Couldn't sync your changes — will retry")).finally(() => Live.sending--);
   cacheUser();
 }, 500);
-const pushPrefs = debounce(() => {
+function pushPrefs() { Live.mine = now(); pushPrefsNow(); }
+const pushPrefsNow = debounce(() => {
   if (!U.token) { saveLocalUser(); return; }
   U.prefs = Object.assign({}, U.prefs, { followed_artists: U.follows, saved_albums: U.saved });
   const accent = LS.raw(K.accent); if (accent) U.prefs.theme_accent = accent;
-  api('/api/user/profile', { preferences: U.prefs }).catch(() => { /* retried on next change */ });
+  Live.sending++;
+  api('/api/user/profile', { preferences: U.prefs }).catch(() => { /* retried on next change */ }).finally(() => Live.sending--);
   cacheUser();
 }, 700);
+// Live: a like, a playlist or a setting changed on another device shows up here at once. The server numbers each
+// change to the account; this waits for the next one (a long poll, like Connect's), then fetches only what changed
+// and redraws it in place. Its own changes (sent with X-Axdio-Device) don't come back.
+let DEVICE_ID = '';
+const Live = {
+  seq: -1, loopN: 0, mine: 0, sending: 0, at: 0,
+  start() {
+    if (!U.token || this.running) return;
+    this.running = true; this.seq = -1;
+    this.loop();
+  },
+  stop() { this.running = false; this.loopN++; this.seq = -1; },
+  async loop() {
+    const my = ++this.loopN;
+    let fails = 0;
+    while (my === this.loopN && U.token) {
+      try {
+        const d = await api(`/api/changes/wait?since=${this.seq}&device=${encodeURIComponent(DEVICE_ID)}`);
+        if (my !== this.loopN) return;
+        fails = 0; this.at = now();
+        const first = this.seq < 0;
+        this.seq = d.seq;
+        if (!first && d.kinds && d.kinds.length) await this.apply(d.kinds);
+      } catch (e) {
+        if (my !== this.loopN) return;
+        if (e.status === 401 || e.status === 403 || e.status === 404) { this.running = false; return; }   // signed out, or an older server
+        await new Promise(r => setTimeout(r, Math.min(15000, 1000 << Math.min(4, fails++))));
+      }
+    }
+  },
+  // Back from the background: a long poll the browser put to sleep may never answer, so start a fresh one.
+  wake() { if (this.running && now() - this.at > 40000) { this.at = now(); this.loop(); } },
+  async apply(kinds) {
+    const has = k => kinds.includes(k);
+    // Changes of our own not yet sent win: wait for them to reach the server first.
+    while (now() - this.mine < 800 || this.sending > 0) await new Promise(r => setTimeout(r, 150));
+    if (['liked', 'playlists', 'prefs', 'history', 'downloads', 'profile'].some(has)) {
+      const d = await api('/api/user/sync').catch(() => null);
+      if (!d || !d.authenticated || !U.token) return;
+      const was = { liked: U.likedSet, pl: JSON.stringify(U.playlists), follows: U.follows.join('\n'), saved: U.saved.join('\n'),
+                    ext: [...Src.likes.keys()].join('\n'), hist: U.history[0] && U.history[0].rel_path, name: U.name + '\n' + U.avatar };
+      applyUser(d); cacheUser();
+      const changed = [...was.liked].filter(r => !U.likedSet.has(r)).concat(U.liked.filter(r => !was.liked.has(r)));
+      const extChanged = [...Src.likes.keys()].join('\n') !== was.ext;
+      if (changed.length || extChanged) {
+        changed.forEach(r => { const t = L.byRel.get(r); if (t) refreshLike(t.id); });
+        if (extChanged) $$('[data-act="like"][data-t]').forEach(b => refreshLike(b.dataset.t));
+        if (P.cur != null) refreshLike(P.cur);
+        UI.dirty(['liked', 'library'], true); UI.dirty(['home', 'artist', 'profile']);
+      }
+      if (JSON.stringify(U.playlists) !== was.pl) UI.dirty(['playlist', 'library', 'home', 'profile'], true);
+      if (U.follows.join('\n') !== was.follows || U.saved.join('\n') !== was.saved) {
+        $$('[data-follow]').forEach(b => { const ar = L.artists[b.dataset.follow]; if (!ar) return; const on = U.follows.includes(ar.key); b.classList.toggle('on', on); b.textContent = on ? 'Following' : 'Follow'; });
+        $$('[data-save]').forEach(b => { const al = L.albums[b.dataset.save]; if (!al) return; const on = U.saved.includes(al.key); b.classList.toggle('lit', on); b.innerHTML = ic(on ? 'check-c' : 'add'); });
+        UI.dirty(['library', 'home'], true);
+      }
+      if ((U.history[0] && U.history[0].rel_path) !== was.hist) UI.dirty(['recent', 'home', 'profile']);
+      if (U.name + '\n' + U.avatar !== was.name) UI.dirty(['profile', 'settings']);
+    }
+    if (has('smart')) Smart.refresh();
+    if (has('collab') && feat('collab')) Collab.refresh();
+    if (has('books')) Book.load();
+    if (has('friends') && window.AX.Social && window.AX.Social.running) window.AX.Social.tick();
+  },
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Live.wake(); });
 async function signIn(username, password, register, displayName, inviteCode) {
   const path = register ? '/api/auth/register' : '/api/auth/login';
   const invite = inviteCode != null ? inviteCode : pendingInvite();
@@ -1206,6 +1277,7 @@ async function finishSignIn(d, fallbackName) {
   TagEdit.check();
   LS.set(K.local, { history: [] });
   Connect.beat();
+  Live.start();
   Src.load();
   return d.display_name || d.username || fallbackName;
 }
@@ -1263,7 +1335,7 @@ async function presenceSetup() {
 }
 async function presenceOff() { await api('/api/user/presence', undefined, 'DELETE'); U.presence = false; }
 // Modules that keep per-account secrets on this device clean up here (social.js: secret chats' device keys).
-const SIGNOUT = [];
+const SIGNOUT = [() => Live.stop()];
 function signOut(silent) {
   const was = U.username;
   SIGNOUT.forEach(f => { try { f(was); } catch (e) { /* keep signing out */ } });
@@ -3337,6 +3409,7 @@ const Connect = {
     let base = LS.raw(K.device);
     if (!base) { base = 'dev_' + Math.random().toString(36).slice(2, 11); LS.setRaw(K.device, base); }
     this.id = base + (TAB_ID ? '.' + TAB_ID : '');
+    DEVICE_ID = this.id;
     this.name = S.deviceName || this.defaultName();
     if (!feat('connect')) return;
     this.beat();
@@ -4341,6 +4414,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   const pendingDl = LS.get(K.dlQueue, []).filter(r => L.byRel.has(r));
   if (pendingDl.length && navigator.onLine) Off.enqueue(pendingDl);
   Connect.init(platform);
+  Live.start();
   Src.load();
   Radio.load();
   TagEdit.check();
@@ -4354,7 +4428,7 @@ window.AX = {
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,

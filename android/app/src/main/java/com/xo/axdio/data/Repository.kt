@@ -24,6 +24,9 @@ import java.io.File
 
 enum class LoadState { IDLE, LOADING, READY, ERROR }
 
+/** What Repository.live fetches the account again for (the parts of it this app shows). */
+private val LIVE_KINDS = setOf("liked", "playlists", "prefs", "history", "profile")
+
 /**
  * The library and the account's own data. The library is cached on disk so the app opens instantly
  * and works with a flaky connection; changes to likes and playlists are sent to the server right away.
@@ -164,6 +167,42 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         withContext(Dispatchers.IO) { runCatching { userFile.writeText(o.toString()) } }
     }
 
+    // --- Live: likes, playlists and settings changed on another device show up here at once ---
+    // While the app is on screen it waits for the account's next change (a long poll, GET /api/changes/wait, the same
+    // way Connect waits for its devices) and fetches the account again when the change is one it shows. Its own
+    // changes (sent with X-Axdio-Device) don't come back. Coming back to the app reads everything anyway (refresh).
+
+    private var liveJob: Job? = null
+
+    fun live(on: Boolean) {
+        if (!on) { liveJob?.cancel(); liveJob = null; return }
+        if (liveJob?.isActive == true || prefs.guest || prefs.token.isEmpty()) return
+        liveJob = scope.launch {
+            var seq = -1L
+            var fails = 0
+            while (true) {
+                try {
+                    val d = api.getPath("/api/changes/wait?since=$seq&device=" + android.net.Uri.encode(com.xo.axdio.playback.Connect.id))
+                    val first = seq < 0
+                    seq = d.optLong("seq", -1L)
+                    fails = 0
+                    val kinds = d.optJSONArray("kinds")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                    if (!first && kinds.any { it in LIVE_KINDS }) {
+                        while (pushJob?.isActive == true) delay(200)   // our own unsent changes go first
+                        refreshUser()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: ApiException) {
+                    if (e.status == 401 || e.status == 403 || e.status == 404) return@launch   // signed out, or a server from before 2.44
+                    delay(minOf(15_000L, 1000L shl minOf(4, fails++)))
+                } catch (e: Exception) {
+                    delay(minOf(15_000L, 1000L shl minOf(4, fails++)))
+                }
+            }
+        }
+    }
+
     private fun expired() {
         toast("Your session expired. Please sign in again.")
         signOut()
@@ -184,6 +223,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         prefs.guest = false; prefs.accent = info.accent; prefs.siteTitle = info.title
         _signedIn.value = true
         start()
+        live(true)
     }
 
     fun continueAsGuest(info: ServerInfo) {
@@ -193,6 +233,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     }
 
     fun signOut() {
+        live(false)
         onSignOut()
         prefs.clearSession()
         libFile.delete(); userFile.delete()

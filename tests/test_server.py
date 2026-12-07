@@ -3059,6 +3059,72 @@ class TestAchievements(Social):
         self.assertEqual(server.xp_level(1620)[0], 10)
 
 
+class TestLiveChanges(Social):
+    """Library changes reach the account's other devices at once: a numbered change list per account, waited on with a
+    long poll that names what changed and leaves out the asking device's own changes."""
+    def wait(self, h, since, device="", out=None, key=None):
+        r = self.c.get(f"/api/changes/wait?since={since}&device={device}", headers=h)
+        self.assertEqual(r.status_code, 200)
+        if out is not None: out[key] = r.get_json()
+        return r.get_json()
+
+    def test_feed(self):
+        h = self.user("lia")
+        start = self.wait(h, -1)["seq"]                       # no "since": answers at once with where to start
+        rel = self.rel("Opening")
+        # Many devices wait; a like from the web wakes them all at once, and the web player doesn't hear its own.
+        got, ts = {}, []
+        for dev in ("web", "phone", "tablet"):
+            ts.append(threading.Thread(target=self.wait, args=(h, start, dev, got, dev))); ts[-1].start()
+        time.sleep(.3)
+        t0 = time.time()
+        self.c.post("/api/user/sync", json={"liked_songs": [rel]}, headers={**h, "X-Axdio-Device": "web"})
+        for t in ts: t.join(10)
+        self.assertLess(time.time() - t0, 3)
+        self.assertEqual(got["phone"], {"seq": start + 1, "kinds": ["liked"], "reset": False})
+        self.assertEqual(got["tablet"]["kinds"], ["liked"])
+        self.assertEqual(got["web"], {"seq": start + 1, "kinds": [], "reset": False})
+        # Saving the same thing again isn't a change; a playlist, a setting and a play are, each by its name.
+        self.c.post("/api/user/sync", json={"liked_songs": [rel]}, headers=h)
+        self.assertEqual(self.wait(h, -1)["seq"], start + 1)
+        self.c.post("/api/user/sync", json={"playlists": {"Road": [rel]}}, headers={**h, "X-Axdio-Device": "phone"})
+        self.c.post("/api/user/profile", json={"preferences": {"followed_artists": ["test artist"]}}, headers=h)
+        self.c.post("/api/user/record_play", json={"rel_path": rel}, headers=h)
+        self.c.post("/api/smart-playlists", json={"name": "Short", "rules": [{"f": "plays", "op": "gt", "v": 0}]}, headers=h)
+        self.assertEqual(self.wait(h, start + 1, "web")["kinds"], ["history", "playlists", "prefs", "smart"])
+        self.assertEqual(self.wait(h, start + 1, "phone")["kinds"], ["history", "prefs", "smart"])
+        # Another account hears nothing of it and isn't woken by it.
+        o = self.user("max")
+        oseq = self.wait(o, -1)["seq"]
+        th = threading.Thread(target=self.wait, args=(o, oseq, "", got, "other")); th.start()
+        time.sleep(.2)
+        self.c.post("/api/user/sync", json={"liked_songs": []}, headers=h)
+        th.join(.5)
+        self.assertTrue(th.is_alive())                       # still waiting
+        with unittest.mock.patch.object(server, "CHANGES_WAIT", 0.2):
+            self.c.post("/api/user/sync", json={"liked_songs": [rel]}, headers=o)
+            th.join(5)
+        self.assertEqual(got["other"]["kinds"], ["liked"])
+        # Nothing new: answers after the wait with the same number.
+        seq = self.wait(h, -1)["seq"]
+        with unittest.mock.patch.object(server, "CHANGES_WAIT", 0.3):
+            t0 = time.time()
+            self.assertEqual(self.wait(h, seq, "web"), {"seq": seq, "kinds": [], "reset": False})
+            self.assertGreaterEqual(time.time() - t0, .25)
+        # A number from before a restart (or longer ago than the list remembers): fetch everything.
+        for bad in (seq + 50, 5):
+            r = self.wait(h, bad)
+            self.assertTrue(r["reset"]); self.assertIn("liked", r["kinds"]); self.assertEqual(r["seq"], seq)
+        # Signed out: nothing to wait for.
+        self.assertEqual(server.app.test_client().get("/api/changes/wait?since=1").status_code, 401)
+
+    def test_collab_and_friends_reach_the_feed(self):
+        ha, hb = self.user("nia"), self.user("oz")
+        sb = self.wait(hb, -1)["seq"]
+        self.c.post("/api/social/friends/request", json={"username": "oz"}, headers=ha)
+        self.assertIn("friends", self.wait(hb, sb)["kinds"])
+
+
 class TestConnect(Social):
     """Connect: devices see what the others play, control them, and an account plays on one device at a time."""
     def beat(self, h, dev, **state):

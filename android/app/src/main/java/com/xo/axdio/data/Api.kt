@@ -75,8 +75,10 @@ class Api(private val prefs: Prefs) {
             val req = chain.request()
             val base = prefs.server.toHttpUrlOrNull()
             val tok = prefs.token
-            val authed = if (tok.isNotEmpty() && base != null && req.url.host == base.host && req.url.port == base.port && req.header("X-Auth-Token") == null)
-                req.newBuilder().header("X-Auth-Token", tok).build() else req
+            val ours = base != null && req.url.host == base.host && req.url.port == base.port
+            val authed = if (tok.isNotEmpty() && ours && req.header("X-Auth-Token") == null)
+                // With this phone's Connect id, so its own changes to the account don't come back to it (Repository.live).
+                req.newBuilder().header("X-Auth-Token", tok).header("X-Axdio-Device", com.xo.axdio.playback.Connect.id).build() else req
             chain.proceed(authed.newBuilder().header("User-Agent", "Axdio-Android/1.0").build())
         }
         .build()
