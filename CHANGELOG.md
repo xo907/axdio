@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.46.0
 
 - **Playlist folders.** Group your playlists into folders in Your Library. Make one with **Playlist folder** under the + next to Your Library, then put playlists in it with **Move to folder** in a playlist's menu, or by dragging a playlist onto the folder on the computer (drag it onto an empty part of Your Library to take it out again). On the computer a folder opens and closes right in the sidebar; on the phone tapping it shows its playlists. Play, shuffle, queue or download a whole folder at once, and rename or delete it from its menu (deleting a folder keeps its playlists). Folders are the same on all your devices; apps that use Axdio's Subsonic connection keep seeing all playlists in one list.
 - **Find a song by its lyrics.** Type a line you remember into search and a **Lyrics** section shows the songs it's from, with the line and your words in bold; click or tap one to play it. The new **Lyrics** filter shows them all. It searches the lyrics Axdio already has: lyrics files next to your songs, lyrics synced in the player, lyrics stored inside the song files and lyrics shown in the player before, so nothing is looked up online. On a big library Axdio needs a little while after updating to read them all, and new songs are added by themselves. Works on the computer and the phone; turning **Lyrics** off under **Features** turns it off too.
