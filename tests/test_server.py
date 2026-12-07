@@ -5816,6 +5816,27 @@ class TestFastLibraryHelpers(Base):
         lib = server.ss_library()
         self.assertNotIn("shoegaze", server._ss_genre_index(lib)["songs"])  # rebuilt for the new library version
 
+    def test_cache_load_does_not_build_the_index(self):
+        # Startup builds the index once (with shared music and book flags); loading the cache must not build it too.
+        import tempfile, json as _json
+        from pathlib import Path
+        from unittest import mock
+        old_data, old_file = server.library_cache_data, server.LIBRARY_CACHE_FILE
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "library_cache.json"; f.write_text(_json.dumps({"A/x.mp3": {"title": "X"}}))
+            try:
+                server.LIBRARY_CACHE_FILE = f
+                with mock.patch.object(server, "rebuild_in_memory_tree") as rb:
+                    server.load_persistent_cache()
+                self.assertEqual(server.library_cache_data, {"A/x.mp3": {"title": "X"}})
+                rb.assert_not_called()
+            finally:
+                server.library_cache_data, server.LIBRARY_CACHE_FILE = old_data, old_file
+        src = Path(server.__file__).read_text(encoding="utf-8")
+        startup = src[src.index("# --- Startup ---"):]
+        self.assertEqual(startup.count("\nrebuild_in_memory_tree()"), 1)
+        self.assertLess(startup.index("rebuild_in_memory_tree()"), startup.index("load_plugins()"))
+
     def test_primary_artist_and_discover_songs(self):
         f = server.extract_primary_artist
         for args, want in [(("A feat. B",), "A"), (("A & B", "Various Artists"), "A"), (("X", "Band / Other"), "Band"),

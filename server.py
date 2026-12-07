@@ -267,7 +267,7 @@ def rebuild_in_memory_tree():
     global cached_prebuilt_tree, cached_prebuilt_count, library_version
     artists = {}
     # Music other servers share with this one joins the index (see LIBRARY SHARING BETWEEN SERVERS). The first
-    # build runs while the module loads, before that section exists; startup builds again once it does.
+    # build runs at Startup, when every section exists; the checks below keep an early call working.
     shared = fed_library_entries() if "fed_library_entries" in globals() else []
     books = book_rules() if "book_rules" in globals() else None      # see AUDIOBOOKS (not there yet on the first build)
     with library_cache_lock:
@@ -559,8 +559,9 @@ def load_persistent_cache():
                 library_cache_data = json.load(f)
         except Exception:
             library_cache_data = {}
-    rebuild_in_memory_tree()
 
+# The index is built once at startup (see Startup at the end), when music shared by other servers and the
+# audiobook rules exist: building it here as well cost a whole extra pass over the library.
 load_persistent_cache()
 
 @app.before_request
@@ -17367,6 +17368,7 @@ def books_chapters_api():
 
 
 # --- Startup ---
+rebuild_in_memory_tree()   # with music shared by other servers; before plugins and background jobs can read it
 load_users()
 if SAFE_MODE: print("[WARN] Safe mode (AXDIO_SAFE_MODE): no plugins are loaded. Admins can still turn them off or remove them.")
 migrate_plugin_records()
@@ -17388,7 +17390,6 @@ threading.Thread(target=plugins_loop, daemon=True, name="plugins").start()
 threading.Thread(target=updates_loop, daemon=True, name="updates").start()
 if (CONFIG_DIR / "python-packages").is_dir():
     print("[INFO] config/python-packages isn't used any more (plugins live in config/plugins). You can delete that folder.")
-rebuild_in_memory_tree()   # again, now that music shared by other servers can be added
 cfg()
 activity("server", f"Server started (v{AXDIO_VERSION})", None)
 notify("server_started", "Server started", f"{cfg().get('site_title', 'Axdio')} is up.")
