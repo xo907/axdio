@@ -11,7 +11,7 @@ function axdioMobile() {
 'use strict';
 const {
   UI, libItems,
-  IOS, byId, $$, esc, norm, clamp, fmt, nf,
+  IOS, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE, byId, $$, esc, norm, clamp, fmt, nf,
   count, ic, EQB, debounce, uniq, now, setUse, collator,
   haptic, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, QUALITIES, setQuality,
@@ -969,6 +969,7 @@ VIEWS.downloads = pg => {
   let h = topbar('Downloads', ctx) + '<div class="wash" style="--c:13,107,59"></div>'
     + heroHtml({ cover: `<div class="cover-glyph dl-art">${ic('dl-f')}</div>`, title: 'Downloads', sub: `${count(ts.length, 'song')} available offline${busy ? ` • ${busy} downloading` : ''}` })
     + `<div class="storage-bar"><i id="st-used" style="width:0"></i></div><div class="storage-leg"><span id="st-txt">Checking storage…</span></div>`
+    + (IOS_DL_NOTE ? `<p class="list-foot" style="padding-top:6px">${esc(IOS_DL_NOTE)}</p>` : '')
     + `<div class="actions">${busy ? '<button class="pill-btn" data-act="dl-cancel-all">Cancel downloads</button>' : ''}${ts.length ? '<button class="pill-btn" data-act="dl-remove-all">Remove all</button>' : ''}<span class="flex1"></span>${ts.length ? shuffleBtn() + playBtn(ctx) : ''}</div>`;
   if (!ts.length) h += emptyHtml('dl', 'No downloads yet', 'Tap the download button on any album or playlist to listen without a connection.');
   h += '<div class="rows" data-ctx="' + ctx.rid + '"></div>';
@@ -1052,7 +1053,8 @@ VIEWS.settings = pg => {
       : '')
     + setRow({ act: 'nav', attrs: 'data-view="eq"', title: 'Equalizer', sub: 'Fine-tune the sound with presets or your own curve', val: eqLabel, chev: true })
     + setRow({ act: 'set-boost', title: 'Volume boost', sub: 'Louder output for quiet tracks or weak speakers', val: Math.round(S.boost * 100) + '%' })
-    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', tog: S.normalize });
+    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', tog: S.normalize })
+    + (IOS ? `<p class="list-foot">${esc(IOS_FX_NOTE)}</p>` : '');
   h += `<div class="set-sec">Appearance</div><div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>`
     + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages and the player with album artwork colours', tog: S.dynColor })
     + (feat('waveform') ? setRow({ act: 'set-wave', title: 'Waveform seek bar', sub: 'Show the shape of the song in the seek bar', tog: S.wave !== false }) : '');
@@ -1080,9 +1082,10 @@ VIEWS.eq = pg => {
     + setRow({ act: 'eq-toggle', title: 'Equalizer', sub: 'Applies to everything you play on this device', tog: S.eqOn })
     + `<div class="chips">${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button class="chip${S.eqPreset === k ? ' on' : ''}" data-act="eq-preset" data-p="${k}">${l}</button>`).join('')}${S.eqPreset === 'custom' ? '<button class="chip on">Custom</button>' : ''}</div>`
     + `<div class="eq-wrap${S.eqOn ? '' : ' disabled'}"><svg class="eq-svg" viewBox="0 0 320 190" preserveAspectRatio="none"></svg><div class="eq-labels">${EQ_BANDS.map(f => `<span>${f >= 1000 ? f / 1000 + 'k' : f}</span>`).join('')}</div></div>`
-    + `<p class="list-foot">Drag the points to shape the sound. Effects use Web Audio, which can interrupt background playback on some iPhones.</p>`
+    + `<p class="list-foot">Drag the points to shape the sound.</p>`
     + `<div class="set-sec">Volume boost</div><div class="seg">${[1, 1.5, 2, 3, 4, 6].map(v => `<button class="${S.boost === v ? 'on' : ''}" data-act="boost" data-v="${v}">${v * 100}%</button>`).join('')}</div>`
-    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', tog: S.normalize });
+    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', tog: S.normalize })
+    + (IOS ? `<p class="list-foot">${esc(IOS_FX_NOTE)}</p>` : '');
   const svg = pg.el.querySelector('.eq-svg');
   const W = 320, Hh = 190, pad = 16, xs = EQ_BANDS.map((_, i) => pad + i * (W - 2 * pad) / (EQ_BANDS.length - 1));
   const yOf = g => Hh / 2 - g / 12 * (Hh / 2 - 14);
@@ -2640,7 +2643,7 @@ document.addEventListener('touchstart', e => {
   if (e.touches.length > 1) return;
   const row = e.target.closest(PRESSABLE);
   if (!row || e.target.closest('button, input, [data-drag], .sheet .trk')) { G.row = null; return; }
-  G.row = row; G.x0 = e.touches[0].clientX; G.y0 = e.touches[0].clientY; G.dx = 0; G.mode = '';
+  G.row = row; G.edge = IOS_EDGE(e.touches[0].clientX); G.x0 = e.touches[0].clientX; G.y0 = e.touches[0].clientY; G.dx = 0; G.mode = '';
   clearTimeout(G.lp);
   G.lp = setTimeout(() => { G.mode = 'lp'; G.lpAt = now(); haptic(18); longPress(row); }, 480);
 }, { passive: true });
@@ -2649,7 +2652,7 @@ document.addEventListener('touchmove', e => {
   const dx = e.touches[0].clientX - G.x0, dy = e.touches[0].clientY - G.y0;
   if (!G.mode && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
     clearTimeout(G.lp);
-    const canSwipe = G.row.classList.contains('trk') && !G.row.closest('#queue, #layers') && dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.4;
+    const canSwipe = G.row.classList.contains('trk') && !G.edge && !G.row.closest('#queue, #layers') && dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.4;
     G.mode = canSwipe ? 'swipe' : 'scroll';
     if (canSwipe) { G.row.style.contentVisibility = 'visible'; G.row.insertAdjacentHTML('afterbegin', `<div class="swipe-hint">${ic('queue')}</div>`); }
   }
@@ -2753,7 +2756,7 @@ dragToClose(el.queue, null, () => closeOverlay('queue'), e => !el.qBody.contains
 // Horizontal swipes on the mini player and full-player artwork skip tracks.
 function swipeSkip(target, moveEl) {
   let x0 = 0, y0 = 0, dx = 0, on = false, decided = false;
-  target.addEventListener('touchstart', e => { if (e.target.closest('button')) { on = false; return; } x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; on = true; decided = false; }, { passive: true });
+  target.addEventListener('touchstart', e => { if (e.target.closest('button') || IOS_EDGE(e.touches[0].clientX)) { on = false; return; } x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; on = true; decided = false; }, { passive: true });
   target.addEventListener('touchmove', e => {
     if (!on) return;
     const ddx = e.touches[0].clientX - x0, ddy = e.touches[0].clientY - y0;

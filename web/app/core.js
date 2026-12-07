@@ -223,6 +223,12 @@ const PWA = { ev: null };
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); PWA.ev = e; if (UI.appOffer) UI.appOffer(); });
 window.addEventListener('appinstalled', () => { PWA.ev = null; if (UI.appOffer) UI.appOffer(); });
 const STANDALONE = (() => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } })();
+// iPhone and iPad styles (web/*/…css `.ios`): text fields at 16 px so Safari doesn't zoom in when one is tapped.
+if (IOS) document.documentElement.classList.add('ios');
+// Safari's own back gesture starts at the left edge of the screen (not in the Home Screen app, which has none).
+const IOS_EDGE = x => IOS && !STANDALONE && x < 24;
+// Safari clears what a site keeps (downloads too) when it hasn't been opened for about a week; the Home Screen app keeps it.
+const IOS_DL_NOTE = IOS && !STANDALONE ? 'In Safari, an iPhone or iPad can clear downloads when Axdio hasn\'t been opened for a week. Add Axdio to your Home Screen to keep them.' : '';
 const APPS = { info: null };
 function appOffer() {
   if (DESKTOP || STANDALONE) return null;
@@ -1940,6 +1946,8 @@ const EQ_PRESETS = {
   electronic: ['Electronic', [4.5, 3, 0, -2, 2, 4.5]], rock: ['Rock', [4, 2.5, -1, -1, 2, 4]], pop: ['Pop', [-1, 1.5, 3, 3, 1, -1]],
   acoustic: ['Acoustic', [3, 2, 1, 1.5, 2, 2.5]], loud: ['Loudness', [5, 3, 0, -1, 2.5, 5]], night: ['Late Night', [2.5, 1.5, 0, 0, -1.5, -3]],
 };
+// Safari on iPhone and iPad can stop a Web Audio graph while the screen is locked; the settings say so there.
+const IOS_FX_NOTE = 'On iPhone and iPad, the equalizer, volume boost and normalization can go quiet while the screen is locked (Safari stops them). The sound comes back when you open Axdio again; leave them off to listen with the screen locked.';
 const eqLabel = () => S.eqOn ? (EQ_PRESETS[S.eqPreset] ? EQ_PRESETS[S.eqPreset][0] : 'Custom') : 'Off';
 // Web Audio graph built only when an effect is on; plain <audio> keeps iOS background playback reliable.
 // Both decks feed one input node so crossfades pass through the same EQ.
@@ -1976,6 +1984,9 @@ const FX = {
       this.analyser = c.createAnalyser();
       this.analyser.fftSize = 2048; this.analyser.smoothingTimeConstant = .72; this.analyser.minDecibels = -90; this.analyser.maxDecibels = -22;
       this.apply();
+      // iOS stops the context for a phone call, Siri or another app's sound ("interrupted") and may suspend it while
+      // the screen is locked: start it again as soon as it's allowed, or the song plays on in silence.
+      c.onstatechange = () => { if (c.state !== 'running' && c.state !== 'closed' && !audio.paused) this.resume(); };
       return true;
     } catch (e) { this.ctx = null; return false; }
   },
@@ -1992,8 +2003,11 @@ const FX = {
     n.connect(this.ctx.destination);
     if (this.analyser) n.connect(this.analyser);
   },
-  resume() { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); },
+  resume() { if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {}); },
 };
+// Back from the lock screen or another app, and at the next tap (iOS only lets a gesture start a stopped context).
+document.addEventListener('visibilitychange', () => { if (!document.hidden && FX.ctx && !audio.paused) FX.resume(); });
+['pointerup', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (FX.ctx && FX.ctx.state !== 'running') FX.resume(); }, { capture: true, passive: true }));
 function setBoost(v) {
   S.boost = v; saveS(); FX.apply(); if (v > 1) { FX.ensure(); FX.resume(); }
   UI.toast(v > 1 ? `Volume boost ${Math.round(v * 100)}%` : 'Volume boost off');
@@ -2062,7 +2076,8 @@ const isPlaying = () => (Remote.on ? Remote.playing() : !audio.paused && !P.pend
 
 function applyVolume() {
   const base = S.muted ? 0 : clamp(+S.volume || 0, 0, 1);
-  D.els.forEach((el, i) => { el.volume = clamp(base * D.fade[i] * SL.fade * (D.level[i] || 1), 0, 1); });
+  // iPhones and iPads ignore `volume` (the side buttons set it) but do honour `muted`.
+  D.els.forEach((el, i) => { el.volume = clamp(base * D.fade[i] * SL.fade * (D.level[i] || 1), 0, 1); el.muted = base === 0; });
 }
 function setVolume(v) { if (Remote.on) { Remote.setVolume(v); return; } S.volume = clamp(v, 0, 1); if (S.volume > 0) S.muted = false; applyVolume(); saveSSoon(); UI.volume(); }
 function toggleMute() { if (Remote.on) { Remote.cmd('mute', { on: !mutedNow() }); return; } S.muted = !S.muted; if (!S.muted && S.volume < .02) S.volume = .5; applyVolume(); saveSSoon(); UI.volume(); }
@@ -3175,9 +3190,13 @@ function bindMediaSession() {
   const partyToggle = fn => () => { if (PartyHook.h && PartyHook.h.toggle()) return; fn(); };
   set('play', partyToggle(play)); set('pause', partyToggle(pause)); set('stop', partyToggle(pause));
   set('previoustrack', prev); set('nexttrack', () => next());
-  set('seekto', d => { if (d.fastSeek && D.a.fastSeek) D.a.fastSeek(d.seekTime); else seek(d.seekTime); setPositionState(); });
-  set('seekbackward', d => { seek(curTime() - (d.seekOffset || 10)); setPositionState(); });
-  set('seekforward', d => { seek(curTime() + (d.seekOffset || 10)); setPositionState(); });
+  const t = curTrack(), book = Book.is(t), live = !!(t && t.radio);
+  set('seekto', live ? null : d => { if (d.fastSeek && D.a.fastSeek) D.a.fastSeek(d.seekTime); else seek(d.seekTime); setPositionState(); });
+  // An iPhone's lock screen shows either previous/next or skip buttons, and skip handlers take the place of
+  // previous/next. Music keeps previous/next there; audiobooks get the book player's 15 s back and 30 s ahead.
+  const skips = !live && (!IOS || book);
+  set('seekbackward', skips ? d => { seek(Math.max(0, curTime() - (d.seekOffset || (book ? 15 : 10)))); setPositionState(); } : null);
+  set('seekforward', skips ? d => { seek(curTime() + (d.seekOffset || (book ? 30 : 10))); setPositionState(); } : null);
 }
 // Re-assert everything whenever playback (re)starts: the OS notification is built from this state,
 // and some Android builds rebuild the session when a new media source starts.
@@ -4308,7 +4327,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
 }
 
 window.AX = {
-  UI, IOS,
+  UI, IOS, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE,
   byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,

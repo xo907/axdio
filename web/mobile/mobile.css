@@ -1033,3 +1033,6 @@ body.book .seek .wv { opacity: 0; }
 .ls-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin-top: 8px; }
 .ls-tools .ep-link { font-size: 13px; padding: 8px 10px; }
 .ls .form-err:empty { display: none; }
+
+/* iPhone and iPad: 16 px text fields, so Safari doesn't zoom the page in when one is tapped. */
+.ios input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]), .ios textarea, .ios select { font-size: 16px !important; }

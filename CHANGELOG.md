@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Axdio on an iPhone or iPad, day to day.** The lock screen and Control Center now show **previous** and **next song** while music plays, instead of skip-10-seconds buttons (iPhones show one pair or the other). Audiobooks get **15 seconds back** and **30 seconds ahead** there, like in the book player. On a radio station, the lock screen no longer offers to seek in a live stream.
+- On an iPhone or iPad, the equalizer, volume boost and normalization start again by themselves after a phone call, Siri or another app's sound, when you come back to Axdio, and at your next tap, instead of the song playing on in silence. Settings says plainly that Safari can quiet these effects while the screen is locked, so you can leave them off for lock-screen listening.
+- **Mute works on an iPhone and iPad.** Safari doesn't let a page set the volume (the side buttons do), so mute used to do nothing; it now silences the song. On an iPad, the volume slider (which couldn't move the sound) is gone; mute stays, and the slider is still there when you set the volume of another device with Connect.
+- Tapping a text field on an iPhone no longer zooms the page in. Swiping a song to the right to queue it no longer catches Safari's swipe from the edge to go back.
+- On an iPad, Settings says why crossfade and gapless playback aren't there (Safari plays one song at a time) instead of offering switches that did nothing, and **Match volume between songs** is left out there, as on iPhones.
+- In Safari on an iPhone or iPad, Downloads says that Safari can clear downloads when Axdio hasn't been opened for a week, and that Axdio on the Home Screen keeps them.
+- The computer player in a narrow window (or on an iPad held upright): the sidebar now shrinks to icons even after you've dragged it wider, page headers that stack (Downloads, albums, playlists) show their title again, and the search box's Ctrl K hint no longer runs into its placeholder.
+
 ## 2.41.0
 
 - **Add Axdio to your iPhone's or iPad's Home Screen, step by step.** The first time you open the player in Safari on an iPhone or iPad, a short guide shows how: tap Share (with a picture of the button, and where to find it on an iPhone, an iPad, or in Chrome and other browsers), choose **Add to Home Screen**, tap **Add**. It comes up by itself once; after that it's under **How** on the Home banner, in Settings, and behind **Install app** on an iPad. In a browser inside another app (Instagram and the like), it says to open the page in Safari first.

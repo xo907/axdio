@@ -12,7 +12,7 @@
 function axdioDesktop() {
 'use strict';
 const {
-  UI, byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, rng, shuffled, pick, dayKey, monthYear,
+  UI, IOS, IOS_FX_NOTE, IOS_DL_NOTE, byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, rng, shuffled, pick, dayKey, monthYear,
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
@@ -785,7 +785,8 @@ VIEWS.downloads = el => {
   view.style.setProperty('--c', '13, 107, 59');
   let h = '<div class="vbg"></div>' + vhead('Downloads', ctx) + heroHtml({ kind: 'On this device', cover: `<div class="cover-glyph dl-art">${ic('dl-f')}</div>`, title: 'Downloads', line: `<span class="muted">${count(ts.length, 'song')} available offline${busy ? ` • ${busy} downloading` : ''}</span>` })
     + `<div class="actions">${ts.length ? playBtn(ctx) + shufBtn() : ''}${busy ? '<button class="pill-btn" data-act="dl-cancel-all">Cancel downloads</button>' : ''}${ts.length ? '<button class="pill-btn" data-act="dl-remove-all">Remove all</button>' : ''}</div>`
-    + `<div class="content"><div class="storage-bar"><i id="st-used" style="width:0"></i></div><div class="muted" id="st-txt" style="font-size:13px;margin-bottom:20px">Checking storage…</div>`;
+    + `<div class="content"><div class="storage-bar"><i id="st-used" style="width:0"></i></div><div class="muted" id="st-txt" style="font-size:13px;margin-bottom:${IOS_DL_NOTE ? 6 : 20}px">Checking storage…</div>`
+    + (IOS_DL_NOTE ? `<div class="muted" style="font-size:13px;margin-bottom:20px">${esc(IOS_DL_NOTE)}</div>` : '');
   h += ts.length ? tableShell(ctx, {}) : emptyHtml('dl', 'No downloads yet', 'Use the download button on any album or playlist to listen without a connection.');
   el.innerHTML = h + '</div>';
   fillTables(el);
@@ -903,10 +904,10 @@ VIEWS.settings = el => {
     + (F.subsonic ? setRow({ title: 'Subsonic-compatible apps', sub: 'Symfonium (Android), Substreamer and play:Sub (iPhone), Feishin and Sonixd (computer), DSub, Tempo and more can play from this server', ctl: '<button class="btn ghost sm" data-act="subsonic">Set up</button>' }) : '');
   h += `<div class="set-sec">Playback</div>`
     + setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', ctl: tog(S.autoplay) })
-    + setRow({ title: 'Crossfade songs', sub: 'Blend the end of one song into the start of the next', ctl: `<div class="slider-row"><input type="range" class="range" id="set-xf" min="0" max="12" step="1" value="${S.crossfade}" style="--pct:${S.crossfade / 12 * 100}%"><span id="set-xf-v">${S.crossfade ? S.crossfade + ' s' : 'Off'}</span></div>` })
-    + setRow({ act: 'set-gapless', title: 'Gapless playback', sub: 'Buffer the next song early so albums and DJ mixes flow without silence', ctl: tog(S.gapless) })
-    + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: 'Skip silence between songs, stretch crossfades over a song\'s own fade-out, and keep albums that flow together gapless', ctl: tog(S.smart !== false) })
-      + setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the level of the rest, so nothing jumps out', ctl: tog(!!S.matchVol) }) : '')
+    + (IOS ? setRow({ title: 'Crossfade and gapless playback', sub: 'Not on iPad: Safari plays one song at a time, so each song starts after the last one ends. Use Axdio on a computer or an Android phone for these.' }) : setRow({ title: 'Crossfade songs', sub: 'Blend the end of one song into the start of the next', ctl: `<div class="slider-row"><input type="range" class="range" id="set-xf" min="0" max="12" step="1" value="${S.crossfade}" style="--pct:${S.crossfade / 12 * 100}%"><span id="set-xf-v">${S.crossfade ? S.crossfade + ' s' : 'Off'}</span></div>` })
+    + setRow({ act: 'set-gapless', title: 'Gapless playback', sub: 'Buffer the next song early so albums and DJ mixes flow without silence', ctl: tog(S.gapless) }))
+    + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: IOS ? 'Skip silence at the start and end of songs' : 'Skip silence between songs, stretch crossfades over a song\'s own fade-out, and keep albums that flow together gapless', ctl: tog(S.smart !== false) })
+      + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the level of the rest, so nothing jumps out', ctl: tog(!!S.matchVol) })) : '')
     + setRow({ title: 'Sleep timer', sub: 'Pause playback after a set time', ctl: `<span class="val" data-sleep-val>${esc(sleepLabel())}</span><button class="btn ghost sm" data-act="sleep-menu">Set</button>` });
   h += `<div class="set-sec">Audio</div>`
     + (SITE.features && SITE.features.transcoding ? setRow({ title: 'Streaming quality', sub: 'Lossless sounds best; smaller streams start faster and use less data. Downloads are always lossless.',
@@ -915,7 +916,8 @@ VIEWS.settings = el => {
     + `<div class="chips" style="margin:8px 0">${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button class="chip${S.eqPreset === k ? ' on' : ''}" data-act="eq-preset" data-p="${k}">${l}</button>`).join('')}${S.eqPreset === 'custom' ? '<button class="chip on">Custom</button>' : ''}</div>`
     + `<div class="eq-wrap${S.eqOn ? '' : ' disabled'}"><svg class="eq-svg" viewBox="0 0 600 220" preserveAspectRatio="none"></svg><div class="eq-labels">${EQ_BANDS.map(f => `<span>${f >= 1000 ? f / 1000 + ' kHz' : f + ' Hz'}</span>`).join('')}</div></div>`
     + setRow({ title: 'Volume boost', sub: 'Louder output for quiet recordings. Very high values can distort.', ctl: `<div class="seg">${[1, 1.5, 2, 3, 4, 6].map(v => `<button class="${S.boost === v ? 'on' : ''}" data-act="boost" data-v="${v}">${v * 100}%</button>`).join('')}</div>` })
-    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', ctl: tog(S.normalize) });
+    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', ctl: tog(S.normalize) })
+    + (IOS ? `<div class="set-foot">${esc(IOS_FX_NOTE)}</div>` : '');
   h += `<div class="set-sec">Display</div>`
     + setRow({ title: 'Accent colour', sub: 'Used for buttons, progress and highlights', ctl: `<div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" id="set-color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>` })
     + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages with album artwork colours', ctl: tog(S.dynColor) })
@@ -935,7 +937,7 @@ VIEWS.settings = el => {
     + `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`;
   el.innerHTML = h + '</div>';
   const xf = el.querySelector('#set-xf');
-  xf.addEventListener('input', () => { S.crossfade = +xf.value; xf.style.setProperty('--pct', S.crossfade / 12 * 100 + '%'); el.querySelector('#set-xf-v').textContent = S.crossfade ? S.crossfade + ' s' : 'Off'; saveSSoon(); });
+  if (xf) xf.addEventListener('input', () => { S.crossfade = +xf.value; xf.style.setProperty('--pct', S.crossfade / 12 * 100 + '%'); el.querySelector('#set-xf-v').textContent = S.crossfade ? S.crossfade + ' s' : 'Off'; saveSSoon(); });
   el.querySelector('#set-color').addEventListener('change', e => setAccent(e.target.value));
   eqEditor(el.querySelector('.eq-svg'), el);
   if (window.AX.Plugins) window.AX.Plugins.mount(el);

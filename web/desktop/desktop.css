@@ -609,6 +609,7 @@ body.remote .remote-strip { display: flex; }
 .tog::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .2s var(--ease); }
 .tog.on { background: var(--accent); }
 .tog.on::after { transform: translateX(20px); }
+.set-foot { font-size: 13px; line-height: 1.45; color: var(--text-3); padding: 12px 0 0; max-width: 640px; }
 .swatches { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 0; }
 .sw { width: 32px; height: 32px; border-radius: 50%; border: 3px solid transparent; box-shadow: inset 0 0 0 2px rgba(0,0,0,.25); position: relative; overflow: hidden; }
 .sw.on { border-color: #fff; }
@@ -707,7 +708,9 @@ body.is-offline #offline { transform: translate(-50%, 0); }
   .res-top { grid-template-columns: 1fr; }
 }
 @media (max-width: 860px) {
-  #shell { --side-w: 72px; }
+  /* !important: a width saved from dragging the sidebar edge is set on #shell itself (an iPad held upright, a narrow window). */
+  #shell { --side-w: 72px !important; }
+  .q-kbd { display: none; }
   #shell .side-h { justify-content: center; padding: 0; }
   #shell .side-title { margin: 0; padding: 8px; }
   #shell .side-title span, #shell .side-acts, #shell .side-find, #shell .side-tabs, #shell .li-meta, #shell .li .spk, #shell .li.ghost { display: none; }
@@ -717,6 +720,7 @@ body.is-offline #offline { transform: translate(-50%, 0); }
   .vol { width: auto; } .vol .range { display: none; }
   .fs-vol .range { display: block; width: 90px; } .fs-vol-pct { display: none; }
   .hero { flex-direction: column; align-items: flex-start; }
+  .hero > .hero-meta { align-self: stretch; }   /* full width when stacked: the title sizes itself to it */
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -1203,3 +1207,10 @@ body.book .seek .wv { opacity: 0; }
 .ls-tools .ep-link { margin-top: 12px; }
 .ls .form-err:empty { display: none; }
 .ls-tap:disabled { opacity: .5; cursor: default; }
+
+/* iPhone and iPad: 16 px text fields, so Safari doesn't zoom the page in when one is tapped. */
+.ios input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=color]), .ios textarea, .ios select { font-size: 16px !important; }
+/* Safari on iPad doesn't let a page set the volume (the side buttons do): mute stays, the slider goes, unless it's
+   setting the volume of another device (Connect). */
+.ios .q-kbd { display: none; }
+.ios body:not(.remote) #vol, .ios body:not(.remote) #fs-vol, .ios body:not(.remote) #fs-vol-pct { display: none; }
