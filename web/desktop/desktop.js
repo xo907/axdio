@@ -14,7 +14,7 @@ function axdioDesktop() {
 const {
   UI, IOS, IOS_FX_NOTE, IOS_DL_NOTE, byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, rng, shuffled, pick, dayKey, monthYear,
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
-  L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll,
+  L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
@@ -296,8 +296,11 @@ VIEWS.search = (el, p) => {
       + `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.filter(b => !b[4] || b[4]()).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div></div>`;
     return;
   }
-  const res = Src.merge(searchAll(q), q, () => { if (V.route.view === 'search' && (V.route.params.q || '').trim() === q) render(view.scrollTop); });
-  const chips = [['all', 'All'], ['songs', 'Songs'], ['artists', 'Artists'], ['albums', 'Albums'], ['playlists', 'Playlists']]
+  const redraw = () => { if (V.route.view === 'search' && (V.route.params.q || '').trim() === q) render(view.scrollTop); };
+  const res = Src.merge(searchAll(q), q, redraw);
+  const ly = LyrSearch.get(q, redraw), lyHits = ly ? ly.hits : [];
+  if (SR.f === 'lyrics' && !feat('lyrics')) SR.f = 'all';
+  const chips = [['all', 'All'], ['songs', 'Songs'], ['artists', 'Artists'], ['albums', 'Albums'], ['playlists', 'Playlists']].concat(feat('lyrics') ? [['lyrics', 'Lyrics']] : [])
     .map(([k, l]) => `<button class="chip${SR.f === k ? ' on' : ''}" data-act="search-filter" data-f="${k}">${l}</button>`).join('');
   let h = `<div class="content" style="padding-top:76px"><div class="chips" style="position:sticky;top:0;z-index:5;background:var(--panel);padding:12px 0">${chips}</div>${Src.pending(q) && res.top ? Src.searching() : res.top ? Src.hint(q) : ''}`;
   const songs = vctx('search', q, `Search: ${q}`, res.songs);
@@ -310,7 +313,11 @@ VIEWS.search = (el, p) => {
   else if (SR.f === 'artists') h += artists.length ? `<div class="grid">${artists.map(cardHtml).join('')}</div>` : none;
   else if (SR.f === 'albums') h += albums.length ? `<div class="grid">${albums.map(cardHtml).join('')}</div>` : none;
   else if (SR.f === 'playlists') h += pls.length ? `<div class="grid">${pls.map(cardHtml).join('')}</div>` : none;
-  else if (!res.top) h += none;
+  else if (SR.f === 'lyrics') h += lyHits.length ? lyricHits(lyHits, q) + lyricNote(ly)
+    : !LyrSearch.ok(q) ? `<div class="src-none">${emptyHtml('mic', 'Type a line you remember', 'A few words of the song are enough.')}</div>`
+    : !ly ? `<p class="muted lyhit-wait">Looking through lyrics…</p>`
+    : `<div class="src-none">${emptyHtml('mic', `No lyrics with “${q}”`, ly.reading ? 'Axdio is still reading the lyrics of your songs, so try again in a while.' : 'Only lyrics Axdio already has are searched: the songs’ own lyrics files, lyrics inside the files and lyrics shown in the player before.')}</div>`;
+  else if (!res.top) h += lyHits.length ? `<section class="sec"><div class="sec-h"><h2>Lyrics</h2></div>${lyricHits(lyHits.slice(0, 8), q)}${lyricNote(ly)}</section>` : none;
   else {
     const top = res.top;
     let tc = '';
@@ -318,6 +325,8 @@ VIEWS.search = (el, p) => {
     else if (top.k === 'album') { const al = L.albums[top.id]; tc = `<div class="top-card" data-act="open" data-k="album" data-id="${al.id}" draggable="true"><div class="tc-art">${img(coverUrl(al.cover, 192))}</div><div class="tc-t">${esc(al.title)}</div><div class="tc-s"><b>${al.type}</b>${esc(albumArtist(al))}</div>${hoverPlay(itAlbum(al))}</div>`; }
     else { const t = L.tracks[top.id]; tc = `<div class="top-card" data-act="open" data-k="track" data-id="${t.id}"><div class="tc-art">${img(coverUrl(t.rel, 192))}</div><div class="tc-t">${esc(t.title)}</div><div class="tc-s"><b>Song</b>${esc(t.artist)}</div><button class="hover-play" data-act="open" data-k="track" data-id="${t.id}" aria-label="Play">${ic('play')}</button></div>`; }
     h += `<div class="res-top"><section><div class="sec-h"><h2>Top result</h2></div>${tc}</section><section><div class="sec-h"><h2>Songs</h2>${res.songs.length > 4 ? '<button class="more" data-act="search-filter" data-f="songs">Show all</button>' : ''}</div>${res.songs.length ? tableShell(songs, { limit: 4, noHead: true, noAlbum: true }) : '<p class="muted">No songs match.</p>'}</section></div>`;
+    const shown = new Set(res.songs.slice(0, 4)), lyMore = lyHits.filter(x => !shown.has(x.t.id));
+    if (lyMore.length) h += `<section class="sec lyhit-sec"><div class="sec-h"><h2>Lyrics</h2>${lyMore.length > 4 ? '<button class="more" data-act="search-filter" data-f="lyrics">Show all</button>' : ''}</div>${lyricHits(lyMore.slice(0, 4), q)}</section>`;
     h += shelf('Artists', artists.slice(0, 12), { moreAttr: artists.length > 6 ? 'data-act="search-filter" data-f="artists"' : '' });
     h += shelf('Albums', albums.slice(0, 12), { moreAttr: albums.length > 6 ? 'data-act="search-filter" data-f="albums"' : '' });
     h += shelf('Playlists', pls.slice(0, 12));
@@ -325,6 +334,11 @@ VIEWS.search = (el, p) => {
   el.innerHTML = h + '</div>';
   fillTables(el);
 };
+// Songs found by their lyrics: cover, title and artist, and the line the words are on. Clicking one plays it.
+function lyricHits(hits, q) {
+  return `<div class="lyhit-grid">${hits.map(({ t, line }) => `<div class="lyhit" data-act="open" data-k="track" data-id="${t.id}" tabindex="0" role="button" aria-label="${esc(`${t.title} by ${t.artist}: ${line}`)}"><div class="lyhit-top"><div class="lyhit-art">${img(coverUrl(t.rel, 96))}</div><div class="lyhit-meta"><div class="lyhit-t">${esc(t.title)}</div><div class="lyhit-s">${esc(t.artist)}</div></div></div><p class="lyhit-line">${LyrSearch.line(line, q)}</p></div>`).join('')}</div>`;
+}
+const lyricNote = ly => (ly && ly.reading ? '<p class="muted lyhit-note">Axdio is still reading the lyrics of your songs, so more may turn up in a while.</p>' : '');
 // What the sources turned on have for a search, under the library's results (or instead of "No results").
 function srcResults(el, q) {
   if (!Src.on() || q.length < 2 || SR.f === 'playlists') return;

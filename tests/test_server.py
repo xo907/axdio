@@ -6242,3 +6242,88 @@ class TestYouTubeCookies(Base):
             self.assertFalse(server.YTC_FILE.exists())
         finally:
             db.execute("UPDATE moz_cookies SET name='LOGIN_INFO' WHERE name='LOGIN_INFO_GONE'"); db.commit(); db.close()
+
+
+class TestLyricsSearch(Base):
+    """Search by lyrics: own .lrc files, lyrics inside the song files and LRCLIB's cached ones, found by a line."""
+    def setUp(self):
+        super().setUp()
+        self.settings(feature_lyrics=True, require_login=False)
+        with server._db_lock: server.db().execute("DELETE FROM lyrics_index")
+        server._lyr_results.clear()
+        self.made = []
+        # Opening: its own synced .lrc file.
+        lrc = (MUSIC / self.rel("Opening")).with_suffix(".lrc")
+        lrc.write_text("[ar:Test Artist]\n[00:01.00]Under the paper moon\n[00:04.50]We danced till the morning came\n[00:08.00]Don't let the river take you\n", encoding="utf-8")
+        self.made.append(lrc)
+        # Second Song: LRCLIB's lyrics fetched before (kept under the main artist, as the player asks).
+        server.LYRICS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache = server.LYRICS_CACHE_DIR / f"{server._lrclib_key('Test Artist', 'Second Song')}.json"
+        cache.write_text(json.dumps({"synced": None, "plain": "Café lights are burning low\nAnd nobody knows my name"}), encoding="utf-8")
+        self.made.append(cache)
+
+    def tearDown(self):
+        for f in self.made: f.unlink(missing_ok=True)
+        with server._db_lock: server.db().execute("DELETE FROM lyrics_index")
+
+    def refresh(self):
+        emb = lambda p: "Silver bells over the harbour\nring for the sailors" if str(p).endswith("Something Else.flac") else None
+        with unittest.mock.patch.object(server, "embedded_lyrics", emb): return server.lyrics_index_refresh()
+
+    def search(self, q):
+        r = self.c.get("/api/lyrics/search?q=" + urllib.parse.quote(q))
+        self.assertEqual(r.status_code, 200)
+        return r.get_json()["results"]
+
+    def test_finds_songs_by_a_line(self):
+        self.assertEqual(self.refresh(), 3)
+        r = self.search("danced till the morning")
+        self.assertEqual(r, [{"path": self.rel("Opening"), "line": "We danced till the morning came"}])
+        # Apostrophes, accents and capitals don't matter; lyrics inside the file and LRCLIB's cached ones are found.
+        self.assertEqual(self.search("DONT let the river")[0]["line"], "Don't let the river take you")
+        self.assertEqual(self.search("cafe lights")[0]["path"], self.rel("Second Song"))
+        self.assertEqual(self.search("bells harbour")[0]["path"], self.rel("Something Else"))
+        # Words that run over into the next line show both lines.
+        self.assertEqual(self.search("paper moon we danced")[0]["line"], "Under the paper moon / We danced till the morning came")
+        self.assertEqual(self.search("nothing like this anywhere"), [])
+        self.assertEqual(self.search("a"), [])
+
+    def test_only_changed_songs_are_read_again(self):
+        self.refresh()
+        self.assertEqual(self.refresh(), 0)
+        rel = self.rel("Opening")
+        self.assertEqual(server.save_own_lyrics(rel, "[00:01.00]A brand new verse about lanterns"), "file")
+        self.assertEqual(server.lyrics_index_refresh({rel}), 1)
+        self.assertEqual(self.search("under the paper moon"), [])
+        self.assertEqual(self.search("lanterns")[0]["path"], rel)
+        # Songs that left the library leave the index.
+        with server._db_lock: server.db().execute("INSERT INTO lyrics_index (rel, sig, text, norm) VALUES ('Gone/x.flac', '', 'lanterns', 'lanterns')")
+        server._lyr_results.clear()
+        self.assertEqual([x["path"] for x in self.search("lanterns")], [rel])
+        self.refresh()
+        with server._db_lock: self.assertIsNone(server.db().execute("SELECT 1 FROM lyrics_index WHERE rel = 'Gone/x.flac'").fetchone())
+
+    def test_embedded_lyrics_are_read_and_shown(self):
+        import mutagen.flac
+        src = MUSIC / self.rel("Something Else")
+        tmp = TMP / "embedded.flac"
+        shutil.copy(src, tmp)
+        self.made.append(tmp)
+        f = mutagen.flac.FLAC(str(tmp)); f["LYRICS"] = "Line one of the song\nLine two"; f.save()
+        self.assertEqual(server.embedded_lyrics(tmp), "Line one of the song\nLine two")
+        self.assertIsNone(server.embedded_lyrics(src))
+        with unittest.mock.patch.object(server, "embedded_lyrics", lambda p: "[00:02.00]Sung from the tags"), \
+             unittest.mock.patch.object(server, "_lrclib_lyrics", side_effect=AssertionError("LRCLIB asked")):
+            d = server.lyrics_for("Other Artist", "Something Else", rel=self.rel("Something Else"))
+        self.assertEqual(d["plain"], "Sung from the tags")
+        self.assertTrue(d["synced"])
+
+    def test_switch_and_sign_in(self):
+        self.refresh()
+        self.settings(feature_lyrics=False)
+        d = self.c.get("/api/lyrics/search?q=paper+moon").get_json()
+        self.assertEqual(d["results"], [])
+        self.assertTrue(d["off"])
+        self.settings(feature_lyrics=True, require_login=True)
+        try: self.assertEqual(self.c.get("/api/lyrics/search?q=paper+moon").status_code, 401)
+        finally: self.settings(require_login=False)

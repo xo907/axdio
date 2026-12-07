@@ -297,6 +297,20 @@ body.is-playing .qt.ctx-playing:hover .eqb { display: none; }
 .top-card .tc-s { font-size: 14px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
 .top-card .tc-s b { color: #fff; background: rgba(0,0,0,.3); padding: 3px 12px; border-radius: 999px; font-size: 13px; }
 .top-card .hover-play { right: 20px; bottom: 20px; }
+/* Search by lyrics: songs with the line their words are on. */
+.lyhit-sec { margin-top: 32px; }
+.lyhit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.lyhit { padding: 16px; border-radius: 8px; background: #181818; cursor: pointer; transition: background .2s; min-width: 0; }
+.lyhit:hover, .lyhit:focus-visible { background: var(--elev-2); }
+.lyhit-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.lyhit-art { width: 48px; height: 48px; flex-shrink: 0; border-radius: 4px; overflow: hidden; background: var(--elev-2); }
+.lyhit-art img { width: 100%; height: 100%; object-fit: cover; }
+.lyhit-meta { min-width: 0; }
+.lyhit-t { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lyhit-s { font-size: 14px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.lyhit-line { margin: 14px 0 0; font-size: 15px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lyhit-line b { color: var(--text); font-weight: 700; }
+.lyhit-wait, .lyhit-note { margin-top: 16px; font-size: 14px; }
 .recent-searches .card .x { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border-radius: 50%; background: rgba(0,0,0,.7); display: grid; place-items: center; opacity: 0; z-index: 3; }
 .recent-searches .card:hover .x { opacity: 1; }
 

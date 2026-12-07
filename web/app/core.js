@@ -754,6 +754,38 @@ function searchAll(q) {
   return { top, songs: songs.slice(0, 100).map(x => x[1]), artists: artists.slice(0, 40).map(x => x[1]), albums: albums.slice(0, 40).map(x => x[1]), playlists };
 }
 
+// Search by lyrics: library songs whose lyrics have the words typed (the server's lyrics index: songs' own lyrics,
+// lyrics inside the files and the ones fetched before). Asked a moment after typing stops, at most once per search;
+// `redraw` is called when the answer is in. get() gives {hits: [{t, line}], reading} or null (nothing yet/not asked).
+const LyrSearch = {
+  got: new Map(), asking: new Map(), timer: 0,
+  ok(q) { return feat('lyrics') && norm(q).replace(/[^\p{L}\p{N}]+/gu, '').length >= 3 && /\S\s+\S|\S{4,}/.test(q); },
+  get(q, redraw) {
+    q = String(q || '').trim();
+    if (!this.ok(q)) return null;
+    const v = this.got.get(q);
+    if (v && (!v.reading || Date.now() - v.at < 15e3)) return this.view(v);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.ask(q).then(() => redraw(), () => {}), 280);
+    return v ? this.view(v) : null;
+  },
+  ask(q) {
+    if (this.asking.has(q)) return this.asking.get(q);
+    const p = api('/api/lyrics/search?q=' + encodeURIComponent(q)).then(d => {
+      this.got.set(q, { res: d.results || [], reading: !!d.reading, at: Date.now() });
+      if (this.got.size > 30) this.got.delete(this.got.keys().next().value);
+    }).finally(() => this.asking.delete(q));
+    this.asking.set(q, p);
+    return p;
+  },
+  view(v) { return { hits: v.res.map(r => ({ t: L.byRel.get(r.path), line: r.line })).filter(h => h.t && !h.t.ext), reading: v.reading }; },
+  // The line, with the words typed in bold.
+  line(line, q) {
+    const toks = norm(q).replace(/['’]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return String(line).split(/([\p{L}\p{N}'’]+)/u).map((w, i) => i % 2 && toks.some(t => norm(w).replace(/['’]/g, '').startsWith(t)) ? `<b>${esc(w)}</b>` : esc(w)).join('');
+  },
+};
+
 /* ======================================================================
    4b. Library sources
    Music from somewhere else (a plugin's source, turned on by an admin) shows in search, and in artist and album pages
@@ -4556,7 +4588,7 @@ window.AX = {
   byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, REDUCED, smooth, holdFocus, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
-  L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll,
+  L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,

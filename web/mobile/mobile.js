@@ -18,7 +18,7 @@ const {
   SITE, feat, featOn, CREDIT, minPassword, pendingInvite, PH, coverUrl, img, tone, hexRgb, dominant, applyAccent,
   ACCENTS, setAccent, setThemeColor, L, sortName, fileExt, buildLibrary, albumArtist, albumSource,
   albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX,
-  PALETTE, buildMixes, getMix, searchAll, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
+  PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
@@ -429,11 +429,14 @@ VIEWS.find = pg => {
     clear.hidden = !st.q; chips.hidden = !st.q.trim();
     pg.ctxs.forEach(id => CTX.delete(id)); pg.ctxs = [];
     const q = st.q;
-    const res = Src.merge(searchAll(st.q), st.q, () => { if (st.q === q && body.isConnected) run(); });
+    const redraw = () => { if (st.q === q && body.isConnected) run(); };
+    const res = Src.merge(searchAll(st.q), st.q, redraw);
     if (!res) { renderRecentSearches(body); return; }
-    chips.innerHTML = [['top', 'Top'], ['songs', 'Songs'], ['artists', 'Artists'], ['albums', 'Albums'], ['playlists', 'Playlists']]
+    const ly = LyrSearch.get(st.q, redraw);
+    if (st.f === 'lyrics' && !feat('lyrics')) st.f = 'top';
+    chips.innerHTML = [['top', 'Top'], ['songs', 'Songs'], ['artists', 'Artists'], ['albums', 'Albums'], ['playlists', 'Playlists']].concat(feat('lyrics') ? [['lyrics', 'Lyrics']] : [])
       .map(([id, l]) => `<button class="chip${st.f === id ? ' on' : ''}" data-f="${id}">${l}</button>`).join('');
-    body.innerHTML = (Src.pending(st.q) && res.top ? Src.searching() : res.top ? Src.hint(st.q, true) : '') + searchResults(pg, res, st.f, st.q);
+    body.innerHTML = (Src.pending(st.q) && res.top ? Src.searching() : res.top ? Src.hint(st.q, true) : '') + searchResults(pg, res, st.f, st.q, ly);
   };
   function renderRecentSearches(el) {
     const items = SEARCHES.map(s => [s, searchItem(s)]).filter(x => x[1]);
@@ -452,7 +455,13 @@ VIEWS.find = pg => {
   run();
   if (!st.q) { if (pg.el.hidden) pg.afterShow = () => input.focus(); else input.focus(); }
 };
-function searchResults(pg, res, f, q) {
+// Songs found by their lyrics: a row each, with the line the words are on under the artist. Tapping one plays it.
+function lyricHits(hits, q) {
+  return hits.map(({ t, line }) => `<div class="row lyhit" data-act="open" data-k="track" data-id="${t.id}" aria-label="${esc(`${t.title} by ${t.artist}: ${line}`)}"><div class="row-art">${img(coverUrl(t.rel, 96))}</div><div class="meta"><div class="t">${esc(t.title)}</div><div class="s"><span>${esc(t.artist)}</span></div><div class="lyhit-line">${LyrSearch.line(line, q)}</div></div></div>`).join('');
+}
+const lyricNote = ly => (ly && ly.reading ? '<p class="lyhit-note">Axdio is still reading the lyrics of your songs, so more may turn up in a while.</p>' : '');
+function searchResults(pg, res, f, q, ly) {
+  const lyHits = ly ? ly.hits : [];
   const songsCtx = pageCtx(pg, 'search', q, `Search: ${q}`, res.songs);
   const artistIt = res.artists.map(id => itArtist(L.artists[id])), albumIt = res.albums.map(id => itAlbum(L.albums[id]));
   const plIt = res.playlists.map(itSearchPl).filter(Boolean);
@@ -463,13 +472,19 @@ function searchResults(pg, res, f, q) {
   if (f === 'artists') return artistIt.length ? artistIt.map(it => rowHtml(it)).join('') : none;
   if (f === 'albums') return albumIt.length ? albumIt.map(it => rowHtml(it, true)).join('') : none;
   if (f === 'playlists') return plIt.length ? plIt.map(it => rowHtml(it, true)).join('') : none;
-  if (!res.top) return none;
+  if (f === 'lyrics') return lyHits.length ? lyricHits(lyHits, q) + lyricNote(ly)
+    : !LyrSearch.ok(q) ? emptyHtml('mic', 'Type a line you remember', 'A few words of the song are enough.')
+    : !ly ? '<p class="lyhit-note">Looking through lyrics…</p>'
+    : emptyHtml('mic', `No lyrics with “${q}”`, ly.reading ? 'Axdio is still reading the lyrics of your songs, so try again in a while.' : 'Only lyrics Axdio already has are searched: the songs’ own lyrics files, lyrics inside the files and lyrics shown in the player before.');
+  if (!res.top) return lyHits.length ? '<div class="sec-h"><h2>Lyrics</h2></div>' + lyricHits(lyHits.slice(0, 8), q) + lyricNote(ly) : none;
   let h = '';
   const top = res.top;
   if (top.k === 'artist') { const ar = L.artists[top.id]; h += `<div class="top-res circle" data-act="open" data-k="artist" data-id="${ar.id}"><div class="row-art">${img(coverUrl(ar.cover))}</div><div><div class="t">${esc(ar.name)}</div><div class="s">Artist${ar.ext ? '' : ' • ' + count(ar.trackIds.length, 'song')}</div></div></div>`; }
   else if (top.k === 'album') { const al = L.albums[top.id]; h += `<div class="top-res" data-act="open" data-k="album" data-id="${al.id}"><div class="row-art">${img(coverUrl(al.cover))}</div><div><div class="t">${esc(al.title)}</div><div class="s">${al.type} • ${esc(albumArtist(al))}</div></div></div>`; }
   else { const t = L.tracks[top.id]; h += `<div class="top-res" data-act="open" data-k="track" data-id="${t.id}"><div class="row-art">${img(coverUrl(t.rel, 192))}</div><div><div class="t">${esc(t.title)}</div><div class="s">Song • ${esc(t.artist)}</div></div></div>`; }
   if (res.songs.length) h += `<div class="sec-h"><h2>Songs</h2>${res.songs.length > 5 ? '<button class="more" data-act="find-filter" data-f="songs">Show all</button>' : ''}</div>` + trackList(songsCtx, { limit: 5 });
+  const shown = new Set(res.songs.slice(0, 5)), lyMore = lyHits.filter(x => !shown.has(x.t.id));
+  if (lyMore.length) h += `<div class="sec-h"><h2>Lyrics</h2>${lyMore.length > 3 ? '<button class="more" data-act="find-filter" data-f="lyrics">Show all</button>' : ''}</div>` + lyricHits(lyMore.slice(0, 3), q);
   if (artistIt.length) h += `<div class="sec-h"><h2>Artists</h2>${artistIt.length > 4 ? '<button class="more" data-act="find-filter" data-f="artists">Show all</button>' : ''}</div>` + artistIt.slice(0, 4).map(it => rowHtml(it)).join('');
   if (albumIt.length) h += `<div class="sec-h"><h2>Albums</h2>${albumIt.length > 4 ? '<button class="more" data-act="find-filter" data-f="albums">Show all</button>' : ''}</div>` + albumIt.slice(0, 4).map(it => rowHtml(it, true)).join('');
   if (plIt.length) h += `<div class="sec-h"><h2>Playlists</h2></div>` + plIt.slice(0, 4).map(it => rowHtml(it, true)).join('');

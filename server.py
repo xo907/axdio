@@ -893,6 +893,7 @@ def api_lyrics_save():
     before, _ = own_lyrics(rel)
     if (before or "") == text: return jsonify({"ok": True, "where": None, "previous": before, "unchanged": True})
     where = save_own_lyrics(rel, text)
+    lyrics_index_touch(rel)
     with library_cache_lock: name = (library_cache_data.get(rel) or {}).get("title") or Path(rel).stem
     activity("library", f"{'Took off' if not text else 'Saved'} the lyrics of “{name}”", u)
     return jsonify({"ok": True, "where": where, "previous": before})
@@ -900,14 +901,27 @@ def api_lyrics_save():
 def lyrics_for(artist, title, album="", rel=None):
     """{"synced": LRC text or None, "plain": text or None}: the song's own lyrics (see OWN LYRICS) when it has them,
     else from LRCLIB, cached in config/lyrics."""
+    emb = None
     if rel:
         own, where = own_lyrics(rel)
         p = _lyrics_payload(own) if own else None
         if p: return dict(p, own=where)
+        # Lyrics inside the song file: synced ones come before LRCLIB, plain ones only when LRCLIB has none.
+        rel = _lyrics_rel(rel)
+        emb = _lyrics_payload(embedded_lyrics(Path(get_real_music_dir()) / rel)) if rel else None
+        if emb and emb["synced"]: return emb
     if not artist or not title:
-        return {"synced": None, "plain": None}
+        return emb or {"synced": None, "plain": None}
+    got = _lrclib_lyrics(artist, title, album)
+    if rel and (got.get("synced") or got.get("plain")): lyrics_index_touch(rel)
+    if emb and not got.get("synced") and not got.get("plain"): return emb
+    return got
 
-    hash_id = hashlib.md5(f"{artist}_{title}".lower().encode()).hexdigest()
+def _lrclib_key(artist, title):
+    return hashlib.md5(f"{artist}_{title}".lower().encode()).hexdigest()
+
+def _lrclib_lyrics(artist, title, album=""):
+    hash_id = _lrclib_key(artist, title)
     lyrics_file = LYRICS_CACHE_DIR / f"{hash_id}.json"
     if lyrics_file.exists():
         try:
@@ -952,6 +966,181 @@ def lyrics_for(artist, title, album="", rel=None):
     except Exception: pass
 
     return {"synced": None, "plain": None}
+
+# --- SEARCH BY LYRICS: the lyrics each library song already has here, as plain text in axdio.db (lyrics_index):
+# its own (song.lrc or synced in the player), else the ones inside the file's tags, else LRCLIB's fetched before (the
+# config/lyrics cache). Nothing is fetched for it. Each row keeps a signature of those sources (the file's and the
+# .lrc's times, whether there's a stored or cached copy), so a song is read again only when one of them changed. The
+# index is brought up to date in the background after each library change and every few hours; a song whose lyrics
+# are saved or fetched is read again straight away. Only this server's own songs are in it (not sources' or other
+# servers'), and the search sees what the library does.
+LYRICS_INDEX_HOURS = 6
+_lyr_state = {"busy": False, "done": 0, "total": 0, "first": True, "version": None, "at": 0.0, "gen": 0}
+_lyr_lock = threading.Lock()               # one pass at a time
+_lyr_dirty, _lyr_dirty_lock, _lyr_wake = set(), threading.Lock(), threading.Event()
+_lyr_results = collections.OrderedDict()   # (gen, query) -> results, the last few searches
+
+def embedded_lyrics(path):
+    """The lyrics inside a song file's tags (ID3 USLT/SYLT, Vorbis LYRICS/UNSYNCEDLYRICS, MP4 ©lyr, APE Lyrics), or None."""
+    try:
+        import mutagen
+        audio = mutagen.File(str(path))
+        tags = getattr(audio, "tags", None) if audio is not None else None
+        if not tags: return None
+        for k in list(tags.keys()):
+            kl = str(k).lower()
+            v = tags[k]
+            if kl.startswith("uslt"): text = str(getattr(v, "text", "") or "")
+            elif kl.startswith("sylt"): text = "\n".join(str(t) for t, _ in (getattr(v, "text", None) or []))
+            elif kl in ("lyrics", "unsyncedlyrics", "unsynced lyrics", "\xa9lyr"): text = "\n".join(map(str, v)) if isinstance(v, list) else str(v)
+            else: continue
+            text = text.replace("\x00", "").strip()
+            if text: return text[:LYRICS_MAX_BYTES]
+    except Exception: pass
+    return None
+
+def _lyr_norm(s):
+    """Text for matching: lower case, no accents, no apostrophes ("don't" = "dont"), other punctuation as spaces."""
+    s = unicodedata.normalize("NFKD", str(s or "").lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"['’‘`´]", "", s)
+    return re.sub(r"[^\w\n]+|_", " ", s).replace(" \n", "\n").replace("\n ", "\n").strip(" ")
+
+def _lyr_cache_files(item, rel):
+    """config/lyrics files LRCLIB's lyrics of this song may have been kept in (the player asks with the main artist,
+    Subsonic apps with the artist as tagged)."""
+    raw = to_clean_str(item.get("artist"), "Unknown Artist")
+    main = extract_primary_artist(raw, to_clean_str(item.get("album_artist"), ""))
+    title = sanitize_title_and_extract_num(to_clean_str(item.get("title"), _stem(rel)), rel)[0]
+    return [LYRICS_CACHE_DIR / f"{_lrclib_key(a, title)}.json" for a in dict.fromkeys((main, raw))]
+
+def _mtime(p):
+    try: return p.stat().st_mtime
+    except OSError: return 0
+
+def _lyr_read(rel, item, music):
+    """(signature, plain lyrics text or "") of a library song."""
+    lrc, store = (music / rel).with_suffix(".lrc"), _lyrics_store_file(rel)
+    caches = _lyr_cache_files(item, rel)
+    sig = "|".join(str(x) for x in [item.get("mtime") or 0, _mtime(lrc), _mtime(store)] + [_mtime(c) for c in caches])
+    return sig, lambda: _lyr_text(rel, music, caches)
+
+def _lyr_text(rel, music, caches):
+    own, _ = own_lyrics(rel)
+    p = _lyrics_payload(own) if own else None
+    if not p: p = _lyrics_payload(embedded_lyrics(music / rel))
+    if not p:
+        for c in caches:
+            try: d = json.loads(c.read_text(encoding="utf-8"))
+            except (OSError, ValueError): continue
+            if isinstance(d, dict) and (d.get("plain") or d.get("synced")):
+                p = {"plain": d.get("plain")} if d.get("plain") else _lyrics_payload(d.get("synced")); break
+    return ((p or {}).get("plain") or "")[:LYRICS_MAX_BYTES]
+
+def lyrics_index_refresh(only=None):
+    """Brings lyrics_index up to date with the library (or just the songs in `only`). Returns how many songs were read."""
+    if not _lyr_lock.acquire(blocking=False): return 0
+    try:
+        with library_cache_lock:
+            version = library_version
+            items = [(r, i) for r, i in library_cache_data.items() if isinstance(i, dict) and (only is None or r in only)]
+        with _db_lock: have = dict(db().execute("SELECT rel, sig FROM lyrics_index").fetchall()) if only is None else {}
+        music = Path(get_real_music_dir())
+        if only is None: _lyr_state.update(busy=True, done=0, total=len(items))
+        rows, read = [], 0
+        def flush():
+            if not rows: return
+            with _db_lock:
+                db().executemany("INSERT OR REPLACE INTO lyrics_index (rel, sig, text, norm) VALUES (?, ?, ?, ?)", rows)
+            rows.clear(); _lyr_state["gen"] += 1
+        for n, (rel, item) in enumerate(items, 1):
+            try:
+                sig, text = _lyr_read(rel, item, music)
+                if only is not None or have.get(rel) != sig:
+                    t = text(); read += 1
+                    rows.append((rel, sig, t, _lyr_norm(t)))
+                    if len(rows) >= 100: flush()
+                    if not app.config.get("TESTING") and time.time() - _last_stream[0] < 3: time.sleep(0.5)   # a song just started
+            except Exception as ex:
+                print(f"[WARN] Couldn't read the lyrics of {rel}: {ex}")
+            _lyr_state["done"] = n
+        flush()
+        if only is None:
+            gone = set(have) - {r for r, _ in items}
+            if gone:
+                with _db_lock: db().executemany("DELETE FROM lyrics_index WHERE rel = ?", [(r,) for r in gone])
+                _lyr_state["gen"] += 1
+            _lyr_state.update(busy=False, first=False, version=version, at=time.time())
+        return read
+    finally:
+        if only is None: _lyr_state["busy"] = False
+        _lyr_lock.release()
+
+def lyrics_index_touch(rel):
+    """Read a song's lyrics again soon (they were just saved or fetched)."""
+    with _lyr_dirty_lock: _lyr_dirty.add(rel)
+    _lyr_wake.set()
+
+def lyrics_indexer():
+    time.sleep(20)
+    while True:
+        try:
+            if cfg().get("feature_lyrics", True) and not SCAN.get("running") and not app.config.get("TESTING"):
+                if _lyr_state["version"] != library_version or time.time() - _lyr_state["at"] > LYRICS_INDEX_HOURS * 3600:
+                    lyrics_index_refresh()
+                with _lyr_dirty_lock: dirty = set(_lyr_dirty); _lyr_dirty.clear()
+                if dirty: lyrics_index_refresh(dirty)
+        except Exception as ex:
+            print(f"[WARN] Indexing lyrics failed: {ex}")
+        _lyr_wake.wait(timeout=60); _lyr_wake.clear()
+
+def search_lyrics(q, limit=30):
+    """Library songs whose lyrics have the words of `q`, best first: [{"path", "line"}], the line being where they are
+    (two lines joined with " / " when the words run over into the next)."""
+    nq = re.sub(r"\s+", " ", _lyr_norm(q).replace("\n", " ")).strip()
+    toks = [t for t in dict.fromkeys(nq.split(" ")) if t][:12]
+    if len(nq) < 3 or not toks: return []
+    key = (_lyr_state["gen"], nq, limit)
+    if key in _lyr_results: return _lyr_results[key]
+    sql = "SELECT rel, text, norm FROM lyrics_index WHERE " + " AND ".join("norm LIKE ? ESCAPE '\\'" for _ in toks) + " LIMIT 2000"
+    like = ["%" + t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for t in toks]
+    with _db_lock: found = db().execute(sql, like).fetchall()
+    with library_cache_lock: found = [f for f in found if f[0] in library_cache_data]
+    words = [re.compile(r"(?<!\w)" + re.escape(t)) for t in toks]
+    phrase = re.compile(r"(?<!\w)" + re.escape(nq))
+    out = []
+    for rel, text, norm in found:
+        lines, nl = text.split("\n"), norm.split("\n")
+        if len(lines) != len(nl): lines = nl          # can't happen: _lyr_norm keeps the line breaks
+        best = (-1, 0, 1)
+        for i, line in enumerate(nl):
+            if not line: continue
+            if phrase.search(line): sc = 1000
+            elif i + 1 < len(nl) and phrase.search(line + " " + nl[i + 1]) and not phrase.search(nl[i + 1]):
+                if best[0] < 900: best = (900, i, 2)
+                continue
+            else: sc = 100 * sum(1 for w in words if w.search(line)) // len(words) + sum(5 for t in toks if t in line) // len(toks)
+            if sc > best[0]: best = (sc, i, 1)
+        sc, i, span = best
+        if sc <= 0: continue
+        line = " / ".join(l.strip() for l in lines[i:i + span] if l.strip())
+        out.append((-sc, len(norm), rel, line[:300]))
+    out.sort()
+    res = [{"path": rel, "line": line} for _, _, rel, line in out[:limit]]
+    _lyr_results[key] = res
+    while len(_lyr_results) > 50: _lyr_results.popitem(last=False)
+    return res
+
+@app.route("/api/lyrics/search")
+def api_lyrics_search():
+    """?q=a line you remember: {"results": [{"path", "line"}], "reading": true until the first indexing pass is done}."""
+    if not cfg().get("feature_lyrics", True): return jsonify({"results": [], "off": True})
+    q = str(request.args.get("q") or "")[:200]
+    try: limit = max(1, min(50, int(request.args.get("n") or 30)))
+    except ValueError: limit = 30
+    st = _lyr_state
+    return jsonify({"results": search_lyrics(q, limit), "reading": bool(st["first"]),
+                    "done": st["done"], "total": st["total"]})
 
 @app.route("/api/stream_path")
 def stream_by_path():
@@ -5221,6 +5410,8 @@ def db():
         _db_conn.execute("CREATE TABLE IF NOT EXISTS analysis (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
         # The waveform seek bar's outline of each song.
         _db_conn.execute("CREATE TABLE IF NOT EXISTS waveform (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
+        # Search by lyrics: each library song's lyrics as plain text (see SEARCH BY LYRICS).
+        _db_conn.execute("CREATE TABLE IF NOT EXISTS lyrics_index (rel TEXT PRIMARY KEY, sig TEXT NOT NULL, text TEXT NOT NULL, norm TEXT NOT NULL)")
         _db_conn.execute("CREATE TABLE IF NOT EXISTS events (user TEXT NOT NULL, ts REAL NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '')")
         _db_conn.execute("CREATE INDEX IF NOT EXISTS events_user_kind ON events (user, kind)")
         _db_conn.execute("CREATE TABLE IF NOT EXISTS daily (user TEXT NOT NULL, day TEXT NOT NULL, tries TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, "
@@ -17943,6 +18134,7 @@ threading.Thread(target=social_janitor, daemon=True, name="social-janitor").star
 threading.Thread(target=chat_expiry, daemon=True, name="chat-expiry").start()
 threading.Thread(target=analysis_worker, daemon=True, name="song-analysis").start()
 threading.Thread(target=waveform_worker, daemon=True, name="waveforms").start()
+threading.Thread(target=lyrics_indexer, daemon=True, name="lyrics-index").start()
 threading.Thread(target=start_cache_worker, daemon=True, name="start-cache").start()
 threading.Thread(target=rewind_backfill, daemon=True, name="rewind-backfill").start()
 threading.Thread(target=daily_loop, daemon=True, name="daily").start()
