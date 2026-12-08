@@ -406,7 +406,7 @@ async function pageOverview(el) {
         <dt>Music folder</dt><dd class="mono">${esc(lib.music_dir)}</dd>
         <dt>Scanning</dt><dd>${esc(scanLine(d.scan))} · <a class="link" href="#/maintenance">Settings</a></dd>
         <dt>Formats</dt><dd>${formats || '—'}</dd>
-        <dt>Without embedded artwork</dt><dd>${nf(lib.missing_art)} songs · <a class="link" href="#/metadata">Fix artwork</a></dd>
+        <dt>Without cover art</dt><dd>${nf(lib.missing_art)} songs · <a class="link" href="#/metadata">Find covers</a></dd>
         <dt>Cover cache</dt><dd>${fmtBytes(caches.covers.bytes)} · ${plural(caches.covers.files, 'image')}</dd>
         <dt>Lyrics cache</dt><dd>${fmtBytes(caches.lyrics.bytes)} · ${plural(caches.lyrics.files, 'song')}</dd>
         ${caches.starts && caches.starts.files ? `<dt>Start cache</dt><dd>${fmtBytes(caches.starts.bytes)} · ${plural(Math.round(caches.starts.files / 2), 'song')}</dd>` : ''}
@@ -1704,6 +1704,12 @@ function pageMetadata(el) {
         <div class="term" id="tf-term" style="margin-top:14px;height:200px"><span class="ln c-dim">Ready.</span></div></div></section>
     <section class="card" id="tf-res" hidden><div class="card-h"><h2>Changes</h2><button class="btn ghost sm" id="tf-undo-all">Undo all</button></div>
       <div class="card-b flush"><div class="table-wrap"><table><thead><tr><th>Song</th><th>Before</th><th>After</th><th></th></tr></thead><tbody id="tf-body"></tbody></table></div></div></section>
+    <section class="card" id="cv-card"><div class="card-h"><h2>Cover art</h2><span class="badge" id="cv-badge">Idle</span></div>
+      <p class="desc">Songs without a picture in their file use the cover picture in their folder (cover.jpg, folder.png and the like), else a cover found online for their album: on MusicBrainz's Cover Art Archive, then iTunes and Deezer. Music files aren't changed. New albums are looked up after each scan; albums nothing was found for are tried again after a month, or now with the button.</p>
+      <div class="card-b"><dl class="kv" id="cv-kv"><dt>Songs</dt><dd>Loading…</dd></dl>
+        <div class="row wrap" style="margin-top:14px"><button class="btn primary" id="cv-start">Find missing covers</button><span class="muted" id="cv-progress" style="font-size:13px"></span></div>
+        <div class="progress" id="cv-prog" hidden><i id="cv-bar"></i></div></div>
+      <div class="card-b flush" id="cv-lists"></div></section>
     <section class="card"><div class="card-h"><h2>Metadata & artwork</h2><span class="badge" id="art-badge">Idle</span></div>
       <p class="desc">Fills in missing albums, track numbers and cover art from the catalog entry of the same song, matched by ISRC or by exact title and artist plus an audio fingerprint check. It never renames a song. Songs whose audio doesn't match their tags are left alone and listed under Library audit.</p>
       <div class="card-b">${scopeHtml('meta')}<div class="row wrap" style="margin-top:12px"><button class="btn primary" id="art-start">Fix missing metadata & artwork</button><label class="check"><input type="checkbox" id="art-force"> Also replace low-resolution covers (under 40 KB)</label></div>
@@ -1728,6 +1734,32 @@ function pageMetadata(el) {
     $('#lrc-badge').className = 'badge ' + (busy ? 'ok' : '');
     if (d.logs && d.logs.length) fillTerm($('#lrc-term'), d.logs);
   };
+  let cvSeen = '';
+  const pollCovers = async () => {
+    const d = await api('/api/admin/covers').catch(() => null); if (!d || !$('#cv-kv')) return;
+    const busy = d.job.status === 'running', srcs = Object.entries(d.by_source).map(([k, n]) => `${esc(d.sources[k] || k)} ${nf(n)}`).join(' · ');
+    $('#cv-badge').textContent = busy ? 'Looking' : 'Idle'; $('#cv-badge').className = 'badge ' + (busy ? 'ok' : '');
+    $('#cv-start').disabled = busy;
+    $('#cv-kv').innerHTML = `<dt>Songs</dt><dd>${plural(d.songs, 'song')}</dd>
+      <dt>Picture in the file</dt><dd>${nf(d.file)}</dd>
+      <dt>Picture in the folder</dt><dd>${nf(d.folder)}</dd>
+      <dt>Found online</dt><dd>${nf(d.online)}${srcs ? ` <span class="muted">(${srcs})</span>` : ''}</dd>
+      <dt>Still without a cover</dt><dd>${plural(d.missing, 'song')}${d.missing_groups ? ` <span class="muted">· ${plural(d.missing_groups, 'album or single', 'albums or singles')}</span>` : ''}</dd>
+      ${d.online_on ? '' : '<dt>Looking online</dt><dd>Off · <a class="link" href="#/maintenance">Settings</a></dd>'}`;
+    $('#cv-prog').hidden = !busy;
+    $('#cv-bar').style.width = (d.job.total ? Math.round(100 * d.job.done / d.job.total) : 0) + '%';
+    $('#cv-progress').textContent = busy ? `${nf(d.job.done)} of ${nf(d.job.total)} looked up · ${nf(d.job.found)} found` : '';
+    const key = JSON.stringify([d.found.map(f => f.token + f.src), d.missing_list.map(m => m.name + m.songs)]);
+    if (key === cvSeen) return; cvSeen = key;
+    const what = m => `${esc(m.name)}<div class="muted" style="font-size:12.5px">${esc(m.artist)}${m.album ? '' : ' · song'}</div>`;
+    $('#cv-lists').innerHTML = (d.found.length ? `<div class="table-wrap"><table><thead><tr><th style="width:52px"></th><th>Found online</th><th>From</th><th class="hide-sm">When</th></tr></thead><tbody>${d.found.map(f => `<tr>
+        <td><img src="/api/cover?token=${encodeURIComponent(f.token)}&s=96" alt="" loading="lazy" style="width:40px;height:40px;border-radius:4px;object-fit:cover;display:block"></td>
+        <td>${what(f)}</td><td>${esc(d.sources[f.src] || f.src)}</td><td class="hide-sm muted">${esc(ago(f.at))}</td></tr>`).join('')}</tbody></table></div>` : '')
+      + (d.missing_list.length ? `<div class="table-wrap"><table><thead><tr><th>Still without a cover</th><th class="num">Songs</th><th class="hide-sm">Looked up</th></tr></thead><tbody>${d.missing_list.map(m => `<tr>
+        <td>${what(m)}</td><td class="num">${nf(m.songs)}</td><td class="hide-sm muted">${m.tried ? `${esc(ago(m.tried))}, not found` : 'Not yet'}</td></tr>`).join('')}</tbody></table></div>` : '');
+  };
+  $('#cv-start').onclick = () => api('/api/admin/covers/find', {}).then(r => { if (r.message) toast(r.message); pollCovers(); }, fail);
+  pollCovers(); every(pollCovers, 3000);
   $('#art-start').onclick = () => api('/api/admin/scrape_art', Object.assign(scopeBody('meta'), { force: $('#art-force').checked })).then(pollArt, e => { if (!/already/i.test(e.message)) fail(e); pollArt(); });
   let tfSeen = '';
   const pollFix = async () => {

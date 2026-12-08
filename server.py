@@ -291,6 +291,7 @@ def rebuild_in_memory_tree():
                 "rel_path": rel_path,
                 "share_token": item.get("share_token", encode_rel_path(rel_path))
             })
+            track_entry.pop("art_file", None)                    # where a found cover is kept: only the server needs it
             if books and is_book(rel_path, item, books): track_entry["book"] = True
             artists[main_art][alb].append(track_entry)
 
@@ -361,10 +362,45 @@ AUDIO_TYPES = {".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
 def _save_cover(rel_path, data):
     if not data: return False
     cov = COVERS_CACHE_DIR / f"{hashlib.md5(rel_path.encode()).hexdigest()}.jpg"
-    if not cov.exists():
-        try: cov.write_bytes(bytes(data))
+    data = bytes(data)
+    try: same = cov.stat().st_size == len(data)          # a file's new cover replaces the old copy
+    except OSError: same = False
+    if not same:
+        try: cov.write_bytes(data)
         except OSError: pass
     return True
+
+def embedded_cover(audio):
+    """The picture stored in a song file (bytes), or None: the front cover when the file says which one it is, else
+    the first picture. Reads FLAC pictures, ID3 APIC frames (MP3, and WAV/AIFF with ID3 tags), MP4 covr and Ogg/Opus
+    METADATA_BLOCK_PICTURE (or the older COVERART). Never raises."""
+    if audio is None: return None
+    pics = []                                     # (front cover?, bytes)
+    try:
+        for p in getattr(audio, "pictures", None) or []:
+            pics.append((getattr(p, "type", 0) == 3, bytes(p.data)))
+    except Exception: pass
+    tags = getattr(audio, "tags", None)
+    try:
+        if tags is not None and hasattr(tags, "getall"):
+            for f in tags.getall("APIC"): pics.append((getattr(f, "type", 0) == 3, bytes(f.data)))
+    except Exception: pass
+    try:
+        if tags is not None and hasattr(tags, "get") and not hasattr(tags, "getall"):
+            for c in tags.get("covr") or []: pics.append((True, bytes(c)))
+            from mutagen.flac import Picture
+            for b in tags.get("metadata_block_picture") or []:
+                try:
+                    pic = Picture(base64.b64decode(b))
+                    pics.append((pic.type == 3, bytes(pic.data)))
+                except Exception: pass
+            for b in tags.get("coverart") or []:
+                try: pics.append((False, base64.b64decode(b)))
+                except Exception: pass
+    except Exception: pass
+    pics = [p for p in pics if p[1] and len(p[1]) > 100]
+    if not pics: return None
+    return next((d for front, d in pics if front), pics[0][1])
 
 def _first(tags, *keys):
     for k in keys:
@@ -392,7 +428,7 @@ def extract_tags_for_file(file_path, rel_path):
                 track_num = _first(audio, "tracknumber")
                 date = _first(audio, "date", "originaldate", "year") or ""
                 genre = _first(audio, "genre") or ""
-                if audio.pictures: has_cover = _save_cover(rel_path, audio.pictures[0].data)
+                has_cover = _save_cover(rel_path, embedded_cover(audio))
             elif ext == ".mp3":
                 audio = MP3(str(file_path))
                 tags = audio.tags or {}
@@ -403,9 +439,7 @@ def extract_tags_for_file(file_path, rel_path):
                 track_num = _first(tags, "TRCK")
                 date = _first(tags, "TDRC", "TDOR", "TYER") or ""
                 genre = _first(tags, "TCON") or ""
-                for k in list(tags.keys()):
-                    if k.startswith("APIC:"):
-                        has_cover = _save_cover(rel_path, tags[k].data); break
+                has_cover = _save_cover(rel_path, embedded_cover(audio))
             else:
                 import mutagen
                 audio = mutagen.File(str(file_path))
@@ -418,11 +452,7 @@ def extract_tags_for_file(file_path, rel_path):
                 track_num = str(trk[0][0]) if trk else _first(tags, "tracknumber", "TRCK")
                 date = _first(tags, "\xa9day", "date", "year", "TDRC") or ""
                 genre = _first(tags, "\xa9gen", "genre", "TCON") or ""
-                covr = tags.get("covr") if hasattr(tags, "get") else None
-                if covr: has_cover = _save_cover(rel_path, covr[0])
-                elif hasattr(tags, "get") and tags.get("metadata_block_picture"):
-                    from mutagen.flac import Picture
-                    has_cover = _save_cover(rel_path, Picture(base64.b64decode(tags["metadata_block_picture"][0])).data)
+                has_cover = _save_cover(rel_path, embedded_cover(audio))
             duration = round(float(audio.info.length), 3) if audio is not None and getattr(audio, "info", None) else None
         except Exception:
             unread = True           # e.g. a network mount that didn't answer in time: tried again on the next scan
@@ -523,6 +553,11 @@ def library_scanner():
     time.sleep(3)
     while True:
         scan_library()
+        if not SCAN["error"]:
+            try:
+                fill_found_covers()
+                start_cover_lookup(limit=300)          # new albums without a cover; ones not found are asked again after a month
+            except Exception as ex: print(f"[WARN] Filling in missing covers failed: {ex}")
         if not DUP_REPAIR_MARK.exists() and not SCAN["error"]:
             try: repair_duplicate_homes()
             except Exception as ex: print(f"[WARN] Checking where duplicates were kept failed: {ex}")
@@ -746,6 +781,8 @@ def cover_file_for(rel_path):
     with library_cache_lock:
         item = library_cache_data.get(rel_path)
         if not item: return None
+        found = _found_cover_path(item)
+        if found: return found
         target_album = to_clean_str(item.get("album"), "").lower()
         target_artist = to_clean_str(item.get("artist"), "").lower()
         by_album, by_artist = _cover_index()
@@ -754,7 +791,16 @@ def cover_file_for(rel_path):
         for _, r in heapq.merge(a, b):
             other_cov = COVERS_CACHE_DIR / f"{hashlib.md5(r.encode()).hexdigest()}.jpg"
             if other_cov.exists(): return other_cov
+            other_cov = _found_cover_path(library_cache_data.get(r))
+            if other_cov: return other_cov
     return None
+
+def _found_cover_path(item):
+    """The folder picture or online cover the fill-in below gave a song (see COVERS FROM FOLDERS AND ONLINE), or None."""
+    name = item.get("art_file") if isinstance(item, dict) else None
+    if not name or "/" in name or "\\" in name: return None
+    f = FOUND_COVERS_DIR / name
+    return f if f.exists() else None
 
 _cover_idx = {"key": None, "maps": ({}, {})}
 
@@ -790,6 +836,279 @@ def cover_response(rel_path, size=None):
         return send_file(cover_file, mimetype="image/jpeg", max_age=2592000)
     # Kept an hour: art added by a later scan shows up soon after (an edited cover gets a new address anyway).
     return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
+
+# --- COVERS FROM FOLDERS AND ONLINE ---
+# A song without a picture in its file gets one from its folder (cover.jpg, folder.png, front.webp, AlbumArt…, an image
+# named after the album, or the only picture in a folder of one album), else one found online for its album (MusicBrainz
+# + Cover Art Archive, then iTunes, then Deezer; for songs without an album, the song on iTunes/Deezer). Copies live in
+# covers/found (pictures in other formats become JPEGs); the library entry says where it came from ("art": "folder",
+# "caa", "itunes", "deezer") and which file ("art_file"), and counts as has_cover so every app shows it. Music files are
+# never changed. What was looked up online is kept in config/found_covers.json; albums nothing was found for are asked
+# again after a month. Only artist, album and song names are sent, and only while "covers_online" is on.
+FOUND_COVERS_DIR = COVERS_CACHE_DIR / "found"
+FOUND_COVERS_FILE = CONFIG_DIR / "found_covers.json"
+FOLDER_COVER_NAMES = ("cover", "folder", "front", "albumart", "album", "albumcover", "artwork", "art", "coverfront", "frontcover")
+COVER_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+COVER_RETRY_DAYS = 30
+COVER_SOURCES = {"folder": "Picture in the album's folder", "caa": "Cover Art Archive (MusicBrainz)", "itunes": "iTunes", "deezer": "Deezer"}
+_found_lock = threading.RLock()
+_found = {"data": None}
+covers_job = {"status": "idle", "total": 0, "done": 0, "found": 0, "started": 0, "finished": 0}
+
+def _found_store():
+    with _found_lock:
+        if _found["data"] is None:
+            try: d = json.loads(FOUND_COVERS_FILE.read_text("utf-8"))
+            except Exception: d = {}
+            _found["data"] = d if isinstance(d, dict) else {}
+        return _found["data"]
+
+def _found_save():
+    with _found_lock:
+        try:
+            tmp = FOUND_COVERS_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(_found_store(), separators=(",", ":")), "utf-8")
+            os.replace(tmp, FOUND_COVERS_FILE)
+        except OSError as ex: print(f"[WARN] Couldn't save found_covers.json: {ex}")
+
+def _to_jpeg_file(data, dest):
+    """Writes a picture to `dest` as a JPEG (JPEGs as they are; PNG/WebP through ffmpeg, kept as they were if that
+    fails). Returns True when it was written."""
+    kind, _ = _sniff_image(data or b"")
+    if kind not in (".jpg", ".png", ".webp") or len(data) < 64: return False
+    FOUND_COVERS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + ".part")
+    try:
+        if kind != ".jpg":
+            src = dest.with_name(dest.stem + ".src" + kind)
+            src.write_bytes(data)
+            try:
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-frames:v", "1", "-q:v", "2",
+                                "-f", "mjpeg", str(tmp)], check=True, timeout=30, capture_output=True)
+            except Exception: tmp.write_bytes(data)
+            finally: src.unlink(missing_ok=True)
+        else: tmp.write_bytes(data)
+        tmp.replace(dest)
+        return True
+    except OSError:
+        try: tmp.unlink(missing_ok=True)
+        except OSError: pass
+        return False
+
+def folder_cover_source(folder, albums=None):
+    """The picture in a folder that is the album's cover (a path), or None. `albums`: the album names of the songs in it."""
+    try: names = [n for n in os.listdir(folder) if not n.startswith(".") and os.path.splitext(n)[1].lower() in COVER_IMAGE_EXTS]
+    except OSError: return None
+    names = [n for n in names if os.path.isfile(os.path.join(folder, n))]
+    if not names: return None
+    stems = {}
+    for n in sorted(names, key=lambda n: (os.path.splitext(n)[1].lower() != ".jpg", n.lower())):
+        stems.setdefault(re.sub(r"[\W_]+", "", os.path.splitext(n)[0].lower()), n)
+    for k in FOLDER_COVER_NAMES:
+        if k in stems: return os.path.join(folder, stems[k])
+    wmp = sorted((n for k, n in stems.items() if k.startswith("albumart")), key=lambda n: "large" not in n.lower())
+    if wmp: return os.path.join(folder, wmp[0])                       # Windows Media Player's AlbumArt_{…}_Large.jpg
+    albums = {a for a in (albums or ()) if a}
+    for a in albums:
+        n = stems.get(re.sub(r"[\W_]+", "", a.lower()))
+        if n: return os.path.join(folder, n)
+    if len(names) == 1 and len(albums) == 1: return os.path.join(folder, names[0])   # the only picture of a one-album folder
+    return None
+
+def _folder_cover_file(music, d, albums):
+    """The covers/found copy of folder d's cover (its file name), made or refreshed as needed; None when it has none."""
+    if not d: return None                                             # loose songs in the music folder itself
+    src = folder_cover_source(os.path.join(music, d), albums)
+    if not src: return None
+    name = "d" + hashlib.md5(d.encode("utf-8", "surrogatepass")).hexdigest() + ".jpg"
+    dest = FOUND_COVERS_DIR / name
+    try:
+        st = os.stat(src)
+        if st.st_size > 25 * 1024 * 1024: return None
+        if dest.exists() and dest.stat().st_mtime >= st.st_mtime: return name
+        with open(src, "rb") as f: data = f.read()
+    except OSError: return None
+    return name if _to_jpeg_file(data, dest) else None
+
+def cover_key(e):
+    """What a song's online cover is looked up by: its album ("a\0artist\0album"), or the song when it has no album."""
+    artist = to_clean_str(e.get("album_artist"), "") or extract_primary_artist(to_clean_str(e.get("artist"), ""), "")
+    album = to_clean_str(e.get("album"), "")
+    if not _norm(artist) or _norm(artist) in ("unknownartist", "variousartists", "va"):
+        artist = extract_primary_artist(to_clean_str(e.get("artist"), ""), "")
+    if not _norm(artist) or _norm(artist) == "unknownartist": return None
+    if album and _norm(album) not in ("singles", "unknownalbum", "single"):
+        return f"a\0{_norm(artist)}\0{_album_base(album)}"
+    title = to_clean_str(e.get("title"), "")
+    return f"t\0{_norm(artist)}\0{_norm(title)}" if _norm(title) else None
+
+def fill_found_covers(save=True):
+    """Gives songs without a picture in their file their folder's cover, else the one found online for their album,
+    and takes it away again when that picture is gone. Returns how many songs changed."""
+    music = get_real_music_dir()
+    store = _found_store()
+    with library_cache_lock:
+        items = [(r, e) for r, e in library_cache_data.items() if isinstance(e, dict) and not r.startswith("@")]
+    need = [(r, e) for r, e in items if not e.get("has_cover") or e.get("art")]
+    if not need: return 0
+    folders = {}
+    for r, e in need: folders.setdefault(os.path.dirname(r), set()).add(to_clean_str(e.get("album"), ""))
+    for r, e in items:                     # every album named in the folder, so a folder of many albums isn't one album's
+        d = os.path.dirname(r)
+        if d in folders: folders[d].add(to_clean_str(e.get("album"), ""))
+    by_dir = {d: _folder_cover_file(music, d, albums) for d, albums in folders.items()}
+    changes = {}
+    for r, e in need:
+        f, src = by_dir.get(os.path.dirname(r)), "folder"
+        if not f:
+            hit = store.get(cover_key(e) or "")
+            if isinstance(hit, dict) and hit.get("file") and (FOUND_COVERS_DIR / hit["file"]).exists(): f, src = hit["file"], hit.get("src") or "online"
+            else: f, src = None, None
+        if (f, src) != (e.get("art_file"), e.get("art")): changes[r] = (e, f, src)
+    if not changes: return 0
+    with library_cache_lock:
+        for r, (old, f, src) in changes.items():
+            if library_cache_data.get(r) is not old: continue           # read again meanwhile: the next pass sees it
+            e = dict(old)
+            if f: e.update(has_cover=True, art=src, art_file=f)
+            else:
+                e.pop("art", None); e.pop("art_file", None)
+                e["has_cover"] = False
+            e["cover_v"] = int(time.time() * 1000)                       # a new address, so apps don't keep the old picture
+            library_cache_data[r] = e
+    if save: save_and_rebuild_cache()
+    return len(changes)
+
+def _cover_match(a, b):
+    a, b = _album_base(a), _album_base(b)
+    return bool(a) and (a == b or (len(a) > 3 and len(b) > 3 and (a in b or b in a)))
+
+def _cover_lookup(key, artist, name):
+    """(bytes, source) of an online cover for an album or song (key from cover_key), or (None, None)."""
+    album = key.startswith("a\0")
+    agent = f"Axdio/{AXDIO_VERSION} ( https://github.com/xo907/axdio )"
+    if album:
+        q = urllib.parse.quote(f'releasegroup:"{name}" AND artist:"{artist}"')
+        d = http_json(f"{MB_API}/release-group/?query={q}&fmt=json&limit=5", host_gap=1.1, timeout=10, retries=2, agent=agent) or {}
+        for rg in d.get("release-groups") or []:
+            if int(rg.get("score") or 0) < 85 or not _cover_match(name, rg.get("title")): continue
+            data = fetch_bytes(f"https://coverartarchive.org/release-group/{rg.get('id')}/front-500", timeout=20)
+            if data and _sniff_image(data)[0] in (".jpg", ".png", ".webp"): return data, "caa"
+        d = http_json("https://itunes.apple.com/search?entity=album&limit=10&term=" + urllib.parse.quote(f"{artist} {name}"), host_gap=3.2) or {}
+        for x in d.get("results") or []:
+            if _cover_match(name, x.get("collectionName")) and _norm(artist) in _norm(x.get("artistName")) and x.get("artworkUrl100"):
+                data = fetch_bytes(x["artworkUrl100"].replace("100x100bb", "600x600bb"))
+                if data and _sniff_image(data)[0]: return data, "itunes"
+        d = http_json("https://api.deezer.com/search/album?limit=10&q=" + urllib.parse.quote(f'artist:"{artist}" album:"{name}"')) or {}
+        for x in d.get("data") or []:
+            if _cover_match(name, x.get("title")) and _norm(artist) in _norm((x.get("artist") or {}).get("name")) and x.get("cover_xl"):
+                data = fetch_bytes(x["cover_xl"])
+                if data and _sniff_image(data)[0]: return data, "deezer"
+        return None, None
+    d = http_json("https://itunes.apple.com/search?entity=song&limit=10&term=" + urllib.parse.quote(f"{artist} {name}"), host_gap=3.2) or {}
+    for x in d.get("results") or []:
+        if _norm(x.get("trackName")).startswith(_norm(name)) and _norm(artist) in _norm(x.get("artistName")) and x.get("artworkUrl100"):
+            data = fetch_bytes(x["artworkUrl100"].replace("100x100bb", "600x600bb"))
+            if data and _sniff_image(data)[0]: return data, "itunes"
+    d = http_json("https://api.deezer.com/search?limit=10&q=" + urllib.parse.quote(f'artist:"{artist}" track:"{name}"')) or {}
+    for x in d.get("data") or []:
+        cov = (x.get("album") or {}).get("cover_xl")
+        if _norm(x.get("title")).startswith(_norm(name)) and _norm(artist) in _norm((x.get("artist") or {}).get("name")) and cov:
+            data = fetch_bytes(cov)
+            if data and _sniff_image(data)[0]: return data, "deezer"
+    return None, None
+
+def missing_cover_keys(retry=False):
+    """{key: (artist, album or title, songs)} of songs still without any picture that are due a lookup."""
+    store, now, out = _found_store(), time.time(), {}
+    with library_cache_lock:
+        for r, e in library_cache_data.items():
+            if not isinstance(e, dict) or r.startswith("@") or e.get("has_cover"): continue
+            k = cover_key(e)
+            if not k: continue
+            if k in out: out[k][2] += 1; continue
+            hit = store.get(k)
+            if isinstance(hit, dict) and not retry and (hit.get("file") or now - (hit.get("at") or 0) < COVER_RETRY_DAYS * 86400): continue
+            artist = to_clean_str(e.get("album_artist"), "") or extract_primary_artist(to_clean_str(e.get("artist"), ""), "")
+            if _norm(artist) in ("variousartists", "va"): artist = extract_primary_artist(to_clean_str(e.get("artist"), ""), "")
+            out[k] = [artist, to_clean_str(e.get("album") if k.startswith("a\0") else e.get("title"), ""), 1]
+    return out
+
+def find_missing_covers(retry=False, limit=None):
+    """Looks up covers online for albums and songs without one, one at a time, then gives them to their songs."""
+    with _found_lock:
+        if covers_job["status"] == "running": return False
+        covers_job.update(status="running", total=0, done=0, found=0, started=time.time())
+    try:
+        want = list(missing_cover_keys(retry).items())
+        want.sort(key=lambda kv: -kv[1][2])                               # the albums with the most songs first
+        if limit: want = want[:limit]
+        covers_job["total"] = len(want)
+        for i, (k, (artist, name, n)) in enumerate(want):
+            if not cfg().get("covers_online", True) or covers_job.get("stop"): break
+            try: data, src = _cover_lookup(k, artist, name)
+            except Exception: data, src = None, None
+            rec = {"at": int(time.time()), "artist": artist, "name": name, "src": "", "file": ""}
+            if data:
+                fname = "o" + hashlib.md5(k.encode("utf-8", "surrogatepass")).hexdigest() + ".jpg"
+                if _to_jpeg_file(data, FOUND_COVERS_DIR / fname):
+                    rec.update(src=src, file=fname)
+                    covers_job["found"] += 1
+            with _found_lock: _found_store()[k] = rec
+            covers_job["done"] = i + 1
+            if (i + 1) % 20 == 0:
+                _found_save()
+                if covers_job["found"]: fill_found_covers()
+        _found_save()
+        fill_found_covers()
+    finally:
+        covers_job.update(status="idle", finished=time.time(), stop=False)
+    return True
+
+def start_cover_lookup(retry=False, limit=None):
+    """Starts find_missing_covers in the background (not while tests run, or when turned off). True when it started."""
+    if app.config.get("TESTING") or not cfg().get("covers_online", True) or covers_job["status"] == "running": return False
+    threading.Thread(target=find_missing_covers, args=(retry, limit), name="cover-lookup", daemon=True).start()
+    return True
+
+def cover_counts():
+    c = collections.Counter()
+    with library_cache_lock:
+        for r, e in library_cache_data.items():
+            if not isinstance(e, dict) or r.startswith("@"): continue
+            c["songs"] += 1
+            c[(e.get("art") or "file") if e.get("has_cover") else "missing"] += 1
+    return c
+
+@app.route("/api/admin/covers", methods=["GET"])
+def api_admin_covers():
+    c, store = cover_counts(), _found_store()
+    missing = missing_cover_keys(retry=True)
+    rels = {}
+    with library_cache_lock:
+        for r, e in library_cache_data.items():
+            if isinstance(e, dict) and e.get("art") and e.get("art") != "folder": rels.setdefault(cover_key(e), r)
+    found = sorted(((k, v) for k, v in store.items() if isinstance(v, dict) and v.get("file") and k in rels), key=lambda kv: -(kv[1].get("at") or 0))
+    return jsonify({
+        "songs": c["songs"], "file": c["file"], "folder": c["folder"], "missing": c["missing"],
+        "online": sum(v for k, v in c.items() if k in ("caa", "itunes", "deezer", "online")),
+        "by_source": {k: c[k] for k in ("caa", "itunes", "deezer") if c[k]}, "sources": COVER_SOURCES,
+        "online_on": bool(cfg().get("covers_online", True)), "job": {k: covers_job[k] for k in ("status", "total", "done", "found")},
+        "found": [{"artist": v.get("artist"), "name": v.get("name"), "album": k.startswith("a\0"), "src": v.get("src"),
+                   "at": v.get("at"), "token": encode_rel_path(rels[k])} for k, v in found[:60]],
+        "missing_list": [{"artist": a, "name": n, "album": k.startswith("a\0"), "songs": cnt,
+                          "tried": (store.get(k) or {}).get("at") if isinstance(store.get(k), dict) else None}
+                         for k, (a, n, cnt) in sorted(missing.items(), key=lambda kv: -kv[1][2])[:60]],
+        "missing_groups": len(missing)})
+
+@app.route("/api/admin/covers/find", methods=["POST"])
+def api_admin_covers_find():
+    if not cfg().get("covers_online", True):
+        n = fill_found_covers()
+        return jsonify({"started": False, "filled": n, "message": "Looking online is turned off in Settings → Library, so only folder pictures were checked."})
+    fill_found_covers()
+    if covers_job["status"] == "running": return jsonify({"started": False, "message": "Already looking."})
+    return jsonify({"started": start_cover_lookup(retry=True)})
 
 # Open Synced & Plain Lyrics Provider
 @app.route("/api/lyrics")
@@ -5229,6 +5548,8 @@ ADMIN_SCHEMA = [
          "help": "Each scan checks every file in the music folder, so remote or network storage is happier with longer gaps. Downloads made here appear straight away."},
         {"key": "start_cache_mb", "type": "number", "label": "Start cache (MB)", "default": 1500, "min": 0, "max": 100000,
          "help": "The first seconds of songs played lately, and of songs likely to play next, are kept on this server's own disk (config/cache/starts), so they start at once even when the music folder is a network share or a drive that sleeps. About 2 MB a song. 0 turns it off."},
+        {"key": "covers_online", "type": "bool", "label": "Find missing covers online", "default": True,
+         "help": "Songs without a picture in their file use the cover picture in their folder (cover.jpg, folder.png and the like). When there's none, Axdio looks the album up on MusicBrainz's Cover Art Archive, then iTunes and Deezer, after each scan and with Find missing covers on the Metadata page. Only artist, album and song names are sent. Music files aren't changed."},
         {"key": "external_badge", "type": "bool", "label": "Mark External songs", "default": False,
          "help": "Songs from library sources (such as the Downloader's) that aren't in the library yet get a small External label in song lists and menus. Off, they look like any other song."},
     ]},

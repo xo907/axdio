@@ -6395,3 +6395,146 @@ class TestLyricsSearch(Base):
         self.settings(feature_lyrics=True, require_login=True)
         try: self.assertEqual(self.c.get("/api/lyrics/search?q=paper+moon").status_code, 401)
         finally: self.settings(require_login=False)
+
+
+class TestMissingCovers(Base):
+    """Songs without a picture in their file get their folder's cover, else one found online; the file's own front cover
+    is preferred to other pictures in it."""
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.png = TMP / "cover-src.png"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", str(cls.png)], check=True)
+        cls.jpg = TMP / "cover-src.jpg"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64", "-frames:v", "1", str(cls.jpg)], check=True)
+
+    def setUp(self):
+        super().setUp()
+        self.settings(covers_online=True, require_login=False)
+        self.made = []
+        server._found["data"] = {}
+
+    def tearDown(self):
+        for f in self.made: Path(f).unlink(missing_ok=True)
+        server._found["data"] = {}
+        server.FOUND_COVERS_FILE.unlink(missing_ok=True)
+        server.fill_found_covers()
+
+    def put(self, path, src=None):
+        path = Path(path)
+        shutil.copy(src or self.png, path)
+        self.made.append(path)
+        return path
+
+    def test_front_cover_first_and_more_formats(self):
+        from mutagen.flac import FLAC, Picture
+        from mutagen.wave import WAVE
+        from mutagen.id3 import APIC
+        f = TMP / "pics.flac"
+        shutil.copy(MUSIC / self.rel("Opening"), f)
+        a = FLAC(str(f))
+        for kind, data in ((4, b"\xff\xd8\xff" + b"back" * 60), (3, b"\xff\xd8\xff" + b"front" * 60)):
+            p = Picture(); p.type, p.mime, p.data = kind, "image/jpeg", data; a.add_picture(p)
+        a.save()
+        self.assertEqual(server.embedded_cover(FLAC(str(f)))[:8], b"\xff\xd8\xfffront")
+        # WAV with ID3 tags: its APIC wasn't read before.
+        w = TMP / "pic.wav"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", str(w)], check=True)
+        t = WAVE(str(w)); t.add_tags(); t.tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=b"\xff\xd8\xff" + b"w" * 300)); t.save()
+        import mutagen
+        self.assertEqual(server.embedded_cover(mutagen.File(str(w)))[:4], b"\xff\xd8\xffw")
+        self.assertIsNone(server.embedded_cover(FLAC(str(MUSIC / self.rel("Opening")))))
+
+    def test_which_folder_picture(self):
+        d = TMP / "pick"; shutil.rmtree(d, ignore_errors=True); d.mkdir()
+        self.assertIsNone(server.folder_cover_source(str(d), {"A"}))
+        self.put(d / "scan-0001.jpg")
+        self.assertTrue(server.folder_cover_source(str(d), {"A"}).endswith("scan-0001.jpg"))   # the only picture of one album
+        self.assertIsNone(server.folder_cover_source(str(d), {"A", "B"}))                     # …but not of a folder of many
+        self.put(d / "AlbumArt_{1234}_Small.jpg"); self.put(d / "AlbumArt_{1234}_Large.jpg")
+        self.assertTrue(server.folder_cover_source(str(d), {"A", "B"}).endswith("_Large.jpg"))
+        self.put(d / "My Album.png")
+        self.assertTrue(server.folder_cover_source(str(d), {"My Album"}).endswith("_Large.jpg"))
+        self.put(d / "Folder.JPG")
+        self.assertTrue(server.folder_cover_source(str(d), {"A"}).endswith("Folder.JPG"))
+        self.put(d / "COVER.webp")
+        self.assertTrue(server.folder_cover_source(str(d), {"A"}).endswith("COVER.webp"))
+
+    def test_folder_cover_fills_in_and_goes_away(self):
+        first, other = self.rel("Opening"), self.rel("Something Else")
+        self.put((MUSIC / first).parent / "Cover.png")
+        self.assertEqual(server.fill_found_covers(), 2)
+        e = server.library_cache_data[first]
+        self.assertEqual((e["has_cover"], e["art"]), (True, "folder"))
+        self.assertTrue(server.library_cache_data[self.rel("Second Song")]["has_cover"])
+        self.assertFalse(server.library_cache_data[other]["has_cover"])
+        r = self.c.get("/api/cover?path=" + urllib.parse.quote(first))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data[:3], b"\xff\xd8\xff")                  # the PNG became a JPEG
+        r.close()
+        # The library the apps get says the song has a cover, but not where the server keeps it.
+        tree = json.dumps(server.cached_prebuilt_tree)
+        self.assertNotIn("art_file", tree)
+        self.assertEqual(server.fill_found_covers(), 0)                 # nothing new: nothing changes
+        Path(self.made.pop()).unlink()
+        self.assertEqual(server.fill_found_covers(), 2)
+        self.assertFalse(server.library_cache_data[first]["has_cover"])
+        self.assertNotIn("art", server.library_cache_data[first])
+
+    def test_online_covers(self):
+        calls = []
+        def lookup(key, artist, name):
+            calls.append((artist, name))
+            return (self.jpg.read_bytes(), "caa") if name == "First Album" else (None, None)
+        with unittest.mock.patch.object(server, "_cover_lookup", lookup):
+            self.assertTrue(server.find_missing_covers())
+        self.assertEqual(sorted(calls), [("Other Artist", "Other Album"), ("Test Artist", "First Album")])
+        e = server.library_cache_data[self.rel("Opening")]
+        self.assertEqual((e["has_cover"], e["art"]), (True, "caa"))
+        self.assertFalse(server.library_cache_data[self.rel("Something Else")]["has_cover"])
+        # Not found is remembered: not asked again until a month has passed or the admin asks.
+        calls.clear()
+        with unittest.mock.patch.object(server, "_cover_lookup", lookup):
+            server.find_missing_covers()
+            self.assertEqual(calls, [])
+            server.find_missing_covers(retry=True)
+            self.assertEqual(calls, [("Other Artist", "Other Album")])
+        a = self.admin()
+        d = a.get("/api/admin/covers").get_json()
+        self.assertEqual((d["online"], d["by_source"], d["missing"], d["missing_groups"]), (2, {"caa": 2}, 1, 1))
+        self.assertEqual([(f["name"], f["src"]) for f in d["found"]], [("First Album", "caa")])
+        self.assertEqual(d["missing_list"][0]["name"], "Other Album")
+        self.assertTrue(d["missing_list"][0]["tried"])
+        # A picture in the folder wins over the online one.
+        self.put((MUSIC / self.rel("Opening")).parent / "folder.jpg")
+        server.fill_found_covers()
+        self.assertEqual(server.library_cache_data[self.rel("Opening")]["art"], "folder")
+        # Turned off: nothing is looked up.
+        self.settings(covers_online=False)
+        server.app.config["TESTING"] = False
+        try: self.assertFalse(server.start_cover_lookup())
+        finally: server.app.config["TESTING"] = True
+        self.assertFalse(a.post("/api/admin/covers/find", json={}).get_json()["started"])
+        self.assertEqual(self.c.get("/api/admin/covers").status_code, 401)
+
+    def test_lookup_sources(self):
+        img = self.jpg.read_bytes()
+        def http(url, **kw):
+            if "musicbrainz" in url: return {"release-groups": [{"id": "rg1", "score": 100, "title": "Other Album (Deluxe Edition)"}]}
+            if "itunes" in url: return {"results": [{"trackName": "Lonely Song (Live)", "artistName": "Other Artist",
+                                                     "artworkUrl100": "https://is1.example/x/100x100bb.jpg"}]}
+            return {}
+        got = []
+        def fetch(url, **kw):
+            got.append(url)
+            return img if ("rg1" in url or "600x600" in url) else None
+        with unittest.mock.patch.object(server, "http_json", http), unittest.mock.patch.object(server, "fetch_bytes", fetch):
+            k = server.cover_key({"artist": "Other Artist", "album": "Other Album"})
+            self.assertEqual(server._cover_lookup(k, "Other Artist", "Other Album"), (img, "caa"))
+            self.assertIn("release-group/rg1/front-500", got[-1])
+            k = server.cover_key({"artist": "Other Artist", "album": "Singles", "title": "Lonely Song"})
+            self.assertTrue(k.startswith("t\0"))
+            self.assertEqual(server._cover_lookup(k, "Other Artist", "Lonely Song"), (img, "itunes"))
+            self.assertIn("600x600bb", got[-1])
+            self.assertEqual(server._cover_lookup(server.cover_key({"artist": "Nobody", "album": "Nothing"}), "Nobody", "Nothing"), (None, None))
+        self.assertIsNone(server.cover_key({"artist": "Unknown Artist", "album": "X"}))

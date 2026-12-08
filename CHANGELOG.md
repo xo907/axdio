@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Covers for songs that had none.** Songs without a picture inside the file now use the cover picture in their album's folder (cover.jpg, folder.png, front.webp, Windows Media Player's AlbumArt files, a picture named after the album, or the only picture in a folder of one album). When there's none, Axdio looks the album up online, on MusicBrainz's Cover Art Archive first, then iTunes and Deezer (songs without an album are looked up by title), and shows the cover it finds everywhere: in the player, on the phone, in the Android app and in Subsonic apps. New albums are looked up after each scan; albums nothing was found for are tried again after a month. Your music files are never changed. Only artist, album and song names are sent; turn it off under **Library → Find missing covers online**.
+- **See where covers came from.** The new **Cover art** card under **Metadata & lyrics** in the admin panel counts the songs with a picture in the file, in the folder and found online (and where), lists the covers found online and the albums still without one, and **Find missing covers** looks again straight away.
+- **The right picture from inside the file.** When a song file holds several pictures (front, back, booklet), Axdio now shows the front cover instead of whichever came first, reads covers in WAV files with ID3 tags and older Ogg files too, and notices when a file's cover was replaced.
+
 ## 2.46.1
 
 - **Liked Songs is newest first again, everywhere.** Songs you like now always go to the top of Liked Songs, in the order you liked them, on the computer, on the phone, in the Android app and in Subsonic apps. Before, a like made on one device could land somewhere in the middle on another, External songs liked before they were in your library always sat on top, and Subsonic apps got Liked Songs in a random order. Axdio now remembers when each song was liked (an External song keeps the time you liked it once it arrives in your library), and Subsonic apps get that date as the song's "starred" date. The sort that does this is now called **Recently liked**. Songs liked before this update keep their old order, below the new ones.
