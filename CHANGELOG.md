@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Undo puts a removed song back where it was.** Removing songs from a playlist and pressing **Undo** used to add them at the end; now they go back in their old places, on the computer and the phone, in your own playlists and collaborative ones (where they also keep the name of whoever added them). Removing a song from its menu on the phone now offers **Undo** too.
 - **Artists have their own picture.** Artist pages, the artist circles in Your Library, search and Now Playing's About the artist used to show one of the artist's album covers. Now they show a picture of the artist: a picture in the artist's folder (artist.jpg, or folder.jpg or one named after the artist in the folder that holds their albums), else the artist's picture on Deezer. Subsonic apps get it too. New artists are looked up after each scan, and **Find missing covers** on the admin panel's Cover art card, which now counts artist pictures as well, asks again for the ones not found. Only the artist's name is sent, and **Find missing covers online** under Library turns it off. Artists without a picture keep showing an album cover.
 
 ## 2.47.0

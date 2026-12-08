@@ -9511,6 +9511,8 @@ def social_playlists():
     bump(pl_members(pl), "p")
     return jsonify(pl_view(pl))
 
+_PL_UNDO = {}   # (playlist id, user) -> (time, [(removed entry, next kept song or None)]): the last remove, for Undo
+
 @app.route("/api/social/playlists/<pid>", methods=["POST"])
 def social_playlist_op(pid):
     u = _me()
@@ -9531,6 +9533,23 @@ def social_playlist_op(pid):
         elif op == "remove":
             drop = set(_rels(d.get("rels")))
             pl["tracks"] = [t for t in tracks if t["r"] not in drop]
+            # Remembered (in memory, for an hour) so Undo can put them back where they were.
+            gone = [(dict(t), next((n["r"] for n in tracks[i + 1:] if n["r"] not in drop), None))
+                    for i, t in enumerate(tracks) if t["r"] in drop]
+            if gone:
+                for k in [k for k, v in _PL_UNDO.items() if now - v[0] > 3600]: del _PL_UNDO[k]
+                _PL_UNDO[(pid, u)] = (now, gone)
+        elif op == "restore":                                   # Undo of a remove: same places, same "added by"
+            asked, have = _rels(d.get("rels")), {t["r"] for t in tracks}
+            want = set(asked)
+            at_, gone = _PL_UNDO.pop((pid, u), (0, []))
+            if now - at_ > 3600: gone = []
+            back = [(t, anchor) for t, anchor in gone if t["r"] in want and t["r"] not in have]
+            known = {t["r"] for t, _ in back}
+            back += [({"r": r, "by": u, "at": now}, None) for r in asked if r not in have and r not in known]
+            for t, anchor in back[:max(0, PL_MAX_TRACKS - len(tracks))]:
+                at = next((i for i, x in enumerate(tracks) if x["r"] == anchor), len(tracks))
+                tracks.insert(at, t)
         elif op == "move":
             item = next((t for t in tracks if t["r"] == d.get("rel")), None)
             if item and d.get("before") != item["r"]:

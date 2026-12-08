@@ -1160,9 +1160,9 @@ function tableKeys(e) {
 function removeSelected(name, cpl) {
   const ids = SEL.ids(); if (!ids.length) return;
   const rels = ids.map(id => L.tracks[id].rel);
-  if (cpl) { Collab.remove(cpl, rels); toast(`Removed ${count(ids.length, 'song')}`, { action: 'Undo', onAction: () => Collab.add(cpl, ids) }); return; }
-  removeFromPlaylist(name, rels);
-  toast(`Removed ${count(ids.length, 'song')} from ${name}`, { action: 'Undo', onAction: () => addToPlaylist(name, ids) });
+  if (cpl) { const undo = Collab.remove(cpl, rels); toast(`Removed ${count(ids.length, 'song')}`, { action: 'Undo', onAction: undo }); return; }
+  const undo = removeFromPlaylist(name, rels);
+  toast(`Removed ${count(ids.length, 'song')} from ${name}`, { action: 'Undo', onAction: undo });
 }
 
 /* ======================================================================
@@ -1751,8 +1751,8 @@ function trackMenu(ids, o = {}) {
   return [
     ids.length > 1 ? { head: count(ids.length, 'song') + ' selected' } : null,
     { label: 'Add to playlist', icon: 'pl-add', sub: () => playlistSub(ids) },
-    o.plName ? { label: 'Remove from this playlist', icon: 'minus-c', act: () => { removeFromPlaylist(o.plName, ids.map(id => L.tracks[id].rel)); toast(`Removed from ${o.plName}`, { action: 'Undo', onAction: () => addToPlaylist(o.plName, ids) }); } } : null,
-    o.cplId ? { label: 'Remove from this playlist', icon: 'minus-c', act: () => { Collab.remove(o.cplId, ids.map(id => L.tracks[id].rel)); toast('Removed', { action: 'Undo', onAction: () => Collab.add(o.cplId, ids) }); } } : null,
+    o.plName ? { label: 'Remove from this playlist', icon: 'minus-c', act: () => { const undo = removeFromPlaylist(o.plName, ids.map(id => L.tracks[id].rel)); toast(`Removed from ${o.plName}`, { action: 'Undo', onAction: undo }); } } : null,
+    o.cplId ? { label: 'Remove from this playlist', icon: 'minus-c', act: () => { const undo = Collab.remove(o.cplId, ids.map(id => L.tracks[id].rel)); toast('Removed', { action: 'Undo', onAction: undo }); } } : null,
     o.queueIndex != null ? { label: 'Remove from queue', icon: 'minus-c', act: () => queueRemove(o.queueIndex) } : null,
     { label: allLiked ? 'Remove from your Liked Songs' : 'Save to your Liked Songs', icon: allLiked ? 'heart-f' : 'heart', on: allLiked, act: () => t ? toggleLike(t) : setLikedMany(ids, !allLiked) },
     { label: 'Add to queue', icon: 'queue', act: () => addToQueue(ids) },

@@ -1579,12 +1579,32 @@ function addToPlaylist(name, ids) {
   UI.dirty(['playlist', 'library', 'home'], true);
   return rels.length;
 }
+// Puts removed items back where they were in `orig`: each goes right before the next item
+// that was kept and is still there (or at the end). Items already back are left alone.
+function putBack(cur, orig, removed, key = x => x) {
+  const drop = new Set(removed), out = cur.slice(), have = new Set(cur.map(key));
+  orig.forEach((x, i) => {
+    const k = key(x);
+    if (!drop.has(k) || have.has(k)) return;
+    const next = orig.slice(i + 1).find(n => !drop.has(key(n)) && have.has(key(n)));
+    const at = next == null ? -1 : out.findIndex(n => key(n) === key(next));
+    out.splice(at < 0 ? out.length : at, 0, x); have.add(k);
+  });
+  return out;
+}
+// Returns a function that undoes the removal (the songs go back in their places).
 function removeFromPlaylist(name, rels) {
-  const list = U.playlists[name]; if (!list) return;
-  const drop = new Set(rels);
+  const list = U.playlists[name]; if (!list) return () => {};
+  const drop = new Set(rels), gone = list.filter(r => drop.has(r));
   U.playlists[name] = list.filter(r => !drop.has(r));
   pushLibrary();
   UI.dirty(['playlist', 'library'], true);
+  return () => {
+    const cur = U.playlists[name]; if (!cur || !gone.length) return;
+    U.playlists[name] = putBack(cur, list, gone);
+    pushLibrary();
+    UI.dirty(['playlist', 'library', 'home'], true);
+  };
 }
 function reorderPlaylist(name, ids, from, to) {
   const rels = U.playlists[name]; if (!rels) return;
@@ -1775,10 +1795,17 @@ const Collab = {
     this.op(id, { op: 'add', rels }).catch(() => {});
     return rels.length;
   },
+  // Returns a function that undoes the removal: the server puts the songs back in their places.
   remove(id, rels) {
-    const drop = new Set(rels);
+    const drop = new Set(rels), p0 = this.byId.get(id), orig = p0 ? p0.tracks.slice() : [];
+    const gone = orig.filter(t => drop.has(t.r)).map(t => t.r);
     this.local(id, p => { p.tracks = p.tracks.filter(t => !drop.has(t.r)); });
-    return this.op(id, { op: 'remove', rels }).catch(() => {});
+    const done = this.op(id, { op: 'remove', rels }).catch(() => {});
+    return () => {
+      if (!gone.length) return;
+      this.local(id, p => { p.tracks = putBack(p.tracks, orig, gone, t => t.r); });
+      done.then(() => this.op(id, { op: 'restore', rels: gone })).catch(() => {});
+    };
   },
   move(id, ids, from, to) {
     const list = ids.map(i => L.tracks[i].rel), rest = list.filter((_, i) => i !== from);

@@ -693,6 +693,25 @@ class TestCollabPlaylists(Social):
         self.assertTrue(op(ha, op="delete").get_json()["deleted"])
 
 
+    def test_undo_puts_removed_songs_back_in_place(self):
+        ha, hb = self.friends("una", "vik")
+        one, two, three = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        pl = self.c.post("/api/social/playlists", json={"name": "Undo", "tracks": [one], "collaborators": ["vik"]}, headers=ha).get_json()
+        op = lambda h, **d: self.c.post(f"/api/social/playlists/{pl['id']}", json=d, headers=h).get_json()
+        op(hb, op="add", rels=[two, three])
+        order = lambda p: [(t["r"], t["by"]) for t in p["tracks"]]
+        full = order(op(ha, op="remove", rels=[]))
+        self.assertEqual(full, [(one, "una"), (two, "vik"), (three, "vik")])
+        op(ha, op="remove", rels=[one, three])
+        self.assertEqual(order(op(ha, op="restore", rels=[one, three])), full)   # same places, same "added by"
+        op(ha, op="remove", rels=[two])
+        self.assertEqual(order(op(hb, op="restore", rels=[two]))[-1], (two, "vik"))   # vik didn't remove it: added at the end as his
+        op(ha, op="remove", rels=[one])
+        server._PL_UNDO.clear()                                                    # forgotten (e.g. a restart): back at the end
+        self.assertEqual([t["r"] for t in op(ha, op="restore", rels=[one])["tracks"]][-1], one)
+        self.assertEqual(len(op(ha, op="restore", rels=[one])["tracks"]), 3)      # already there: nothing doubled
+
+
 class TestMessages(Social):
     def test_keys_dm_and_messages(self):
         ha, hb = self.friends("bea", "cal")
