@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.47.0
 
 - **Covers for songs that had none.** Songs without a picture inside the file now use the cover picture in their album's folder (cover.jpg, folder.png, front.webp, Windows Media Player's AlbumArt files, a picture named after the album, or the only picture in a folder of one album). When there's none, Axdio looks the album up online, on MusicBrainz's Cover Art Archive first, then iTunes and Deezer (songs without an album are looked up by title), and shows the cover it finds everywhere: in the player, on the phone, in the Android app and in Subsonic apps. New albums are looked up after each scan; albums nothing was found for are tried again after a month. Your music files are never changed. Only artist, album and song names are sent; turn it off under **Library → Find missing covers online**.
 - **See where covers came from.** The new **Cover art** card under **Metadata & lyrics** in the admin panel counts the songs with a picture in the file, in the folder and found online (and where), lists the covers found online and the albums still without one, and **Find missing covers** looks again straight away.
