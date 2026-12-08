@@ -5665,7 +5665,7 @@ class TestQuickSignIn(Social):
         self.assertEqual(s["device"], "Firefox on Linux")                  # a browser is named by its browser, not what it claims
         secret = s["link"].split("#", 1)[1]
         self.assertEqual(self.c.post("/api/auth/device/find", json={"secret": secret}, headers=self.h).status_code, 200)
-        self.assertEqual(self.c.post("/api/auth/device/find", json={"secret": secret[:-2] + "zz"}, headers=self.h).status_code, 404)
+        self.assertEqual(self.c.post("/api/auth/device/find", json={"secret": secret[:-1] + ("A" if secret[-1] != "A" else "B")}, headers=self.h).status_code, 404)
         self.c.post("/api/auth/device/approve", json={"secret": secret, "approve": False}, headers=self.h)
         d = self.poll(s).get_json()
         self.assertEqual(d["state"], "denied")
