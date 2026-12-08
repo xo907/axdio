@@ -194,6 +194,7 @@ class TestAccounts(Base):
         d = self.c.get("/api/user/sync", headers=h).get_json()
         self.assertEqual(d["liked_songs"], [rel])
         self.assertEqual(d["history"][0]["count"], 1)
+        self.assertEqual(d["skips"], {})
         # Stored in SQLite with hashed tokens only.
         row = json.loads(server.db().execute("SELECT data FROM users WHERE username='alice'").fetchone()[0])
         self.assertTrue(all(len(t) == 64 for t in row["tokens"]))
@@ -2452,6 +2453,25 @@ class TestFilesAndLibrary(Social):
         self.assertEqual(a.post("/api/admin/files/delete", json={"path": "../config"}).status_code, 403)
         a.post("/api/admin/files/delete", json={"path": "Mover"})
 
+    def test_skips_counted_and_taken_off_by_a_full_play(self):
+        h = self.user("skipper")
+        one, two = self.rel("Opening"), "Skips/Album/01 - Two.flac"   # a path is enough: no file, so other tests keep their library
+        for _ in range(3): self.assertEqual(self.c.post("/api/user/record_skip", json={"rel_path": one}, headers=h).status_code, 200)
+        self.c.post("/api/user/record_skip", json={"rel_path": two}, headers=h)
+        self.assertEqual(self.c.get("/api/user/sync", headers=h).get_json()["skips"], {one: 3, two: 1})
+        self.c.post("/api/user/record_play", json={"rel_path": one}, headers=h)
+        self.c.post("/api/user/record_play", json={"rel_path": two}, headers=h)
+        self.assertEqual(self.c.get("/api/user/sync", headers=h).get_json()["skips"], {one: 2})
+        self.assertEqual(self.c.post("/api/user/record_skip", json={"rel_path": ["x"]}, headers=h).status_code, 400)
+        self.assertFalse(server.app.test_client().post("/api/user/record_skip", json={"rel_path": one}).get_json()["success"])
+        old = server.SKIPS_KEEP
+        try:
+            server.SKIPS_KEEP = 2
+            for r in ("a.flac", "b.flac", one): self.c.post("/api/user/record_skip", json={"rel_path": r}, headers=h)
+            self.assertEqual(set(self.c.get("/api/user/sync", headers=h).get_json()["skips"]), {"b.flac", one})
+        finally: server.SKIPS_KEEP = old
+        self.assertIn("skips", json.loads(self.c.get("/api/user/export", headers=h).data)["account"])
+
     def test_rename_keeps_likes_playlists_and_history(self):
         a = self.admin()
         h = self.user("rena")
@@ -2459,6 +2479,7 @@ class TestFilesAndLibrary(Social):
         other = self.make("Mover/Old Album/02 - Other.flac", "Other")
         self.c.post("/api/user/sync", json={"liked_songs": [song], "playlists": {"Mix": [other, song]}}, headers=h)
         with server.users_lock: server.users_data["rena"]["history"] = [{"rel_path": song, "count": 3}]
+        for _ in range(2): self.c.post("/api/user/record_skip", json={"rel_path": song}, headers=h)
         pl = self.c.post("/api/social/playlists", json={"name": "Together", "tracks": [song]}, headers=h).get_json()
         r = a.post("/api/admin/files/rename", json={"path": "Mover/Old Album", "new_name": "New Album"}).get_json()
         self.assertEqual(r["moved_songs"], 2)
@@ -2469,6 +2490,7 @@ class TestFilesAndLibrary(Social):
         self.assertEqual(sync["liked_songs"], [new_song])
         self.assertEqual(sync["playlists"]["Mix"], [new_other, new_song])
         self.assertEqual(sync["history"][0]["rel_path"], new_song)
+        self.assertEqual(sync["skips"], {new_song: 2})
         tracks = [t["r"] for t in server._pl_get(pl["id"])["tracks"]] if hasattr(server, "_pl_get") else \
                  [t["r"] for p in server._pl_rows() if p["id"] == pl["id"] for t in p["tracks"]]
         self.assertEqual(tracks, [new_song])

@@ -1087,6 +1087,7 @@ VIEWS.settings = pg => {
     + (SITE.features.subsonic ? setRow({ act: 'subsonic', title: 'Subsonic-compatible apps', sub: 'Symfonium, Substreamer, play:Sub and more', chev: true }) : '');
   h += `<div class="set-sec">Playback</div>`
     + setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', tog: S.autoplay })
+    + setRow({ act: 'set-smartshuffle', title: 'Smarter shuffle', sub: 'Spread out songs by the same artist and play songs you often skip less', tog: S.smartShuffle })
     + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: 'Skip silence between songs and let albums flow', tog: S.smart !== false })
       + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the level of the rest', tog: !!S.matchVol })) : '')
     + setRow({ act: 'sleep', title: 'Sleep timer', sub: 'Pause playback after a set time', val: { text: sleepLabel(), attr: ' data-sleep-val' } })
@@ -2657,6 +2658,7 @@ const ACT = {
   'dl-remove-all': async () => { if (Off.set.size && await confirmDlg({ title: 'Remove all downloads?', text: `${count(Off.set.size, 'song')} will be removed from this device.`, ok: 'Remove', danger: true })) { await Off.removeAll(); toast('All downloads removed'); } },
   'dl-cancel-all': () => { Off.cancel([...Off.queue, ...Off.active.keys()]); toast('Downloads cancelled'); markDirty(['downloads'], true); },
   'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); markDirty(['settings'], true); },
+  'set-smartshuffle': () => { S.smartShuffle = !S.smartShuffle; saveS(); markDirty(['settings'], true); },
   'set-smart': () => { S.smart = S.smart === false; saveS(); window.AX.SM.refresh(); markDirty(['settings'], true); },
   'set-matchvol': () => { S.matchVol = !S.matchVol; saveS(); window.AX.SM.refresh(); markDirty(['settings'], true); },
   'set-normalize': toggleNormalize,

@@ -2228,6 +2228,7 @@ def user_sync_data():
             "liked_songs": u.get("liked_songs", []), "liked_at": u.get("liked_at") or {},
             "playlists": u.get("playlists", {}),
             "offline_tracks": u.get("offline_tracks", []), "history": u.get("history", []),
+            "skips": u.get("skips") if isinstance(u.get("skips"), dict) else {},
             "discord": {k: (u.get("discord") or {}).get(k, "") for k in ("username", "name")} if u.get("discord") else None,
             "password_login": u.get("password_login", True) is not False, "presence": bool(u.get("presence")),
         })
@@ -2398,6 +2399,28 @@ def user_record_play():
     record_play_for(username, rel_path)
     return jsonify({"success": True})
 
+# Songs a listener skips early (the web player reports a skip in the first 30 seconds), counted per song so shuffle can
+# play the ones they usually skip less often. Only the newest 2000 songs are kept; a full play takes one skip off.
+SKIPS_KEEP = 2000
+
+@app.route("/api/user/record_skip", methods=["POST"])
+def user_record_skip():
+    username = get_current_user()
+    if not username: return jsonify({"success": False})
+    rel_path = (request.json or {}).get("rel_path")
+    if not isinstance(rel_path, str) or not rel_path or len(rel_path) > 1000: return jsonify({"error": "No track specified"}), 400
+    if is_source_path(rel_path): return jsonify({"success": True})
+    with users_lock:
+        u = users_data.get(username)
+        if u is None: return jsonify({"success": False})
+        skips = u.get("skips") if isinstance(u.get("skips"), dict) else {}
+        n = min(int(skips.pop(rel_path, 0) or 0) + 1, 99)
+        skips[rel_path] = n
+        while len(skips) > SKIPS_KEEP: skips.pop(next(iter(skips)))
+        u["skips"] = skips
+        save_users(username)
+    return jsonify({"success": True, "skips": n})
+
 def record_play_for(username, rel_path):
     with users_lock:
         u = users_data.get(username, {})
@@ -2410,6 +2433,10 @@ def record_play_for(username, rel_path):
         else:
             history.insert(0, {"rel_path": rel_path, "count": 1, "last_played": datetime.now().isoformat()})
             u["history"] = history[:1000]
+        skips = u.get("skips")
+        if isinstance(skips, dict) and rel_path in skips:
+            if skips[rel_path] > 1: skips[rel_path] -= 1
+            else: del skips[rel_path]
         save_users(username)
     log_play(username, rel_path)
 
@@ -5203,6 +5230,11 @@ def remap_song_paths(moved):
             la = u.get("liked_at")
             if isinstance(la, dict) and any(r in moved for r in la):
                 u["liked_at"] = {moved.get(r, r): t for r, t in la.items()}; touched = True
+            sk = u.get("skips")
+            if isinstance(sk, dict) and any(r in moved for r in sk):
+                new_sk = {}
+                for r, n in sk.items(): new_sk[moved.get(r, r)] = min(new_sk.get(moved.get(r, r), 0) + n, 99)
+                u["skips"] = new_sk; touched = True
             hist = u.get("history") or []
             if any(h.get("rel_path") in moved for h in hist):
                 merged = {}

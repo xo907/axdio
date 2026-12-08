@@ -926,6 +926,7 @@ VIEWS.settings = el => {
     + (F.subsonic ? setRow({ title: 'Subsonic-compatible apps', sub: 'Symfonium (Android), Substreamer and play:Sub (iPhone), Feishin and Sonixd (computer), DSub, Tempo and more can play from this server', ctl: '<button class="btn ghost sm" data-act="subsonic">Set up</button>' }) : '');
   h += `<div class="set-sec">Playback</div>`
     + setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', ctl: tog(S.autoplay) })
+    + setRow({ act: 'set-smartshuffle', title: 'Smarter shuffle', sub: 'Spread out songs by the same artist and play songs you often skip less', ctl: tog(S.smartShuffle) })
     + (IOS ? setRow({ title: 'Crossfade and gapless playback', sub: 'Not on iPad: Safari plays one song at a time, so each song starts after the last one ends. Use Axdio on a computer or an Android phone for these.' }) : setRow({ title: 'Crossfade songs', sub: 'Blend the end of one song into the start of the next', ctl: `<div class="slider-row"><input type="range" class="range" id="set-xf" aria-label="Crossfade length in seconds" min="0" max="12" step="1" value="${S.crossfade}" style="--pct:${S.crossfade / 12 * 100}%"><span id="set-xf-v">${S.crossfade ? S.crossfade + ' s' : 'Off'}</span></div>` })
     + setRow({ act: 'set-gapless', title: 'Gapless playback', sub: 'Buffer the next song early so albums and DJ mixes flow without silence', ctl: tog(S.gapless) }))
     + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: IOS ? 'Skip silence at the start and end of songs' : 'Skip silence between songs, stretch crossfades over a song\'s own fade-out, and keep albums that flow together gapless', ctl: tog(S.smart !== false) })
@@ -3014,6 +3015,7 @@ const ACT = {
   'dl-remove-all': async () => { if (Off.set.size && await confirmDlg({ title: 'Remove all downloads?', text: `${count(Off.set.size, 'song')} will be removed from this browser.`, ok: 'Remove', danger: true })) { await Off.removeAll(); toast('All downloads removed'); } },
   'dl-cancel-all': () => { Off.cancel([...Off.queue, ...Off.active.keys()]); toast('Downloads cancelled'); render(view.scrollTop); },
   'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); render(view.scrollTop); },
+  'set-smartshuffle': () => { S.smartShuffle = !S.smartShuffle; saveS(); render(view.scrollTop); },
   'set-gapless': () => { S.gapless = !S.gapless; saveS(); render(view.scrollTop); },
   'set-smart': () => { S.smart = S.smart === false; saveS(); window.AX.SM.refresh(); render(view.scrollTop); },
   'set-matchvol': () => { S.matchVol = !S.matchVol; saveS(); window.AX.SM.refresh(); render(view.scrollTop); },

@@ -240,7 +240,7 @@ const K = {
   collab: 'axdio_collab', smart: 'axdio_smart', social: 'axdio_social', chats: 'axdio_chats',
 };
 const S = Object.assign({
-  autoplay: true, dynColor: true, boost: 1, eqOn: false, eqPreset: 'flat', eq: [0, 0, 0, 0, 0, 0], normalize: false,
+  autoplay: true, smartShuffle: true, dynColor: true, boost: 1, eqOn: false, eqPreset: 'flat', eq: [0, 0, 0, 0, 0, 0], normalize: false,
   libView: 'list', libSort: 'recent', deviceName: '', shuffle: false, repeat: 0,
   volume: 1, muted: false, crossfade: 0, gapless: true, quality: 'original', cellQuality: '', smart: true, matchVol: false, wave: true, bookSpeed: 1,
 }, LS.get(K.settings, {}));
@@ -1193,7 +1193,7 @@ async function refreshLibrary() {
    ====================================================================== */
 const U = {
   token: LS.raw(K.token) || '', username: '', name: '', avatar: '', prefs: {}, discord: null, passwordLogin: true, presence: false,
-  liked: [], likedAt: {}, likedSet: new Set(), playlists: {}, history: [], plays: new Map(), follows: [], saved: [],
+  liked: [], likedAt: {}, likedSet: new Set(), playlists: {}, history: [], plays: new Map(), skips: new Map(), follows: [], saved: [],
 };
 function setLiked(arr, at) {
   U.liked = uniq((arr || []).filter(x => typeof x === 'string')); U.likedSet = new Set(U.liked);
@@ -1215,27 +1215,32 @@ function setHistory(arr) {
   U.history.sort((a, b) => String(b.last_played).localeCompare(String(a.last_played)));
   U.plays = new Map(U.history.map(h => [h.rel_path, h.count]));
 }
+// How often each song was skipped early (rel_path -> count), kept with the account; smarter shuffle plays those less.
+function setSkips(obj) {
+  U.skips = new Map(Object.entries(obj && typeof obj === 'object' ? obj : {}).filter(([r, n]) => typeof r === 'string' && n > 0).map(([r, n]) => [r, Math.min(n | 0, 99)]));
+}
+const skipsObj = () => Object.fromEntries([...U.skips].slice(-2000));
 function loadLocalUser() {
   const loc = LS.get(K.local, {});
-  setLiked(loc.liked, loc.liked_at); setHistory(loc.history);
+  setLiked(loc.liked, loc.liked_at); setHistory(loc.history); setSkips(loc.skips);
   U.follows = loc.follows || []; U.saved = loc.saved || [];
   U.playlists = LS.get(K.playlists, {}) || {};
   U.username = ''; U.name = ''; U.avatar = ''; U.prefs = {};
   Collab.set([], true); Smart.set([], true);
 }
 function saveLocalUser() {
-  LS.set(K.local, { liked: U.liked, liked_at: U.likedAt, follows: U.follows, saved: U.saved, history: U.history.slice(0, 300) });
+  LS.set(K.local, { liked: U.liked, liked_at: U.likedAt, follows: U.follows, saved: U.saved, history: U.history.slice(0, 300), skips: skipsObj() });
   LS.set(K.playlists, U.playlists);
 }
 function cacheUser() {
   if (!U.token) return;
-  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, prefs: U.prefs, liked: U.liked, liked_at: U.likedAt, playlists: U.playlists, history: U.history.slice(0, 400), follows: U.follows, saved: U.saved });
+  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, prefs: U.prefs, liked: U.liked, liked_at: U.likedAt, playlists: U.playlists, history: U.history.slice(0, 400), skips: skipsObj(), follows: U.follows, saved: U.saved });
 }
 function applyUser(d) {
   U.username = d.username || ''; U.name = d.display_name || d.name || U.username; U.avatar = d.avatar || '';
   U.prefs = d.preferences || d.prefs || {};
   Src.fromPrefs();
-  setLiked(d.liked_songs || d.liked, d.liked_at); setHistory(d.history);
+  setLiked(d.liked_songs || d.liked, d.liked_at); setHistory(d.history); setSkips(d.skips);
   U.playlists = (d.playlists && typeof d.playlists === 'object' && !Array.isArray(d.playlists)) ? d.playlists : {};
   U.follows = d.follows || U.prefs.followed_artists || [];
   U.saved = d.saved || U.prefs.saved_albums || [];
@@ -1520,6 +1525,7 @@ function recordPlay(t) {
   h.count++; h.last_played = iso;
   U.history.unshift(h);
   U.plays.set(t.rel, h.count);
+  const sk = U.skips.get(t.rel); if (sk > 1) U.skips.set(t.rel, sk - 1); else if (sk) U.skips.delete(t.rel);
   if (U.token) { api('/api/user/record_play', { rel_path: t.rel }).catch(() => {}); cacheUser(); } else saveLocalUser();
   UI.dirty(['recent', 'home', 'profile']);
 }
@@ -2454,11 +2460,56 @@ function skipHidden(p) {
   while (p < P.order.length && Hidden.has(P.ctx.ids[P.order[p]])) p++;
   return p;
 }
-function buildOrder(len, start, inOrder) {
+// A song skipped in its first 30 seconds (by the listener moving on, not by the end of the song) is counted, so
+// smarter shuffle can play it less often. A full play takes one skip off again (recordPlay, and the server).
+function noteSkip() {
+  const t = curTrack();
+  if (!t || t.ext || t.radio || t.book || Book.is(t) || P.pending || P.counted || !(P.listened >= 1)) return;
+  const n = Math.min((U.skips.get(t.rel) || 0) + 1, 99);
+  U.skips.delete(t.rel); U.skips.set(t.rel, n);
+  if (U.token) { api('/api/user/record_skip', { rel_path: t.rel }).catch(() => {}); cacheUser(); } else saveLocalUser();
+}
+/* Smarter shuffle (a setting, on by default): a random order where songs by the same artist, and from the same album,
+   are spread out over the whole list instead of bunching up, and songs the listener usually skips tend to come later.
+   Each artist's songs get evenly spaced places from a random starting point (a little jitter so it doesn't look
+   regular); within an artist the albums are spread the same way. A song's skip rate (skips / skips + plays) moves it
+   later. Plain shuffle when the setting is off. Returns positions in ids, `first` (if given) first. */
+function shuffleOrder(ids, idx, first = -1, rand = Math.random) {
+  const rest = first >= 0 ? idx.filter(i => i !== first) : idx.slice();
+  if (!S.smartShuffle || rest.length < 3) return first >= 0 ? [first, ...shuffled(rest, rand)] : shuffled(rest, rand);
+  const spread = (items, keyOf) => {   // items -> [{x, v}] with v in [0, 1), each key's items evenly spaced
+    const g = new Map();
+    items.forEach(x => { const k = keyOf(x); if (!g.has(k)) g.set(k, []); g.get(k).push(x); });
+    const out = [];
+    g.forEach(list => {
+      const n = list.length, off = rand();
+      list.forEach((x, j) => out.push({ x, v: (j + off + (rand() - .5) * .3) / n }));
+    });
+    return out;
+  };
+  const items = rest.map(i => {
+    const t = L.tracks[ids[i]] || {};
+    const sk = t.rel ? U.skips.get(t.rel) || 0 : 0, rate = sk / (sk + (t.rel ? U.plays.get(t.rel) || 0 : 0) + 1);
+    return { i, a: t.artistId != null ? 'a' + t.artistId : 'x' + i, b: t.albumId != null ? 'b' + t.albumId : 'x' + i, rate, r: rand() };
+  });
+  const byArtist = new Map();
+  items.forEach(x => { if (!byArtist.has(x.a)) byArtist.set(x.a, []); byArtist.get(x.a).push(x); });
+  const all = [];
+  byArtist.forEach(list => {
+    // Inside one artist: albums spread out, the songs of an album in random order (often-skipped ones later).
+    list.sort((p, q) => p.r + p.rate * .4 - q.r - q.rate * .4);
+    const inArtist = spread(list, x => x.b).sort((p, q) => p.v - q.v).map(o => o.x);
+    const n = inArtist.length, off = rand();
+    inArtist.forEach((x, j) => all.push({ i: x.i, v: (j + off + (rand() - .5) * .3) / n + x.rate * .15 * rand() }));
+  });
+  all.sort((p, q) => p.v - q.v);
+  return first >= 0 ? [first, ...all.map(x => x.i)] : all.map(x => x.i);
+}
+function buildOrder(len, start, inOrder, ids) {
   const idx = Array.from({ length: len }, (_, i) => i);
   if (!P.shuffle || inOrder) return { order: idx, pos: clamp(start, 0, len - 1) };
   const first = start >= 0 ? start : Math.floor(Math.random() * len);
-  return { order: [first, ...shuffled(idx.filter(i => i !== first))], pos: 0 };
+  return { order: ids ? shuffleOrder(ids, idx, first) : [first, ...shuffled(idx.filter(i => i !== first))], pos: 0 };
 }
 function playCtx(ctx, start = -1, opts = {}) {
   if (!ctx || !ctx.ids.length) { UI.toast('Nothing to play here yet'); return; }
@@ -2469,7 +2520,7 @@ function playCtx(ctx, start = -1, opts = {}) {
   P.ctx = { type: ctx.type, ref: ctx.ref, name: ctx.name, ids: ctx.ids.slice(), key: ctx.key, recent: ctx.recent, book };
   // A book plays in order, from where the listener is in it (unless they picked a file).
   if (book && start < 0) start = Book.startIndex(ctx.ids);
-  const o = buildOrder(ctx.ids.length, start < 0 && !P.shuffle ? 0 : start, book);
+  const o = buildOrder(ctx.ids.length, start < 0 && !P.shuffle ? 0 : start, book, ctx.ids);
   P.order = o.order; P.pos = o.pos; P.fromQueue = false;
   if (start < 0 && !book) {
     const p = skipHidden(P.pos);
@@ -2571,6 +2622,7 @@ function shuffleAll() {
 function next(auto = false, fromError = false) {
   if (PartyHook.h) { PartyHook.h.next(auto, fromError); return; }
   if (Remote.on) { if (!auto) Remote.cmd('next'); return; }
+  if (!auto) noteSkip();
   if (auto && !fromError && P.repeat === 2) { audio.currentTime = SM.startAt((curTrack() || {}).rel); play(); return; }
   if (!auto && Book.nextChapter()) return;
   if (P.queue.length) { P.fromQueue = true; load(P.queue.shift(), true); UI.queue(); return; }
@@ -2580,7 +2632,7 @@ function next(auto = false, fromError = false) {
   np = skipHidden(np);
   if (np >= P.order.length) {
     if (P.repeat === 1 || P.ctx.type === 'radio') {
-      if (P.shuffle) P.order = shuffled(P.order);
+      if (P.shuffle) P.order = shuffleOrder(P.ctx.ids, P.order);
       np = skipHidden(0);
       if (np >= P.order.length) { pause(); UI.toast('Every song here is hidden'); return; }
     }
@@ -2621,7 +2673,7 @@ function setShuffle(on, silent) {
   P.shuffle = on; S.shuffle = on; saveS();
   if (P.ctx) {
     const cur = P.order[P.pos], idx = P.ctx.ids.map((_, i) => i);
-    if (on) { P.order = [cur, ...shuffled(idx.filter(i => i !== cur))]; P.pos = 0; }
+    if (on) { P.order = shuffleOrder(P.ctx.ids, idx, cur); P.pos = 0; }
     else { P.order = idx; P.pos = cur; }
   }
   if (!silent) { haptic(); UI.toast(on ? 'Shuffle on' : 'Shuffle off'); }
@@ -3437,7 +3489,7 @@ function restoreState() {
 function stageTrack(t, at = 0, autoplay = false) {
   const al = albumOf(t);
   P.ctx = makeCtx('album', al.key, al.title, al.trackIds.slice(), 'album:' + al.key);
-  const o = buildOrder(al.trackIds.length, al.trackIds.indexOf(t.id));
+  const o = buildOrder(al.trackIds.length, al.trackIds.indexOf(t.id), false, al.trackIds);
   P.order = o.order; P.pos = o.pos; P.fromQueue = false;
   if (autoplay) { load(t.id, true, at); return; }
   P.cur = t.id; P.pending = { id: t.id, t: at }; P.dur = 0;
@@ -4771,7 +4823,7 @@ window.AX = {
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
-  SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
+  SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, shuffleOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
