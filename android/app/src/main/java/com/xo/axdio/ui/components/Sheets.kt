@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
@@ -106,6 +107,13 @@ private fun TrackMenuSheet() {
             if (!app.repo.prefs.guest && !t.isExt) MenuItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { close(); app.addToPlaylist = listOf(t.rel) }
             if (req.playlist != null) MenuItem(Icons.Rounded.RemoveCircleOutline, "Remove from this playlist") {
                 app.repo.removeFromPlaylist(req.playlist, t.rel); close()
+            }
+            if (!app.repo.prefs.guest && !t.isExt) {
+                val hidden = app.repo.isHidden(t.rel)
+                MenuItem(Icons.Rounded.Block, if (hidden) "Unhide song" else "Hide song") {
+                    app.repo.setHidden(t.rel, !hidden); close()
+                    app.repo.toast(if (hidden) "\"${t.title}\" will play again" else "\"${t.title}\" won't play unless you pick it")
+                }
             }
             MenuItem(Icons.Rounded.Album, "Go to album") { close(); app.openTrackAlbum(t) }
             MenuItem(Icons.Rounded.Person, "Go to artist") { close(); app.openTrackArtist(t) }

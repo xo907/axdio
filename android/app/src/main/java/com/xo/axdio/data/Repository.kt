@@ -288,6 +288,17 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         return on
     }
 
+    fun isHidden(rel: String) = rel in _user.value.hidden
+
+    /** Hide song / Unhide song: kept in the account's preferences.hidden (newest 5000), like the web player. */
+    fun setHidden(rel: String, on: Boolean) {
+        if (prefs.guest) { toast("Sign in to hide songs"); return }
+        if (rel.startsWith("@") || isHidden(rel) == on) return
+        _user.update { u -> u.copy(hidden = if (on) u.hidden + rel else u.hidden - rel) }
+        val list = _user.value.hidden.toList().takeLast(5000)
+        scope.launch { runCatching { api.postPath("/api/user/profile", JSONObject().put("preferences", JSONObject().put("hidden", org.json.JSONArray(list)))) } }
+    }
+
     fun createPlaylist(name: String, rels: List<String> = emptyList()): String? {
         val n = name.trim()
         if (n.isEmpty()) return "Give your playlist a name"
