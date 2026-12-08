@@ -43,6 +43,7 @@ data class Album(
 data class Artist(
     val name: String,
     val albums: List<Album>,
+    val pic: String? = null,   // the version of the artist's own picture on the server (/api/artist-picture), if it has one
 ) {
     val tracks: List<Track> by lazy { albums.flatMap { it.tracks } }
     val cover: Track get() = albums.first().cover
@@ -116,7 +117,7 @@ class Library(val artists: List<Artist>) {
                     val tracks = (0 until tj.length()).mapNotNull { k -> tj.optJSONObject(k)?.let { parseTrack(it, artistName, name) } }
                     if (tracks.isNotEmpty()) albums += Album(albumKey(artistName, name), name, artistName, tracks, tracks.maxOf { it.added })
                 }
-                if (albums.isNotEmpty()) artists += Artist(artistName, albums)
+                if (albums.isNotEmpty()) artists += Artist(artistName, albums, a.optString("pic").takeIf { it.isNotEmpty() && it != "null" })
             }
             return Library(artists).prepare()
         }

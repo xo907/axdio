@@ -117,6 +117,25 @@ fun Cover(rel: String?, modifier: Modifier = Modifier, shape: Shape = RoundedCor
     }
 }
 
+/** An artist's picture (or their first album's cover when the server has none for them), as big as it's shown. */
+@Composable
+fun ArtistCover(artist: com.xo.axdio.data.Artist, modifier: Modifier = Modifier, shape: Shape = CircleShape) {
+    if (artist.pic == null) return Cover(artist.cover.rel, modifier, shape, Icons.Rounded.Person)
+    val app = LocalApp.current
+    BoxWithConstraints(modifier.clip(shape).background(Surface2), contentAlignment = Alignment.Center) {
+        val w = constraints.maxWidth
+        val size = when { w <= 96 -> 96; w <= 192 -> 192; w <= 384 -> 384; else -> null }
+        SubcomposeAsyncImage(
+            model = app.api.artistCoverUrl(artist, size),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            loading = { Placeholder(Icons.Rounded.Person) },
+            error = { Placeholder(Icons.Rounded.Person) },
+        )
+    }
+}
+
 @Composable
 private fun Placeholder(icon: ImageVector) {
     Box(Modifier.fillMaxSize().background(Surface2), contentAlignment = Alignment.Center) {
@@ -208,7 +227,7 @@ fun AlbumCard(album: Album, modifier: Modifier = Modifier, width: Dp = 148.dp, s
 fun ArtistCard(artist: Artist, modifier: Modifier = Modifier, width: Dp = 120.dp) {
     val app = LocalApp.current
     Column(modifier.width(width).clip(RoundedCornerShape(8.dp)).clickable { app.openArtist(artist.name) }.padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Cover(artist.cover.rel, Modifier.fillMaxWidth().aspectRatio(1f), CircleShape, Icons.Rounded.Person)
+        ArtistCover(artist, Modifier.fillMaxWidth().aspectRatio(1f))
         Spacer(Modifier.height(8.dp))
         Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
         Text("Artist", style = MaterialTheme.typography.bodySmall)

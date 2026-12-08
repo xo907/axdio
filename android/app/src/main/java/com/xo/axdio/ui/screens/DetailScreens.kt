@@ -141,7 +141,7 @@ fun ArtistScreen(name: String) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(artist.name) { app.repo.warm(popular.take(3).map { it.rel }) }
     DetailPage(
-        title = artist.name, coverRel = artist.cover.rel, coverShape = CircleShape, coverIcon = Icons.Rounded.Person, coverSize = 200.dp,
+        title = artist.name, coverRel = artist.cover.rel, coverUrl = artist.pic?.let { app.api.artistCoverUrl(artist) }, coverShape = CircleShape, coverIcon = Icons.Rounded.Person, coverSize = 200.dp,
         share = {
             com.xo.axdio.ui.components.shareLink(ctx, app.api.url("/artist/" + com.xo.axdio.data.shareId("r", com.xo.axdio.ui.components.artistShareKey(artist.name))),
                 artist.name, "Share artist")

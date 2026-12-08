@@ -47,7 +47,7 @@ object Browse {
             }
             id == "albums" -> lib.recentlyAdded.filter { !it.isSingles }.map { albumFolder(it) }
             id == "artists" -> lib.artists.map { a ->
-                folder("ar$SEP${a.name}", a.name, null, MediaMetadata.MEDIA_TYPE_ARTIST, art = a.cover)
+                folder("ar$SEP${a.name}", a.name, null, MediaMetadata.MEDIA_TYPE_ARTIST, artUrl = app.api.artistCoverUrl(a, 384))
             }
             id.startsWith("ar$SEP") -> lib.artist(id.substringAfter(SEP))?.albums?.map { albumFolder(it) }
             else -> tracks(id)?.map { song(id, it) }
@@ -127,11 +127,12 @@ object Browse {
         return base.buildUpon().setMediaId("t$SEP$list$SEP${t.rel}").build()
     }
 
-    private fun folder(id: String, title: String, subtitle: String?, type: Int, extras: Bundle? = null, art: Track? = null): MediaItem =
+    private fun folder(id: String, title: String, subtitle: String?, type: Int, extras: Bundle? = null, art: Track? = null,
+                       artUrl: String? = art?.let { app.api.coverUrl(it.rel, 384) }): MediaItem =
         MediaItem.Builder().setMediaId(id).setMediaMetadata(
             MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle).setIsBrowsable(true).setIsPlayable(false)
                 .setMediaType(type).setExtras(extras)
-                .apply { art?.let { setArtworkUri(Uri.parse(app.api.coverUrl(it.rel, 384))) } }
+                .apply { artUrl?.let { setArtworkUri(Uri.parse(it)) } }
                 .build()
         ).build()
 }

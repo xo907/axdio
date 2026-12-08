@@ -392,7 +392,7 @@ private fun TopResult(top: Any) {
                 }
             }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             when (top) {
-                is com.xo.axdio.data.Artist -> Cover(top.cover.rel, Modifier.size(84.dp), shape, Icons.Rounded.Person)
+                is com.xo.axdio.data.Artist -> com.xo.axdio.ui.components.ArtistCover(top, Modifier.size(84.dp), shape)
                 is com.xo.axdio.data.SrcArtist -> com.xo.axdio.ui.components.CoverUrl(top.cover?.let { app.api.artUrl(it) }, Modifier.size(84.dp), shape, Icons.Rounded.Person)
                 is com.xo.axdio.data.Track -> Cover(top.rel, Modifier.size(84.dp), shape)
             }
@@ -461,7 +461,7 @@ fun LibraryScreen() {
             LibTab.ALBUMS -> AlbumGrid(lib.albums.sortedBy { it.title.lowercase() })
             LibTab.ARTISTS -> LazyColumn(state = artists, contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(lib.artists, key = { it.name }) { a ->
-                    LibRow(a.name, "Artist · ${plural(a.tracks.size, "song")}", { Cover(a.cover.rel, Modifier.size(56.dp), CircleShape, Icons.Rounded.Person) }) { app.openArtist(a.name) }
+                    LibRow(a.name, "Artist · ${plural(a.tracks.size, "song")}", { com.xo.axdio.ui.components.ArtistCover(a, Modifier.size(56.dp)) }) { app.openArtist(a.name) }
                 }
             }
         }

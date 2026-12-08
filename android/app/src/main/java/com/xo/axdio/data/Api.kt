@@ -97,6 +97,11 @@ class Api(private val prefs: Prefs) {
         extCovers[rel]?.let { artUrl(it) + if (size != null && it.startsWith("/api/sources/")) "&px=$size" else "" }
             ?: url("/api/cover?path=" + Uri.encode(rel) + if (size != null) "&s=$size" else "")
 
+    /** An artist's own picture (newer servers name one in the library for artists that have it), else their first album's cover. */
+    fun artistCoverUrl(a: Artist, size: Int? = null): String =
+        a.pic?.let { url("/api/artist-picture?name=" + Uri.encode(a.name) + "&v=" + Uri.encode(it) + if (size != null) "&s=$size" else "") }
+            ?: coverUrl(a.cover.rel, size)
+
     /** An artwork address a source gave ("/api/sources/…/art?u=…"), made absolute. */
     fun artUrl(path: String): String = if (path.startsWith("http")) path else url(path)
 

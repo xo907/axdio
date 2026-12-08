@@ -893,7 +893,8 @@ private fun SharedMusic(a: Map<String, Any?>, app: AppState) {
         .clickable(enabled = found) { when { track != null -> app.openAlbum(track); album != null -> app.openAlbum(album); artist != null -> app.openArtist(artist.name) } }
         .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val rel = track?.rel ?: album?.tracks?.firstOrNull()?.rel ?: artist?.let { ar -> lib.tracks.firstOrNull { it.artist.equals(ar.name, true) }?.rel }
-        if (rel != null) Cover(rel, Modifier.size(48.dp), if (k == "artist") CircleShape else RoundedCornerShape(8.dp))
+        if (artist?.pic != null) com.xo.axdio.ui.components.ArtistCover(artist, Modifier.size(48.dp))
+        else if (rel != null) Cover(rel, Modifier.size(48.dp), if (k == "artist") CircleShape else RoundedCornerShape(8.dp))
         else Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Surface3), contentAlignment = Alignment.Center) { Icon(if (k == "artist") Icons.Rounded.Person else Icons.Rounded.MusicNote, null, tint = TextMid) }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
