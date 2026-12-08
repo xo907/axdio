@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.48.0
 
 - **Smarter shuffle.** Shuffle no longer plays three songs by the same artist in a row or bunches up an album: each artist's songs, and each album's, are spread out over the whole list. Songs you usually skip in their first 30 seconds come up later than the rest (a full play of a song counts against its skips, so a song you've come back to isn't held back). It's on by default in the web player on the computer and the phone; turn it off under **Settings → Playback → Smarter shuffle** for a plain random order. Your skips stay with your account and nobody else sees them.
 
