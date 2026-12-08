@@ -6413,6 +6413,8 @@ class TestMissingCovers(Base):
         self.settings(covers_online=True, require_login=False)
         self.made = []
         server._found["data"] = {}
+        p = unittest.mock.patch.object(server, "_artist_picture_online", lambda name: (None, None))   # never online in tests
+        p.start(); self.addCleanup(p.stop)
 
     def tearDown(self):
         for f in self.made: Path(f).unlink(missing_ok=True)
@@ -6538,3 +6540,102 @@ class TestMissingCovers(Base):
             self.assertIn("600x600bb", got[-1])
             self.assertEqual(server._cover_lookup(server.cover_key({"artist": "Nobody", "album": "Nothing"}), "Nobody", "Nothing"), (None, None))
         self.assertIsNone(server.cover_key({"artist": "Unknown Artist", "album": "X"}))
+
+
+class TestArtistPictures(Base):
+    """Artists get a picture of themselves from their folder, else from Deezer, in the web apps and Subsonic apps."""
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.jpg = TMP / "artist-src.jpg"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=green:s=64x64", "-frames:v", "1", str(cls.jpg)], check=True)
+
+    def setUp(self):
+        super().setUp()
+        self.settings(covers_online=True, require_login=False)
+        self.made = []
+        server._found["data"] = {}
+        server._apics["data"] = {}
+
+    def tearDown(self):
+        for f in self.made: Path(f).unlink(missing_ok=True)
+        server._found["data"] = {}
+        server._apics["data"] = {}
+        server.ARTIST_PICS_FILE.unlink(missing_ok=True)
+        server.FOUND_COVERS_FILE.unlink(missing_ok=True)
+        server.fill_found_covers()
+        server.rebuild_in_memory_tree()
+
+    def put(self, path):
+        shutil.copy(self.jpg, path)
+        self.made.append(Path(path))
+
+    def tree_pic(self, name):
+        return next(a for a in server.cached_prebuilt_tree if a["artist"] == name).get("pic")
+
+    def test_folder_picture(self):
+        self.put(MUSIC / "Other Artist" / "Other Album" / "cover.jpg")       # an album cover isn't the artist's picture
+        self.assertEqual(server.fill_artist_folder_pictures(), 0)
+        self.put(MUSIC / "Test Artist" / "artist.jpg")
+        self.assertEqual(server.fill_artist_folder_pictures(), 1)
+        self.assertEqual(server.fill_artist_folder_pictures(), 0)            # unchanged: nothing to do
+        self.assertTrue(self.tree_pic("Test Artist"))
+        self.assertIsNone(self.tree_pic("Other Artist"))
+        r = self.c.get("/api/artist-picture?name=test%20artist")              # any spelling of the name
+        self.assertEqual((r.status_code, r.mimetype, r.data[:3]), (200, "image/jpeg", b"\xff\xd8\xff")); r.close()
+        r = self.c.get("/api/artist-picture?name=Other%20Artist")
+        self.assertEqual(r.mimetype, "image/svg+xml"); r.close()
+        # Subsonic apps get it as the artist's cover.
+        lib = server.ss_library()
+        arid = next(a for a, ar in lib["artists"].items() if ar["name"] == "Test Artist")
+        other = next(a for a, ar in lib["artists"].items() if ar["name"] == "Other Artist")
+        self.assertEqual(server.ss_artist(arid, lib, {"artists": set()})["coverArt"], arid)
+        self.assertNotEqual(server.ss_artist(other, lib, {"artists": set()})["coverArt"], other)
+        # A picture named after the artist in their folder counts too; gone, it's taken away again.
+        Path(self.made.pop()).unlink()
+        self.assertEqual(server.fill_artist_folder_pictures(), 1)
+        self.assertIsNone(self.tree_pic("Test Artist"))
+        self.put(MUSIC / "Test Artist" / "Test Artist.png")
+        self.assertEqual(server.fill_artist_folder_pictures(), 1)
+        self.assertTrue(self.tree_pic("Test Artist"))
+
+    def test_online_pictures(self):
+        calls = []
+        def online(name):
+            calls.append(name)
+            return (self.jpg.read_bytes(), "deezer") if name == "Other Artist" else (None, None)
+        with unittest.mock.patch.object(server, "_cover_lookup", lambda *a: (None, None)), \
+             unittest.mock.patch.object(server, "_artist_picture_online", online):
+            self.assertTrue(server.find_missing_covers())
+            self.assertEqual(sorted(calls), ["Other Artist", "Test Artist"])
+            self.assertEqual(server.artist_picture("Other Artist")["src"], "deezer")
+            self.assertTrue(self.tree_pic("Other Artist"))
+            # Not found is remembered until a month has passed or the admin asks again.
+            calls.clear()
+            server.find_missing_covers()
+            self.assertEqual(calls, [])
+            server.find_missing_covers(retry=True)
+            self.assertEqual(calls, ["Test Artist"])
+        d = self.admin().get("/api/admin/covers").get_json()["artists"]
+        self.assertEqual((d["artists"], d["folder"], d["online"], d["missing"]), (2, 0, 1, 1))
+        # A picture in the artist's folder wins over the online one.
+        self.put(MUSIC / "Other Artist" / "folder.jpg")
+        server.fill_artist_folder_pictures()
+        self.assertEqual(server.artist_picture("Other Artist")["src"], "folder")
+
+    def test_deezer_lookup(self):
+        img = self.jpg.read_bytes()
+        hits = [{"name": "Radiohead Tribute", "nb_fan": 9, "picture_xl": "https://img.example/artist/aaa/1000x1000-0.jpg"},
+                {"name": "RADIOHEAD", "nb_fan": 10, "picture_xl": "https://img.example/artist/bbb/1000x1000-0.jpg"},
+                {"name": "Radiohead", "nb_fan": 4000, "picture_xl": "https://img.example/artist/ccc/1000x1000-0.jpg"}]
+        got = []
+        def fetch(url, **kw): got.append(url); return img
+        with unittest.mock.patch.object(server, "http_json", lambda url, **kw: {"data": hits}), \
+             unittest.mock.patch.object(server, "fetch_bytes", fetch):
+            self.assertEqual(server._artist_picture_online("Radiohead"), (img, "deezer"))
+            self.assertEqual(got, ["https://img.example/artist/ccc/500x500-0.jpg"])   # exact name, best known, smaller copy
+            self.assertEqual(server._artist_picture_online("Nobody"), (None, None))
+        blank = [{"name": "Nobody", "picture_xl": "https://img.example/images/artist//1000x1000-0.jpg"}]
+        with unittest.mock.patch.object(server, "http_json", lambda url, **kw: {"data": blank}), \
+             unittest.mock.patch.object(server, "fetch_bytes", fetch):
+            self.assertEqual(server._artist_picture_online("Nobody"), (None, None))   # Deezer's placeholder

@@ -371,6 +371,7 @@ const NOART = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www
 const coverUrl = (rel, size) => {
   rel = rel || '';
   if (rel.startsWith('/api/sources/')) return size ? rel + '&px=' + size : rel;
+  if (rel.startsWith('/api/artist-picture?')) return size ? rel + '&s=' + size : rel;
   if (rel.startsWith('https://')) return rel;
   if (rel.startsWith('@radio:')) return Radio.art(rel.slice(7));
   if (size && rel[0] === '@') { const t = L.byRel.get(rel); if (t && t.ext && t.item && t.item.cover) return coverUrl(t.item.cover, size); }
@@ -489,6 +490,8 @@ function buildLibrary(raw) {
       const ar = { id: artists.length, key, name, albumIds: [], trackIds: [], featIds: [], compIds: new Set(), rel: new Map(), cover: '', s: '', mtime: 0 };
       artists.push(ar); artistByKey.set(key, ar); votes.set(key, new Map());
     }
+    // A picture of the artist themselves (see ARTIST PICTURES in server.py) instead of one of their album covers.
+    if (a.pic && !artistByKey.get(key).pic) artistByKey.get(key).pic = '/api/artist-picture?name=' + encodeURIComponent(name) + '&v=' + encodeURIComponent(a.pic);
     for (const al of (a.albums || [])) {
       const tr = (al && al.tracks) || [];
       if (!tr.length) continue;
@@ -570,7 +573,7 @@ function buildLibrary(raw) {
       const al = albums[id];
       if (!best || (al.hc && !best.hc) || (al.hc === best.hc && al.trackIds.length > best.trackIds.length)) best = al;
     }
-    ar.cover = best ? best.cover : (ar.trackIds.length ? tracks[ar.trackIds[0]].rel : '');
+    ar.cover = ar.pic || (best ? best.cover : (ar.trackIds.length ? tracks[ar.trackIds[0]].rel : ''));
     ar.s = norm(ar.name);
   }
   for (const al of albums) al.s = norm(al.title + ' ' + (al.artistId >= 0 ? artists[al.artistId].name : 'various artists'));

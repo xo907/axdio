@@ -1705,7 +1705,7 @@ function pageMetadata(el) {
     <section class="card" id="tf-res" hidden><div class="card-h"><h2>Changes</h2><button class="btn ghost sm" id="tf-undo-all">Undo all</button></div>
       <div class="card-b flush"><div class="table-wrap"><table><thead><tr><th>Song</th><th>Before</th><th>After</th><th></th></tr></thead><tbody id="tf-body"></tbody></table></div></div></section>
     <section class="card" id="cv-card"><div class="card-h"><h2>Cover art</h2><span class="badge" id="cv-badge">Idle</span></div>
-      <p class="desc">Songs without a picture in their file use the cover picture in their folder (cover.jpg, folder.png and the like), else a cover found online for their album: on MusicBrainz's Cover Art Archive, then iTunes and Deezer. Music files aren't changed. New albums are looked up after each scan; albums nothing was found for are tried again after a month, or now with the button.</p>
+      <p class="desc">Songs without a picture in their file use the cover picture in their folder (cover.jpg, folder.png and the like), else a cover found online for their album: on MusicBrainz's Cover Art Archive, then iTunes and Deezer. Artists get a picture of themselves from their folder (artist.jpg and the like), else from Deezer. Music files aren't changed. New albums and artists are looked up after each scan; ones nothing was found for are tried again after a month, or now with the button.</p>
       <div class="card-b"><dl class="kv" id="cv-kv"><dt>Songs</dt><dd>Loading…</dd></dl>
         <div class="row wrap" style="margin-top:14px"><button class="btn primary" id="cv-start">Find missing covers</button><span class="muted" id="cv-progress" style="font-size:13px"></span></div>
         <div class="progress" id="cv-prog" hidden><i id="cv-bar"></i></div></div>
@@ -1745,6 +1745,7 @@ function pageMetadata(el) {
       <dt>Picture in the folder</dt><dd>${nf(d.folder)}</dd>
       <dt>Found online</dt><dd>${nf(d.online)}${srcs ? ` <span class="muted">(${srcs})</span>` : ''}</dd>
       <dt>Still without a cover</dt><dd>${plural(d.missing, 'song')}${d.missing_groups ? ` <span class="muted">· ${plural(d.missing_groups, 'album or single', 'albums or singles')}</span>` : ''}</dd>
+      ${d.artists && d.artists.artists ? `<dt>Artist pictures</dt><dd>${nf(d.artists.folder + d.artists.online)} of ${plural(d.artists.artists, 'artist')}${d.artists.folder || d.artists.online ? ` <span class="muted">(${[d.artists.folder ? `${nf(d.artists.folder)} from their folders` : '', d.artists.online ? `${nf(d.artists.online)} from Deezer` : ''].filter(Boolean).join(' · ')})</span>` : ''}</dd>` : ''}
       ${d.online_on ? '' : '<dt>Looking online</dt><dd>Off · <a class="link" href="#/maintenance">Settings</a></dd>'}`;
     $('#cv-prog').hidden = !busy;
     $('#cv-bar').style.width = (d.job.total ? Math.round(100 * d.job.done / d.job.total) : 0) + '%';

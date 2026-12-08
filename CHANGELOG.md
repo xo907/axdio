@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Artists have their own picture.** Artist pages, the artist circles in Your Library, search and Now Playing's About the artist used to show one of the artist's album covers. Now they show a picture of the artist: a picture in the artist's folder (artist.jpg, or folder.jpg or one named after the artist in the folder that holds their albums), else the artist's picture on Deezer. Subsonic apps get it too. New artists are looked up after each scan, and **Find missing covers** on the admin panel's Cover art card, which now counts artist pictures as well, asks again for the ones not found. Only the artist's name is sent, and **Find missing covers online** under Library turns it off. Artists without a picture keep showing an album cover.
+
 ## 2.47.0
 
 - **Covers for songs that had none.** Songs without a picture inside the file now use the cover picture in their album's folder (cover.jpg, folder.png, front.webp, Windows Media Player's AlbumArt files, a picture named after the album, or the only picture in a folder of one album). When there's none, Axdio looks the album up online, on MusicBrainz's Cover Art Archive first, then iTunes and Deezer (songs without an album are looked up by title), and shows the cover it finds everywhere: in the player, on the phone, in the Android app and in Subsonic apps. New albums are looked up after each scan; albums nothing was found for are tried again after a month. Your music files are never changed. Only artist, album and song names are sent; turn it off under **Library → Find missing covers online**.
