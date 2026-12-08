@@ -20,7 +20,7 @@ const {
   albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX,
   PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, PlIO, pushLibrary, pushPrefs,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, PlIO, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
@@ -257,7 +257,7 @@ function trackRow(t, i, o = {}) {
   const lead = o.num ? `<div class="num"><span class="num-n">${i + 1}</span>${EQB}</div>` : o.noArt ? '' : `<div class="row-art">${img(coverUrl(t.rel, 96))}${EQB}</div>`;
   const tail = o.tail != null ? o.tail : t.ext ? srcRowTail(t)
     : `<button class="row-act${liked ? ' liked' : ''}" data-act="like" data-t="${t.id}" aria-label="${liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}">${ic(liked ? 'heart-f' : 'heart', 'md')}</button><button class="row-act" data-act="more" data-t="${t.id}" aria-label="More options for ${esc(t.title)}">${ic('more-v', 'md')}</button>`;
-  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
+  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}${Hidden.has(t.id) ? ' hid' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
 }
 function srcRowTail(t) {
   const lk = Src.liked(t);
@@ -1787,7 +1787,7 @@ const thenNav = fn => () => afterLayers(fn);
 function trackSheet(t, o = {}) {
   if (t.radio) { stationSheet(t.radio.id); return; }
   if (t.ext) { srcTrackSheet(t, o); return; }
-  const liked = U.likedSet.has(t.rel), dl = Off.state(t.rel);
+  const liked = U.likedSet.has(t.rel), dl = Off.state(t.rel), hidden = Hidden.has(t.id);
   const acts = (window.AX.Plugins ? window.AX.Plugins.trackActions([t.id]) : []).map(a => Object.assign(a, { icon: /^[a-z0-9-]+$/.test(a.icon) ? a.icon : 'spark' }));
   const al = albumOf(t), ar = artistOf(t);
   const html = sheetHead(img(coverUrl(t.rel, 96)), t.title, t.artist) + '<div class="sheet-body">'
@@ -1797,6 +1797,7 @@ function trackSheet(t, o = {}) {
     + si('queue', 'queue', 'Add to queue')
     + si('next', 'next', 'Play next')
     + si('dl', dl === 'done' ? 'dl-f' : 'dl', dl === 'done' ? 'Remove download' : dl === 'busy' ? 'Cancel download' : 'Download', { on: dl === 'done' })
+    + si('hide', 'block', hidden ? 'Unhide song' : 'Hide song')
     + si('radio', 'radio', 'Go to song radio')
     + si('album', 'album', 'View album')
     + si('artist', 'person', 'View artist')
@@ -1817,6 +1818,7 @@ function trackSheet(t, o = {}) {
     lyrsync: (b, close) => close().then(() => lyricSyncSheet(t)),
     queue: (b, close) => { close(); addToQueue([t.id]); },
     next: (b, close) => { close(); addToQueue([t.id], true); },
+    hide: (b, close) => { close(); Hidden.toggle([t.id], !hidden); },
     dl: (b, close) => { close(); if (dl === 'done') { Off.remove([t.rel]); toast('Removed from downloads'); } else if (dl === 'busy') Off.cancel([t.rel]); else { Off.enqueue([t.rel]); toast('Downloading'); } },
     radio: thenNav(() => openPage('mix', { id: 'radio:' + t.rel })),
     album: thenNav(() => openPage('album', { id: al.id })),

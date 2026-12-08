@@ -644,7 +644,7 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
   relatedArtists(ar, 10).forEach(r => take(r.trackIds, 5));
   if (pool.length < n) topArtists(8).forEach(r => take(r.trackIds, 3));
   while (pool.length < n * 1.5 && L.tracks.length > n * 2) pool.push(Math.floor(rand() * L.tracks.length));
-  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].book);
+  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].book && !Hidden.has(id));
   return [seedId, ...out].slice(0, n);
 }
 
@@ -1697,6 +1697,39 @@ const PlFolders = {
   setOpen(id, on) { const s = new Set(LS.get(this.OPEN, []) || []); if (on) s.add(id); else s.delete(id); LS.set(this.OPEN, [...s].filter(x => this.get(x))); },
   ids(id) { return uniq(this.members(this.get(id)).flatMap(ck => { const it = itFromKey(ck); return it ? itemIds(it.k, it.id) : []; })); },
 };
+/* Hidden songs: songs a listener doesn't want to hear. They stay in their albums and playlists (dimmed there), but
+   the player skips them when it moves on through a list, shuffle, radio, mixes and autoplay; picking one by hand
+   still plays it. Kept with the account's settings (preferences.hidden, song paths) so every device skips them;
+   signed out, they stay on this device. Nobody else sees the list. */
+const Hidden = {
+  MAX: 5000, LOCAL: 'axdio_hidden', _raw: null, _set: new Set(),
+  list() {
+    const raw = U.token ? U.prefs && U.prefs.hidden : LS.get(this.LOCAL, []);
+    return Array.isArray(raw) ? raw.filter(r => typeof r === 'string') : [];
+  },
+  rels() { const raw = U.token ? U.prefs && U.prefs.hidden : LS.get(this.LOCAL, []); if (raw !== this._raw) { this._raw = raw; this._set = new Set(this.list()); } return this._set; },
+  has(id) { const t = L.tracks[id]; return !!t && this.rels().has(t.rel); },
+  any(ids) { return (ids || []).some(id => this.has(id)); },
+  count() { return this.rels().size; },
+  // Hides (on) or unhides the songs; returns how many changed.
+  set(ids, on) {
+    const cur = this.list(), have = new Set(cur);
+    const rels = uniq((ids || []).map(id => L.tracks[id]).filter(t => t && !t.radio).map(t => t.rel)).filter(r => have.has(r) !== on);
+    if (!rels.length) return 0;
+    let list = on ? cur.concat(rels) : cur.filter(r => !rels.includes(r));
+    if (list.length > this.MAX) list = list.slice(-this.MAX);
+    if (U.token) { U.prefs.hidden = list; pushPrefs(); } else LS.set(this.LOCAL, list);
+    UI.dirty(['library', 'home', 'playlist', 'album', 'artist', 'liked', 'search', 'mix', 'cpl', 'spl', 'genre', 'decade', 'folder', 'history'], true);
+    UI.queue();
+    return rels.length;
+  },
+  // Hide or unhide with a toast that offers Undo.
+  toggle(ids, on) {
+    const n = this.set(ids, on); if (!n) return;
+    const one = n === 1 && L.tracks[ids[0]] ? `"${L.tracks[ids[0]].title}"` : count(n, 'song');
+    UI.toast(on ? `${one} won't play unless you pick ${n === 1 ? 'it' : 'them'}` : `${one} will play again`, { action: 'Undo', onAction: () => this.set(ids, !on) });
+  },
+};
 /* Playlist import and export. Import: a playlist file from another app (M3U/M3U8, CSV such as a Spotify export,
    XSPF, or lines of "Artist - Title") goes to the server, which says which library song each line is; the player
    shows what was found and saves it as a normal playlist. Export: any list of songs as M3U8 or CSV. */
@@ -2415,6 +2448,12 @@ function applyVolume() {
 function setVolume(v) { if (Remote.on) { Remote.setVolume(v); return; } S.volume = clamp(v, 0, 1); if (S.volume > 0) S.muted = false; applyVolume(); saveSSoon(); UI.volume(); }
 function toggleMute() { if (Remote.on) { Remote.cmd('mute', { on: !mutedNow() }); return; } S.muted = !S.muted; if (!S.muted && S.volume < .02) S.volume = .5; applyVolume(); saveSSoon(); UI.volume(); }
 
+// The first place in the playing order, from p on, whose song isn't hidden (P.order.length when there's none).
+function skipHidden(p) {
+  if (!P.ctx || P.ctx.book || !Hidden.count()) return p;
+  while (p < P.order.length && Hidden.has(P.ctx.ids[P.order[p]])) p++;
+  return p;
+}
 function buildOrder(len, start, inOrder) {
   const idx = Array.from({ length: len }, (_, i) => i);
   if (!P.shuffle || inOrder) return { order: idx, pos: clamp(start, 0, len - 1) };
@@ -2432,6 +2471,11 @@ function playCtx(ctx, start = -1, opts = {}) {
   if (book && start < 0) start = Book.startIndex(ctx.ids);
   const o = buildOrder(ctx.ids.length, start < 0 && !P.shuffle ? 0 : start, book);
   P.order = o.order; P.pos = o.pos; P.fromQueue = false;
+  if (start < 0 && !book) {
+    const p = skipHidden(P.pos);
+    if (p >= P.order.length) { UI.toast('Every song here is hidden'); return; }
+    P.pos = p;
+  }
   load(P.ctx.ids[P.order[P.pos]], true);
   if (ctx.recent) touchRecent(ctx.recent);
   UI.queue();
@@ -2521,7 +2565,7 @@ function pause() { if (Remote.on) { if (Remote.playing()) Remote.cmd('pause'); r
 function togglePlay() { haptic(); if (PartyHook.h && PartyHook.h.toggle()) return; if (Remote.on) { Remote.cmd(Remote.playing() ? 'pause' : 'play'); return; } if (audio.paused || P.pending) play(); else pause(); }
 function shuffleAll() {
   if (!L.tracks.length) return;
-  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext && !t.radio && !t.book).map(t => t.id)), -1, { shuffle: true });
+  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext && !t.radio && !t.book && !Hidden.has(t.id)).map(t => t.id)), -1, { shuffle: true });
   UI.toast('Shuffling your whole library');
 }
 function next(auto = false, fromError = false) {
@@ -2533,8 +2577,13 @@ function next(auto = false, fromError = false) {
   if (!P.ctx) return;
   let np = P.pos + (P.fromQueue ? 0 : 1);
   if (P.fromQueue) { P.fromQueue = false; np = P.pos + 1; }
+  np = skipHidden(np);
   if (np >= P.order.length) {
-    if (P.repeat === 1 || P.ctx.type === 'radio') { if (P.shuffle) P.order = shuffled(P.order); np = 0; }
+    if (P.repeat === 1 || P.ctx.type === 'radio') {
+      if (P.shuffle) P.order = shuffled(P.order);
+      np = skipHidden(0);
+      if (np >= P.order.length) { pause(); UI.toast('Every song here is hidden'); return; }
+    }
     else if (S.autoplay && P.cur != null && !P.ctx.book && !Book.is(curTrack())) { startAutoplay(); return; }
     else { pause(); if (!Book.is(curTrack())) audio.currentTime = 0; UI.toast(`End of ${P.ctx.name}`); return; }
   }
@@ -2602,7 +2651,7 @@ function addToQueue(ids, playNext) {
 function upcoming(n) {
   const out = [];
   if (!P.ctx) return out;
-  for (let p = P.pos + 1; p < P.order.length && out.length < n; p++) out.push({ id: P.ctx.ids[P.order[p]], pos: p });
+  for (let p = skipHidden(P.pos + 1); p < P.order.length && out.length < n; p = skipHidden(p + 1)) out.push({ id: P.ctx.ids[P.order[p]], pos: p });
   return out;
 }
 function queueJump(i) { const id = P.queue.splice(0, i + 1).pop(); if (id == null) return; P.fromQueue = true; load(id, true); UI.queue(); }
@@ -2625,9 +2674,10 @@ function peekNext() {
   if (P.repeat === 2) return null;
   if (P.queue.length) return P.queue[0];
   if (!P.ctx) return null;
-  const np = P.pos + 1;
+  const np = skipHidden(P.pos + 1);
   if (np < P.order.length) return P.ctx.ids[P.order[np]];
-  if (P.repeat === 1 && !P.shuffle) return P.ctx.ids[P.order[0]];
+  const p0 = skipHidden(0);
+  if (P.repeat === 1 && !P.shuffle && p0 < P.order.length) return P.ctx.ids[P.order[p0]];
   return null;
 }
 function dropPrepared() {
@@ -4717,7 +4767,7 @@ window.AX = {
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, pushLibrary, pushPrefs, Collab, Live,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, Hidden, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,

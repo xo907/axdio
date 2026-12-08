@@ -16,7 +16,7 @@ const {
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, PlIO,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, PlIO,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
@@ -1079,9 +1079,9 @@ function tableShell(ctx, o = {}) {
 }
 function trRow(t, i, o = {}) {
   const liked = U.likedSet.has(t.rel) || Src.liked(t), off = !navigator.onLine && !Off.set.has(t.rel);
-  return `<div class="tr trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}" data-t="${t.id}" data-i="${i}" draggable="true">`
+  return `<div class="tr trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}${Hidden.has(t.id) ? ' hid' : ''}" data-t="${t.id}" data-i="${i}" draggable="true">`
     + `<div class="c-num"><span class="n">${o.trackNo ? (t.no || i + 1) : i + 1}</span>${EQB}<button class="c-play" data-act="row-play" tabindex="-1" aria-label="Play ${esc(t.title)}">${ic(P.cur === t.id && isPlaying() ? 'pause' : 'play')}</button></div>`
-    + `<div class="c-title">${o.noArt ? '' : `<div class="art">${img(coverUrl(t.rel, 96))}</div>`}<div class="flex1"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span class="who">${credits(t)}</span></div></div></div>`
+    + `<div class="c-title">${o.noArt ? '' : `<div class="art">${img(coverUrl(t.rel, 96))}</div>`}<div class="flex1"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span class="who">${credits(t)}</span></div></div></div>`
     + (o.noAlbum ? '' : `<div class="c-album"><a class="lnk" data-act="go" data-view="album" data-id="${t.albumId}">${esc(albumOf(t).title)}</a></div>`)
     + `<div class="c-end">${o.by ? o.by(t) : ''}${o.add ? `<button class="row-add" data-act="pl-add-one" data-t="${t.id}" data-tip="Add to this playlist">${ic('add')}</button>` : ''}${Src.on() ? `<span class="get-slot">${t.ext ? srcRowGet(t) : ''}</span>` : ''}<button class="row-like${liked ? ' liked' : ''}" data-act="like" data-t="${t.id}" data-tip="${liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}">${ic(liked ? 'heart-f' : 'heart')}</button>${o.plays ? `<span class="plays">${U.plays.get(t.rel) ? nf(U.plays.get(t.rel)) : ''}</span>` : ''}<button class="row-more" data-act="row-more" data-tip="More options for ${esc(t.title)}">${ic('more-h')}</button></div></div>`;
 }
@@ -1746,7 +1746,7 @@ function trackMenu(ids, o = {}) {
   if (!ids.length) return [];
   if (ids.some(id => L.tracks[id].ext)) return srcTrackMenu(ids, o);
   const t = ids.length === 1 ? L.tracks[ids[0]] : null;
-  const allLiked = ids.every(id => U.likedSet.has(L.tracks[id].rel));
+  const allLiked = ids.every(id => U.likedSet.has(L.tracks[id].rel)), allHidden = ids.every(id => Hidden.has(id));
   const arts = t ? creditParts(t).filter(p => p.artist).map(p => p.artist) : [];
   return [
     ids.length > 1 ? { head: count(ids.length, 'song') + ' selected' } : null,
@@ -1758,6 +1758,7 @@ function trackMenu(ids, o = {}) {
     { label: 'Add to queue', icon: 'queue', act: () => addToQueue(ids) },
     { label: 'Play next', icon: 'next', act: () => addToQueue(ids, true) },
     dlItem(ids, t ? t.title : count(ids.length, 'song')),
+    { label: allHidden ? (t ? 'Unhide song' : 'Unhide these songs') : (t ? 'Hide song' : 'Hide these songs'), icon: 'block', act: () => Hidden.toggle(ids, !allHidden) },
     { sep: true },
     t ? { label: 'Go to song radio', icon: 'radio', act: () => go('mix', { id: 'radio:' + t.rel }) } : null,
     t && arts.length > 1 ? { label: 'Go to artist', icon: 'person', sub: arts.map(a => ({ label: a.name, icon: 'person', act: () => goArtist(a.id) })) } : null,

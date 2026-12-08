@@ -479,6 +479,26 @@ class TestSubsonic(Base):
         self.assertTrue(s.data.startswith(b"fLaC"))
         s.close()
 
+    def test_hidden_songs_left_out(self):
+        h = {"X-Auth-Token": self.tok}
+        songs = self.call("search3", query="", songCount=50).get_json()["subsonic-response"]["searchResult3"]["song"]
+        hid = next(s for s in songs if s["title"] == "Opening")
+        r = self.c.post("/api/user/profile", json={"preferences": {"hidden": [hid["path"], hid["path"], 5, "", "x" * 2000]}}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.c.get("/api/user/sync", headers=h).get_json()["preferences"]["hidden"], [hid["path"]])
+        for _ in range(3):
+            rnd = self.call("getRandomSongs", size=50).get_json()["subsonic-response"]["randomSongs"]["song"]
+            self.assertEqual(len(rnd), len(songs) - 1)
+            self.assertNotIn(hid["id"], [s["id"] for s in rnd])
+            other = next(s for s in songs if s["id"] != hid["id"])
+            sim = self.call("getSimilarSongs2", id=other["id"]).get_json()["subsonic-response"]["similarSongs2"]["song"]
+            self.assertNotIn(hid["id"], [s["id"] for s in sim])
+        d = self.c.get("/api/discover?n=30", headers=h)
+        if d.status_code == 200: self.assertNotIn(hid["path"], json.dumps(d.get_json()))
+        self.c.post("/api/user/profile", json={"preferences": {"hidden": "nope"}}, headers=h)
+        self.assertEqual(server.users_data["sub"]["preferences"]["hidden"], [])
+        self.assertEqual(len(self.call("getRandomSongs", size=50).get_json()["subsonic-response"]["randomSongs"]["song"]), len(songs))
+
     def test_xml(self):
         import xml.etree.ElementTree as ET
         q = {"u": "sub", "p": self.pw, "v": "1.16.1", "c": "test"}

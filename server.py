@@ -2254,6 +2254,7 @@ def user_profile_endpoint():
             if "preferences" in data and isinstance(data["preferences"], dict):
                 prefs = dict(data["preferences"])
                 if "pl_folders" in prefs: prefs["pl_folders"] = clean_pl_folders(prefs["pl_folders"])
+                if "hidden" in prefs: prefs["hidden"] = clean_hidden(prefs["hidden"])
                 u.setdefault("preferences", {}).update(prefs)
             save_users(username)
             return jsonify({"success": True, "display_name": u.get("display_name"), "preferences": u.get("preferences")})
@@ -7430,6 +7431,14 @@ def _need(name):
     if v in (None, ""): raise SSError(10, f"Required parameter is missing: {name}")
     return v
 
+HIDDEN_MAX = 5000
+
+def clean_hidden(v):
+    """A listener's hidden songs (preferences.hidden): song paths the players skip when playing lists, shuffle,
+    radio and mixes, and Subsonic apps leave out of random and similar songs. Only the listener sees the list."""
+    if not isinstance(v, list): return []
+    return list(dict.fromkeys(r for r in v if isinstance(r, str) and 0 < len(r) <= 1024))[:HIDDEN_MAX]
+
 def ss_user_ctx(username):
     with users_lock:
         rec = users_data.get(username) or {}
@@ -7439,6 +7448,7 @@ def ss_user_ctx(username):
                 "plays": {h.get("rel_path"): h.get("count", 1) for h in rec.get("history", [])},
                 "albums": set(star.get("albums", [])), "artists": set(star.get("artists", [])),
                 "admin": bool(rec.get("is_admin")),
+                "hidden": set(clean_hidden((rec.get("preferences") or {}).get("hidden"))),
                 "marks": {r: e.get("pos", 0) for r, e in (rec.get("book_progress") or {}).items() if e.get("pos") and not e.get("done")}}
 
 def ss_song(sid, lib, ctx):
@@ -7753,7 +7763,8 @@ def ss_similar(user):
     count = _pint("count", 50, 1, 500)
     out, seen = [], set(seed)
     for s in pool:
-        if s not in seen: seen.add(s); out.append(ss_song(s, lib, ctx))
+        if s in seen or lib["songs"][s]["t"]["rel_path"] in ctx["hidden"]: continue
+        seen.add(s); out.append(ss_song(s, lib, ctx))
         if len(out) >= count: break
     key = "similarSongs2" if _method().endswith("2") else "similarSongs"
     return ss_response({key: {"song": out}})
@@ -7808,7 +7819,8 @@ def ss_album_list(user):
 @ss("getRandomSongs")
 def ss_random_songs(user):
     lib = ss_library(); ctx = ss_user_ctx(user)
-    ids = random.sample(list(lib["songs"]), min(len(lib["songs"]), _pint("size", 10, 1, 500)))
+    ids = [s for s in lib["songs"] if lib["songs"][s]["t"]["rel_path"] not in ctx["hidden"]]
+    ids = random.sample(ids, min(len(ids), _pint("size", 10, 1, 500)))
     return ss_response({"randomSongs": {"song": [ss_song(s, lib, ctx) for s in ids]}})
 
 @ss("getSongsByGenre")
@@ -17493,6 +17505,7 @@ def api_discover():
         names = {f: user_card(f)["display_name"] for f in friends}
         likes = [x for x in rec.get("liked_songs") or [] if isinstance(x, str)]
         known = {h.get("rel_path") for h in rec.get("history") or []} | set(likes)
+        known |= set(clean_hidden((rec.get("preferences") or {}).get("hidden")))     # hidden songs never come up
     every, lib = _discover_songs()
     fav = Counter()
     for r in likes:

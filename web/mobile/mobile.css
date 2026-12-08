@@ -251,6 +251,7 @@ a { color: inherit; }
 .trk.playing .row-art::after { content: ''; position: absolute; inset: 0; background: rgba(0,0,0,.5); }
 .trk.playing .row-art .eqb { z-index: 1; }
 .trk.off { opacity: .4; }
+.trk.hid .meta .t, .trk.hid .row-art { opacity: .45; }
 .pinned { color: var(--accent); }
 .pinned .i { width: 13px; height: 13px; }
 .badge-dl { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--accent); color: #000; flex-shrink: 0; }
