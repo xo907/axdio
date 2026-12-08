@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.48.0"
+AXDIO_VERSION = "2.48.1"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -14885,11 +14885,20 @@ def _registry_versions():
         host, _, repo = UPDATE_IMAGE.partition("/")
         token = json.loads(urllib.request.urlopen(urllib.request.Request(
             f"https://{host}/token?scope=repository:{repo}:pull", headers={"User-Agent": f"Axdio/{AXDIO_VERSION}"}), timeout=15).read())
-        url = f"https://{host}/v2/{repo}/tags/list"
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token.get('token', '')}", "User-Agent": f"Axdio/{AXDIO_VERSION}"})
+        url = f"https://{host}/v2/{repo}/tags/list?n=1000"
+        headers = {"Authorization": f"Bearer {token.get('token', '')}", "User-Agent": f"Axdio/{AXDIO_VERSION}"}
     else:
-        req = urllib.request.Request(url, headers={"User-Agent": f"Axdio/{AXDIO_VERSION}"})
-    tags = json.loads(urllib.request.urlopen(req, timeout=15).read()).get("tags") or []
+        headers = {"User-Agent": f"Axdio/{AXDIO_VERSION}"}
+    # The registry hands out tags a page at a time (ghcr: 100 unless asked for more) and points to the next page in
+    # a Link header; reading only the first page hid every version past the 100th tag.
+    tags, seen_urls = [], set()
+    while url and url not in seen_urls and len(seen_urls) < 50:
+        seen_urls.add(url)
+        resp = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15)
+        tags += json.loads(resp.read()).get("tags") or []
+        nxt = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', resp.headers.get("Link") or "")
+        url = urllib.parse.urljoin(url, nxt.group(1)) if nxt else None
+        if url: url = re.sub(r"([?&])n=0(?=&|$)", r"\1n=1000", url)
     return sorted({t for t in tags if re.fullmatch(r"\d+\.\d+\.\d+", t)}, key=_vtuple)
 
 

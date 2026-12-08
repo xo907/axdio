@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.48.1
+
+- **Fixed:** the **Updates** page stopped seeing new versions after 2.46.0 and said "Up to date". The image registry lists versions 100 at a time, and Axdio only read the first 100; it now reads them all. Servers on 2.46.0 to 2.48.0 need one update by hand (`docker compose pull && docker compose up -d`); after that the Updates page finds new versions again.
+
 ## 2.48.0
 
 - **Smarter shuffle.** Shuffle no longer plays three songs by the same artist in a row or bunches up an album: each artist's songs, and each album's, are spread out over the whole list. Songs you usually skip in their first 30 seconds come up later than the rest (a full play of a song counts against its skips, so a song you've come back to isn't held back). It's on by default in the web player on the computer and the phone; turn it off under **Settings → Playback → Smarter shuffle** for a plain random order. Your skips stay with your account and nobody else sees them.
