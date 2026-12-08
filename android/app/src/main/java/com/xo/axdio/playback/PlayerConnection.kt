@@ -201,8 +201,14 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         orderIdx = idx
     }
 
-    fun play(tracks: List<Track>, start: Int = 0, shuffle: Boolean = false) {
-        if (tracks.isEmpty()) return
+    fun play(tracks0: List<Track>, start0: Int = 0, shuffle: Boolean = false) {
+        if (tracks0.isEmpty()) return
+        // Hidden songs ("Hide song") stay out of the list; the song the list starts on still plays (picked by hand),
+        // unless shuffle picks the start. A list of only hidden songs plays as it is.
+        val hidden = com.xo.axdio.AxdioApp.instance.repo.user.value.hidden
+        val keep = if (shuffle && start0 == 0) null else tracks0.getOrNull(start0)
+        val tracks = if (hidden.isEmpty()) tracks0 else tracks0.filter { it === keep || it.rel !in hidden }.ifEmpty { tracks0 }
+        val start = if (tracks === tracks0) start0 else keep?.let { k -> tracks.indexOfFirst { it === k } }?.coerceAtLeast(0) ?: 0
         if (shown != null) { playThere(tracks, start, shuffle); return }
         val c = controller ?: return
         holdUntil = System.currentTimeMillis() + 5_000
