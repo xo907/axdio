@@ -557,7 +557,7 @@ const AXradio = id => window.AX.radioIds(id, 10).slice(1);
 const LIKED = { sort: 'recent' };
 VIEWS.liked = el => {
   if (!L.ready) { el.innerHTML = loading(); return; }
-  const all = likedAll();
+  const all = window.AX.likedAll();
   if (LIKED.sort === 'title') all.sort((a, b) => collator.compare(a.title, b.title));
   if (LIKED.sort === 'artist') all.sort((a, b) => collator.compare(a.artist, b.artist));
   if (LIKED.sort === 'album') all.sort((a, b) => collator.compare(albumOf(a).title, albumOf(b).title));

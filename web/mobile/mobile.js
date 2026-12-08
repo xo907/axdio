@@ -897,7 +897,7 @@ function radioSheet(id) {
 }
 VIEWS.liked = pg => {
   const st = pg.state || (pg.state = { q: '', sort: 'recent' });
-  const all = likedAll();
+  const all = window.AX.likedAll();
   if (st.sort === 'title') all.sort((a, b) => collator.compare(a.title, b.title));
   if (st.sort === 'artist') all.sort((a, b) => collator.compare(a.artist, b.artist));
   if (st.sort === 'album') all.sort((a, b) => collator.compare(albumOf(a).title, albumOf(b).title));
@@ -1937,7 +1937,7 @@ function ctxSheet(k, id) {
     h.save = (b, close) => close().then(() => saveMixAsPlaylist(m));
   } else if (k === 'liked') {
     cover = `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`; title = 'Liked Songs'; sub = count(U.liked.length, 'song');
-    ids = likedAll().filter(t => !t.ext).map(t => t.id);
+    ids = window.AX.likedAll().filter(t => !t.ext).map(t => t.id);
   }
   const s = Off.summary(ids);
   items += si('queue', 'queue', 'Add to queue') + si('pl', 'pl-add', 'Add to playlist')

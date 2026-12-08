@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.48.2
+
+- **Fixed:** **Liked Songs** didn't open (clicking or tapping it did nothing) since 2.47.0, in the web player on computers and phones. It opens again, newest likes first.
+
 ## 2.48.1
 
 - **Fixed:** the **Updates** page stopped seeing new versions after 2.46.0 and said "Up to date". The image registry lists versions 100 at a time, and Axdio only read the first 100; it now reads them all. Servers on 2.46.0 to 2.48.0 need one update by hand (`docker compose pull && docker compose up -d`); after that the Updates page finds new versions again.
