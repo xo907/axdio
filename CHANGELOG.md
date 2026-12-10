@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Release Radar shows what's new to you.** Releases your library doesn't have yet now come first, under **Not in your library**, and the ones you already have sit below under **In your library**, with **Open** (or **Play** for a single) taking you straight to them. Axdio now recognises an album you have in another edition ("Deluxe Edition", "Remastered", " - EP") and a single that's already a song on one of your albums, so they no longer show up as missing. With a music source like the Downloader set up, **Listen** plays a release from the source and **Get it** brings it into your library in one tap; they only pick the release with the same name by the same artist (before, the first search result was opened, which could be something else). Dates read "3 days ago" or "Nov 28", and EPs and compilations are called that.
+- **Admins can turn Release Radar off.** Release Radar looks up the artists it follows on Deezer. The new **Features → Release Radar** switch turns it off, which also hides it from Home and the phone's settings; it's listed under **Privacy: outside connections** in the README.
+
 ## 2.51.0
 
 - **Mood & Vibe Tuner Radio.** Start an instant mood session right from Home (**Late Night**, **High Energy**, **Focus**, **Workout**, **Chill**, **Melancholy**, **Party**, **Feel-Good**) or open the **Vibe Tuner** to dial in custom energy and tempo sliders. Blends matching local tracks (using genre, loudness, duration, and your taste) with enabled external music sources.

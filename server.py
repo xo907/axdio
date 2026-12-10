@@ -5872,6 +5872,8 @@ ADMIN_SCHEMA = [
          "help": "A weekly top 20 of the songs a listener and their friends play most, with how each moved since last week. Only friends who share their listening count."},
         {"key": "feature_capsule", "type": "bool", "label": "Time capsule", "default": True,
          "help": "Shows listeners what they played on this day in earlier years (or a month ago), and favourites they haven't played in a while."},
+        {"key": "feature_radar", "type": "bool", "label": "Release Radar", "default": True,
+         "help": "Shows listeners new albums, EPs and singles from the artists they follow, picked in their music taste or play most, and which of them aren't in the library yet. Those artists' names are looked up on Deezer (one artist at a time, each kept for 12 hours); nothing else is sent."},
         {"key": "feature_achievements", "type": "bool", "label": "Levels and achievements", "default": True,
          "help": "Listeners earn XP and levels from listening, keep a daily streak going and unlock badges (Night Owl, Explorer, Album Purist…). Friends see each other's level, streak and best badges when they share their listening."},
         {"key": "feature_rewind", "type": "bool", "label": "Rewind", "default": True,
@@ -6596,7 +6598,7 @@ def get_public_settings():
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social", "folders")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
                            rewind=rewind_on(), stats=stats_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
-                           ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on())
+                           ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on(), radar=bool(c.get("feature_radar", True)))
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
@@ -6722,6 +6724,8 @@ def admin_v2_gates():
         return jsonify({"error": "Listening parties are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/timecapsule") and not c.get("feature_capsule", True):
         return jsonify({"error": "The time capsule is turned off on this server.", "disabled": True}), 403
+    if p == "/api/release-radar" and not c.get("feature_radar", True):
+        return jsonify({"error": "Release Radar is turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/achievements") and not c.get("feature_achievements", True):
         return jsonify({"error": "Achievements are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/discover") and not c.get("feature_discover", True):
@@ -18628,6 +18632,37 @@ def _radar_fetch_artist(name):
         except Exception: pass
     return rels
 
+_RADAR_TYPES = {"album": "Album", "ep": "EP", "single": "Single", "compile": "Compilation", "compilation": "Compilation"}
+
+def _radar_type(t):
+    """Deezer's record type as people write it ("ep" is an EP, "compile" a compilation)."""
+    t = str(t or "").strip()
+    return _RADAR_TYPES.get(t.lower(), t.capitalize() or "Album")
+
+_radar_index = {"v": None, "n": -1, "albums": {}, "songs": {}}
+
+def _radar_library_index():
+    """({(artist key, album key): rel}, {(artist key, title key): rel}) of the library's own songs (not federated ones),
+    made again when the library changes."""
+    with library_cache_lock:
+        if _radar_index["v"] == library_version and _radar_index["n"] == len(library_cache_data):
+            return _radar_index["albums"], _radar_index["songs"]
+        albums, songs = {}, {}
+        for rel, m in library_cache_data.items():
+            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel): continue
+            ar, aa = m.get("artist"), m.get("album_artist")
+            keys = {_norm(extract_primary_artist(ar, aa))}
+            keys.update(_norm(x) for x in split_artists(ar if isinstance(ar, list) else [ar or ""])[:3])
+            keys.update(_norm(x) for x in split_artists(aa if isinstance(aa, list) else [aa or ""])[:1])
+            keys.discard("")
+            al = _album_base(m.get("album") or "")
+            tk = title_key(m.get("title") or "")[0]
+            for k in keys:
+                if al: albums.setdefault((k, al), rel)
+                if tk: songs.setdefault((k, tk), rel)
+        _radar_index.update(v=library_version, n=len(library_cache_data), albums=albums, songs=songs)
+    return albums, songs
+
 @app.route("/api/release-radar")
 def api_release_radar():
     """Recent releases (last 12 months) from the active profile's followed, favorite taste, and top played artists."""
@@ -18655,14 +18690,10 @@ def api_release_radar():
     if not seeds:
         for a in _taste_library_artists()[:8]: add_seed(a["name"])
 
-    # Index existing library albums so we can mark what's already in the library
-    have = set()
-    with library_cache_lock:
-        for rel, m in library_cache_data.items():
-            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel): continue
-            pa = _norm(extract_primary_artist(m.get("artist"), m.get("album_artist")))
-            al = _norm(m.get("album") or "")
-            if pa and al: have.add((pa, al))
+    # What the library has already: its albums by artist and name (without " - EP" or "(Deluxe Edition)"), and its songs
+    # by artist and title, so a single that's on an album in the library counts as there too. One song of each is kept
+    # so the player can open the album or play the song.
+    albums, songs = _radar_library_index()
 
     releases, seen_r = [], set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -18673,7 +18704,14 @@ def api_release_radar():
                 if rk in seen_r: continue
                 seen_r.add(rk)
                 item = dict(r)
-                item["in_library"] = rk in have
+                item["type"] = _radar_type(r.get("type"))
+                rel = albums.get((rk[0], _album_base(r["title"])))
+                kind = "album" if rel else ""
+                if not rel and item["type"] == "Single":
+                    rel = songs.get((rk[0], title_key(r["title"])[0]))
+                    kind = "song" if rel else ""
+                item["in_library"] = bool(rel)
+                if rel: item["rel"], item["kind"] = rel, kind
                 releases.append(item)
     releases.sort(key=lambda x: (-float(x.get("ts") or 0), x.get("title", "")))
     return jsonify({"releases": releases[:40], "seeds": seeds[:10], "has_external": bool(usable_sources())})

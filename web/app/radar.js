@@ -1,18 +1,54 @@
 /* Axdio Release Radar — web/app/radar.js
-   Tracks recent albums & singles from followed, favorite taste, and top-played artists, with 1-click search/get. */
+   New albums, EPs and singles from the artists a listener follows, picked in their music taste or plays most (the
+   server looks them up on Deezer, see /api/release-radar). Releases the library doesn't have come first, with Listen
+   (the release from a library source) and Get it (the source's plugin brings it into the library); the ones it has
+   open their album or play their song. An admin can turn it off (feature "radar"). */
 (() => {
 'use strict';
 const AX = window.AX; if (!AX) return;
-const { esc, ic, api, L, Src, UI, HOME_CARDS, count } = AX;
+const { esc, ic, api, L, Src, UI, HOME_CARDS, count, feat } = AX;
 
 HOME_CARDS.push(() => {
-  if (!L.ready) return '';
+  if (!L.ready || !feat('radar')) return '';
   return `<button type="button" class="hc" data-radar-open style="--hc1:#0f766e;--hc2:#1e3a8a">
     <div class="hc-ic">${ic('new')}</div>
-    <div class="hc-t"><small>RELEASE RADAR</small><b>New releases for you</b><span>Fresh albums &amp; singles from your artists</span></div>
+    <div class="hc-t"><small>RELEASE RADAR</small><b>New releases for you</b><span>Albums, EPs and singles from your artists</span></div>
     <span class="hc-go">${ic('play', 'sm')}</span>
   </button>`;
 });
+
+// An album name to compare with another: lowercase, no accents, no " - EP" / "(Deluxe Edition)" or punctuation.
+const EDITION = /\s*[([][^)\]]*\b(?:deluxe|remaster(?:ed)?|edition|expanded|anniversary|bonus|explicit|clean)\b[^)\]]*[)\]]/gi;
+const base = s => String(s || '').replace(/\s*[-–]\s*(?:single|ep)\s*$/i, '').replace(EDITION, '')
+  .normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, 'and').replace(/[^\p{L}\p{N}]+/gu, '');
+const when = d => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || '');
+  if (!m) return '';
+  const t = new Date(+m[1], +m[2] - 1, +m[3]);
+  const days = Math.round((Date.now() - t) / 864e5);
+  if (days < 0) return 'Out ' + t.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days} days ago`;
+  return t.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: t.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+};
+
+// The release on the library sources: an album with the same name and artist, or for a single the song. null: none.
+async function onSources(r) {
+  const res = await api('/api/sources/search?q=' + encodeURIComponent(`${r.artist} ${r.title}`.trim()));
+  const want = base(r.title), who = base(r.artist);
+  const byArtist = x => !who || base(x).includes(who);
+  for (const src of res.sources || []) {
+    const al = (src.albums || []).find(a => base(a.title) === want && byArtist(a.artist));
+    if (al) return { kind: 'album', item: al };
+  }
+  if (r.type !== 'Single') return null;
+  for (const src of res.sources || []) {
+    const sg = (src.songs || []).find(x => base(x.title) === want && byArtist((x.artists || []).join(' ')));
+    if (sg) return { kind: 'song', item: sg };
+  }
+  return null;
+}
 
 async function open() {
   const wrap = document.createElement('div');
@@ -22,77 +58,80 @@ async function open() {
       <div><small>RELEASE RADAR</small><b>New releases from your artists</b></div>
       <button class="rd-x" data-rd-close aria-label="Close">${ic('close')}</button>
     </header>
-    <div class="rd-body"><div class="rd-empty">Checking recent releases from your favorite artists…</div></div>
+    <div class="rd-body"><div class="rd-empty">Looking for new releases from your artists…</div></div>
   </div>`;
   const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = e => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   document.body.appendChild(wrap);
+  wrap.querySelector('.rd-card').focus();
 
   const body = wrap.querySelector('.rd-body');
   let releases = [];
+  const getter = () => Src.list.find(s => s.get);
+  const row = (r, i) => `
+    <div class="rd-row">
+      <div class="rd-art">${r.cover ? `<img src="${esc(r.cover)}" alt="" loading="lazy">` : ic('album')}</div>
+      <div class="rd-meta">
+        <b>${esc(r.title)}</b>
+        <span>${esc(r.artist)} · ${esc(r.type || 'Album')}${r.release_date ? ' · ' + esc(when(r.release_date)) : ''}</span>
+      </div>
+      <div class="rd-acts">${r.in_library
+        ? `<button type="button" class="rd-btn" data-rd-open="${i}">${r.kind === 'song' ? 'Play' : 'Open'}</button>`
+        : (Src.on() ? `<button type="button" class="rd-btn" data-rd-listen="${i}">Listen</button>` : '')
+          + (getter() ? `<button type="button" class="rd-btn pri" data-rd-get="${i}">Get it</button>` : '')}</div>
+    </div>`;
   try {
     const d = await api('/api/release-radar');
     releases = d.releases || [];
     if (!releases.length) {
-      body.innerHTML = `<div class="rd-empty">No new releases found from the last year for your artists yet.<br><small>Follow more artists or update your Music Taste to expand your radar.</small></div>`;
+      body.innerHTML = `<div class="rd-empty">No new releases from your artists in the last year.<br><small>Follow artists, or add some to your music taste, to see theirs here.</small></div>`;
     } else {
-      body.innerHTML = `<div class="rd-sub">Tracking ${count((d.seeds || []).length, 'artist')} · ${count(releases.length, 'recent release')}</div>`
-        + `<div class="rd-list">${releases.map((r, i) => `
-          <div class="rd-row">
-            <div class="rd-art">${r.cover ? `<img src="${esc(r.cover)}" alt="" loading="lazy">` : ic('album')}</div>
-            <div class="rd-meta">
-              <b>${esc(r.title)}</b>
-              <span>${esc(r.artist)} · ${esc(r.type || 'Release')}${r.release_date ? ' · ' + esc(r.release_date) : ''}</span>
-            </div>
-            ${r.in_library
-              ? `<button type="button" class="rd-btn ok" data-rd-play="${i}">In library</button>`
-              : `<button type="button" class="rd-btn" data-rd-find="${i}">${d.has_external ? 'Find & Play' : 'Search'}</button>`}
-          </div>`).join('')}</div>`;
+      const fresh = releases.map((r, i) => [r, i]).filter(([r]) => !r.in_library);
+      const have = releases.map((r, i) => [r, i]).filter(([r]) => r.in_library);
+      body.innerHTML = `<div class="rd-sub">From ${count((d.seeds || []).length, 'artist')} you follow, picked or play most · last 12 months</div>`
+        + (fresh.length ? `<h3 class="rd-h">Not in your library</h3><div class="rd-list">${fresh.map(([r, i]) => row(r, i)).join('')}</div>` : '')
+        + (have.length ? `<h3 class="rd-h">In your library</h3><div class="rd-list">${have.map(([r, i]) => row(r, i)).join('')}</div>` : '');
     }
   } catch (e) {
     body.innerHTML = `<div class="rd-empty">${esc(e.message || "Couldn't load Release Radar right now.")}</div>`;
   }
 
+  const busy = (b, label) => { b.disabled = true; b.dataset.was = b.textContent; b.textContent = label; };
+  const free = (b, label) => { b.disabled = false; b.textContent = label || b.dataset.was; };
   wrap.addEventListener('click', async e => {
     if (e.target === wrap || e.target.closest('[data-rd-close]')) { close(); return; }
-    const pb = e.target.closest('[data-rd-play]');
-    if (pb) {
-      const r = releases[+pb.dataset.rdPlay];
-      const al = r && L.albums.find(a => a.title.toLowerCase() === r.title.toLowerCase());
+    const ob = e.target.closest('[data-rd-open]');
+    if (ob) {
+      const r = releases[+ob.dataset.rdOpen];
+      const t = r && L.byRel.get(r.rel);
+      if (!t) { UI.toast("Couldn't find it in the library"); return; }
       close();
-      if (al && UI.openItem) UI.openItem('album', al.id);
+      if (r.kind === 'song') AX.playTrackAlone(t.id);
+      else if (UI.openItem) UI.openItem('album', t.albumId);
       return;
     }
-    const fb = e.target.closest('[data-rd-find]');
-    if (fb) {
-      const r = releases[+fb.dataset.rdFind];
-      if (!r) return;
-      fb.disabled = true; fb.textContent = 'Looking…';
-      try {
-        const q = `${r.artist} ${r.title}`.trim();
-        const res = await api('/api/sources/search?q=' + encodeURIComponent(q));
-        const src = (res.sources || [])[0];
-        const alb = src && (src.albums || [])[0];
-        const sng = src && (src.songs || [])[0];
-        if (alb) {
-          const al = Src.libAlbum(alb) || Src.album(alb);
-          close();
-          if (UI.openItem) UI.openItem('album', al.id);
-          return;
-        }
-        if (sng) {
-          const tr = Src.libSong(sng) || Src.track(sng);
-          close();
-          AX.playTrackAlone(tr.id);
-          return;
-        }
-        fb.disabled = false; fb.textContent = 'Not on sources';
-        UI.toast(`No external source copy found for "${r.title}" yet`);
-      } catch (ex) {
-        fb.disabled = false; fb.textContent = 'Retry';
-        UI.toast(ex.message || 'Search failed');
+    const lb = e.target.closest('[data-rd-listen]'), gb = e.target.closest('[data-rd-get]');
+    const b = lb || gb;
+    if (!b) return;
+    const r = releases[+(lb ? lb.dataset.rdListen : gb.dataset.rdGet)];
+    if (!r) return;
+    busy(b, 'Looking…');
+    try {
+      const hit = await onSources(r);
+      if (!hit) { free(b, 'Not found'); b.disabled = true; UI.toast(`“${r.title}” isn't on your music sources yet`); return; }
+      if (gb) {
+        if (!Src.canGet(hit.item.src)) { free(b); UI.toast(`${Src.name(hit.item.src)} can't add it to the library`); return; }
+        await Src.get(hit.item);
+        free(b, 'Asked'); b.disabled = true;
+        return;
       }
+      close();
+      if (hit.kind === 'album') { const al = Src.libAlbum(hit.item) || Src.album(hit.item); if (UI.openItem) UI.openItem('album', al.id); }
+      else AX.playTrackAlone((Src.libSong(hit.item) || Src.track(hit.item)).id);
+    } catch (ex) {
+      free(b, 'Try again');
+      UI.toast(ex.message || 'Search failed');
     }
   });
 }
@@ -117,9 +156,13 @@ document.head.appendChild(Object.assign(document.createElement('style'), { textC
 .rd-meta b { display: block; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-meta span { display: block; font-size: 12.5px; color: #a1a1aa; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-btn { flex-shrink: 0; padding: 7px 13px; border-radius: 999px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.08); color: #fff; font: 700 12px/1 var(--font, system-ui, sans-serif); cursor: pointer; }
-.rd-btn.ok { background: rgba(30,215,96,.18); border-color: rgba(30,215,96,.45); color: #4ade80; }
+.rd-btn.pri { background: #fff; border-color: #fff; color: #000; }
+.rd-acts { display: flex; gap: 6px; flex-shrink: 0; }
+.rd-h { font-size: 13px; font-weight: 700; color: #e4e4e7; margin: 16px 4px 8px; }
+.rd-h:first-of-type { margin-top: 4px; }
+.rd-card:focus { outline: none; }
 .rd-btn:disabled { opacity: .55; }
-@media (max-width: 560px) { .rd-wrap { padding: 0; } .rd-card { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); } }
+@media (max-width: 560px) { .rd-meta span { white-space: normal; } .rd-wrap { padding: 0; } .rd-card { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); } }
 ` }));
 
 AX.Radar = { open };

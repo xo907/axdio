@@ -6882,6 +6882,52 @@ class TestNewFeaturesSuite(Base):
         self.assertEqual(tv.status_code, 200)
         self.assertIn("Axdio TV", tv.get_data(as_text=True))
 
+    def test_release_radar_matches_the_library(self):
+        """A release counts as in the library when an album of that artist has its name without " - EP" or an edition,
+        or (for a single) when the artist has a song of that title; the player gets one of its songs to open."""
+        extra = {
+            "Radar Band/Night Drive (Deluxe Edition)/01.flac": {"title": "Neon", "artist": "Radar Band", "album": "Night Drive (Deluxe Edition)"},
+            "Radar Band/Night Drive (Deluxe Edition)/02.flac": {"title": "Afterglow (feat. Someone)", "artist": "Radar Band", "album": "Night Drive (Deluxe Edition)"},
+        }
+        with server.library_cache_lock: server.library_cache_data.update(extra)
+        def drop():
+            with server.library_cache_lock:
+                for k in extra: server.library_cache_data.pop(k, None)
+        self.addCleanup(drop)
+        rels = [
+            {"id": "1", "title": "Night Drive - EP", "artist": "Radar Band", "type": "Ep", "release_date": "2026-11-01", "ts": 3, "cover": "", "explicit": False},
+            {"id": "2", "title": "Afterglow", "artist": "Radar Band", "type": "single", "release_date": "2026-10-01", "ts": 2, "cover": "", "explicit": False},
+            {"id": "3", "title": "Brand New Thing", "artist": "Radar Band", "type": "compile", "release_date": "2026-09-01", "ts": 1, "cover": "", "explicit": True},
+        ]
+        self.register("radar_fan")
+        h = {"X-Auth-Token": self.token("radar_fan")}
+        self.c.post("/api/user/profile", json={"preferences": {"followed_artists": ["Radar Band"]}}, headers=h)
+        with unittest.mock.patch.object(server, "_radar_fetch_artist", lambda name: rels if server._norm(name) == "radarband" else []):
+            got = {x["id"]: x for x in self.c.get("/api/release-radar", headers=h).get_json()["releases"]}
+        self.assertTrue(got["1"]["in_library"]); self.assertEqual(got["1"]["kind"], "album"); self.assertIn(got["1"]["rel"], extra)
+        self.assertEqual(got["1"]["type"], "EP")
+        self.assertTrue(got["2"]["in_library"]); self.assertEqual((got["2"]["kind"], got["2"]["type"]), ("song", "Single"))
+        self.assertEqual(got["2"]["rel"], "Radar Band/Night Drive (Deluxe Edition)/02.flac")
+        self.assertFalse(got["3"]["in_library"]); self.assertNotIn("rel", got["3"]); self.assertEqual(got["3"]["type"], "Compilation")
+        with unittest.mock.patch.object(server, "_radar_fetch_artist", lambda name: rels[::-1] if server._norm(name) == "radarband" else []):
+            order = [x["id"] for x in self.c.get("/api/release-radar", headers=h).get_json()["releases"]]
+        self.assertEqual(order, ["1", "2", "3"])        # newest first
+
+    def test_release_radar_switch(self):
+        """Admins can turn Release Radar off (it looks artists up on Deezer): no lookups, and the player hides it."""
+        self.assertTrue(self.c.get("/api/library/cache").get_json()["settings"]["features"]["radar"])
+        self.settings(feature_radar=False)
+        try:
+            called = []
+            with unittest.mock.patch.object(server, "_radar_fetch_artist", lambda name: called.append(name) or []):
+                r = self.c.get("/api/release-radar")
+            self.assertEqual(r.status_code, 403)
+            self.assertTrue(r.get_json()["disabled"])
+            self.assertEqual(called, [])
+            self.assertFalse(self.c.get("/api/library/cache").get_json()["settings"]["features"]["radar"])
+        finally:
+            self.settings(feature_radar=True)
+
     def test_jukebox_qr_guest_queue_and_voting(self):
         self.register("jk_host")
         tok = self.token("jk_host")

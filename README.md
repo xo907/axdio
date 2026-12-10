@@ -32,6 +32,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Discover: a swipeable feed of songs you've never played, each starting at its catchiest part, with the next songs loaded ahead so a swipe plays at once
 - Levels, streaks and achievements: XP for listening, a daily streak, and 15 badges in bronze, silver and gold
 - Music notes: a short line and a song for your friends, shown above their chats for 24 hours
+- Release Radar: new albums, EPs and singles from the artists you follow, picked or play most, with the ones not in your library first and **Get it** to bring them in through a library source like the Downloader (an admin can turn it off)
 - Friends Chart and Time capsule: this week's top 20 among you and your friends, what you played on this day in earlier years, and forgotten favourites
 - Sing along: turn the vocals down live and sing to big synced lyrics
 - Moments: share a song from an exact second, as a link or in a chat
@@ -377,6 +378,7 @@ Axdio sends no telemetry, and the apps load nothing from other sites (fonts are 
 | GitHub's API (api.github.com) | An admin opens the Plugin Store: it looks for plugins with the topic axdio-plugin at most twice a day, or on **Look again** (turn off under **Plugins → Updates and the Store**) |
 | MusicBrainz and the Cover Art Archive, iTunes, Deezer | Songs without a cover in their file or folder: the album's artist and name (or the song's, for songs without an album) are looked up after a scan and on **Find missing covers**; albums nothing was found for are asked again after a month (turn off under **Library → Find missing covers online**) |
 | Deezer | Artists without a picture in their folder: the artist's name, after a scan and on **Find missing covers**; artists nothing was found for are asked again after a month (the same setting turns it off) |
+| Deezer | A listener opens Release Radar: the names of up to 10 artists they follow, picked in their music taste or play most, each looked up at most every 12 hours (turn off under **Features → Release Radar**) |
 | Other Axdio servers | You share libraries with them (songs, artwork and the song list travel between the two servers) |
 | Discord | Someone signs in with Discord. The Discord status helper runs on the listener's computer and talks to your server and their Discord app |
 | ListenBrainz, Last.fm | A listener connected their account |

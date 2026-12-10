@@ -1106,7 +1106,7 @@ VIEWS.settings = pg => {
     + setRow({ act: 'delete-account', title: 'Delete account', sub: 'Permanently remove your account', chev: true });
   h += `<div class="set-sec">Listening Modes &amp; Extras</div>`
     + setRow({ act: 'vibe-tuner', title: 'Vibe Tuner', sub: 'Pick a mood or dial in energy and pace', chev: true })
-    + setRow({ act: 'release-radar', title: 'Release Radar', sub: 'New albums & singles from your favorite artists', chev: true })
+    + (feat('radar') ? setRow({ act: 'release-radar', title: 'Release Radar', sub: 'New albums, EPs and singles from your artists', chev: true }) : '')
     + (U.token ? setRow({ act: 'jukebox', title: 'Living-Room Jukebox (QR)', sub: 'Let guests scan a QR code to add & upvote songs', chev: true }) : '')
     + setRow({ act: 'car-mode', title: 'Car Mode', sub: 'Oversized driving controls with screen wake lock', chev: true })
     + setRow({ act: 'tv-mode', title: 'TV / Couch Mode', sub: 'Big-screen player with synced lyrics & remote control', chev: true })
