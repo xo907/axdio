@@ -215,6 +215,8 @@ const ICONS = {
   back15: '<path d="M12 5.6a7.6 7.6 0 1 1-7.6 7.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M12.4 2.2v6.8L8 5.6z"/><text x="12.2" y="16.3" font-size="8.6" font-weight="800" letter-spacing="-.4" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif">15</text>',
   fwd30: '<path d="M12 5.6a7.6 7.6 0 1 0 7.6 7.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M11.6 2.2v6.8L16 5.6z"/><text x="11.8" y="16.3" font-size="8.6" font-weight="800" letter-spacing="-.4" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif">30</text>',
   blank: '',
+  star: '<path d="M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/>',
+  'star-f': '<path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>',
 };
 (function injectIcons() {
   if (byId('ax-icons')) return;
@@ -1698,7 +1700,7 @@ const Live = {
       if (!d || !d.authenticated || !U.token) return;
       const was = { liked: U.likedSet, pl: JSON.stringify(U.playlists), follows: U.follows.join('\n'), saved: U.saved.join('\n'),
                     ext: [...Src.likes.keys()].join('\n'), plf: JSON.stringify(PlFolders.list()), hist: U.history[0] && U.history[0].rel_path, name: U.name + '\n' + U.avatar };
-      applyUser(d); cacheUser();
+      applyUser(d); cacheUser(); Ratings.paint();
       const changed = [...was.liked].filter(r => !U.likedSet.has(r)).concat(U.liked.filter(r => !was.liked.has(r)));
       const extChanged = [...Src.likes.keys()].join('\n') !== was.ext;
       if (changed.length || extChanged) {
@@ -2109,6 +2111,48 @@ const Hidden = {
     UI.toast(on ? `${one} won't play unless you pick ${n === 1 ? 'it' : 'them'}` : `${one} will play again`, { action: 'Undo', onAction: () => this.set(ids, !on) });
   },
 };
+/* Song ratings: 1 to 5 stars a song, set in the song menu and Now Playing (the star you're on again takes the rating
+   off). Kept with the account's settings (preferences.ratings, {song path: stars}) so every device, smart playlists
+   ("Rating more than 3 stars", "Highest rated") and Subsonic apps have them; signed out, they stay on this device.
+   Nobody else sees them. Star groups are elements with data-stars="<track id>" (or "cur": the song playing). */
+const Ratings = {
+  MAX: 20000, LOCAL: 'axdio_ratings',
+  map() { const raw = U.token ? U.prefs && U.prefs.ratings : LS.get(this.LOCAL, {}); return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}; },
+  ok: t => !!t && !t.radio && !t.ext && !Book.is(t),
+  get(id) { const t = L.tracks[id], n = this.ok(t) ? Math.round(+this.map()[t.rel] || 0) : 0; return n >= 1 && n <= 5 ? n : 0; },
+  // Rates the songs n stars (0: no rating); returns how many changed.
+  set(ids, n) {
+    const m = Object.assign({}, this.map()); let changed = 0;
+    for (const id of ids || []) {
+      const t = L.tracks[id]; if (!this.ok(t) || (Math.round(+m[t.rel] || 0)) === n) continue;
+      if (n) { delete m[t.rel]; m[t.rel] = n; } else delete m[t.rel];
+      changed++;
+    }
+    if (!changed) return 0;
+    const keys = Object.keys(m); keys.slice(0, Math.max(0, keys.length - this.MAX)).forEach(k => delete m[k]);
+    if (U.token) { U.prefs.ratings = m; pushPrefs(); } else LS.set(this.LOCAL, m);
+    this.paint();
+    return changed;
+  },
+  // A tap on star n: rates the song n stars, or takes the rating off when it already had n.
+  tap(id, n) { if (this.set([id], this.get(id) === n ? 0 : n) && !this.get(id)) UI.toast('Rating removed'); },
+  label: n => n ? `${n} star${n === 1 ? '' : 's'}` : 'Not rated',
+  buttons(attr = 'act') { return [1, 2, 3, 4, 5].map(i => `<button type="button" class="star" data-${attr}="rate" data-n="${i}" aria-label="${this.label(i)}" aria-pressed="false">${ic('star')}</button>`).join(''); },
+  html(id, cls = '', attr = 'act') { return `<div class="stars${cls ? ' ' + cls : ''}" role="group" aria-label="Your rating" data-stars="${esc(String(id))}" data-attr="${attr}"></div>`; },
+  // Brings every star group on the page up to date (and fills empty ones).
+  paint() {
+    $$('[data-stars]').forEach(el => {
+      const id = el.dataset.stars === 'cur' ? P.cur : el.dataset.stars, ok = this.ok(L.tracks[id]);
+      el.hidden = !ok; if (!ok) return;
+      if (!el.children.length) el.innerHTML = this.buttons(el.dataset.attr || 'act');
+      const n = this.get(id);
+      [...el.children].forEach((b, i) => { b.classList.toggle('on', i < n); setUse(b, i < n ? 'star-f' : 'star'); b.setAttribute('aria-pressed', String(i + 1 === n)); });
+      el.title = n ? `Your rating: ${this.label(n)}` : 'Rate this song';
+    });
+  },
+  // The id of the song a star button belongs to.
+  idOf(b) { const box = b.closest('[data-stars]'); return box ? (box.dataset.stars === 'cur' ? P.cur : box.dataset.stars) : null; },
+};
 /* Playlist import and export. Import: a playlist file from another app (M3U/M3U8, CSV such as a Spotify export,
    XSPF, or lines of "Artist - Title") goes to the server, which says which library song each line is; the player
    shows what was found and saves it as a normal playlist. Export: any list of songs as M3U8 or CSV. */
@@ -2269,7 +2313,7 @@ const SMART_FIELDS = [
   ['genre', 'Genre', 'text'], ['artist', 'Artist', 'text'], ['album', 'Album', 'text'], ['title', 'Title', 'text'],
   ['year', 'Year', 'number'], ['decade', 'Decade', 'decade'], ['added', 'Added', 'date'], ['plays', 'Your plays', 'number'],
   ['played', 'Last played', 'date'], ['liked', 'Liked', 'bool'], ['duration', 'Length in minutes', 'number'], ['format', 'Format', 'format'],
-  ['similar', 'Similar artists', 'similar'],
+  ['rating', 'Rating', 'rating'], ['similar', 'Similar artists', 'similar'],
 ];
 const SMART_OPS = {
   text: [['is', 'is'], ['not', 'is not'], ['has', 'contains'], ['hasnot', "doesn't contain"], ['starts', 'starts with']],
@@ -2278,18 +2322,21 @@ const SMART_OPS = {
   decade: [['is', 'is'], ['not', 'is not'], ['gt', 'after'], ['lt', 'before']],
   date: [['last', 'in the last'], ['notlast', 'not in the last']],
   played: [['last', 'in the last'], ['notlast', 'not in the last'], ['never', 'never']],
+  rating: [['is', 'is'], ['not', 'is not'], ['gt', 'more than'], ['lt', 'less than']],
   bool: [['is', 'is']], format: [['is', 'is'], ['not', 'is not']], similar: [['is', 'like'], ['not', 'not like']],
 };
 // How many artists a "similar artists" rule takes per artist named: the server snaps to these.
 const SMART_SIMILAR_N = [[10, 'Closest matches'], [25, 'Close matches'], [50, 'Wider']];
 const SMART_SORTS = [['added', 'Recently added'], ['random', 'Shuffled daily'], ['plays', 'Most played'], ['played', 'Recently played'],
-  ['year_new', 'Newest releases'], ['year_old', 'Oldest releases'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['longest', 'Longest'], ['shortest', 'Shortest']];
+  ['year_new', 'Newest releases'], ['year_old', 'Oldest releases'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['longest', 'Longest'], ['shortest', 'Shortest'], ['rating', 'Highest rated']];
+const starsText = n => n ? `${n} star${n === 1 ? '' : 's'}` : 'not rated';
 const SMART_FORMATS = ['FLAC', 'MP3', 'M4A', 'AAC', 'OGG', 'OPUS', 'WAV'];
 // Ready-made starting points for a new smart playlist.
 const SMART_PRESETS = [
   { name: 'Recently added', rules: [{ f: 'added', op: 'last', v: 30 }], sort: 'added' },
   { name: 'On repeat', rules: [{ f: 'played', op: 'last', v: 30 }, { f: 'plays', op: 'gt', v: 4 }], sort: 'plays', limit: 50 },
   { name: 'Forgotten favourites', rules: [{ f: 'liked', op: 'is', v: true }, { f: 'played', op: 'notlast', v: 90 }], sort: 'random', limit: 100 },
+  { name: 'Top rated', rules: [{ f: 'rating', op: 'gt', v: 3 }], sort: 'rating' },
   { name: 'Never played', rules: [{ f: 'played', op: 'never' }], sort: 'random', limit: 100 },
 ];
 const smartKind = f => (SMART_FIELDS.find(x => x[0] === f) || [])[2] || 'text';
@@ -2301,6 +2348,7 @@ function smartRuleText(r) {
   const op = (smartOps(r.f).find(o => o[0] === r.op) || [, r.op])[1];
   if (r.f === 'played' && r.op === 'never') return 'never played';
   if (r.f === 'liked') return r.v ? 'liked' : 'not liked';
+  if (r.f === 'rating') { const n = +r.v || 0; return r.op === 'gt' ? `rated more than ${starsText(n)}` : r.op === 'lt' && n <= 1 ? 'not rated' : r.op === 'lt' ? `rated less than ${starsText(n)}${n > 1 ? ' or not rated' : ''}` : !n ? (r.op === 'not' ? 'rated' : 'not rated') : `${r.op === 'not' ? 'not ' : ''}rated ${starsText(n)}`; }
   if (r.f === 'similar') return `artists ${r.op === 'not' ? 'not ' : ''}like ${r.v}${r.self === false && r.op !== 'not' ? ` (not ${r.v} themselves)` : ''}${r.side && r.op !== 'not' ? ', side projects too' : ''}`;
   const label = r.f === 'duration' ? 'length' : r.f === 'plays' ? 'plays' : f[1].toLowerCase();
   let v = r.f === 'decade' ? `the ${Math.floor(r.v / 10) * 10}s` : r.f === 'duration' ? `${r.v} min` : String(r.v);
@@ -2383,6 +2431,7 @@ function smartRuleRow(r) {
   let val = '';
   if (kind === 'bool') val = `<select class="field" data-k="v" aria-label="Value">${opt([['1', 'yes'], ['0', 'no']], r.v === false ? '0' : '1')}</select>`;
   else if (kind === 'decade') { const now = new Date().getFullYear(), ds = []; for (let y = Math.floor(now / 10) * 10; y >= 1920; y -= 10) ds.push([y, `${y}s`]); val = `<select class="field" data-k="v" aria-label="Decade">${opt(ds, r.v != null ? Math.floor(r.v / 10) * 10 : 1990)}</select>`; }
+  else if (kind === 'rating') val = `<select class="field" data-k="v" aria-label="Stars">${opt([0, 1, 2, 3, 4, 5].map(n => [n, n ? starsText(n) : 'Not rated']), r.v ?? 4)}</select>`;
   else if (kind === 'format') val = `<select class="field" data-k="v" aria-label="Format">${opt(SMART_FORMATS.map(x => [x.toLowerCase(), x]), String(r.v || 'flac').toLowerCase())}</select>`;
   else if (kind === 'date') val = r.op === 'never' ? '' : `<span class="smart-unit"><input class="field" data-k="v" type="number" min="1" max="36500" inputmode="numeric" value="${esc(r.v ?? 30)}" aria-label="Days"><span>days</span></span>`;
   else if (kind === 'number') val = `<input class="field" data-k="v" type="number" step="any" inputmode="decimal" value="${esc(r.v ?? '')}" aria-label="Value">${r.op === 'range' ? `<span class="smart-and">and</span><input class="field" data-k="v2" type="number" step="any" inputmode="decimal" value="${esc(r.v2 ?? '')}" aria-label="Up to">` : ''}`;
@@ -3935,6 +3984,7 @@ function trackChanged() {
     $$(`.trk[data-t="${t.id}"]`).forEach(r => r.classList.add('playing'));
     document.title = `${t.title} • ${t.artist}`;
     refreshLike(t.id);
+    Ratings.paint();
     const c = P.ctx;
     $$('[data-ck]').forEach(n => n.classList.toggle('ctx-playing', !!(c && n.dataset.ck === c.recent)));
     updateMediaSession(t);
@@ -5254,7 +5304,7 @@ window.AX = {
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, likedAll, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, Hidden, pushLibrary, pushPrefs, Collab, Live,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, Hidden, Ratings, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,

@@ -16,7 +16,7 @@ const {
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, PlIO,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, Ratings, PlIO,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
@@ -605,11 +605,12 @@ VIEWS.liked = el => {
   if (LIKED.sort === 'title') all.sort((a, b) => collator.compare(a.title, b.title));
   if (LIKED.sort === 'artist') all.sort((a, b) => collator.compare(a.artist, b.artist));
   if (LIKED.sort === 'album') all.sort((a, b) => collator.compare(albumOf(a).title, albumOf(b).title));
+  if (LIKED.sort === 'rating') all.sort((a, b) => Ratings.get(b.id) - Ratings.get(a.id));
   const ctx = vctx('liked', '', 'Liked Songs', all.map(t => t.id), 'liked');
   view.style.setProperty('--c', '80, 56, 160');
   const line = `${avatarHtml()}<b>${esc(U.name || 'You')}</b><span class="dot"></span><span class="muted">${count(all.length, 'song')}</span>`;
   let h = '<div class="vbg"></div>' + vhead('Liked Songs', ctx) + heroHtml({ kind: 'Playlist', cover: `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, title: 'Liked Songs', line })
-    + `<div class="actions">${all.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}<span class="flex1"></span>${all.length > 8 ? `<label class="filter-box">${ic('search')}<input id="liked-filter" placeholder="Search in Liked Songs" autocomplete="off"></label>` : ''}<button class="sort-btn" data-act="liked-sort">${{ recent: 'Recently liked', title: 'Title', artist: 'Artist', album: 'Album' }[LIKED.sort]}${ic('down', 'sm')}</button></div><div class="content">`;
+    + `<div class="actions">${all.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}<span class="flex1"></span>${all.length > 8 ? `<label class="filter-box">${ic('search')}<input id="liked-filter" placeholder="Search in Liked Songs" autocomplete="off"></label>` : ''}<button class="sort-btn" data-act="liked-sort">${{ recent: 'Recently liked', title: 'Title', artist: 'Artist', album: 'Album', rating: 'Highest rated' }[LIKED.sort]}${ic('down', 'sm')}</button></div><div class="content">`;
   h += all.length ? tableShell(ctx, {}) : emptyHtml('heart', 'Songs you like will appear here', 'Save songs by tapping the heart icon.', '<button class="btn light" data-act="go" data-view="search">Find songs</button>');
   el.innerHTML = h + '</div>';
   fillTables(el);
@@ -1341,12 +1342,14 @@ function renderNP(rp) {
   rp.innerHTML = head + `<div class="rp-body">`
     + `<div class="np-art">${img(coverUrl(t.rel))}<button class="expand" data-act="fullscreen" data-tip="Full screen">${ic('expand', 'sm')}</button></div>`
     + `<div class="np-meta"><div class="flex1"><div class="np-t"><a class="lnk" data-act="go" data-view="album" data-id="${al.id}">${esc(t.title)}</a></div><div class="np-a">${credits(t)}</div></div><button class="icon-btn pb-like${liked ? ' liked' : ''}" data-act="like-cur" data-tip="${liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}">${ic(liked ? 'heart-f' : 'heart')}</button></div>`
+    + Ratings.html('cur', 'np-stars')
     + (LY.state === 'ok' ? `<div class="np-card"><div class="np-card-h"><span>Lyrics</span><button data-act="lyrics">Show lyrics</button></div><div class="lyr-peek" data-act="lyrics"><div id="np-lyr" style="transition:transform .5s var(--ease)">${LY.lines.map((l, i) => `<div class="ll${LY.synced ? '' : ' on'}" data-ly="${i}">${esc(l.text) || '&nbsp;'}</div>`).join('')}</div></div></div>` : '')
     + `<div class="np-card"><div class="about-img" style="background-image:${esc(cssUrl(coverUrl(ar.cover)))}"><span>About the artist</span></div><div class="about-body"><div class="flexrow"><div class="flex1"><b><a class="lnk" data-act="go" data-view="artist" data-id="${ar.id}">${esc(ar.name)}</a></b><div class="muted" style="font-size:13px;margin-top:4px">${count(ar.trackIds.length, 'song')} • ${count(ar.albumIds.length, 'release')} in your library</div></div><button class="pill-btn${following ? ' on' : ''}" data-act="follow" data-id="${ar.id}" data-follow="${ar.id}">${following ? 'Following' : 'Follow'}</button></div></div></div>`
     + `<div class="np-card"><div class="np-card-h"><span>Credits</span><button data-act="credits">Show all</button></div><div class="credits"><div>${credits(t)}<div class="muted">Performed by</div></div><div><a class="lnk" data-act="go" data-view="album" data-id="${al.id}">${esc(al.title)}</a><div class="muted">${esc(al.type)}${al.comp ? ' • Various artists' : ''}</div></div><div>${esc(fileExt(t.rel))}${Off.set.has(t.rel) ? ' • Downloaded' : ''}<div class="muted">Audio file</div></div></div></div>`
     + (up ? `<div class="np-card"><div class="np-card-h"><span>Next in queue</span><button data-act="toggle-queue">Open queue</button></div><div style="padding:0 8px 8px">${qrow(up, P.queue.length ? 'user' : 'ctx', P.queue.length ? 0 : (upcoming(1)[0] || {}).pos)}</div></div>` : '')
     + '</div>';
   syncLyrics(true);
+  Ratings.paint();
 }
 // A station in Now Playing: what's on (when it says), and about the station.
 function renderRadioNP(rp, t, head) {
@@ -1745,6 +1748,13 @@ document.addEventListener('mousedown', e => { if (MENUS.length && !e.target.clos
 window.addEventListener('blur', () => closeMenus());
 window.addEventListener('resize', () => closeMenus());
 
+// Rate: 5 stars down to 1, and taking the rating off. The songs' own rating is ticked when they all share one.
+function ratingSub(ids) {
+  const ns = uniq(ids.filter(id => Ratings.ok(L.tracks[id])).map(id => Ratings.get(id))), cur = ns.length === 1 ? ns[0] : -1;
+  const rate = n => { const k = Ratings.set(ids, n); if (k) toast(n ? `Rated ${ids.length > 1 ? count(k, 'song') + ' ' : ''}${Ratings.label(n).toLowerCase()}` : 'Rating removed'); };
+  return [5, 4, 3, 2, 1].map(n => ({ label: Ratings.label(n), icon: cur === n ? 'check' : 'blank', on: cur === n, act: () => rate(n) }))
+    .concat(ns.some(n => n) ? [{ sep: true }, { label: 'Remove rating', icon: 'close', act: () => rate(0) }] : []);
+}
 function playlistSub(ids) {
   const names = Object.keys(U.playlists), collabs = Collab.list;
   const has = n => { const s = new Set(U.playlists[n]); return ids.every(id => s.has(L.tracks[id].rel)); };
@@ -1807,6 +1817,7 @@ function trackMenu(ids, o = {}) {
     o.cplId ? { label: 'Remove from this playlist', icon: 'minus-c', act: () => { const undo = Collab.remove(o.cplId, ids.map(id => L.tracks[id].rel)); toast('Removed', { action: 'Undo', onAction: undo }); } } : null,
     o.queueIndex != null ? { label: 'Remove from queue', icon: 'minus-c', act: () => queueRemove(o.queueIndex) } : null,
     { label: allLiked ? 'Remove from your Liked Songs' : 'Save to your Liked Songs', icon: allLiked ? 'heart-f' : 'heart', on: allLiked, act: () => t ? toggleLike(t) : setLikedMany(ids, !allLiked) },
+    ids.some(id => Ratings.ok(L.tracks[id])) ? { label: 'Rate', icon: 'star', sub: () => ratingSub(ids) } : null,
     { label: 'Add to queue', icon: 'queue', act: () => addToQueue(ids) },
     { label: 'Play next', icon: 'next', act: () => addToQueue(ids, true) },
     dlItem(ids, t ? t.title : count(ids.length, 'song')),
@@ -2917,6 +2928,7 @@ const ACT = {
   like: b => toggleLike(L.tracks[+b.dataset.t], b),
   'src-get': b => { const o = b.dataset.t != null ? L.tracks[+b.dataset.t] : b.dataset.k === 'artist' ? L.artists[+b.dataset.id] : L.albums[+b.dataset.id]; if (o) Src.get(o.item, b); },
   'like-cur': b => { const t = curTrack(); if (t) toggleLike(t, b); },
+  rate: b => { const id = Ratings.idOf(b); if (id != null) Ratings.tap(id, +b.dataset.n); },
   'row-play': b => playRow(b.closest('.tr')),
   'row-more': b => { const row = b.closest('.tr'), tt = row.closest('.tt'), i = +row.dataset.i; if (!(SEL.tt === tt && SEL.set.has(i))) SEL.only(tt, i); menuAt(b, trackMenu(SEL.ids(), { plName: tt.dataset.pl, cplId: tt.dataset.cpl })); },
   'more-cur': b => { const t = curTrack(); if (t) menuAt(b, trackMenu([t.id])); },
@@ -2932,7 +2944,7 @@ const ACT = {
     if (addToPlaylist(p.name, [+b.dataset.t])) toast(`Added to ${p.name}`);
   },
   'new-playlist': () => createPlaylistDlg(),
-  'liked-sort': b => menuAt(b, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album']].map(([k, l]) => ({ label: l, icon: LIKED.sort === k ? 'check' : 'blank', on: LIKED.sort === k, act: () => { LIKED.sort = k; render(view.scrollTop); } }))),
+  'liked-sort': b => menuAt(b, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['rating', 'Highest rated']].map(([k, l]) => ({ label: l, icon: LIKED.sort === k ? 'check' : 'blank', on: LIKED.sort === k, act: () => { LIKED.sort = k; render(view.scrollTop); } }))),
   'artist-more': () => { V.artist.more = !V.artist.more; render(view.scrollTop); },
   'disc-chip': b => { V.artist.disc = b.dataset.f; render(view.scrollTop); },
   'discog-filter': b => { V.discog.f = b.dataset.f; render(view.scrollTop); },

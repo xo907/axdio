@@ -20,7 +20,7 @@ const {
   albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX,
   PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, Profiles, Taste, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, PlIO, pushLibrary, pushPrefs,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, Ratings, PlIO, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel,
@@ -941,6 +941,7 @@ VIEWS.liked = pg => {
   if (st.sort === 'title') all.sort((a, b) => collator.compare(a.title, b.title));
   if (st.sort === 'artist') all.sort((a, b) => collator.compare(a.artist, b.artist));
   if (st.sort === 'album') all.sort((a, b) => collator.compare(albumOf(a).title, albumOf(b).title));
+  if (st.sort === 'rating') all.sort((a, b) => Ratings.get(b.id) - Ratings.get(a.id));
   const allCtx = pageCtx(pg, 'liked', '', 'Liked Songs', all.map(t => t.id), 'liked');
   const ctx = pageCtx(pg, 'liked', '', 'Liked Songs', [], 'liked');   // the filtered view you tap into
   pg.el.classList.add('liked-page');
@@ -1844,6 +1845,7 @@ function trackSheet(t, o = {}) {
   const al = albumOf(t), ar = artistOf(t);
   const html = sheetHead(img(coverUrl(t.rel, 96)), t.title, t.artist) + '<div class="sheet-body">'
     + si('like', liked ? 'heart-f' : 'heart', liked ? 'Remove from Liked Songs' : 'Add to Liked Songs', { on: liked })
+    + (Ratings.ok(t) ? `<div class="si si-rate">${ic('star')}<span>Rating</span>${Ratings.html(t.id, '', 'sa')}</div>` : '')
     + si('pl', 'pl-add', 'Add to playlist')
     + (o.plName || o.cplId ? si('pl-rm', 'minus-c', 'Remove from this playlist') : '')
     + si('queue', 'queue', 'Add to queue')
@@ -1863,6 +1865,7 @@ function trackSheet(t, o = {}) {
   openSheet(html, {
     ...Object.fromEntries(acts.map((a, i) => ['px-' + i, (b, close) => close().then(a.run)])),
     like: (b, close) => { close(); toggleLike(t); },
+    rate: b => Ratings.tap(t.id, +b.dataset.n),
     pl: (b, close) => close().then(() => playlistPicker([t.id])),
     'pl-rm': (b, close) => { close(); if (o.cplId) { const undo = Collab.remove(o.cplId, [t.rel]); toast('Removed', { action: 'Undo', onAction: undo }); } else { const undo = removeFromPlaylist(o.plName, [t.rel]); toast(`Removed from ${o.plName}`, { action: 'Undo', onAction: undo }); } },
     send: (b, close) => close().then(() => sendTo(attachTrack(t))),
@@ -1879,6 +1882,7 @@ function trackSheet(t, o = {}) {
     sleep: (b, close) => close().then(sleepSheet),
     eq: thenNav(() => openPage('eq')),
   });
+  Ratings.paint();
 }
 // A song from a source (not in the library yet): queue it, get it, or go to where it's from.
 function srcTrackSheet(t, o) {
@@ -2645,6 +2649,7 @@ const ACT = {
     if (Src.wasAsked(o.item) && b.isConnected && b.classList.contains('row-get')) b.outerHTML = `<span class="row-act liked" aria-label="Asked for">${ic('check-c', 'md')}</span>`;
   },
   'like-cur': b => toggleLike(curTrack(), b),
+  rate: b => { const id = Ratings.idOf(b); if (id != null) Ratings.tap(id, +b.dataset.n); },
   more: b => {
     const row = b.closest('[data-ctx]'), ctx = row && CTX.get(row.dataset.ctx);
     trackSheet(L.tracks[+b.dataset.t], { plName: ctx && ctx.plName, cplId: ctx && ctx.cplId });
@@ -2708,7 +2713,7 @@ const ACT = {
   'lib-sort': () => sortSheet(S.libSort, Object.entries(SORTS), k => { S.libSort = k; saveS(); markDirty(['library'], true); }),
   'lib-view': () => { S.libView = S.libView === 'grid' ? 'list' : 'grid'; saveS(); markDirty(['library'], true); },
   'lib-search': () => { const pg = curPage(); pg.state.searching = !pg.state.searching; pg.state.q = ''; pg.state.focus = pg.state.searching; renderPage(pg); },
-  'liked-sort': () => { const pg = curPage(); sortSheet(pg.state.sort, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album']], k => { pg.state.sort = k; renderPage(pg); }); },
+  'liked-sort': () => { const pg = curPage(); sortSheet(pg.state.sort, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['rating', 'Highest rated']], k => { pg.state.sort = k; renderPage(pg); }); },
   'pl-add': () => addSongsSheet(curPage().params.name),
   'pl-add-one': b => { const n = curPage().params.name; addToPlaylist(n, [+b.dataset.t]); toast(`Added to ${n}`); haptic(10); },
   'pl-edit': () => { const pg = curPage(); pg.state.edit = !pg.state.edit; renderPage(pg, true); },

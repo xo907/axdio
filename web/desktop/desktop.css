@@ -474,6 +474,14 @@ body.is-playing .eqb i { animation: eqb .9s ease-in-out infinite; }
 .np-art .expand { position: absolute; right: 10px; top: 10px; width: 32px; height: 32px; border-radius: 50%; background: rgba(0,0,0,.6); display: grid; place-items: center; opacity: 0; transition: opacity .2s; }
 .np-art:hover .expand { opacity: 1; }
 .np-meta { display: flex; align-items: center; gap: 12px; margin: 16px 0 16px; }
+.stars { display: flex; align-items: center; gap: 2px; }
+.stars[hidden] { display: none; }
+.stars .star { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--text-2); transition: color .15s, transform .1s; }
+.stars .star .i { width: 20px; height: 20px; }
+.stars .star:hover, .stars .star:focus-visible { color: var(--text); }
+.stars .star.on { color: var(--accent); }
+.stars .star:active { transform: scale(.9); }
+.np-stars { margin: -8px 0 16px -4px; }
 .np-t { font-size: 24px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-a { font-size: 15px; color: var(--text-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-card { border-radius: 8px; background: var(--elev); overflow: hidden; margin-bottom: 16px; }

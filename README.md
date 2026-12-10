@@ -14,6 +14,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Liked songs, playlists and history that sync across devices, live: like a song on the computer and the heart fills on your phone within a second; downloads for offline listening
 - Browse by genre, decade and folder: genre and decade pages with their albums, artists and songs, and the music folder the way it's organised on disk (admins can turn folders off)
 - Hide songs you don't want to hear: they're skipped in albums, playlists, shuffle, radio and mixes on all your devices (the Android app too), but stay where they are
+- Rate songs from 1 to 5 stars in the song menu and Now Playing, on the computer and the phone; ratings follow you to your other devices, Liked Songs can be sorted by them, smart playlists have a Rating rule and a Highest rated order, and Subsonic apps read and set the same ratings
 - Smarter shuffle: songs by the same artist and from the same album are spread out, and songs you usually skip come later (a setting, on by default)
 - Playlist folders: group playlists into folders in Your Library (drag them in on the computer), synced across devices
 - Playlist import and export: bring playlists from other apps (M3U/M3U8, CSV such as a Spotify export, XSPF or a plain list of songs), matched to your library with a list of what's missing, and save any playlist as M3U8 or CSV

@@ -2482,6 +2482,7 @@ def user_profile_endpoint():
                 prefs = dict(data["preferences"])
                 if "pl_folders" in prefs: prefs["pl_folders"] = clean_pl_folders(prefs["pl_folders"])
                 if "hidden" in prefs: prefs["hidden"] = clean_hidden(prefs["hidden"])
+                if "ratings" in prefs: prefs["ratings"] = clean_ratings(prefs["ratings"])
                 if "taste" in prefs: prefs["taste"] = clean_taste(prefs["taste"])
                 bucket.setdefault("preferences", {}).update(prefs)
             save_users(username)
@@ -5473,6 +5474,15 @@ def remap_song_paths(moved):
                 new_sk = {}
                 for r, n in sk.items(): new_sk[moved.get(r, r)] = min(new_sk.get(moved.get(r, r), 0) + n, 99)
                 u["skips"] = new_sk; touched = True
+            for bucket in [u] + [p for p in (u.get("profiles") or {}).values() if isinstance(p, dict)]:
+                pr = bucket.get("preferences")
+                if not isinstance(pr, dict): continue
+                rt = pr.get("ratings")
+                if isinstance(rt, dict) and any(r in moved for r in rt):
+                    pr["ratings"] = {moved.get(r, r): n for r, n in rt.items()}; touched = True
+                hd = pr.get("hidden")
+                if isinstance(hd, list) and any(r in moved for r in hd):
+                    pr["hidden"] = list(dict.fromkeys(moved.get(r, r) for r in hd)); touched = True
             hist = u.get("history") or []
             if any(h.get("rel_path") in moved for h in hist):
                 merged = {}
@@ -7745,6 +7755,25 @@ def clean_hidden(v):
     if not isinstance(v, list): return []
     return list(dict.fromkeys(r for r in v if isinstance(r, str) and 0 < len(r) <= 1024))[:HIDDEN_MAX]
 
+RATINGS_MAX = 20000
+
+def clean_ratings(v):
+    """A listener's song ratings (preferences.ratings): {song path: 1 to 5 stars}. Songs without a rating aren't in it.
+    Set in the players' song menus and Now Playing, and by Subsonic apps (setRating); only the listener sees them."""
+    if not isinstance(v, dict): return {}
+    out = {}
+    for r, n in v.items():
+        if not isinstance(r, str) or not 0 < len(r) <= 1024 or isinstance(n, bool): continue
+        try: n = int(n)
+        except (TypeError, ValueError): continue
+        if 1 <= n <= 5: out[r] = n
+        if len(out) >= RATINGS_MAX: break
+    return out
+
+def user_ratings(rec):
+    """{song path: stars} for an account record (its main profile, which Subsonic apps and smart playlists use)."""
+    return clean_ratings(((rec or {}).get("preferences") or {}).get("ratings"))
+
 def ss_user_ctx(username):
     with users_lock:
         rec = users_data.get(username) or {}
@@ -7755,6 +7784,7 @@ def ss_user_ctx(username):
                 "albums": set(star.get("albums", [])), "artists": set(star.get("artists", [])),
                 "admin": bool(rec.get("is_admin")),
                 "hidden": set(clean_hidden((rec.get("preferences") or {}).get("hidden"))),
+                "ratings": user_ratings(rec),
                 "marks": {r: e.get("pos", 0) for r, e in (rec.get("book_progress") or {}).items() if e.get("pos") and not e.get("done")}}
 
 def ss_song(sid, lib, ctx):
@@ -7775,6 +7805,7 @@ def ss_song(sid, lib, ctx):
     if y: out["year"] = y
     if rel in ctx["liked"]: out["starred"] = _iso(ctx.get("liked_at", {}).get(rel) or t.get("mtime") or time.time())
     if ctx["plays"].get(rel): out["playCount"] = ctx["plays"][rel]
+    if ctx.get("ratings", {}).get(rel): out["userRating"] = ctx["ratings"][rel]
     if t.get("book"): out["type"] = "audiobook"
     if ctx.get("marks", {}).get(rel): out["bookmarkPosition"] = int(ctx["marks"][rel] * 1000)
     return out
@@ -8406,7 +8437,25 @@ def ss_star(user): return _star(user, True)
 def ss_unstar(user): return _star(user, False)
 
 @ss("setRating")
-def ss_rating(user): return ss_response()
+def ss_rating(user):
+    """Rate a song 1 to 5 stars (0 takes the rating off). Albums and artists have no rating of their own here."""
+    sid = _need("id")
+    try: n = int(_need("rating"))
+    except ValueError: raise SSError(0, "The rating must be a number from 0 to 5")
+    if not 0 <= n <= 5: raise SSError(0, "The rating must be a number from 0 to 5")
+    lib = ss_library()
+    if sid not in lib["songs"]: return ss_response()
+    rel = lib["songs"][sid]["t"]["rel_path"]
+    with users_lock:
+        rec = users_data.get(user)
+        if rec is None: return ss_response()
+        prefs = rec.setdefault("preferences", {})
+        rt = clean_ratings(prefs.get("ratings"))
+        if n: rt[rel] = n
+        else: rt.pop(rel, None)
+        prefs["ratings"] = rt
+        save_users(user)
+    return ss_response()
 
 @ss("scrobble")
 def ss_scrobble(user):
@@ -16174,10 +16223,11 @@ def api_stats():
 # keeps up by itself. The apps show them with the other playlists, and Subsonic apps see them as normal playlists.
 SMART_MAX, SMART_RULES_MAX, SMART_LIMIT_MAX = 100, 20, 5000
 SMART_FIELDS = {"genre": "text", "artist": "text", "album": "text", "title": "text", "year": "number", "decade": "number",
-                "added": "date", "plays": "number", "played": "date", "liked": "bool", "duration": "number", "format": "text", "similar": "similar"}
+                "added": "date", "plays": "number", "played": "date", "liked": "bool", "duration": "number", "format": "text", "similar": "similar",
+                "rating": "number"}
 SMART_OPS = {"text": ("is", "not", "has", "hasnot", "starts"), "number": ("is", "not", "gt", "lt", "range"),
              "date": ("last", "notlast", "never"), "bool": ("is",), "similar": ("is", "not")}
-SMART_SORTS = ("added", "title", "artist", "album", "year_new", "year_old", "plays", "played", "longest", "shortest", "random")
+SMART_SORTS = ("added", "title", "artist", "album", "year_new", "year_old", "plays", "played", "longest", "shortest", "random", "rating")
 
 def smartpl_on(): return bool(cfg().get("feature_smartpl", True))
 
@@ -16435,13 +16485,14 @@ def _smart_year(t, lib=None):
     sid = lib["by_rel"].get(t.get("rel_path"))
     return lib["_years"].get(lib["songs"][sid]["albumId"]) if sid else None
 
-def _smart_number(f, t, listen, lib=None):
+def _smart_number(f, t, listen, lib=None, ratings=None):
     if f in ("year", "decade"):
         y = _smart_year(t, lib)
         if y is None: return None
         return y if f == "year" else y // 10 * 10
     if f == "plays": return listen.get(t["rel_path"], (0, 0))[0]
     if f == "duration": return float(t["duration"]) / 60 if t.get("duration") else None
+    if f == "rating": return (ratings or {}).get(t["rel_path"], 0)     # not rated counts as 0 stars
     return None
 
 # Songs without a genre tag take their artist's genres: first what the artist's other songs here are tagged with, else
@@ -16534,9 +16585,9 @@ def _smart_leaves(rules):
         if r["f"] == "group": yield from r["rules"]
         else: yield r
 
-def _smart_match(rule, t, listen, liked, now, lib=None):
+def _smart_match(rule, t, listen, liked, now, lib=None, ratings=None):
     if rule["f"] == "group":
-        return (all if rule.get("match") == "all" else any)(_smart_match(r, t, listen, liked, now, lib) for r in rule["rules"])
+        return (all if rule.get("match") == "all" else any)(_smart_match(r, t, listen, liked, now, lib, ratings) for r in rule["rules"])
     f, op, v, kind = rule["f"], rule["op"], rule.get("v"), SMART_FIELDS[rule["f"]]
     if kind == "text":
         vals, q = [_smart_words(x) for x in _smart_text(f, t)], _smart_words(v)
@@ -16553,7 +16604,7 @@ def _smart_match(rule, t, listen, liked, now, lib=None):
         else: hit = bool(q) and any(q in x for x in vals)
         return not hit if op in ("not", "hasnot") else hit
     if kind == "number":
-        x = _smart_number(f, t, listen, lib)
+        x = _smart_number(f, t, listen, lib, ratings)
         if f == "decade" and op in ("is", "not"): v = int(v) // 10 * 10
         if x is None: return op == "not"
         if f == "duration" and op in ("is", "not") and float(v).is_integer(): same = int(x) == v   # "4 minutes" is 4:00–4:59
@@ -16918,7 +16969,9 @@ def smart_songs(username, pl, ext_out=None, per_rule=None, similar_out=None):
     when the playlist takes them; those songs' items (as the sources gave them) go into `ext_out`. With a `per_rule` list,
     how many songs each rule lets through on its own is counted into it (the editor shows it next to the rule)."""
     lib = ss_library()
-    with users_lock: liked = set((users_data.get(username) or {}).get("liked_songs") or [])
+    with users_lock:
+        liked = set((users_data.get(username) or {}).get("liked_songs") or [])
+        ratings = user_ratings(users_data.get(username))
     needs_listening = any(r["f"] in ("plays", "played") for r in _smart_leaves(pl["rules"])) or pl["sort"] in ("plays", "played")
     listen = _smart_listening(username) if needs_listening else {}
     now, test = time.time(), (all if pl.get("match") != "any" else any)
@@ -16928,16 +16981,16 @@ def smart_songs(username, pl, ext_out=None, per_rule=None, similar_out=None):
     if per_rule is not None: per_rule[:] = [[0, [0] * len(r["rules"])] if r["f"] == "group" else 0 for r in pl["rules"]]
     def passes(t):
         if not pl["rules"]: return True
-        if per_rule is None: return test(_smart_match(r, t, listen, liked, now, lib) for r in pl["rules"])
+        if per_rule is None: return test(_smart_match(r, t, listen, liked, now, lib, ratings) for r in pl["rules"])
         res = []
         for i, r in enumerate(pl["rules"]):
             if r["f"] == "group":
-                sub = [_smart_match(x, t, listen, liked, now, lib) for x in r["rules"]]
+                sub = [_smart_match(x, t, listen, liked, now, lib, ratings) for x in r["rules"]]
                 ok = (all if r.get("match") == "all" else any)(sub)
                 per_rule[i][0] += ok
                 for j, y in enumerate(sub): per_rule[i][1][j] += y
             else:
-                ok = _smart_match(r, t, listen, liked, now, lib)
+                ok = _smart_match(r, t, listen, liked, now, lib, ratings)
                 per_rule[i] += ok
             res.append(ok)
         return test(res)
@@ -16970,6 +17023,7 @@ def smart_songs(username, pl, ext_out=None, per_rule=None, similar_out=None):
     elif s == "year_old": hits.sort(key=lambda t: (year(t) or "9999", (t.get("album") or "").lower(), (_track_no(t) or 999)))
     elif s == "plays": hits.sort(key=lambda t: (-listen.get(t["rel_path"], (0, 0))[0], -(listen.get(t["rel_path"], (0, 0))[1])))
     elif s == "played": hits.sort(key=lambda t: -(listen.get(t["rel_path"], (0, 0))[1]))
+    elif s == "rating": hits.sort(key=lambda t: (-ratings.get(t["rel_path"], 0), -(t.get("mtime") or 0)))
     elif s in ("longest", "shortest"): hits.sort(key=lambda t: float(t.get("duration") or 0), reverse=s == "longest")
     else: hits.sort(key=lambda t: (-(t.get("mtime") or 0), (t.get("album") or "").lower(), (_track_no(t) or 999)))
     if pl.get("limit"): hits = hits[:pl["limit"]]
@@ -17034,7 +17088,7 @@ def _smart_ago(ts, now):
     d = int((now - ts) // 86400)
     return "today" if d < 1 else "yesterday" if d == 1 else f"{d} days ago"
 
-def _smart_fact(rule, t, listen, liked, now, lib):
+def _smart_fact(rule, t, listen, liked, now, lib, ratings=None):
     """What a song has for a rule, in words, so "why (not)" can say it: "Genre: Synthwave", "Last played 3 days ago"."""
     f = rule["f"]
     if f == "genre":
@@ -17061,6 +17115,9 @@ def _smart_fact(rule, t, listen, liked, now, lib):
         ts = t.get("mtime") or 0
         return f"Added {_smart_ago(ts, now)}" if ts else "No date added"
     if f == "liked": return "Liked" if t["rel_path"] in liked else "Not liked"
+    if f == "rating":
+        n = (ratings or {}).get(t["rel_path"], 0)
+        return f"Rated {n} star{'' if n == 1 else 's'}" if n else "Not rated"
     if f == "duration":
         d = float(t.get("duration") or 0)
         return f"Length: {int(d // 60)}:{int(d % 60):02d}" if d else "No length"
@@ -17088,12 +17145,13 @@ def smart_playlists_explain():
     with users_lock: liked = set((users_data.get(u) or {}).get("liked_songs") or [])
     with users_lock: ext_liked = ((users_data.get(u) or {}).get("preferences") or {}).get("external_likes")
     liked |= set(ext_liked) if isinstance(ext_liked, dict) else set()
+    with users_lock: ratings = user_ratings(users_data.get(u))
     listen, now, pl = _smart_listening(u), time.time(), smart_resolved(pl)
     def one(r):
         if r["f"] == "group":
             sub = [one(x) for x in r["rules"]]
             return {"ok": (all if r["match"] == "all" else any)(x["ok"] for x in sub), "match": r["match"], "rules": sub}
-        return {"ok": bool(_smart_match(r, t, listen, liked, now, lib)), "has": _smart_fact(r, t, listen, liked, now, lib)}
+        return {"ok": bool(_smart_match(r, t, listen, liked, now, lib, ratings)), "has": _smart_fact(r, t, listen, liked, now, lib, ratings)}
     rules = [one(r) for r in pl["rules"]]
     passes = not rules or (all if pl["match"] != "any" else any)(r["ok"] for r in rules)
     inside = rel in v["rels"]

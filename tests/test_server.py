@@ -500,6 +500,25 @@ class TestSubsonic(Base):
         self.assertEqual(server.users_data["sub"]["preferences"]["hidden"], [])
         self.assertEqual(len(self.call("getRandomSongs", size=50).get_json()["subsonic-response"]["randomSongs"]["song"]), len(songs))
 
+    def test_set_rating(self):
+        h = {"X-Auth-Token": self.tok}
+        songs = self.call("search3", query="", songCount=50).get_json()["subsonic-response"]["searchResult3"]["song"]
+        a, b = songs[0], songs[1]
+        self.assertNotIn("userRating", a)
+        self.assertEqual(self.call("setRating", id=a["id"], rating=4).get_json()["subsonic-response"]["status"], "ok")
+        self.call("setRating", id=b["id"], rating=2)
+        got = self.call("getSong", id=a["id"]).get_json()["subsonic-response"]["song"]
+        self.assertEqual(got["userRating"], 4)
+        # The players see it too (and are told the settings changed).
+        self.assertEqual(self.c.get("/api/user/sync", headers=h).get_json()["preferences"]["ratings"], {a["path"]: 4, b["path"]: 2})
+        self.call("setRating", id=b["id"], rating=0)
+        self.assertNotIn("userRating", self.call("getSong", id=b["id"]).get_json()["subsonic-response"]["song"])
+        bad = self.call("setRating", id=a["id"], rating=6).get_json()["subsonic-response"]
+        self.assertEqual(bad["status"], "failed")
+        self.assertEqual(self.call("setRating", id=a["id"]).get_json()["subsonic-response"]["error"]["code"], 10)
+        self.assertEqual(self.call("setRating", id="nope", rating=3).get_json()["subsonic-response"]["status"], "ok")   # albums, artists: no rating here
+        self.assertEqual(server.users_data["sub"]["preferences"]["ratings"], {a["path"]: 4})
+
     def test_xml(self):
         import xml.etree.ElementTree as ET
         q = {"u": "sub", "p": self.pw, "v": "1.16.1", "c": "test"}
@@ -4710,6 +4729,28 @@ class TestSmartPlaylistRules(Social):
         self.assertEqual(terms({"match": "all", "rules": [G("all", A("Untrue", "album"), A("Burial")), A("Archangel", "title")]}), [("title", "Archangel")])
         self.assertEqual(terms({"match": "all", "rules": [G("all", A("Untrue", "album"), A("Burial"))]}), [("artist", "Burial")])
         self.assertEqual(server._smart_ext_genres({"rules": [G("any", A("Shoegaze", "genre"), A("Dream Pop", "genre"))]}), ["Shoegaze", "Dream Pop"])
+
+    def test_rating_rules_and_sort(self):
+        rel = lambda stem: next(r for r in self.SONGS if Path(r).stem == stem)
+        r = self.c.post("/api/user/profile", json={"preferences": {"ratings": {
+            rel("formation"): 5, rel("hells-bells"): 4, rel("umi-says"): "2", rel("ms-jackson"): 9, rel("dont-stop"): True, "": 3}}}, headers=self.h)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["preferences"]["ratings"], {rel("formation"): 5, rel("hells-bells"): 4, rel("umi-says"): 2})
+        R = lambda op, v: {"f": "rating", "op": op, "v": v}
+        self.assertEqual(self.got(R("gt", 3)), {"formation", "hells-bells"})
+        self.assertEqual(self.got(R("is", 2)), {"umi-says"})
+        self.assertEqual(self.got(R("not", 0)), {"formation", "hells-bells", "umi-says"})      # rated at all
+        self.assertEqual(len(self.got(R("is", 0))), len(self.SONGS) - 3)                       # not rated counts as 0
+        self.assertEqual(self.got(R("lt", 3), {"f": "artist", "op": "is", "v": "mos def"}), {"umi-says", "ms-fat-booty"})
+        pl, _ = server.smart_clean({"name": "T", "rules": [R("not", 0)], "sort": "rating", "ext": False})
+        self.assertEqual([Path(x).stem for x in server.smart_songs("ruler", pl) if x in self.SONGS], ["formation", "hells-bells", "umi-says"])
+        d = self.c.post("/api/smart-playlists/explain", json={"rules": [R("gt", 3)], "ext": False, "rel": rel("umi-says")}, headers=self.h).get_json()
+        self.assertEqual((d["in"], d["rules"][0]["has"]), (False, "Rated 2 stars"))
+        d = self.c.post("/api/smart-playlists/explain", json={"rules": [R("gt", 3)], "ext": False, "rel": rel("dont-stop")}, headers=self.h).get_json()
+        self.assertEqual(d["rules"][0]["has"], "Not rated")
+        # A song moved on disk keeps its rating.
+        server.remap_song_paths({rel("formation"): "st/moved/formation.mp3"})
+        self.assertEqual(server.users_data["ruler"]["preferences"]["ratings"].get("st/moved/formation.mp3"), 5)
 
     def test_why_and_why_not(self):
         rel = lambda stem: next(r for r in self.SONGS if Path(r).stem == stem)
