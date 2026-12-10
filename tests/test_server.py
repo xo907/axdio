@@ -7219,6 +7219,26 @@ class TestPodcasts(Social):
         self.assertEqual([(r["title"], r["author"], r["count"], r["subscribed"]) for r in res], [("A Show", "Bea", 12, False)])
         self.assertTrue(res[0]["image"].startswith("/api/podcasts/image?u=https%3A%2F%2Fimg.example"))
 
+    def test_player_pages_and_single_episode_marks(self):
+        # The web player's Podcasts page (and a podcast's own, ?id=) opens straight from its address, also offline.
+        for path in ("/podcasts", "/podcasts?id=p0123456789ab"):
+            r = self.c.get(path)
+            self.assertEqual(r.status_code, 200, path)
+            self.assertIn(b"<html", r.data.lower())
+        self.assertIn("/podcasts", server._PAGE_PATHS)
+        self.assertIn(b"'/podcasts'", self.c.get("/sw.js").data)
+        # The player marks one episode played (a single item, not a list) and clears it again ("Mark as not played").
+        p = self.c.post("/api/podcasts", json={"feed": self.host.url("/feed")}, headers=self.ha).get_json()
+        rel = p["episodes"][0]["rel"]
+        r = self.c.post("/api/podcasts/progress", json={"rel": rel, "pos": 95, "dur": 95, "done": True}, headers=self.ha)
+        self.assertEqual(r.status_code, 200, r.get_data())
+        self.assertTrue(self.c.get("/api/podcasts", headers=self.ha).get_json()["progress"][rel]["done"])
+        self.c.post("/api/podcasts/progress", json={"rel": rel, "clear": True}, headers=self.ha)
+        self.assertNotIn(rel, self.c.get("/api/podcasts", headers=self.ha).get_json()["progress"])
+        # Signed out, places stay on the device: the server says to sign in.
+        self.assertEqual(server.app.test_client().post("/api/podcasts/progress", json={"rel": rel, "pos": 1}).status_code, 401)
+        self.c.delete(f"/api/podcasts/{p['id']}", headers=self.ha)
+
     def test_turned_off(self):
         self.settings(feature_podcasts=False)
         try:

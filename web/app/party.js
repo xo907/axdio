@@ -59,7 +59,7 @@ const Party = {
   },
   async create() {
     const t = curTrack();
-    const tracks = t ? [t, ...(P.queue.length ? P.queue : (AX.upcoming(50).map(x => x.id))).map(id => L.tracks[id])].filter(x => x && !x.radio) : [];
+    const tracks = t ? [t, ...(P.queue.length ? P.queue : (AX.upcoming(50).map(x => x.id))).map(id => L.tracks[id])].filter(x => x && !x.radio && !x.pod) : [];
     const queue = tracks.map(x => x.rel);
     try {
       const t0 = Date.now(), v = await api('/api/party', { queue, items: itemsOf(tracks), pos: t ? (D.a.currentTime || 0) : 0 }), t1 = Date.now();
@@ -424,6 +424,7 @@ const HOOK = {
     const id = start >= 0 ? ctx.ids[start] : ctx.ids[Math.floor(Math.random() * ctx.ids.length)];
     const t = AX.L.tracks[id]; if (!t) return true;
     if (t.radio) { UI.toast("Radio stations can't play in a party"); return true; }
+    if (t.pod) { UI.toast("Podcasts can't play in a party"); return true; }
     if (v.can_control) { Party.op('play', { rel: t.rel, items: itemsOf([t]) }).then(r => r && UI.toast(`Playing "${t.title}" for everyone`)); }
     else if (v.can_add) { Party.op('add', { rels: [t.rel], items: itemsOf([t]) }).then(r => r && UI.toast('Added to the party queue')); }
     else deny();
@@ -440,7 +441,7 @@ const HOOK = {
   add(ids, playNext) {
     const v = Party.v; if (!v) return false;
     if (!v.can_add) { UI.toast('The host is choosing the songs in this party'); return true; }
-    const tracks = ids.map(id => L.tracks[id]).filter(t => t && !t.radio);
+    const tracks = ids.map(id => L.tracks[id]).filter(t => t && !t.radio && !t.pod);
     if (!tracks.length) { UI.toast("Radio stations can't play in a party"); return true; }
     const rels = tracks.map(t => t.rel);
     Party.op('add', { rels, items: itemsOf(tracks), next: !!playNext }).then(r => r && UI.toast(rels.length === 1 ? 'Added to the party queue' : `${count(rels.length, 'song')} added to the party queue`));

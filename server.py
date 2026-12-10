@@ -641,6 +641,7 @@ def require_admin_for_admin_api():
 @app.route("/user")
 @app.route("/radio")
 @app.route("/books")
+@app.route("/podcasts")
 @app.route("/link")
 def spa_router():
     nxt = request.args.get("next", "")
@@ -6686,7 +6687,7 @@ def download_app(kind):
 # --- Request gates: maintenance, private server, feature switches ---
 _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
                   "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/", "/api/jukebox/", "/jukebox/")
-_PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books",
+_PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books", "/podcasts",
                "/link", "/mobile", "/mobile.html", "/tv"}
 
 def _maintenance_page(c):

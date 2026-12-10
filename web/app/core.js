@@ -160,6 +160,7 @@ const ICONS = {
   devices: '<path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/>',
   'add-sq': '<path d="M18 3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3zm1 15a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v12zM13 7h-2v4H7v2h4v4h2v-4h4v-2h-4z"/>',
   share: '<path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11c0 1.1-.9 2-2 2H6c-1.11 0-2-.9-2-2V10c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3c1.1 0 2 .89 2 2z"/>',
+  podcast: '<path d="M14 12c0 .74-.4 1.38-1 1.72V22h-2v-8.28c-.6-.35-1-.98-1-1.72 0-1.1.9-2 2-2s2 .9 2 2zm-2-6c-3.31 0-6 2.69-6 6 0 1.74.75 3.31 1.94 4.4l1.42-1.42C8.53 14.25 8 13.19 8 12c0-2.21 1.79-4 4-4s4 1.79 4 4c0 1.19-.53 2.25-1.36 2.98l1.42 1.42C17.25 15.31 18 13.74 18 12c0-3.31-2.69-6-6-6zm0-4C6.48 2 2 6.48 2 12c0 2.85 1.2 5.41 3.11 7.24l1.42-1.42C4.98 16.36 4 14.29 4 12c0-4.41 3.59-8 8-8s8 3.59 8 8c0 2.29-.98 4.36-2.53 5.82l1.42 1.42C20.8 17.41 22 14.85 22 12c0-5.52-4.48-10-10-10z"/>',
   mic: '<path d="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>',
   moon: '<path d="M12.34 2.02C6.59 1.82 2 6.42 2 12c0 5.52 4.48 10 10 10 3.71 0 6.93-2.02 8.66-5.02-7.51-.25-12.09-8.43-8.32-14.96z"/>',
   person: '<path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>',
@@ -380,6 +381,8 @@ const coverUrl = (rel, size) => {
   if (rel.startsWith('/api/artist-picture?')) return size ? rel + '&s=' + size : rel;
   if (rel.startsWith('https://')) return rel;
   if (rel.startsWith('@radio:')) return Radio.art(rel.slice(7));
+  if (rel.startsWith('/api/podcasts/image?')) return rel;
+  if (rel.startsWith('@pod:')) return Pod.art(rel);
   if (size && rel[0] === '@') { const t = L.byRel.get(rel); if (t && t.ext && t.item && t.item.cover) return coverUrl(t.item.cover, size); }
   const t = L.byRel && L.byRel.get(rel), cv = t && t.cv;       // cv: a cover changed in the tag editor, not the cached one
   // No art on the song, its album or its artist: the server would only send its placeholder, so don't ask (one image
@@ -395,7 +398,8 @@ document.addEventListener('error', e => {
   // A profile photo that can't load (removed, or not in a restored backup) falls back to the initial.
   const av = t.closest('.avatar');
   if (av) { av.textContent = av.dataset.i || ''; return; }
-  if (!t.dataset.ph) { t.dataset.ph = '1'; t.src = PH; }
+  // Every failed picture, also later ones in a reused element (the player bar's cover), shows the placeholder.
+  if (t.getAttribute('src') !== PH) t.src = PH;
 }, true);
 
 function rgbToHsl(r, g, b) {
@@ -612,7 +616,7 @@ const artistOf = t => L.artists[t.artistId];
 // Split a display credit ("A, B & C") into text parts, linking the ones that are artists in the library.
 function creditParts(t) {
   if (t.ext) return [{ text: t.artist, artist: artistOf(t) }];
-  if (t.radio) return [{ text: t.artist }];
+  if (t.radio || t.pod) return [{ text: t.artist }];
   const out = [], re = new RegExp(SPLIT.source, 'gi');
   let last = 0, m;
   const push = s => { const name = s.trim(); if (!name) return; const ar = L.artistByKey.get(name.toLowerCase()); out.push({ text: s, artist: ar && ar.trackIds.length ? ar : null }); };
@@ -651,7 +655,7 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
   relatedArtists(ar, 10).forEach(r => take(r.trackIds, 5));
   if (pool.length < n) topArtists(8).forEach(r => take(r.trackIds, 3));
   while (pool.length < n * 1.5 && L.tracks.length > n * 2) pool.push(Math.floor(rand() * L.tracks.length));
-  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].book && !Hidden.has(id));
+  const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].pod && !L.tracks[id].book && !Hidden.has(id));
   return [seedId, ...out].slice(0, n);
 }
 
@@ -1724,6 +1728,7 @@ const Live = {
     if (has('smart')) Smart.refresh();
     if (has('collab') && feat('collab')) Collab.refresh();
     if (has('books')) Book.load();
+    if (has('podcasts')) Pod.load();
     if (has('friends') && window.AX.Social && window.AX.Social.running) window.AX.Social.tick();
   },
 };
@@ -1752,6 +1757,7 @@ async function finishSignIn(d, fallbackName) {
   if (extraFollows.length || extraSaved.length) pushPrefs();
   Src.addLikes(local.ext);                     // External songs liked while signed out, too
   Radio.load();                               // their own stations
+  Pod.load();
   TagEdit.check();
   LS.set(K.local, { history: [] });
   Connect.beat();
@@ -1895,7 +1901,7 @@ async function deleteAccount(password) {
   signOut(true);
 }
 function recordPlay(t) {
-  if (t.ext || t.radio) return;
+  if (t.ext || t.radio || t.pod) return;
   const iso = new Date().toISOString();
   const i = U.history.findIndex(h => h.rel_path === t.rel);
   const h = i >= 0 ? U.history.splice(i, 1)[0] : { rel_path: t.rel, count: 0 };
@@ -1910,6 +1916,7 @@ const notYet = t => { UI.toast(`“${t.title}” isn't in the library yet${Src.c
 function toggleLike(t, btn) {
   if (!t) return;
   if (t.radio) { UI.toast("Radio stations can't be added to Liked Songs"); return; }
+  if (t.pod) { UI.toast("Podcast episodes can't be added to Liked Songs"); return; }
   if (t.ext) { if (!Src.like(t, btn)) notYet(t); return; }
   haptic();
   if (U.likedSet.has(t.rel)) {
@@ -1927,7 +1934,7 @@ function toggleLike(t, btn) {
 }
 // Like/unlike many songs at once (desktop multi-select).
 function setLikedMany(ids, on) {
-  ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio);
+  ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].pod);
   if (!ids.length) return;
   const rels = ids.map(id => L.tracks[id].rel);
   if (on) rels.forEach(r => { if (!U.likedSet.has(r)) { U.likedSet.add(r); U.liked.push(r); markLiked(r); } });
@@ -1954,7 +1961,7 @@ function toggleSaveAlbum(al) {
   UI.dirty(['library']);
 }
 function addToPlaylist(name, ids) {
-  ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio);
+  ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].pod);
   const list = U.playlists[name] || (U.playlists[name] = []);
   const rels = ids.map(id => L.tracks[id].rel).filter(r => !list.includes(r));
   list.push(...rels);
@@ -2097,7 +2104,7 @@ const Hidden = {
   // Hides (on) or unhides the songs; returns how many changed.
   set(ids, on) {
     const cur = this.list(), have = new Set(cur);
-    const rels = uniq((ids || []).map(id => L.tracks[id]).filter(t => t && !t.radio).map(t => t.rel)).filter(r => have.has(r) !== on);
+    const rels = uniq((ids || []).map(id => L.tracks[id]).filter(t => t && !t.radio && !t.pod).map(t => t.rel)).filter(r => have.has(r) !== on);
     if (!rels.length) return 0;
     let list = on ? cur.concat(rels) : cur.filter(r => !rels.includes(r));
     if (list.length > this.MAX) list = list.slice(-this.MAX);
@@ -2120,7 +2127,7 @@ const Hidden = {
 const Ratings = {
   MAX: 20000, LOCAL: 'axdio_ratings',
   map() { const raw = U.token ? U.prefs && U.prefs.ratings : LS.get(this.LOCAL, {}); return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}; },
-  ok: t => !!t && !t.radio && !t.ext && !Book.is(t),
+  ok: t => !!t && !t.radio && !t.pod && !t.ext && !Book.is(t),
   get(id) { const t = L.tracks[id], n = this.ok(t) ? Math.round(+this.map()[t.rel] || 0) : 0; return n >= 1 && n <= 5 ? n : 0; },
   // Rates the songs n stars (0: no rating); returns how many changed.
   set(ids, n) {
@@ -2204,7 +2211,7 @@ const PlIO = {
   // Plain text summary of what wasn't found, one song per line (to copy).
   missingText(d) { return d.missing.map(s => s.artist ? `${s.artist} - ${s.title}` : s.title).join('\n'); },
   rows(ids) {
-    return ids.map(id => L.tracks[id]).filter(t => t && !t.ext && !t.radio).map(t => ({
+    return ids.map(id => L.tracks[id]).filter(t => t && !t.ext && !t.radio && !t.pod).map(t => ({
       t, album: (L.albums[t.albumId] || {}).name || '', dur: Math.round(t.dur || 0),
     }));
   },
@@ -2530,7 +2537,7 @@ function smartFormInit(root, id) {
     const k = norm(find.value.trim());
     if (k.length < 2) { found.innerHTML = ''; return; }
     const hits = [];
-    for (const t of L.tracks) { if (norm(t.title + ' ' + t.artist).includes(k) || norm(t.artist + ' ' + t.title).includes(k)) { hits.push(t); if (hits.length >= 6) break; } }
+    for (const t of L.tracks) { if (t.radio || t.pod) continue; if (norm(t.title + ' ' + t.artist).includes(k) || norm(t.artist + ' ' + t.title).includes(k)) { hits.push(t); if (hits.length >= 6) break; } }
     found.innerHTML = hits.length ? hits.map(smartSongBtn).join('') : '<div class="smart-sh">No song in the library by that name</div>';
   }, 200);
   const redraw = (row, keep) => {
@@ -2649,7 +2656,7 @@ const Off = {
     return { done, busy, total: ids.length, pct: ids.length ? pct / ids.length : 0 };
   },
   enqueue(rels) {
-    rels = rels.filter(r => { const t = L.byRel.get(r); return !(t && (t.ext || t.radio)); });
+    rels = rels.filter(r => { const t = L.byRel.get(r); return !(t && (t.ext || t.radio || t.pod)); });
     if (!feat('offline')) { UI.toast('Downloads are turned off on this server'); return 0; }
     if (!('caches' in window)) { UI.toast('Downloads are not supported in this browser'); return 0; }
     const add = rels.filter(r => !this.set.has(r) && !this.active.has(r) && !this.queue.includes(r));
@@ -2994,12 +3001,14 @@ function playCtx(ctx, start = -1, opts = {}) {
 function playTrackAlone(id) {
   const t = L.tracks[id]; if (!t) return;
   if (t.radio) { Radio.play(t.radio.id); return; }
+  if (t.pod) { Pod.play(t); return; }
   const al = albumOf(t);
   playCtx(makeCtx('album', al.key, al.title, al.trackIds, 'album:' + al.key), al.trackIds.indexOf(id));
 }
 // Work out the audio source for a track: the offline copy when there is one, otherwise the stream.
 async function resolveSrc(t, forPlayNow) {
   if (t.radio) return navigator.onLine ? { src: Radio.src(t), blob: false } : null;
+  if (t.pod) return navigator.onLine ? { src: Pod.src(t), blob: false } : null;
   const url = streamUrl(t.rel);
   const cached = Off.set.has(t.rel);
   // iOS only unlocks <audio> for play() inside the tap itself, so the very first play skips the async cache read when online.
@@ -3076,7 +3085,7 @@ function pause() { if (Remote.on) { if (Remote.playing()) Remote.cmd('pause'); r
 function togglePlay() { haptic(); if (PartyHook.h && PartyHook.h.toggle()) return; if (Remote.on) { Remote.cmd(Remote.playing() ? 'pause' : 'play'); return; } if (audio.paused || P.pending) play(); else pause(); }
 function shuffleAll() {
   if (!L.tracks.length) return;
-  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext && !t.radio && !t.book && !Hidden.has(t.id)).map(t => t.id)), -1, { shuffle: true });
+  playCtx(makeCtx('library', 'all', 'Your Library', L.tracks.filter(t => !t.ext && !t.radio && !t.pod && !t.book && !Hidden.has(t.id)).map(t => t.id)), -1, { shuffle: true });
   UI.toast('Shuffling your whole library');
 }
 function next(auto = false, fromError = false) {
@@ -3129,7 +3138,7 @@ function startAutoplay() {
 }
 function setShuffle(on, silent) {
   if (Remote.on) { const v = !Remote.st.shuffle; Remote.cmd('shuffle', { on: v }); if (!silent) UI.toast(v ? 'Shuffle on' : 'Shuffle off'); return; }
-  if (P.ctx && P.ctx.book) { if (!silent) UI.toast('Books play in order'); updateModes(); return; }
+  if (P.ctx && P.ctx.book) { if (!silent) UI.toast((curTrack() || {}).pod ? 'Podcast episodes play in order' : 'Books play in order'); updateModes(); return; }
   P.shuffle = on; S.shuffle = on; saveS();
   if (P.ctx) {
     const cur = P.order[P.pos], idx = P.ctx.ids.map((_, i) => i);
@@ -3171,7 +3180,7 @@ function upcoming(n) {
 function queueSongs(max = 5000) {
   const ids = P.cur == null ? [] : [P.cur];
   ids.push(...P.queue, ...upcoming(max).map(u => u.id));
-  return uniq(ids).filter(id => { const t = L.tracks[id]; return t && !t.ext && !t.radio; }).slice(0, max);
+  return uniq(ids).filter(id => { const t = L.tracks[id]; return t && !t.ext && !t.radio && !t.pod; }).slice(0, max);
 }
 // A free name for it: "Queue, Dec 10", then "Queue, Dec 10 (2)" and so on.
 function queueSongsName() {
@@ -3751,12 +3760,12 @@ const BOOK_SPEEDS = [.75, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const Book = {
   prog: {}, ch: new Map(), idx: -1, sent: 0, saved: 0, dirty: new Set(),
   on: () => feat('books'),
-  is(t) { return !!(t && t.book && feat('books')); },
+  is(t) { return !!(t && ((t.book && feat('books')) || t.pod)); },   // podcast episodes play like books too (see Pod)
   key: () => (U.token ? 'axdio_books_u' : 'axdio_books'),
   speed: () => clamp(+S.bookSpeed || 1, .5, 3),
   setSpeed(r) {
     S.bookSpeed = clamp(+r || 1, .5, 3); saveS(); applyRate(); setPositionState();
-    UI.toast(`Books play at ${this.speedLabel()}`); UI.book();
+    UI.toast(`Books and podcasts play at ${this.speedLabel()}`); UI.book();
   },
   speedLabel: (r = Book.speed()) => `${String(+r.toFixed(2))}×`,
   loadCached() { this.prog = LS.get(this.key(), {}) || {}; },
@@ -3777,20 +3786,21 @@ const Book = {
     } catch (e) { /* offline: what this device knows */ }
     UI.book(); UI.dirty(['books', 'home', 'album'], true);
   },
-  get(t) { return (t && this.prog[t.rel]) || null; },
+  get(t) { return (t && (t.pod ? Pod.prog : this.prog)[t.rel]) || null; },
   // Where a file starts: a little before where the listener stopped, so they hear the end of the sentence again.
   resumeAt(t) { const e = this.get(t); return e && !e.done && e.pos > 5 ? Math.max(0, e.pos - 3) : 0; },
   // Remember where the listener is in a file: on this device at once, on the server every 30 s and when it matters.
   note(t, pos, dur, now_) {
     if (!this.is(t) || t.ext || !(dur > 0) || !isFinite(dur) || !(pos >= 0)) return;
+    const box = t.pod ? Pod : this;                              // a podcast episode's place is kept with the podcasts
     const e = { pos: Math.round(pos * 10) / 10, dur: Math.round(dur * 10) / 10, at: Math.floor(now() / 1000) };
     if (pos >= dur - Math.min(15, dur * .05)) e.done = true;   // the last 15 seconds (or 5% of a short file)
-    const old = this.prog[t.rel];
+    const old = box.prog[t.rel];
     if (old && !now_ && Math.abs(old.pos - e.pos) < 1) return;
-    this.prog[t.rel] = e; this.dirty.add(t.rel);
-    if (now_ || now() - this.saved > 5000) { this.saved = now(); this.store(); }
-    if (now_ || now() - this.sent > 30000) this.send();
-    if (!old || !!old.done !== !!e.done) UI.dirty(['books', 'home']);
+    box.prog[t.rel] = e; box.dirty.add(t.rel);
+    if (now_ || now() - box.saved > 5000) { box.saved = now(); box.store(); }
+    if (now_ || now() - box.sent > 30000) box.send();
+    if (!old || !!old.done !== !!e.done) UI.dirty(t.pod ? ['podcasts', 'podcast', 'home'] : ['books', 'home']);
   },
   send(keepalive) {
     if (!this.dirty.size) return;
@@ -3862,7 +3872,7 @@ const Book = {
   },
   skip(sec) { const t = curTrack(); if (!t) return; seek(Math.max(0, curTime() + sec)); },
   // Books: albums whose files are all books.
-  ctxIs(ids) { return this.on() && ids.length > 0 && ids.every(id => (L.tracks[id] || {}).book); },
+  ctxIs(ids) { return ids.length > 0 && ids.every(id => this.is(L.tracks[id])); },
   albums() { return this.on() ? L.albums.filter(al => al.book && al.trackIds.length) : []; },
   // The file of a book to play now: the last one listened to, or the one after it if that one is finished.
   startIndex(ids) {
@@ -3909,8 +3919,216 @@ const Book = {
   },
 };
 SIGNOUT.push(() => { Book.send(true); LS.del('axdio_books_u'); setTimeout(() => { Book.loadCached(); UI.book(); }, 0); });
-window.addEventListener('pagehide', () => { const t = curTrack(); if (t && t.book && !P.pending) Book.note(t, audio.currentTime, audio.duration, false); Book.send(true); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) Book.send(true); });
+window.addEventListener('pagehide', () => { const t = curTrack(); if (Book.is(t) && !P.pending) Book.note(t, audio.currentTime, audio.duration, false); Book.send(true); Pod.send(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { Book.send(true); Pod.send(true); } });
+
+/* Podcasts: each listener follows their own (found by name in Apple's podcast directory, or by the feed's address).
+   The server reads the feeds and passes episodes and pictures through (/api/podcasts/...), so the listener's address
+   stays private. In the player an episode is a track of its own (rel "@pod:<podcast>/<episode>", t.pod) that plays
+   like a book (Book.is): at the book speed, from where the listener stopped, with no crossfade, lyrics, likes,
+   history or downloads. Places are kept here and, signed in, in the account (/api/podcasts/progress), so they carry
+   over to other devices and Subsonic apps; "done" means played. */
+const Pod = {
+  list: [], prog: {}, feeds: new Map(), found: new Map(), known: {}, loaded: false, dirty: new Set(), sent: 0, saved: 0,
+  on: () => feat('podcasts'),
+  key: () => (U.token ? 'axdio_pod_prog_u' : 'axdio_pod_prog'),
+  loadCached() {
+    this.list = (U.token && LS.get('axdio_podcasts', [])) || [];
+    this.prog = LS.get(this.key(), {}) || {};
+    this.known = LS.get('axdio_pod_eps', {}) || {};
+  },
+  store() { LS.set(this.key(), this.prog); },
+  // The podcasts followed and where the listener is in their episodes (places kept here while offline go up).
+  async load() {
+    this.loadCached();
+    if (!this.on() || !U.token) { this.list = []; this.loaded = true; UI.dirty(['podcasts', 'library', 'home'], true); return; }
+    try {
+      const d = await api('/api/podcasts');
+      this.list = d.podcasts || [];
+      const theirs = d.progress || {}, up = [];
+      for (const [rel, e] of Object.entries(this.prog)) {
+        if (!theirs[rel] || (e.at || 0) > (theirs[rel].at || 0)) { theirs[rel] = e; up.push({ rel, pos: e.pos, dur: e.dur, done: !!e.done }); }
+      }
+      this.prog = theirs; this.store();
+      LS.set('axdio_podcasts', this.list.map(({ about, ...p }) => p));
+      if (up.length) api('/api/podcasts/progress', { items: up.slice(0, 50) }).catch(() => {});
+    } catch (e) { /* offline: what this device knows */ }
+    this.loaded = true;
+    UI.dirty(['podcasts', 'podcast', 'library', 'home'], true); UI.book();
+    this.fillInProgress();
+  },
+  // Episodes the listener is partway through on another device: read those podcasts (the 4 most recent) so they
+  // show under "Continue listening" here too.
+  async fillInProgress() {
+    const pids = uniq(Object.entries(this.prog).filter(([rel, e]) => !e.done && e.pos > 5 && !L.byRel.get(rel))
+      .sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).map(([rel]) => rel.slice(5, rel.indexOf('/'))))
+      .filter(id => this.following(id) && !this.feeds.has(id)).slice(0, 4);
+    let got = 0;
+    for (const id of pids) { try { await this.feed(id); got++; } catch (e) { /* offline or gone: skip it */ } }
+    if (got) UI.dirty(['podcasts', 'home'], true);
+  },
+  get(id) { return this.list.find(p => p.id === id) || null; },
+  following(id) { return this.list.some(p => p.id === id); },
+  // A podcast with its episodes (newest first), from the server; kept for this visit.
+  async feed(id, fresh) {
+    const d = await api(`/api/podcasts/${encodeURIComponent(id)}${fresh ? '?fresh=1' : ''}`);
+    this.feeds.set(id, d); this.register(d);
+    const i = this.list.findIndex(p => p.id === id);
+    if (i >= 0) { const { episodes, ...p } = d; this.list[i] = { ...this.list[i], ...p }; }
+    return d;
+  },
+  // Find podcasts by name, or read one by its feed's address.
+  async search(q) {
+    const res = (await api('/api/podcasts/search?q=' + encodeURIComponent(q))).results || [];
+    res.forEach(r => this.found.set(r.id, r));
+    return res;
+  },
+  // A podcast to look at (followed, or found in a search): read with its episodes.
+  async preview(id) {
+    if (this.feeds.has(id)) return this.feeds.get(id);
+    const r = this.found.get(id);
+    try { return await this.feed(id); } catch (e) { if (e.status !== 404 || !r || !r.feed) throw e; }
+    await api('/api/podcasts/search?q=' + encodeURIComponent(r.feed));   // reads the feed, so it can be opened
+    return this.feed(id);
+  },
+  async follow(feedUrl) {
+    const d = await api('/api/podcasts', { feed: feedUrl });
+    this.feeds.set(d.id, d); this.register(d);
+    await this.load();
+    return d;
+  },
+  async unfollow(id) {
+    await api(`/api/podcasts/${encodeURIComponent(id)}`, null, 'DELETE');
+    for (const rel of Object.keys(this.prog)) if (rel.startsWith(`@pod:${id}/`)) delete this.prog[rel];
+    this.store();
+    await this.load();
+  },
+  // Episodes as tracks of the player (again after every library refresh, which starts L afresh). One album per
+  // podcast ("@pod-album:<id>", so the player's "go to album" opens the podcast), all under one artist "Podcasts".
+  register(pod) {
+    if (!L.tracks) return;
+    if (!pod) { for (const [id, k] of Object.entries(this.known)) this.register({ id, title: k.title, image: k.image, episodes: k.eps, partial: true }); return; }
+    let ar = L.artistByKey.get('@pod-artist');
+    if (!ar) {
+      ar = { id: L.artists.length, key: '@pod-artist', name: 'Podcasts', albumIds: [], trackIds: [], featIds: [], compIds: new Set(), rel: new Map(), cover: '', s: '', mtime: 0, pod: true };
+      L.artists.push(ar); L.artistByKey.set(ar.key, ar);
+    }
+    const key = '@pod-album:' + pod.id;
+    let al = L.albumByKey.get(key);
+    if (!al) {
+      al = { id: L.albums.length, key, name: pod.title, title: pod.title, artistId: ar.id, trackIds: [], mtime: 0, type: 'Podcast', comp: false, cover: pod.image || '', s: '', seen: new Map(), hc: false, pod: pod.id };
+      ar.albumIds.push(al.id); L.albums.push(al); L.albumByKey.set(key, al);
+    }
+    if (pod.title) { al.title = al.name = pod.title; }
+    if (pod.image) al.cover = pod.image;
+    const ids = [];
+    for (const e of pod.episodes || []) {
+      let t = L.byRel.get(e.rel);
+      const info = { pid: pod.id, eid: e.id, date: e.date || 0, image: e.image || '', notes: e.notes || '', show: pod.title };
+      if (!t) {
+        t = { id: L.tracks.length, rel: e.rel, title: e.title, artist: pod.title, artistId: ar.id, albumId: al.id, no: 0, mtime: e.date || 0, hc: false, st: '', sa: '', s: '', src: '', dur: +e.dur || 0, pod: info };
+        L.tracks.push(t); L.byRel.set(e.rel, t);
+      } else {
+        t.title = e.title; t.artist = pod.title; t.dur = +e.dur || t.dur;
+        t.pod = { ...info, notes: info.notes || (t.pod && t.pod.notes) || '' };
+      }
+      ids.push(t.id);
+    }
+    if (!pod.partial) al.trackIds = ids;
+    else al.trackIds = uniq(al.trackIds.concat(ids));
+  },
+  // Remember an episode that's playing, so it's still there after a reload (the 40 most recent).
+  remember(t) {
+    if (!t || !t.pod) return;
+    const k = this.known[t.pod.pid] || { title: t.pod.show, image: (this.get(t.pod.pid) || {}).image || '', eps: [], at: 0 };
+    k.eps = [{ id: t.pod.eid, rel: t.rel, title: t.title, dur: t.dur, date: t.pod.date, image: t.pod.image }].concat(k.eps.filter(e => e.rel !== t.rel)).slice(0, 10);
+    k.at = now(); k.title = t.pod.show || k.title;
+    this.known[t.pod.pid] = k;
+    const keep = Object.entries(this.known).sort((a, b) => b[1].at - a[1].at).slice(0, 12);
+    this.known = Object.fromEntries(keep);
+    LS.set('axdio_pod_eps', this.known);
+  },
+  src: t => `/api/podcasts/${encodeURIComponent(t.pod.pid)}/${encodeURIComponent(t.pod.eid)}/stream`,
+  art(rel) {
+    const t = L.byRel && L.byRel.get(rel);
+    if (!t || !t.pod) return NOART;
+    return t.pod.image || (L.albums[t.albumId] || {}).cover || (this.get(t.pod.pid) || {}).image || NOART;
+  },
+  podOf(t) { return t && t.pod ? L.albums[t.albumId] : null; },
+  // Play an episode; the podcast's other episodes follow (older ones next), each from where the listener stopped.
+  play(t, list) {
+    if (!t || !t.pod) return;
+    if (PartyHook.h) { UI.toast("Podcasts can't play in a listening party"); return; }
+    if (curTrack() === t && !P.pending) { togglePlay(); return; }
+    const al = this.podOf(t), ids = list || (al ? al.trackIds : [t.id]);
+    this.remember(t);
+    playCtx(makeCtx('album', al ? al.key : 'podcast', al ? al.title : 'Podcast', ids, 'pod:' + t.pod.pid), Math.max(0, ids.indexOf(t.id)));
+  },
+  // Play a podcast from its card: the episode the listener is in the middle of, else the newest one not played.
+  async playLatest(id) {
+    let d = this.feeds.get(id);
+    if (!d) { try { d = await this.feed(id); } catch (e) { UI.toast(e.message); return; } }
+    const al = L.albumByKey.get('@pod-album:' + id); if (!al || !al.trackIds.length) { UI.toast('No episodes yet'); return; }
+    const eps = al.trackIds.map(x => L.tracks[x]);
+    const t = eps.find(x => this.state(x).started && !this.state(x).done) || eps.find(x => !this.state(x).done) || eps[0];
+    this.play(t);
+  },
+  // How far the listener is in an episode: {started, done, pct, left}.
+  state(t) {
+    if (!t) return { started: false, done: false, pct: 0, left: 0, dur: 0 };
+    const e = Book.get(t), dur = (e && e.dur) || t.dur || 0;
+    if (!e) return { started: false, done: false, pct: 0, left: dur, dur };
+    if (e.done) return { started: true, done: true, pct: 1, left: 0, dur };
+    return { started: e.pos > 5, done: false, pct: dur ? clamp(e.pos / dur, 0, 1) : 0, left: Math.max(0, dur - e.pos), dur };
+  },
+  // "45 min", "12 min left", "Played".
+  line(t) {
+    const st = this.state(t);
+    if (st.done) return 'Played';
+    if (st.started) return st.left > 30 ? `${fmtLong(st.left)} left` : 'Almost done';
+    return st.dur ? fmtLong(st.dur) : '';
+  },
+  // Episodes the listener is in the middle of (from the ones this device knows), the most recent first.
+  inProgress() {
+    if (!this.on()) return [];
+    return Object.entries(this.prog).filter(([rel, e]) => !e.done && e.pos > 5 && L.byRel.get(rel))
+      .sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).map(([rel]) => L.byRel.get(rel)).filter(t => t.pod);
+  },
+  // Played or not played: one episode, or every episode of a podcast.
+  mark(t, played) {
+    const d = (Book.get(t) || {}).dur || t.dur || 0;
+    if (played) this.prog[t.rel] = { pos: d, dur: d, at: Math.floor(now() / 1000), done: true }; else delete this.prog[t.rel];
+    this.store();
+    if (U.token) api('/api/podcasts/progress', played ? { rel: t.rel, pos: d, dur: d || undefined, done: true } : { rel: t.rel, clear: true }).catch(() => UI.toast("Couldn't save that. Try again"));
+    UI.dirty(['podcast', 'podcasts', 'home'], true); UI.book();
+  },
+  async markAll(id, played) {
+    const d = await api(`/api/podcasts/${encodeURIComponent(id)}`, { played });
+    this.prog = { ...this.prog, ...(d.progress || {}) };
+    if (!played) for (const rel of Object.keys(this.prog)) if (rel.startsWith(`@pod:${id}/`) && !(d.progress || {})[rel]) delete this.prog[rel];
+    this.store();
+    UI.dirty(['podcast', 'podcasts', 'home'], true); UI.book();
+  },
+  send(keepalive) {
+    if (!this.dirty.size) return;
+    const items = [...this.dirty].slice(0, 50).map(rel => { const e = this.prog[rel] || {}; return { rel, pos: e.pos, dur: e.dur, done: !!e.done }; });
+    this.dirty.clear(); this.sent = now();
+    if (!U.token) return;
+    const headers = { 'Content-Type': 'application/json', 'X-Auth-Token': U.token };
+    fetch('/api/podcasts/progress', { method: 'POST', headers, body: JSON.stringify({ items }), keepalive: !!keepalive }).catch(() => {});
+  },
+  // "Today", "Yesterday", "3 Dec", "3 Dec 2024".
+  date(sec) {
+    if (!sec) return '';
+    const d = new Date(sec * 1000), t = new Date(), day = 864e5;
+    const days = Math.floor((new Date(t.getFullYear(), t.getMonth(), t.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / day);
+    if (days === 0) return 'Today';
+    if (days === 1) return 'Yesterday';
+    if (days > 1 && days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' });
+    return d.toLocaleDateString(undefined, d.getFullYear() === t.getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+  },
+};
+SIGNOUT.push(() => { Pod.send(true); LS.del('axdio_pod_prog_u'); LS.del('axdio_podcasts'); setTimeout(() => { Pod.loadCached(); Pod.list = []; UI.dirty(['podcasts', 'library', 'home'], true); }, 0); });
 
 /* Sleep timer */
 const SL = { end: 0, eot: false, eoc: false, at: 0, iv: 0, fade: 1 };
@@ -3965,7 +4183,7 @@ function restoreState() {
   if (st.ctx) {
     let ids = null;
     if (st.ctx.rels) ids = st.ctx.rels.map(r => L.byRel.get(r)).filter(Boolean).map(x => x.id);
-    else if (st.ctx.type === 'library') ids = L.tracks.filter(x => !x.radio && !x.book).map(x => x.id);
+    else if (st.ctx.type === 'library') ids = L.tracks.filter(x => !x.radio && !x.pod && !x.book).map(x => x.id);
     if (ids && ids.length) {
       P.ctx = makeCtx(st.ctx.type, st.ctx.ref, st.ctx.name, ids, st.ctx.recent);
       const ok = Array.isArray(st.order) && st.order.length === ids.length;
@@ -4013,6 +4231,7 @@ function trackChanged() {
   updatePlayButtons(); updateModes();
   WV.show(t);
   Radio.changed(t);
+  Pod.remember(t);
   Book.changed(t);
   UI.track(t);
   sayNowPlaying(t);
@@ -4186,13 +4405,13 @@ D.els.forEach((el, i) => {
     const cur = curTrack();
     if (cur && !P.counted && P.listened >= Math.min(30, (el.duration || 60) * .5)) { P.counted = true; recordPlay(cur); }
     // Scrobbling services count a listen after half the song or 4 minutes (songs over 30 s only).
-    if (cur && !cur.radio && !cur.book && !P.scrobbled && U.token && el.duration > 30 && P.listened >= Math.min(240, el.duration * .5)) {
+    if (cur && !cur.radio && !cur.pod && !cur.book && !P.scrobbled && U.token && el.duration > 30 && P.listened >= Math.min(240, el.duration * .5)) {
       P.scrobbled = true;
       if (feat('scrobbling')) api('/api/user/scrobble', { rel_path: cur.rel, started_at: P.startedAt }).catch(() => {});
     }
     if (document.hidden) syncLyrics();
     saveState(false);
-    if (cur && cur.book) Book.tick(cur, el);
+    if (Book.is(cur)) Book.tick(cur, el);
     // Where the song's sound really ends (Smart transitions), or the end of the file.
     const dur = el.duration || 0, end = cur ? SM.endAt(cur.rel, dur) : dur, left = end - t;
     if (cur && left < 40) { const n = peekNext(); SM.want([cur.rel, n != null && L.tracks[n] ? L.tracks[n].rel : '']); }
@@ -4228,7 +4447,7 @@ D.els.forEach((el, i) => {
 function finishTrack(el) {
   nowPlaying('IDLE');
   { const t = curTrack(); if (t && t.radio) { Radio.lost(t, false); return; } }
-  { const t = curTrack(); if (t && t.book) Book.note(t, el.duration, el.duration, true); }
+  { const t = curTrack(); if (Book.is(t)) Book.note(t, el.duration, el.duration, true); }
   if (SL.eot) { SL.eot = false; SL.eoc = false; updateSleepUi(); UI.toast('Sleep timer ended — sweet dreams'); el.pause(); el.currentTime = 0; return; }
   if (PartyHook.h) { PartyHook.h.ended(); return; }
   next(true);
@@ -4239,7 +4458,7 @@ function nowPlaying(status) {
   const t = curTrack(); if (!t) return;
   if (status === 'STREAMING' && now() - npLast < 4000) return;
   npLast = now();
-  fetch('/api/player/now_playing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t.radio ? { title: 'Radio: ' + t.title, src: Radio.src(t), status } : { title: t.rel.split('/').pop(), src: streamUrl(t.rel), status, pos: audio.currentTime || 0 }) }).catch(() => {});
+  fetch('/api/player/now_playing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t.radio ? { title: 'Radio: ' + t.title, src: Radio.src(t), status } : t.pod ? { title: 'Podcast: ' + t.title, src: Pod.src(t), status, pos: audio.currentTime || 0 } : { title: t.rel.split('/').pop(), src: streamUrl(t.rel), status, pos: audio.currentTime || 0 }) }).catch(() => {});
 }
 setInterval(() => { if (!audio.paused) nowPlaying('STREAMING'); }, 15000);
 
@@ -4585,6 +4804,8 @@ function itLiked() { return { k: 'liked', id: '', title: 'Liked Songs', sub: `Pl
 function itDownloads() { return { k: 'downloads', id: '', title: 'Downloads', sub: `${count(Off.set.size, 'song')} on this device`, cover: `<div class="cover-glyph dl-art">${ic('dl-f')}</div>`, ck: 'downloads', pinned: true }; }
 function itRadio() { return { k: 'radio', id: '', title: 'Radio', sub: count(Radio.list.length, 'station'), cover: `<div class="cover-glyph radio-art">${ic('radio')}</div>`, ck: 'radio', pinned: true }; }
 function itStation(st) { return { k: 'station', id: st.id, title: st.name, sub: st.genre || (st.shared ? 'Radio station' : 'Your station'), cover: img(Radio.art(st.id)), ck: 'radio:' + st.id }; }
+function itPodcasts() { return { k: 'podcasts', id: '', title: 'Podcasts', sub: count(Pod.list.length, 'podcast'), cover: `<div class="cover-glyph pod-art">${ic('podcast')}</div>`, ck: 'podcasts', pinned: true }; }
+function itPodcast(p) { return { k: 'pod', id: p.id, title: p.title, sub: p.author || 'Podcast', cover: p.image ? img(p.image) : `<div class="cover-glyph pod-art">${ic('podcast')}</div>`, ck: 'pod:' + p.id }; }
 function itBooks() { const n = Book.albums().length; return { k: 'books', id: '', title: 'Audiobooks', sub: count(n, 'book'), cover: `<div class="cover-glyph books-art">${ic('book')}</div>`, ck: 'books', pinned: true }; }
 // A book's card: who wrote it and how far the listener is ("2 hr 5 min left"), with a progress bar once started.
 function itBook(al) { const st = Book.state(al); return { ...itAlbum(al), sub: `${albumArtist(al)} • ${Book.line(al)}`, pct: st.started && !st.done ? st.pct : null }; }
@@ -4601,6 +4822,8 @@ function itFromKey(k) {
   if (kind === 'liked') return U.liked.length ? itLiked() : null;
   if (kind === 'downloads') return Off.set.size ? itDownloads() : null;
   if (kind === 'books') return Book.albums().length ? itBooks() : null;
+  if (kind === 'podcasts') return Pod.on() && Pod.list.length ? itPodcasts() : null;
+  if (kind === 'pod') { if (!Pod.on()) return null; const p = Pod.get(ref) || Pod.feeds.get(ref); return p ? itPodcast(p) : null; }
   if (kind === 'genre') { const g = Browse.genre(ref); return g ? itGenre(g) : null; }
   if (kind === 'decade') { const d = Browse.decade(ref); return d ? itDecade(d) : null; }
   if (kind === 'folder') { const n = Browse.foldersOn() && Browse.folder(ref); return n && n.total ? itFolder(n) : null; }
@@ -4629,6 +4852,7 @@ function itemIds(k, id) {
   if (k === 'folder') return Browse.foldersOn() ? Browse.folderIds(id) : [];
   if (k === 'books') { const al = Book.inProgress()[0]; return al ? al.trackIds.slice() : []; }   // the book they're in
   if (k === 'station') { const t = Radio.track(id); return t ? [t.id] : []; }
+  if (k === 'pod') { const al = L.albumByKey.get('@pod-album:' + id); return al ? al.trackIds.slice() : []; }
   return [];
 }
 // A playable context for an item (so "play" on a card behaves like opening it and pressing play).
@@ -4648,6 +4872,7 @@ function itemCtx(k, id) {
   if (k === 'decade') return makeCtx('list', 'decade:' + id, id + 's', ids, 'decade:' + id);
   if (k === 'folder') { const n = Browse.folder(id); return makeCtx('list', 'folder:' + n.path, n.path ? n.name : 'Folders', ids, 'folder:' + n.path); }
   if (k === 'books') { const al = Book.inProgress()[0]; return makeCtx('album', al.key, al.title, ids, 'album:' + al.key); }
+  if (k === 'pod') { const al = L.albumByKey.get('@pod-album:' + id); return makeCtx('album', al.key, al.title, ids, 'pod:' + id); }
   return null;
 }
 function plCover(rels) {
@@ -4671,7 +4896,7 @@ const genreKey = s => { const k = String(s).toLowerCase().replace(/[^\p{L}\p{N}]
 const Browse = {
   _for: null, _g: null, _gk: null, _d: null, _f: null,
   _fresh() { if (this._for !== L.tracks) { this._for = L.tracks; this._g = this._gk = this._d = this._f = null; } },
-  _ok: t => !t.book && !t.radio && !t.ext,
+  _ok: t => !t.book && !t.radio && !t.pod && !t.ext,
   // Albums ordered by how many of the group's songs they hold (or by `order`), the songs following their albums.
   _group(g, order) {
     const per = new Map(), arts = new Map(), inG = new Set(g.ids);
@@ -4817,6 +5042,7 @@ function libItems(filter, q, sort = 'recent') {
     if (Off.set.size) add(itDownloads());
     if (Radio.on() && Radio.list.length) add(itRadio());
     if (Book.albums().length) add(itBooks());
+    if (Pod.on() && Pod.list.length) add(itPodcasts());
     Object.keys(U.playlists).forEach(n => add(itPlaylist(n)));
     Collab.list.forEach(p => add(itCollab(p)));
     Smart.list.forEach(p => add(itSmart(p)));
@@ -5220,6 +5446,8 @@ function useLibrary(data, source, log) {
   log('OK', `Indexed ${nf(L.tracks.length)} tracks · ${nf(L.azArtists.length)} artists · ${nf(L.albums.length)} releases in ${ms} ms (${source})`);
   if (oldTracks.length) Src.carry(oldTracks);
   Radio.register();
+  Pod.register();
+  for (const d of Pod.feeds.values()) Pod.register(d);
   if (oldTracks.length) remapPlayer(oldTracks);
 }
 // After a library refresh, numeric track ids change: carry the player over by file path.
@@ -5257,6 +5485,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
 
   Radio.loadCached();
   Book.loadCached();
+  Pod.loadCached();
   takeInviteFromUrl();
   await takeLoginFromUrl();
   // Started together: this device's downloads, its saved copy of the library, the server's library version (only
@@ -5300,6 +5529,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
     else log('WARN', 'Could not reach account service — using saved data');
   }
   Radio.register();
+  Pod.register();
   restoreState();
   // Downloads interrupted by closing the app resume now.
   const pendingDl = LS.get(K.dlQueue, []).filter(r => L.byRel.has(r));
@@ -5309,6 +5539,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   await Src.load();
   if (Taste.has()) Taste.loadRecs();
   Radio.load();
+  Pod.load();
   TagEdit.check();
   loadApps();
 }
@@ -5321,14 +5552,14 @@ window.AX = {
   L, Src, isLiked, likedAll, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, Hidden, Ratings, pushLibrary, pushPrefs, Collab, Live,
-  Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
+  Smart, Radio, Book, Pod, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, shuffleOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
-  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, itPodcasts, itPodcast, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   boot,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release

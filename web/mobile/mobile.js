@@ -21,7 +21,7 @@ const {
   PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, Profiles, Taste, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, Ratings, PlIO, pushLibrary, pushPrefs,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, Pod, itPodcast, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput, audio, D,
@@ -182,6 +182,7 @@ function openPage(view, params) {
   if (view === 'album' || view === 'artist') {
     const obj = view === 'album' ? L.albums[params.id] : L.artists[params.id];
     if (!obj) return;
+    if (obj.pod) return view === 'album' ? openPage('podcast', { id: obj.pod }) : openPage('podcasts');
     params = { key: obj.key };
     if (!obj.ext) touchRecent(view + ':' + obj.key);
   }
@@ -192,6 +193,8 @@ function openPage(view, params) {
   if (view === 'liked') touchRecent('liked');
   if (view === 'radio') touchRecent('radio');
   if (view === 'books') touchRecent('books');
+  if (view === 'podcasts') touchRecent('podcasts');
+  if (view === 'podcast') touchRecent('pod:' + params.id);
   if (['genre', 'decade', 'folder'].includes(view)) touchRecent(view + ':' + (params.id || ''));
   haptic(5);
   return pushPage(view, params);
@@ -209,6 +212,8 @@ function openItem(k, id) {
     case 'downloads': return openPage('downloads');
     case 'radio': return openPage('radio');
     case 'books': return openPage('books');
+    case 'podcasts': return openPage('podcasts');
+    case 'pod': return openPage('podcast', { id });
     case 'station': Radio.play(id); return null;
     case 'list': return openPage('list', { kind: id });
     case 'genre': case 'decade': case 'folder': return openPage(k, { id: id || '' });
@@ -387,6 +392,7 @@ VIEWS.home = pg => {
       if (als.length) h += shelf(`Best of ${g}`, als.slice(0, 12).map(itAlbum), { kicker: 'From your favorite genres' });
     }
   }
+  if (Pod.on() && Pod.list.length) h += shelf('Your podcasts', Pod.list.slice(0, 14).map(itPodcast), { more: 'data-act="open" data-k="podcasts"' });
   if (Radio.on()) h += shelf('Radio', Radio.list.slice(0, 14).map(itStation), { more: 'data-act="open" data-k="radio"' });
   const tops = topArtists(12);
   if (tops.length >= 3) h += shelf('Your top artists', tops.map(itArtist));
@@ -444,6 +450,7 @@ const BROWSE = [
   ['Downloaded', '#27856a', 'data-act="open" data-k="downloads"', 'dl-f'],
   ['Radio', '#b4521f', 'data-act="open" data-k="radio"', 'radio', () => Radio.on()],
   ['Audiobooks', '#5a6b3a', 'data-act="open" data-k="books"', 'book', () => Book.albums().length > 0],
+  ['Podcasts', '#6b4f9a', 'data-act="open" data-k="podcasts"', 'podcast', () => Pod.on()],
   ['Shuffle everything', '#e91429', 'data-act="shuffle-all"', 'shuffle'],
 ];
 VIEWS.search = pg => {
@@ -853,6 +860,137 @@ function onBook() {
   if (book && overlay.player) renderCards();
 }
 
+/* Podcasts: the ones the listener follows, finding new ones (by name or feed address), and a page per podcast with
+   its episodes. Episodes play like books (Pod in core.js): from where the listener stopped, at the book speed. */
+const PODQ = { q: '', res: null, busy: false, err: '' };
+const podCover = p => p && p.image ? img(p.image) : `<div class="cover-glyph pod-art">${ic('podcast')}</div>`;
+VIEWS.podcasts = pg => {
+  if (!Pod.on()) { pg.el.innerHTML = topbar('Podcasts') + `<div style="padding-top:80px">${emptyHtml('podcast', 'Podcasts are turned off', 'Podcasts are turned off on this server.')}</div>`; return; }
+  pg.el.style.setProperty('--c', '64, 44, 96');
+  const subs = Pod.list, going = Pod.inProgress().slice(0, 5);
+  let h = topbar('Podcasts') + '<div class="wash"></div>' + heroHtml({ cover: `<div class="cover-glyph pod-art">${ic('podcast')}</div>`, title: 'Podcasts', desc: 'Episodes play through this server and pick up where you stopped, on any of your devices.', sub: subs.length ? count(subs.length, 'podcast') + ' followed' : '' });
+  h += `<form class="pod-find" data-pod-find><label class="search-box pod-q">${ic('search')}<input id="pod-q" type="search" enterkeyhint="search" placeholder="Podcast name or feed address" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" value="${esc(PODQ.q)}"></label></form>`;
+  if (PODQ.busy) h += '<p class="muted pod-msg">Searching…</p>';
+  if (PODQ.err) h += `<p class="form-err pod-msg" role="alert">${esc(PODQ.err)}</p>`;
+  if (PODQ.res) {
+    h += `<div class="sec-h"><h2>Results</h2><button class="more" data-act="pod-clear">Clear</button></div>`
+      + (PODQ.res.length ? `<div class="rows">${PODQ.res.map(r => rowHtml({ ...itPodcast(r), sub: [r.author, r.subscribed || Pod.following(r.id) ? 'Following' : ''].filter(Boolean).join(' • ') }, true)).join('')}</div>` : '<p class="muted pod-msg">No podcasts found. Try other words, or paste the feed address from the podcast\'s website.</p>');
+  }
+  if (!U.token) h += emptyHtml('podcast', 'Sign in to follow podcasts', 'You can still search for podcasts and play their episodes.');
+  else {
+    if (going.length) h += `<div class="sec-h"><h2>Continue listening</h2></div><div class="eps">${going.map(t => epRow(t, { art: true, show: true })).join('')}</div>`;
+    if (subs.length) h += `<div class="sec-h"><h2>Your podcasts</h2></div><div class="rows">${subs.map(p => rowHtml({ ...itPodcast(p), sub: [p.author, p.latest ? 'Latest: ' + Pod.date(p.latest) : ''].filter(Boolean).join(' • ') }, true)).join('')}</div>`;
+    else if (!PODQ.res) h += emptyHtml('podcast', 'No podcasts yet', 'Search for a podcast by name above, or paste the address of its feed (RSS).');
+  }
+  pg.el.innerHTML = h;
+  pg.el.querySelector('[data-pod-find]').addEventListener('submit', e => { e.preventDefault(); podSearch(pg); });
+};
+async function podSearch(pg) {
+  const inp = pg.el.querySelector('#pod-q'), q = inp ? inp.value.trim() : '';
+  if (!q || PODQ.busy) return;
+  if (inp) inp.blur();
+  Object.assign(PODQ, { q, busy: true, err: '' });
+  renderPage(pg, true);
+  try { PODQ.res = await Pod.search(q); } catch (e) { PODQ.err = e.message; PODQ.res = null; }
+  PODQ.busy = false;
+  renderPage(pg, true);
+}
+VIEWS.podcast = pg => {
+  const id = pg.params.id;
+  if (!Pod.on()) { VIEWS.podcasts(pg); return; }
+  const d = Pod.feeds.get(id);
+  if (!d) {
+    const known = Pod.get(id) || Pod.found.get(id) || {};
+    pg.el.innerHTML = topbar(known.title || 'Podcast') + '<div style="padding:80px 16px 0"><div class="sk" style="width:200px;height:200px;margin:0 auto 24px"></div><div class="sk" style="height:24px;width:60%;margin:0 auto"></div></div>';
+    Pod.preview(id).then(() => renderPage(pg, true)).catch(e => {
+      pg.el.innerHTML = topbar(known.title || 'Podcast') + `<div style="padding-top:80px">${emptyHtml('podcast', "Couldn't open this podcast", e.message)}</div>`;
+    });
+    return;
+  }
+  const al = L.albumByKey.get('@pod-album:' + id), eps = al ? al.trackIds.map(x => L.tracks[x]) : [];
+  const st = pg.state || (pg.state = { all: false });
+  const following = Pod.following(id), shown = st.all ? eps : eps.slice(0, 30);
+  const played = eps.filter(t => Pod.state(t).done).length;
+  pg.el.style.setProperty('--c', '64, 44, 96');
+  let h = topbar(d.title) + '<div class="wash"></div>' + heroHtml({ cover: podCover(d), title: d.title, by: d.author ? `<div class="hero-by"><b>${esc(d.author)}</b></div>` : '', sub: `${count(eps.length, 'episode')}${played ? ` • ${nf(played)} played` : ''}` });
+  h += `<div class="actions">${U.token ? `<button class="pill-btn${following ? ' on' : ''}" data-act="pod-follow" data-id="${esc(id)}">${following ? 'Following' : 'Follow'}</button>` : ''}<button class="ib" data-act="pod-more" data-id="${esc(id)}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>`
+    + (eps.length ? `<button class="btn-play" data-act="pod-play" data-id="${esc(id)}" aria-label="Play">${ic(P.ctx && P.ctx.recent === 'pod:' + id && isPlaying() ? 'pause' : 'play')}</button>` : '') + '</div>';
+  if (d.stale) h += '<p class="muted pod-msg">This podcast\'s feed couldn\'t be read just now, so these are the episodes from the last time it could.</p>';
+  if (d.about) h += `<div class="pod-about clamp3" data-act="pod-about">${esc(d.about)}</div>`;
+  if (!eps.length) h += emptyHtml('podcast', 'No episodes', "This podcast's feed has no episodes to play right now.");
+  else h += `<div class="eps">${shown.map(t => epRow(t)).join('')}</div>` + (shown.length < eps.length ? `<button class="see-more" data-act="pod-all">Show all ${nf(eps.length)} episodes</button>` : '');
+  pg.el.innerHTML = h;
+};
+// An episode in a list: when, its title and notes, play, how long (or how much is left), played.
+function epRow(t, o = {}) {
+  const st = Pod.state(t), on = curTrack() === t;
+  const meta = [o.show ? t.pod.show : '', Pod.date(t.pod.date)].filter(Boolean).join(' • ');
+  return `<div class="ep-row${on ? ' on' : ''}${st.done ? ' played' : ''}" data-t="${t.id}">`
+    + `<div class="ep-head">${o.art ? `<div class="ep-art">${img(coverUrl(t.rel))}</div>` : ''}<div class="ep-hm"><div class="ep-meta">${esc(meta)}</div><div class="ep-t" data-act="ep-play" data-t="${t.id}">${esc(t.title)}</div></div></div>`
+    + (t.pod.notes ? `<div class="ep-n" data-act="ep-notes">${esc(t.pod.notes)}</div>` : '')
+    + `<div class="ep-foot"><button class="ep-pb" data-act="ep-play" data-t="${t.id}" aria-label="Play or pause"><span class="pp-play">${ic('play')}</span><span class="pp-pause">${ic('pause')}</span></button>`
+    + (st.started && !st.done ? `<div class="ep-bar"><i style="width:${Math.max(2, Math.round(st.pct * 100))}%"></i></div>` : '')
+    + `<span class="ep-len">${esc(Pod.line(t))}</span><span class="flex1"></span>`
+    + `<button class="ib ep-mk${st.done ? ' on' : ''}" data-act="ep-mark" data-t="${t.id}" aria-label="${st.done ? 'Mark as not played' : 'Mark as played'}">${ic(st.done ? 'check-c' : 'check')}</button>`
+    + `<button class="ib" data-act="ep-more" data-t="${t.id}" aria-label="More options">${ic('more-v')}</button></div></div>`;
+}
+function epList(b) {
+  const t = L.tracks[+b.dataset.t], pg = curPage();
+  if (t && pg && pg.view === 'podcast') { const al = Pod.podOf(t); if (al) return al.trackIds; }
+  const box = b.closest('.eps');
+  const ids = box ? $$('.ep-row[data-t]', box).map(r => +r.dataset.t) : [];
+  return ids.length ? ids : null;
+}
+function episodeSheet(t) {
+  if (!t) return;
+  const st = Pod.state(t), on = curTrack() === t && isPlaying();
+  openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, [t.pod.show, Pod.date(t.pod.date)].filter(Boolean).join(' • ')) + '<div class="sheet-body">'
+    + si('play', on ? 'pause' : 'play', on ? 'Pause' : 'Play') + si('queue', 'queue', 'Add to queue')
+    + si('mark', st.done ? 'history' : 'check-c', st.done ? 'Mark as not played' : 'Mark as played')
+    + (st.started && !st.done ? si('over', 'history', 'Start over') : '')
+    + si('pod', 'podcast', 'Go to podcast') + '</div>', {
+    play: (b, close) => { close(); Pod.play(t); },
+    queue: (b, close) => { close(); addToQueue([t.id]); },
+    mark: (b, close) => { close(); Pod.mark(t, !st.done); },
+    over: (b, close) => { close(); Pod.mark(t, false); },
+    pod: thenNav(() => openPage('podcast', { id: t.pod.pid })),
+  });
+}
+function podSheet(id) {
+  const d = Pod.feeds.get(id) || Pod.get(id) || Pod.found.get(id) || {}, following = Pod.following(id), have = Pod.feeds.has(id);
+  const pg = curPage(), here = pg && pg.view === 'podcast' && pg.params.id === id;
+  openSheet(sheetHead(podCover(d), d.title || 'Podcast', d.author || 'Podcast') + '<div class="sheet-body">'
+    + si('play', 'play', 'Play') + (here ? '' : si('open', 'podcast', 'Go to podcast'))
+    + (U.token && have ? si('all', 'check-c', 'Mark all as played') + si('none', 'history', 'Mark all as not played') : '')
+    + (following ? si('fresh', 'history', 'Check for new episodes') : '')
+    + (d.link && /^https?:\/\//.test(d.link) ? si('web', 'external', "Podcast's website") : '')
+    + (U.token ? si('follow', following ? 'check-c' : 'add', following ? 'Unfollow' : 'Follow', { on: following }) : '') + '</div>', {
+    play: (b, close) => { close(); Pod.playLatest(id); },
+    open: thenNav(() => openPage('podcast', { id })),
+    all: (b, close) => { close(); Pod.markAll(id, true).catch(e => toast(e.message)); },
+    none: (b, close) => { close(); Pod.markAll(id, false).catch(e => toast(e.message)); },
+    fresh: (b, close) => { close(); Pod.feed(id, true).then(() => { toast('Up to date'); markDirty(['podcast'], true); }, e => toast(e.message)); },
+    web: (b, close) => { close(); window.open(d.link, '_blank', 'noopener'); },
+    follow: (b, close) => close().then(() => podFollow(id)),
+  });
+}
+async function podFollow(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    if (Pod.following(id)) {
+      const d = Pod.get(id);
+      if (!(await confirmDlg({ title: 'Unfollow this podcast?', text: `${d ? d.title : 'It'} leaves your podcasts, and where you were in its episodes is forgotten.`, ok: 'Unfollow' }))) return;
+      await Pod.unfollow(id); toast('Unfollowed');
+    } else {
+      const d = { ...Pod.found.get(id), ...Pod.feeds.get(id) };
+      d.feed = d.feed || (Pod.found.get(id) || {}).feed;
+      if (!d.feed) { toast("Couldn't find this podcast's feed. Search for it again"); return; }
+      haptic();
+      await Pod.follow(d.feed); toast(`Following ${d.title || 'the podcast'}`);
+    }
+  } catch (e) { toast(e.message); } finally { if (btn) btn.disabled = false; }
+  markDirty(['podcast', 'podcasts'], true);
+}
 /* Internet radio: the server's stations and the listener's own. Tap to play; hold for more. */
 VIEWS.radio = pg => {
   if (!Radio.on()) { pg.el.innerHTML = topbar('Radio') + `<div style="padding-top:80px">${emptyHtml('radio', 'Radio is turned off', 'Internet radio is turned off on this server.')}</div>`; return; }
@@ -1798,7 +1936,7 @@ function addToCollabSheet(id) {
   const input = sh.el.querySelector('input'), body = sh.el.querySelector('#ca-body');
   const draw = () => {
     const q = input.value.trim(), have = new Set(Collab.rels(id));
-    const list = q ? (searchAll(q) || { songs: [] }).songs.slice(0, 30) : shuffled(L.tracks.map(t => t.id), rng(dayKey())).slice(0, 20);
+    const list = q ? (searchAll(q) || { songs: [] }).songs.slice(0, 30) : shuffled(L.tracks.filter(t => !t.radio && !t.pod).map(t => t.id), rng(dayKey())).slice(0, 20);
     body.innerHTML = `<div class="rows">${list.map((tid, i) => trackRow(L.tracks[tid], i, { tail: `<button class="row-act${have.has(L.tracks[tid].rel) ? ' on' : ''}" data-sa="add" data-t="${tid}" aria-label="Add">${ic(have.has(L.tracks[tid].rel) ? 'check-c' : 'add', 'md')}</button>` })).join('')}</div>`;
   };
   input.addEventListener('input', debounce(draw, 150));
@@ -1839,6 +1977,7 @@ const thenNav = fn => () => afterLayers(fn);
 
 function trackSheet(t, o = {}) {
   if (t.radio) { stationSheet(t.radio.id); return; }
+  if (t.pod) { episodeSheet(t, o); return; }
   if (t.ext) { srcTrackSheet(t, o); return; }
   const liked = U.likedSet.has(t.rel), dl = Off.state(t.rel), hidden = Hidden.has(t.id);
   const acts = (window.AX.Plugins ? window.AX.Plugins.trackActions([t.id]) : []).map(a => Object.assign(a, { icon: /^[a-z0-9-]+$/.test(a.icon) ? a.icon : 'spark' }));
@@ -2103,7 +2242,7 @@ function addSongsSheet(name) {
     else {
       const seeds = U.playlists[name].map(r => L.byRel.get(r)).filter(Boolean).slice(-4).map(t => t.id);
       ids = seeds.length ? uniq(seeds.flatMap(id => radioIds(id, 10).slice(1))).slice(0, 30) : U.liked.slice().reverse().map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id).slice(0, 30);
-      if (!ids.length) ids = shuffled(L.tracks.map(t => t.id)).slice(0, 30);
+      if (!ids.length) ids = shuffled(L.tracks.filter(t => !t.radio && !t.pod).map(t => t.id)).slice(0, 30);
     }
     body.innerHTML = (res ? '' : '<div class="q-sec">Suggested</div>') + ids.map(row).join('');
   };
@@ -2451,6 +2590,7 @@ function onTrackChange(t) {
   if (!t) return;
   const al = albumOf(t), src = coverUrl(t.rel);
   document.body.classList.toggle('live', !!t.radio);
+  document.body.classList.toggle('pod', !!t.pod);
   el.miniArt.src = src; el.miniT.textContent = t.title; el.miniS.textContent = t.artist; el.miniS.classList.remove('remote');
   el.fpArt.src = src; el.fpTitle.firstElementChild.textContent = t.title; el.fpArtist.textContent = t.artist;
   if (fpScene && fpScene.running) fpScene.setTrack(src);
@@ -2461,6 +2601,7 @@ function onTrackChange(t) {
   el.fpFromN.textContent = c ? c.name : al.title;
   themePlayer();
   if (overlay.player) { requestAnimationFrame(fitTitle); renderCards(); }
+  $$('.ep-row[data-t]').forEach(r => r.classList.toggle('on', +r.dataset.t === t.id));
 }
 // Showing (and controlling) what another device plays, or (name null) not anymore.
 function showRemote(name) {
@@ -2524,6 +2665,14 @@ function renderCards() {
     const st = t.radio;
     const rows = [st.genre ? ['Genre', esc(st.genre)] : null, ['Station', st.shared ? 'On this server' : 'Yours'], st.homepage ? ['Website', `<a class="lnk" href="${esc(st.homepage)}" target="_blank" rel="noopener">${esc(st.homepage.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>`] : null].filter(Boolean);
     el.fpCards.innerHTML = `<div class="fp-card rs-card"><div class="fp-card-h"><span>About the station</span>${st.editable ? '<button data-act="radio-edit-cur">Edit</button>' : ''}</div><div class="rs-about"><b>${esc(st.name)}</b><div class="muted">${t.song ? 'Playing now: ' + esc(t.song) : "This station doesn't say what's on"}</div>${rows.map(([k, v]) => `<div class="rs-kv"><span class="muted">${k}</span><span>${v}</span></div>`).join('')}</div></div>`;
+    return;
+  }
+  if (t.pod) {
+    const al = albumOf(t), st = Pod.state(t);
+    el.fpCards.innerHTML = `<div class="fp-card"><div class="fp-card-h"><span>${esc(Pod.date(t.pod.date) || 'Episode')}</span><button data-act="open" data-k="pod" data-id="${esc(t.pod.pid)}">All episodes</button></div><div class="book-prog">${st.done || !st.started ? '' : `<div class="book-bar"><i style="width:${Math.round(st.pct * 100)}%"></i></div>`}<span>${esc(Pod.line(t))}</span></div>`
+      + `<div class="book-acts"><button class="pill-btn" data-act="book-speed">Speed ${esc(Book.speedLabel())}</button><button class="pill-btn" data-act="sleep">Sleep timer</button><button class="pill-btn" data-act="ep-mark" data-t="${t.id}">${st.done ? 'Not played' : 'Mark as played'}</button></div></div>`
+      + (t.pod.notes ? `<div class="fp-card"><div class="fp-card-h"><span>About this episode</span></div><div class="pod-notes">${esc(t.pod.notes)}</div></div>` : '');
+    void al;
     return;
   }
   if (Book.is(t)) {
@@ -2666,7 +2815,7 @@ const ACT = {
   'party': () => afterLayers(() => openPage('party')),
   'party-join': b => window.AX.Party && window.AX.Party.join('', b.dataset.id),
   'close-queue': () => closeOverlay('queue'),
-  'open-cur-artist': () => { const t = curTrack(); if (t && t.radio) afterLayers(() => openPage('radio')); else if (t) afterLayers(() => openPage('artist', { id: t.artistId })); },
+  'open-cur-artist': () => { const t = curTrack(); if (t && t.radio) afterLayers(() => openPage('radio')); else if (t && t.pod) afterLayers(() => openPage('podcast', { id: t.pod.pid })); else if (t) afterLayers(() => openPage('artist', { id: t.artistId })); },
   'open-ctx': () => {
     const c = P.ctx; if (!c) return;
     const k = c.recent || '';
@@ -2678,6 +2827,7 @@ const ACT = {
     else if (k === 'downloads') afterLayers(() => openPage('downloads'));
     else if (k === 'radio' || k.startsWith('radio:')) afterLayers(() => openPage('radio'));
     else if (k === 'books') afterLayers(() => openPage('books'));
+    else if (k.startsWith('pod:')) afterLayers(() => openPage('podcast', { id: k.slice(4) }));
   },
   devices: devicesSheet,
   sleep: sleepSheet,
@@ -2703,6 +2853,16 @@ const ACT = {
   },
   'spl-edit': () => smartSheet(curPage().params.id),
   'radio-add': () => radioSheet(),
+  'ep-play': b => { const t = L.tracks[+b.dataset.t]; if (!t) return; haptic(); Pod.play(t, epList(b)); },
+  'ep-mark': b => { const t = L.tracks[+b.dataset.t]; if (t) { haptic(); Pod.mark(t, !Pod.state(t).done); } },
+  'ep-more': b => { const t = L.tracks[+b.dataset.t]; if (t) episodeSheet(t); },
+  'ep-notes': b => { const n = b.closest('.ep-row'); if (n) n.classList.toggle('open'); },
+  'pod-play': b => { haptic(); if (P.ctx && P.ctx.recent === 'pod:' + b.dataset.id) togglePlay(); else Pod.playLatest(b.dataset.id); },
+  'pod-follow': b => podFollow(b.dataset.id, b),
+  'pod-more': b => podSheet(b.dataset.id),
+  'pod-all': () => { const pg = curPage(); pg.state = { ...(pg.state || {}), all: true }; renderPage(pg, true); },
+  'pod-clear': () => { Object.assign(PODQ, { q: '', res: null, err: '' }); renderPage(curPage(), true); },
+  'pod-about': b => b.classList.toggle('clamp3'),
   'book-back': () => Book.skip(-15),
   'book-fwd': () => Book.skip(30),
   'book-speed': speedSheet,
@@ -2798,6 +2958,8 @@ function longPress(target) {
   const k = target.dataset.k;
   if (k === 'album' || k === 'artist' || k === 'playlist' || k === 'mix' || k === 'liked') ctxSheet(k, target.dataset.id);
   else if (k === 'station') stationSheet(target.dataset.id);
+  else if (k === 'pod') podSheet(target.dataset.id);
+  else if (target.classList.contains('ep-row')) episodeSheet(L.tracks[+target.dataset.t]);
   else if (k === 'track') trackSheet(L.tracks[+target.dataset.id]);
 }
 // On-screen keyboard: while a text field has focus on a touch screen, body.kb hides the bottom bar and mini player
@@ -2859,7 +3021,7 @@ function vpInfo(refresh) {
   VP.info.textContent = `Screen check (tap to close)\nscreen ${screen.width} x ${screen.height}${m.land ? ', sideways' : ''}\nwindow ${window.innerWidth} x ${m.innerH}, visible ${m.vvH}, page ${m.clientH}\nbody ${m.bodyH}, nav bottom ${m.navBottom}, fixed box ${m.boxH} of ${m.screenH}\nsafe area top ${m.sat}, bottom ${m.sab}\nHome Screen app ${STANDALONE ? 'yes' : 'no'}, iPhone/iPad ${IOS ? 'yes' : 'no'}\nAxdio ${SITE.app_version || ''}`;
 }
 if (/[?&]debug=vp\b/.test(location.search)) setTimeout(() => vpInfo(), 800);
-const PRESSABLE = '.trk[data-t], .row[data-k], .card[data-k], .qt[data-k], .top-res[data-k]';
+const PRESSABLE = '.trk[data-t], .ep-row[data-t], .row[data-k], .card[data-k], .qt[data-k], .top-res[data-k]';
 document.addEventListener('touchstart', e => {
   if (e.touches.length > 1) return;
   const row = e.target.closest(PRESSABLE);

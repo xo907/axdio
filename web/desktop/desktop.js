@@ -17,7 +17,7 @@ const {
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, Ratings, PlIO,
-  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
+  Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, Pod, itPodcasts, itPodcast, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
@@ -44,7 +44,7 @@ function paint(rel, el = view) {
   dominant(coverUrl(rel, 96)).then(c => { if (c) el.style.setProperty('--c', tone(c, .32, .25)); });
 }
 const titleSize = t => t.length > 42 ? 's' : t.length > 26 ? 'm' : t.length > 14 ? 'l' : '';
-const credits = t => creditParts(t).map(p => p.sep || !p.artist ? esc(p.text) : `<a class="lnk" data-act="go" data-view="artist" data-id="${p.artist.id}">${esc(p.text.trim())}</a>`).join('');
+const credits = t => t.pod ? `<a class="lnk" data-act="go" data-view="album" data-id="${t.albumId}">${esc(t.artist)}</a>` : creditParts(t).map(p => p.sep || !p.artist ? esc(p.text) : `<a class="lnk" data-act="go" data-view="artist" data-id="${p.artist.id}">${esc(p.text.trim())}</a>`).join('');
 const playIcon = on => ic(on ? 'pause' : 'play');
 
 /* ======================================================================
@@ -59,7 +59,7 @@ const ROUTES = {
   settings: () => '/settings', profile: () => '/profile', lyrics: () => '/?view=lyrics',
   messages: p => '/messages' + (p.c ? '?c=' + encodeURIComponent(p.c) : ''), friends: p => '/friends' + (p.tab ? '?tab=' + p.tab : ''),
   user: p => '/user?u=' + encodeURIComponent(p.u), cpl: p => '/playlist?c=' + encodeURIComponent(p.id),
-  spl: p => '/playlist?s=' + encodeURIComponent(p.id), radio: () => '/radio', books: () => '/books',
+  spl: p => '/playlist?s=' + encodeURIComponent(p.id), radio: () => '/radio', books: () => '/books', podcasts: () => '/podcasts', podcast: p => '/podcasts?id=' + encodeURIComponent(p.id),
   genre: p => '/?genre=' + encodeURIComponent(p.id), decade: p => '/?decade=' + encodeURIComponent(p.id), folder: p => '/?folder=' + encodeURIComponent(p.id || ''),
   plugin: p => `/x/${encodeURIComponent(p.plugin)}/${encodeURIComponent(p.page || 'main')}` + (p.query && Object.keys(p.query).length ? '?' + new URLSearchParams(p.query) : ''),
 };
@@ -67,6 +67,7 @@ function parseRoute() {
   const path = location.pathname, q = new URLSearchParams(location.search);
   if (path.startsWith('/x/')) { const seg = path.split('/'); return { view: 'plugin', params: { plugin: decodeURIComponent(seg[2] || ''), page: decodeURIComponent(seg[3] || 'main'), query: Object.fromEntries(q) } }; }
   const simple = { '/liked': 'liked', '/offline': 'downloads', '/history': 'recent', '/settings': 'settings', '/profile': 'profile', '/radio': 'radio', '/books': 'books' };
+  if (path === '/podcasts') return q.get('id') ? { view: 'podcast', params: { id: q.get('id') } } : { view: 'podcasts', params: {} };
   if (simple[path]) return { view: simple[path], params: {} };
   if (path === '/artists' || path === '/albums') return { view: 'list', params: { kind: path.slice(1) } };
   if (path === '/playlist' && q.get('c')) return { view: 'cpl', params: { id: q.get('c') } };
@@ -97,6 +98,8 @@ function go(viewName, params = {}, opts = {}) {
   if (viewName === 'spl') touchRecent('spl:' + params.id);
   if (viewName === 'liked') touchRecent('liked');
   if (viewName === 'radio') touchRecent('radio');
+  if (viewName === 'podcasts') touchRecent('podcasts');
+  if (viewName === 'podcast') touchRecent('pod:' + params.id);
   if (['genre', 'decade', 'folder'].includes(viewName)) touchRecent(viewName + ':' + (params.id || ''));
   if (url === location.pathname + location.search && !opts.force) { view.scrollTo({ top: 0, behavior: smooth() }); return; }
   try { history.replaceState(Object.assign({}, history.state, { scroll: view.scrollTop }), ''); } catch (e) { /* ignore */ }
@@ -104,8 +107,8 @@ function go(viewName, params = {}, opts = {}) {
   else { NAV.idx++; NAV.max = NAV.idx; sessionStorage.setItem('axdio_nav_max', NAV.max); history.pushState({ idx: NAV.idx, scroll: 0 }, '', url); }
   render(0);
 }
-const goAlbum = id => { const al = L.albums[+id]; if (al) go('album', { key: al.key }); };
-const goArtist = id => { const ar = L.artists[+id]; if (ar) go('artist', { key: ar.key, name: ar.name }); };
+const goAlbum = id => { const al = L.albums[+id]; if (al && al.pod) go('podcast', { id: al.pod }); else if (al) go('album', { key: al.key }); };
+const goArtist = id => { const ar = L.artists[+id]; if (ar && ar.pod) go('podcasts'); else if (ar) go('artist', { key: ar.key, name: ar.name }); };
 function openItem(k, id) {
   if (k === 'album') goAlbum(id);
   else if (k === 'artist') goArtist(id);
@@ -118,6 +121,8 @@ function openItem(k, id) {
   else if (k === 'downloads') go('downloads');
   else if (k === 'radio') go('radio');
   else if (k === 'books') go('books');
+  else if (k === 'podcasts') go('podcasts');
+  else if (k === 'pod') go('podcast', { id });
   else if (k === 'station') Radio.play(id);
   else if (k === 'list') go('list', { kind: id });
   else if (k === 'genre' || k === 'decade' || k === 'folder') go(k, { id });
@@ -155,7 +160,7 @@ function render(scroll = 0) {
 }
 // Re-render what changed. The visible view only refreshes immediately when asked (e.g. after a like).
 function markDirty(views, nowVisible) {
-  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home', 'spl', 'radio', 'books'].includes(v))) renderSideSoon();
+  if (views.some(v => ['library', 'playlist', 'liked', 'downloads', 'home', 'spl', 'radio', 'books', 'podcasts'].includes(v))) renderSideSoon();
   const v = V.route && V.route.view;
   if (v && views.includes(v) && nowVisible) render(view.scrollTop);
   if (views.includes('settings') && v === 'settings') render(view.scrollTop);
@@ -272,6 +277,7 @@ VIEWS.home = el => {
       if (als.length) h += shelf(`Best of ${g}`, als.slice(0, 12).map(itAlbum), { kicker: 'From your favorite genres' });
     }
   }
+  if (f === 'all' && Pod.on() && Pod.list.length) h += shelf('Your podcasts', Pod.list.slice(0, 14).map(itPodcast), { moreAttr: 'data-act="go" data-view="podcasts"' });
   if (f === 'all' && Radio.on()) h += shelf('Radio', Radio.list.slice(0, 14).map(itStation), { moreAttr: 'data-act="go" data-view="radio"' });
   if (f === 'all' || f === 'artists') {
     if (tops.length >= 3) h += shelf('Your top artists', tops.map(itArtist));
@@ -586,7 +592,7 @@ VIEWS.playlist = (el, p) => {
     if (q) recIds = (searchAll(q) || { songs: [] }).songs.slice(0, 20);
     else {
       const seeds = ids.slice(-6);
-      recIds = seeds.length ? uniq(seeds.flatMap(id => AXradio(id))).filter(id => !rels.includes(L.tracks[id].rel)).slice(0, 10) : shuffled(L.tracks.map(t => t.id), rng(dayKey())).slice(0, 10);
+      recIds = seeds.length ? uniq(seeds.flatMap(id => AXradio(id))).filter(id => !rels.includes(L.tracks[id].rel)).slice(0, 10) : shuffled(L.tracks.filter(t => !t.radio && !t.pod).map(t => t.id), rng(dayKey())).slice(0, 10);
     }
     const rc = vctx('list', 'rec:' + name, 'Recommended', recIds);
     recBox.innerHTML = recIds.length ? tableShell(rc, { noHead: true, add: true }) : '<p class="muted">No matches.</p>';
@@ -723,6 +729,145 @@ VIEWS.books = el => {
   }
   el.innerHTML = h + '</div>';
 };
+/* Podcasts: the ones the listener follows (newest episode first), finding new ones by name or feed address, and a
+   page per podcast with its episodes. Episodes play like books (see Pod in core.js): from where the listener stopped,
+   at the book speed. */
+const PODQ = { q: '', res: null, busy: false, err: '' };
+VIEWS.podcasts = el => {
+  if (!Pod.on()) { el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('podcast', 'Podcasts are turned off', 'Podcasts are turned off on this server.')}</div>`; return; }
+  view.style.setProperty('--c', '64, 44, 96');
+  const subs = Pod.list, going = Pod.inProgress().slice(0, 5);
+  const line = `<span class="muted">${subs.length ? count(subs.length, 'podcast') + ' followed' : 'Follow podcasts to see them here'}</span>`;
+  let h = '<div class="vbg"></div>' + vhead('Podcasts') + heroHtml({ kind: 'Collection', cover: `<div class="cover-glyph pod-art">${ic('podcast')}</div>`, title: 'Podcasts', desc: 'Episodes play through this server and pick up where you stopped, on any of your devices.', line })
+    + `<div class="actions"><form class="pod-find" data-pod-find><label class="filter-box">${ic('search')}<input id="pod-q" placeholder="Find a podcast by name, or paste its feed address" autocomplete="off" spellcheck="false" maxlength="300" value="${esc(PODQ.q)}"></label><button class="pill-btn" type="submit"${PODQ.busy ? ' disabled' : ''}>${PODQ.busy ? 'Searching…' : 'Search'}</button></form></div><div class="content">`;
+  if (PODQ.err) h += `<p class="form-err pod-err" role="alert">${esc(PODQ.err)}</p>`;
+  if (PODQ.res) {
+    h += `<section class="sec"><div class="sec-h"><div><h2>Results for “${esc(PODQ.q)}”</h2></div><button class="more" data-act="pod-clear">Clear</button></div>`
+      + (PODQ.res.length ? `<div class="grid">${PODQ.res.map(r => cardHtml({ ...itPodcast(r), sub: [r.author, r.subscribed || Pod.following(r.id) ? 'Following' : ''].filter(Boolean).join(' • ') })).join('')}</div>` : '<p class="muted">No podcasts found. Try other words, or paste the feed address from the podcast\'s website.</p>')
+      + '</section>';
+  }
+  if (!U.token) h += emptyHtml('podcast', 'Sign in to follow podcasts', 'You can still search for podcasts and play their episodes.');
+  else {
+    if (going.length) h += `<section class="sec"><div class="sec-h"><div><h2>Continue listening</h2></div></div><div class="eps">${going.map(t => epRow(t, { art: true, show: true })).join('')}</div></section>`;
+    if (subs.length) h += `<section class="sec"><div class="sec-h"><div><h2>Your podcasts</h2></div></div><div class="grid">${subs.map(p => cardHtml({ ...itPodcast(p), sub: [p.author, p.latest ? 'Latest: ' + Pod.date(p.latest) : ''].filter(Boolean).join(' • ') })).join('')}</div></section>`;
+    else if (!PODQ.res) h += emptyHtml('podcast', 'No podcasts yet', 'Search for a podcast by name above, or paste the address of its feed (RSS).');
+  }
+  el.innerHTML = h + '</div>';
+  const f = el.querySelector('[data-pod-find]');
+  f.addEventListener('submit', e => { e.preventDefault(); podSearch(); });
+};
+async function podSearch() {
+  const inp = byId('pod-q'), q = inp ? inp.value.trim() : PODQ.q;
+  if (!q || PODQ.busy) return;
+  Object.assign(PODQ, { q, busy: true, err: '' });
+  render(view.scrollTop);
+  try { PODQ.res = await Pod.search(q); } catch (e) { PODQ.err = e.message; PODQ.res = null; }
+  PODQ.busy = false;
+  if (V.route.view === 'podcasts') render(view.scrollTop);
+}
+// One podcast: about it, follow, and its episodes (the newest 50 first, then all of them).
+VIEWS.podcast = (el, p) => {
+  if (!Pod.on()) { VIEWS.podcasts(el); return; }
+  const d = Pod.feeds.get(p.id);
+  if (!d) {
+    el.innerHTML = loading();
+    Pod.preview(p.id).then(() => { if (V.route.view === 'podcast' && V.route.params.id === p.id) render(view.scrollTop); })
+      .catch(e => { if (V.route.view === 'podcast' && V.route.params.id === p.id) el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('podcast', "Couldn't open this podcast", e.message, '<button class="btn light" data-act="go" data-view="podcasts">Go to Podcasts</button>')}</div>`; });
+    return;
+  }
+  if (V.podId !== p.id) { V.podId = p.id; V.podAll = false; }
+  const al = L.albumByKey.get('@pod-album:' + p.id), eps = al ? al.trackIds.map(id => L.tracks[id]) : [];
+  const following = Pod.following(p.id), shown = V.podAll ? eps : eps.slice(0, 50);
+  const played = eps.filter(t => Pod.state(t).done).length;
+  view.style.setProperty('--c', '64, 44, 96');
+  const line = (d.author ? `<b>${esc(d.author)}</b><span class="dot"></span>` : '') + `<span class="muted">${count(eps.length, 'episode')}${played ? ` • ${nf(played)} played` : ''}${d.latest ? ` • Latest: ${esc(Pod.date(d.latest))}` : ''}</span>`;
+  let h = '<div class="vbg"></div>' + vhead(d.title) + heroHtml({ kind: 'Podcast', cover: d.image ? img(d.image) : `<div class="cover-glyph pod-art">${ic('podcast')}</div>`, title: d.title, line })
+    + `<div class="actions">${eps.length ? `<button class="big-play" data-act="pod-play" data-id="${esc(p.id)}" data-tip="Play" aria-label="Play">${playIcon(P.ctx && P.ctx.recent === 'pod:' + p.id && isPlaying())}</button>` : ''}`
+    + (U.token ? `<button class="pill-btn${following ? ' on' : ''}" data-act="pod-follow" data-id="${esc(p.id)}">${following ? 'Following' : 'Follow'}</button>` : '')
+    + `${moreBtn('pod', p.id)}</div><div class="content">`;
+  if (d.stale) h += '<p class="muted pod-stale">This podcast\'s feed couldn\'t be read just now, so these are the episodes from the last time it could.</p>';
+  if (d.about) h += `<div class="pod-about clamp3" data-act="pod-about">${esc(d.about)}</div>`;
+  if (!eps.length) h += emptyHtml('podcast', 'No episodes', "This podcast's feed has no episodes to play right now.");
+  else h += `<div class="eps">${shown.map(t => epRow(t)).join('')}</div>` + (shown.length < eps.length ? `<button class="see-more" data-act="pod-all">Show all ${nf(eps.length)} episodes</button>` : '');
+  el.innerHTML = h + '</div>';
+};
+// An episode in a list: when, its title and notes, play, how long (or how much is left), played.
+function epRow(t, o = {}) {
+  const st = Pod.state(t), on = curTrack() === t;
+  const meta = [o.show ? t.pod.show : '', Pod.date(t.pod.date)].filter(Boolean).join(' • ');
+  return `<div class="ep-row${on ? ' on' : ''}${st.done ? ' played' : ''}${o.art ? ' with-art' : ''}" data-t="${t.id}">`
+    + (o.art ? `<div class="ep-art" data-act="go" data-view="album" data-id="${t.albumId}">${img(coverUrl(t.rel))}</div>` : '')
+    + `<div class="ep-main"><div class="ep-meta">${esc(meta)}</div><div class="ep-t"><a class="lnk" data-act="ep-play" data-t="${t.id}">${esc(t.title)}</a></div>`
+    + (t.pod.notes ? `<div class="ep-n" data-act="ep-notes">${esc(t.pod.notes)}</div>` : '')
+    + `<div class="ep-foot"><button class="ep-pb" data-act="ep-play" data-t="${t.id}" aria-label="${on && isPlaying() ? 'Pause' : 'Play'}">${playIcon(on && isPlaying())}</button>`
+    + (st.started && !st.done ? `<div class="ep-bar"><i style="width:${Math.max(2, Math.round(st.pct * 100))}%"></i></div>` : '')
+    + `<span class="ep-len">${esc(Pod.line(t))}</span><span class="flex1"></span>`
+    + `<button class="icon-btn ep-mk${st.done ? ' on' : ''}" data-act="ep-mark" data-t="${t.id}" data-tip="${st.done ? 'Mark as not played' : 'Mark as played'}" aria-label="${st.done ? 'Mark as not played' : 'Mark as played'}">${ic(st.done ? 'check-c' : 'check')}</button>`
+    + `<button class="icon-btn" data-act="ep-more" data-t="${t.id}" data-tip="More options" aria-label="More options">${ic('more-h')}</button></div></div></div>`;
+}
+// The episodes shown around a play button (so next and previous follow the list it's in).
+function epList(b) {
+  const box = b.closest('.eps');
+  const ids = box ? $$('.ep-row[data-t]', box).map(r => +r.dataset.t) : [];
+  const t = L.tracks[+b.dataset.t];
+  // In a podcast's own list: all its episodes, even the ones not shown yet.
+  if (t && V.route.view === 'podcast') { const al = Pod.podOf(t); if (al) return al.trackIds; }
+  return ids.length ? ids : null;
+}
+// The episode playing changed, or play/pause: the rows follow.
+function paintEps() {
+  const cur = curTrack(), playing = isPlaying();
+  $$('.ep-row[data-t]').forEach(r => {
+    const on = !!cur && +r.dataset.t === cur.id;
+    r.classList.toggle('on', on);
+    const b = r.querySelector('.ep-pb'); if (!b) return;
+    const want = on && playing ? 'pause' : 'play';
+    if (b.querySelector('use').getAttribute('href') !== '#i-' + want) { b.innerHTML = ic(want); b.setAttribute('aria-label', want === 'pause' ? 'Pause' : 'Play'); }
+  });
+  const big = view.querySelector('[data-act="pod-play"]');
+  if (big) { const on = playing && P.ctx && P.ctx.recent === 'pod:' + big.dataset.id; big.innerHTML = playIcon(on); }
+}
+function episodeMenu(t, o = {}) {
+  const st = Pod.state(t), on = curTrack() === t;
+  return [{ label: on && isPlaying() ? 'Pause' : 'Play', icon: on && isPlaying() ? 'pause' : 'play', act: () => Pod.play(t) },
+    { label: 'Add to queue', icon: 'queue', act: () => addToQueue([t.id]) },
+    o.queueIndex != null ? { label: 'Remove from queue', icon: 'minus-c', act: () => queueRemove(o.queueIndex) } : null,
+    { label: st.done ? 'Mark as not played' : 'Mark as played', icon: st.done ? 'history' : 'check-c', act: () => Pod.mark(t, !st.done) },
+    st.started && !st.done ? { label: 'Start over', icon: 'history', act: () => Pod.mark(t, false) } : null,
+    { sep: true },
+    { label: 'Go to podcast', icon: 'podcast', act: () => goAlbum(t.albumId) }];
+}
+function podMenu(id) {
+  const d = Pod.feeds.get(id) || Pod.get(id) || Pod.found.get(id), following = Pod.following(id);
+  return [{ label: 'Play', icon: 'play', act: () => Pod.playLatest(id) },
+    V.route.view !== 'podcast' ? { label: 'Go to podcast', icon: 'podcast', act: () => go('podcast', { id }) } : null,
+    U.token && Pod.feeds.has(id) ? { label: 'Mark all as played', icon: 'check-c', act: () => Pod.markAll(id, true).catch(e => toast(e.message)) } : null,
+    U.token && Pod.feeds.has(id) ? { label: 'Mark all as not played', icon: 'history', act: () => Pod.markAll(id, false).catch(e => toast(e.message)) } : null,
+    following ? { label: 'Check for new episodes', icon: 'history', act: () => podRefresh(id) } : null,
+    d && d.link && /^https?:\/\//.test(d.link) ? { label: "Podcast's website", icon: 'external', act: () => window.open(d.link, '_blank', 'noopener') } : null,
+    U.token ? { sep: true } : null,
+    U.token ? { label: following ? 'Unfollow' : 'Follow', icon: following ? 'check-c' : 'add', on: following, act: () => podFollow(id) } : null];
+}
+async function podFollow(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    if (Pod.following(id)) {
+      const d = Pod.get(id);
+      if (!(await confirmDlg({ title: 'Unfollow this podcast?', text: `${d ? d.title : 'It'} leaves your podcasts, and where you were in its episodes is forgotten.`, ok: 'Unfollow' }))) return;
+      await Pod.unfollow(id); toast('Unfollowed');
+    } else {
+      const d = { ...Pod.found.get(id), ...Pod.feeds.get(id) };
+      d.feed = d.feed || (Pod.found.get(id) || {}).feed;
+      if (!d.feed) { toast("Couldn't find this podcast's feed. Search for it again"); return; }
+      await Pod.follow(d.feed); toast(`Following ${d.title || 'the podcast'}`);
+    }
+  } catch (e) { toast(e.message); } finally { if (btn) btn.disabled = false; }
+  render(view.scrollTop);
+}
+async function podRefresh(id) {
+  try { await Pod.feed(id, true); toast('Up to date'); } catch (e) { toast(e.message); }
+  if (V.route.view === 'podcast') render(view.scrollTop);
+}
 function radioMenu(id) {
   const st = Radio.get(id); if (!st) return [];
   const t = Radio.track(id);
@@ -1286,7 +1431,7 @@ const renderSideSoon = debounce(drawSideList, 60);
 function routeKey() {
   const r = V.route; if (!r) return '';
   const p = r.params || {};
-  return { album: 'album:' + p.key, artist: 'artist:' + p.key, playlist: 'playlist:' + p.name, cpl: 'cpl:' + p.id, spl: 'spl:' + p.id, mix: 'mix:' + p.id, liked: 'liked', downloads: 'downloads', radio: 'radio' }[r.view] || '';
+  return { album: 'album:' + p.key, artist: 'artist:' + p.key, playlist: 'playlist:' + p.name, cpl: 'cpl:' + p.id, spl: 'spl:' + p.id, mix: 'mix:' + p.id, liked: 'liked', downloads: 'downloads', radio: 'radio', books: 'books', podcasts: 'podcasts', podcast: 'pod:' + p.id }[r.view] || '';
 }
 function markSideActive() { const k = routeKey(); $$('#side .li').forEach(li => li.classList.toggle('active', !!k && li.dataset.ck === k)); }
 function layout() {
@@ -1335,6 +1480,7 @@ function renderNP(rp) {
   const head = `<div class="rp-h"><b>${ctxLabel()}</b>${t ? `<button class="icon-btn" data-act="more-cur" data-tip="More options">${ic('more-h', 'md')}</button>` : ''}<button class="icon-btn" data-act="close-panel" data-tip="Close">${ic('close', 'md')}</button></div>`;
   if (!t) { rp.innerHTML = head + `<div class="rp-body">${emptyHtml('note', 'Nothing playing', 'Pick something to play and it shows up here.')}</div>`; return; }
   if (t.radio) { renderRadioNP(rp, t, head); return; }
+  if (t.pod) { renderPodNP(rp, t, head); return; }
   if (Book.is(t)) { renderBookNP(rp, t, head); return; }
   const al = albumOf(t), ar = artistOf(t), liked = isLiked(t), following = U.follows.includes(ar.key);
   const upId = P.queue.length ? P.queue[0] : (upcoming(1)[0] || {}).id;
@@ -1360,6 +1506,17 @@ function renderRadioNP(rp, t, head) {
     + `<div class="np-art">${img(coverUrl(t.rel))}<button class="expand" data-act="fullscreen" data-tip="Full screen">${ic('expand', 'sm')}</button></div>`
     + `<div class="np-meta"><div class="flex1"><div class="np-t"><a class="lnk" data-act="go" data-view="radio">${esc(t.song ? m.title : st.name)}</a></div><div class="np-a">${esc(t.song ? m.artist : Radio.LIVE)}</div></div></div>`
     + `<div class="np-card"><div class="np-card-h"><span>About the station</span>${st.editable ? '<button data-act="radio-edit-cur">Edit</button>' : ''}</div><div class="credits"><div><b>${esc(st.name)}</b><div class="muted">${t.song ? 'Playing now' : "This station doesn't say what's on"}</div></div>${about}</div></div>`
+    + '</div>';
+}
+// An episode in Now Playing: the podcast, when it came out, how far the listener is, and the episode's notes.
+function renderPodNP(rp, t, head) {
+  const al = albumOf(t), st = Pod.state(t);
+  rp.innerHTML = head + `<div class="rp-body">`
+    + `<div class="np-art">${img(coverUrl(t.rel))}<button class="expand" data-act="fullscreen" data-tip="Full screen">${ic('expand', 'sm')}</button></div>`
+    + `<div class="np-meta"><div class="flex1"><div class="np-t"><a class="lnk" data-act="go" data-view="album" data-id="${al.id}">${esc(t.title)}</a></div><div class="np-a">${credits(t)}</div></div></div>`
+    + `<div class="np-card"><div class="np-card-h"><span>${esc(Pod.date(t.pod.date) || 'Episode')}</span><button data-act="ep-mark" data-t="${t.id}">${st.done ? 'Mark as not played' : 'Mark as played'}</button></div><div class="book-prog">${st.done || !st.started ? '' : `<div class="book-bar"><i style="width:${Math.round(st.pct * 100)}%"></i></div>`}<span>${esc(Pod.line(t))}</span></div>`
+    + `<div class="book-acts"><button class="pill-btn" data-act="book-speed">Speed ${esc(Book.speedLabel())}</button><button class="pill-btn" data-act="sleep-menu">Sleep timer${SL.end || SL.eot || SL.eoc ? ': ' + esc(sleepLabel()) : ''}</button><button class="pill-btn" data-act="go" data-view="album" data-id="${al.id}">All episodes</button></div></div>`
+    + (t.pod.notes ? `<div class="np-card"><div class="np-card-h"><span>About this episode</span></div><div class="pod-notes">${esc(t.pod.notes)}</div></div>` : '')
     + '</div>';
 }
 // A book in Now Playing: its chapters (or its parts), and how far the listener is.
@@ -1440,17 +1597,18 @@ function onTrack(t) {
   if (!t) { pb.img.removeAttribute('src'); pb.t.textContent = ''; pb.a.innerHTML = ''; renderPanel(); return; }
   pb.img.src = coverUrl(t.rel);
   document.body.classList.toggle('live', !!t.radio);
+  document.body.classList.toggle('pod', !!t.pod);
   pb.t.textContent = t.title; pb.t.dataset.id = t.albumId;
   pb.a.innerHTML = credits(t); pb.a.classList.remove('remote');
   if (S.dynColor) dominant(coverUrl(t.rel)).then(c => { if (c && curTrack() === t) { document.documentElement.style.setProperty('--lc', tone(c, .4, .45, .75)); if (V.route && V.route.view === 'lyrics') view.style.setProperty('--lc', tone(c, .4, .45, .75)); } });
-  renderPanel(); renderFs(); renderPip(); notify(t);
+  renderPanel(); renderFs(); renderPip(); notify(t); paintEps();
 }
 function onPlayState(playing) {
   $$('.hover-play[data-hp]').forEach(b => { const on = playing && P.ctx && b.dataset.hp === P.ctx.recent; b.innerHTML = playIcon(on); b.setAttribute('aria-label', on ? 'Pause' : 'Play'); });
   $$('.tr.playing .c-play').forEach(b => { b.innerHTML = playIcon(playing); });
   $$('.tr:not(.playing) .c-play').forEach(b => { if (b.querySelector('use').getAttribute('href') !== '#i-play') b.innerHTML = ic('play'); });
   byId('pb-play').dataset.tip = playing ? 'Pause' : 'Play';
-  renderPip();
+  renderPip(); paintEps();
 }
 function onProgress(force) {
   const lt = curTrack();
@@ -1804,7 +1962,8 @@ function trackMenu(ids, o = {}) {
   ids = ids.filter(id => L.tracks[id]);
   if (!ids.length) return [];
   if (ids.length === 1 && L.tracks[ids[0]].radio) return radioMenu(L.tracks[ids[0]].radio.id);
-  ids = ids.filter(id => !L.tracks[id].radio);
+  if (ids.length === 1 && L.tracks[ids[0]].pod) return episodeMenu(L.tracks[ids[0]], o);
+  ids = ids.filter(id => !L.tracks[id].radio && !L.tracks[id].pod);
   if (!ids.length) return [];
   if (ids.some(id => L.tracks[id].ext)) return srcTrackMenu(ids, o);
   const t = ids.length === 1 ? L.tracks[ids[0]] : null;
@@ -1889,6 +2048,8 @@ function itemMenu(k, id) {
   if (k === 'track') return trackMenu([+id]);
   if (k === 'station') return radioMenu(id);
   if (k === 'radio') return [...head, (Radio.canAdd || Radio.canShare) ? { label: 'Add a station', icon: 'plus', act: () => radioDialog() } : null];
+  if (k === 'podcasts') return [{ label: 'Go to Podcasts', icon: 'podcast', act: () => go('podcasts') }];
+  if (k === 'pod') return podMenu(id);
   if (k === 'books') return [ctx ? { label: 'Resume', icon: 'play', act: () => playCtx(ctx, -1) } : null, { label: 'Go to Audiobooks', icon: 'book', act: () => go('books') }];
   return head;
 }
@@ -2858,7 +3019,7 @@ VIEWS.cpl = (el, p) => {
     const q = find.value.trim();
     const have = new Set(rels);
     const recIds = q ? (searchAll(q) || { songs: [] }).songs.slice(0, 20)
-      : ids.length ? uniq(ids.slice(-6).flatMap(id => AXradio(id))).filter(id => !have.has(L.tracks[id].rel)).slice(0, 10) : shuffled(L.tracks.map(t => t.id), rng(dayKey())).slice(0, 10);
+      : ids.length ? uniq(ids.slice(-6).flatMap(id => AXradio(id))).filter(id => !have.has(L.tracks[id].rel)).slice(0, 10) : shuffled(L.tracks.filter(t => !t.radio && !t.pod).map(t => t.id), rng(dayKey())).slice(0, 10);
     const rc = vctx('list', 'rec:cpl:' + pl.id, 'Recommended', recIds);
     recBox.innerHTML = recIds.length ? tableShell(rc, { noHead: true, add: true }) : '<p class="muted">No matches.</p>';
     fillTables(recBox);
@@ -2918,6 +3079,7 @@ const ACT = {
     const k = b.dataset.k, id = b.dataset.id;
     if (k === 'track') { playTrackAlone(+id); return; }
     if (k === 'station') { Radio.play(id); return; }
+    if (k === 'pod') { if (P.ctx && P.ctx.recent === 'pod:' + id) togglePlay(); else Pod.playLatest(id); return; }
     const ctx = itemCtx(k, id); if (!ctx) return;
     if (P.ctx && P.ctx.key === ctx.key) togglePlay(); else playCtx(ctx, -1);
   },
@@ -2971,7 +3133,7 @@ const ACT = {
   'switch-profile': () => profilesModal(),
   'edit-taste': () => tasteModal(),
   'me-menu': b => menuAt(b, U.token
-    ? [{ head: U.name || U.username }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, { sep: true }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() && !Profiles.isSecondary() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() && !Profiles.isSecondary() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null, window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null, window.AX.Jukebox ? { label: 'Living-Room Jukebox (QR)', icon: 'queue', act: () => window.AX.Jukebox.open() } : null, window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null, { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } }, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('stats') && window.AX.Stats ? { label: 'Your stats', icon: 'stats', act: () => window.AX.Stats.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
+    ? [{ head: U.name || U.username }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, { sep: true }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() && !Profiles.isSecondary() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() && !Profiles.isSecondary() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, Pod.on() ? { label: 'Podcasts', icon: 'podcast', act: () => go('podcasts') } : null, window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null, window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null, window.AX.Jukebox ? { label: 'Living-Room Jukebox (QR)', icon: 'queue', act: () => window.AX.Jukebox.open() } : null, window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null, { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } }, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('stats') && window.AX.Stats ? { label: 'Your stats', icon: 'stats', act: () => window.AX.Stats.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
     : [{ head: Profiles.current().name }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null, window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null, window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null, { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } }, { sep: true }, { label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, { label: 'Settings', icon: 'gear', act: () => go('settings') }, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }]),
   'toggle-np': () => setPanel('np'),
   'toggle-friends': () => setPanel('friends'),
@@ -3067,6 +3229,7 @@ const ACT = {
     else if (k.startsWith('cpl:')) go('cpl', { id: k.slice(4) });
     else if (k.startsWith('spl:')) go('spl', { id: k.slice(4) });
     else if (k.startsWith('mix:')) go('mix', { id: k.slice(4) });
+    else if (k.startsWith('pod:')) go('podcast', { id: k.slice(4) });
     else if (k === 'liked') go('liked');
     else if (k === 'downloads') go('downloads');
     else if (k === 'radio' || k.startsWith('radio:')) go('radio');
@@ -3074,6 +3237,17 @@ const ACT = {
   },
   'pb-album': () => { const t = curTrack(); if (t && t.radio) go('radio'); else if (t) goAlbum(t.albumId); },
   'radio-add': () => radioDialog(),
+  'ep-play': b => { const t = L.tracks[+b.dataset.t]; if (t) Pod.play(t, epList(b)); },
+  'ep-mark': b => { const t = L.tracks[+b.dataset.t]; if (t) Pod.mark(t, !Pod.state(t).done); },
+  'ep-more': b => { const t = L.tracks[+b.dataset.t]; if (t) menuAt(b, episodeMenu(t)); },
+  'ep-notes': b => { const n = b.closest('.ep-row'); if (n) n.classList.toggle('open'); },
+  'pod-play': b => { if (P.ctx && P.ctx.recent === 'pod:' + b.dataset.id) togglePlay(); else Pod.playLatest(b.dataset.id); },
+  'pod-follow': b => podFollow(b.dataset.id, b),
+  'pod-clear': () => { Object.assign(PODQ, { q: '', res: null, err: '' }); render(view.scrollTop); },
+  'pod-about': b => b.classList.toggle('clamp3'),
+  'pod-all': () => { V.podAll = true; render(view.scrollTop); },
+  'pod-search': () => podSearch(),
+  'pod-refresh': b => podRefresh(b.dataset.id),
   'book-back': () => Book.skip(-15),
   'book-fwd': () => Book.skip(30),
   'book-speed': b => menuAt(b, BOOK_SPEEDS.map(r => ({ label: Book.speedLabel(r), icon: r === Book.speed() ? 'check' : 'blank', act: () => Book.setSpeed(r) }))),
@@ -3142,6 +3316,8 @@ document.addEventListener('contextmenu', e => {
     openMenu(e.clientX, e.clientY, trackMenu(SEL.ids(), { plName: tt.dataset.pl, cplId: tt.dataset.cpl }));
     return;
   }
+  const ep = e.target.closest('.ep-row[data-t]');
+  if (ep) { e.preventDefault(); openMenu(e.clientX, e.clientY, trackMenu([+ep.dataset.t])); return; }
   const q = e.target.closest('.qrow[data-t]');
   if (q) { e.preventDefault(); openMenu(e.clientX, e.clientY, trackMenu([+q.dataset.t], { queueIndex: q.dataset.q === 'user' ? +q.dataset.qi : null })); return; }
   const it = e.target.closest('[data-k][data-act="open"], .top-card[data-k]');

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Podcasts.** The web player has a new **Podcasts** page (in your library, on Home, in the account menu on the computer and under Search on the phone). Find a podcast by its name, or paste the address of its feed (RSS) from the podcast's website, open it to see its episodes, newest first, and press **Follow** to keep it. Episodes play like audiobooks: they pick up where you stopped (also on your other devices and in Subsonic apps), at your audiobook speed, with back 15 and forward 30 seconds and the sleep timer. Tick an episode to mark it played, or use the podcast's menu to mark them all; **Continue listening** shows the episodes you're partway through. Your server reads the feeds and passes the episodes and pictures through, so the podcast sites never see your listeners' addresses, and a podcast's episodes aren't added to your history, Liked Songs or playlists. Apps that use Axdio's Subsonic connection (DSub, Symfonium and others) show the podcasts you follow in their podcast section, can follow new ones and play episodes the same way. Admins can turn podcasts off under **Features → Podcasts**. The Android app doesn't show podcasts yet.
+- **Fixed:** "suggested songs" when making a playlist or adding to a shared one could offer a radio station as a song.
+- **Fixed:** a song cover that couldn't load in the player bar sometimes showed a broken-picture icon instead of the plain cover.
+
 ## 2.53.0
 
 - **Encrypted file uploads in chats.** Private DMs, group chats, and secret chats now support attaching, dragging and dropping, or pasting any file type (PDFs, archives, documents, audio files, installers, etc.). Every file is encrypted client-side in 512 KiB chunks with a fresh AES-256-GCM key whose details travel only inside the end-to-end encrypted message — the server never sees keys, filenames, or contents. Recipients see an encrypted file card with extension badge, size, and one-tap in-memory decryption/download, and admins can toggle **Files in messages** (`chat_media_files`) alongside the existing attachment size and quota limits.
