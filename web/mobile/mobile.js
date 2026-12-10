@@ -2746,11 +2746,9 @@ if (touchScreen) {
     if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0);
   }, 60));
 }
-// iPhone/iPad Home Screen app: with the see-through status bar, WebKit can lay the app out one status-bar height
-// shorter than the screen (the page's box ends ~59 px above the bottom edge on an iPhone 14 Pro Max), so the tab bar
-// floated above a blank band. Measure where the page's box really ends against the screen and let the full-screen
-// layers reach down by the difference (--vpx in mobile.css). Safari tabs, Android and computers get 0.
-const VP = { probe: null, px: 0 };
+// iPhone/iPad Home Screen app: keep the root anchored at (0, 0) after rotation, resume, or keyboard dismissal
+// (the full-screen height itself is handled by CSS 100vh in standalone mode rather than negative bottom offsets).
+const VP = { probe: null };
 function vpProbe() {
   if (!VP.probe) {
     VP.probe = document.createElement('div');
@@ -2762,23 +2760,22 @@ function vpProbe() {
   const land = matchMedia('(orientation: landscape)').matches;
   const sw = screen.width || 0, sh = screen.height || 0;
   const screenH = land ? Math.min(sw, sh) : Math.max(sw, sh);
-  return { boxH: Math.round(r.bottom), screenH, innerH: window.innerHeight, vvH: window.visualViewport ? Math.round(visualViewport.height) : null,
+  const bodyH = Math.round(document.body.getBoundingClientRect().height);
+  const navEl = byId('nav');
+  const navBottom = navEl ? Math.round(navEl.getBoundingClientRect().bottom) : 0;
+  return { boxH: Math.round(r.bottom), bodyH, navBottom, screenH, innerH: window.innerHeight, vvH: window.visualViewport ? Math.round(visualViewport.height) : null,
     clientH: document.documentElement.clientHeight, sat: parseFloat(cs.paddingTop) || 0, sab: parseFloat(cs.paddingBottom) || 0, land };
 }
-function vpFix() {
-  if (!(IOS && STANDALONE) || document.body.classList.contains('kb')) return;
-  const m = vpProbe(), gap = m.screenH - m.boxH;
-  // Only the known shortfall: one status bar (the top safe area) missing at the bottom. Anything else (split view,
-  // Stage Manager, a window smaller than the screen) is left alone.
-  const px = gap > 1 && gap <= 80 && Math.abs(gap - m.sat) <= 6 ? gap : 0;
-  if (px !== VP.px) { VP.px = px; document.documentElement.style.setProperty('--vpx', px + 'px'); }
-  if (VP.info) vpInfo(true);
-}
 if (IOS && STANDALONE) {
-  const again = () => { vpFix(); setTimeout(vpFix, 350); };
-  again(); window.addEventListener('load', again); window.addEventListener('resize', again);
-  window.addEventListener('orientationchange', again); window.addEventListener('pageshow', again);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
+  const resetView = () => {
+    if (!document.body.classList.contains('kb') && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0);
+    if (VP.info) vpInfo(true);
+  };
+  window.addEventListener('load', resetView);
+  window.addEventListener('resize', resetView);
+  window.addEventListener('orientationchange', () => setTimeout(resetView, 300));
+  window.addEventListener('pageshow', resetView);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resetView(); });
 }
 // Screen numbers for checking this on a phone: tap Version in Settings, or open the player with ?debug=vp.
 function vpInfo(refresh) {
@@ -2791,7 +2788,7 @@ function vpInfo(refresh) {
     VP.info.addEventListener('click', () => vpInfo());
     document.body.appendChild(VP.info);
   }
-  VP.info.textContent = `Screen check (tap to close)\nscreen ${screen.width} x ${screen.height}${m.land ? ', sideways' : ''}\nwindow ${window.innerWidth} x ${m.innerH}, visible ${m.vvH}, page ${m.clientH}\npage box ends at ${m.boxH} of ${m.screenH}\nsafe area top ${m.sat}, bottom ${m.sab}\nHome Screen app ${STANDALONE ? 'yes' : 'no'}, iPhone/iPad ${IOS ? 'yes' : 'no'}\nstretched by ${VP.px} px\nAxdio ${SITE.app_version || ''}`;
+  VP.info.textContent = `Screen check (tap to close)\nscreen ${screen.width} x ${screen.height}${m.land ? ', sideways' : ''}\nwindow ${window.innerWidth} x ${m.innerH}, visible ${m.vvH}, page ${m.clientH}\nbody ${m.bodyH}, nav bottom ${m.navBottom}, fixed box ${m.boxH} of ${m.screenH}\nsafe area top ${m.sat}, bottom ${m.sab}\nHome Screen app ${STANDALONE ? 'yes' : 'no'}, iPhone/iPad ${IOS ? 'yes' : 'no'}\nAxdio ${SITE.app_version || ''}`;
 }
 if (/[?&]debug=vp\b/.test(location.search)) setTimeout(() => vpInfo(), 800);
 const PRESSABLE = '.trk[data-t], .row[data-k], .card[data-k], .qt[data-k], .top-res[data-k]';

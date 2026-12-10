@@ -273,8 +273,9 @@ const PWA = { ev: null };
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); PWA.ev = e; if (UI.appOffer) UI.appOffer(); });
 window.addEventListener('appinstalled', () => { PWA.ev = null; if (UI.appOffer) UI.appOffer(); });
 const STANDALONE = (() => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } })();
-// iPhone and iPad styles (web/*/…css `.ios`): text fields at 16 px so Safari doesn't zoom in when one is tapped.
+// iPhone and iPad styles (web/*/…css `.ios`, `.standalone`): 16 px text fields so Safari doesn't zoom, and full-screen standalone layout.
 if (IOS) document.documentElement.classList.add('ios');
+if (STANDALONE) document.documentElement.classList.add('standalone');
 // Safari's own back gesture starts at the left edge of the screen (not in the Home Screen app, which has none).
 const IOS_EDGE = x => IOS && !STANDALONE && x < 24;
 // Safari clears what a site keeps (downloads too) when it hasn't been opened for about a week; the Home Screen app keeps it.
