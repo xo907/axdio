@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -163,7 +167,7 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
                 Text(if (on != null) "Playing on $on" else t.displayArtist, style = MaterialTheme.typography.bodySmall,
                     color = if (on != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (!app.repo.prefs.guest) {
+            if (!app.repo.prefs.guest && !com.xo.axdio.data.Podcasts.isPod(t.rel)) {
                 val liked = rememberLiked(t)
                 IconButton(onClick = { app.repo.toggleLike(t.rel) }) {
                     Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
@@ -192,6 +196,7 @@ fun NowPlaying() {
     LaunchedEffect(t) { if (t == null) app.playerOpen = false }
     if (t == null) return
     val tint = rememberCoverColor(t.rel)
+    val isPod = com.xo.axdio.data.Podcasts.isPod(t.rel)
     val top by animateColorAsState(tint ?: Color(0xFF3F3F46), tween(700), label = "np")
     var showLyrics by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
@@ -230,7 +235,8 @@ fun NowPlaying() {
             // Artwork or lyrics
             Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
                 AnimatedContent(showLyrics, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(200)) }, label = "art") { lyr ->
-                    if (lyr) LyricsPanel(t, Modifier.fillMaxSize())
+                    if (lyr && isPod) NotesPanel(t, Modifier.fillMaxSize())
+                    else if (lyr) LyricsPanel(t, Modifier.fillMaxSize())
                     else {
                         val scale by animateFloatAsState(if (ps.playing) 1f else 0.88f, tween(400), label = "artScale")
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -247,7 +253,7 @@ fun NowPlaying() {
                     Text(t.displayArtist, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable { app.openTrackArtist(t) })
                 }
-                if (!app.repo.prefs.guest) {
+                if (!app.repo.prefs.guest && !isPod) {
                     val liked = rememberLiked(t)
                     IconButton(onClick = { app.repo.toggleLike(t.rel) }) {
                         Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
@@ -259,8 +265,21 @@ fun NowPlaying() {
             SeekBar(ps.durationMs.takeIf { it > 0 } ?: (t.durationSec * 1000).toLong())
             ps.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
-            // Transport controls
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            // Transport controls (an episode: speed, back 15 s, ahead 30 s, next)
+            if (isPod) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                val speed by app.repo.podcasts.speed.collectAsState()
+                TextButton(onClick = {
+                    val steps = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 0.75f)
+                    app.repo.podcasts.setSpeed(steps[(steps.indexOfFirst { kotlin.math.abs(it - speed) < 0.01f } + 1) % steps.size])
+                }, modifier = Modifier.width(64.dp)) { Text(speedLabel(speed), color = if (speed != 1f) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold) }
+                IconButton(onClick = { app.player.skipBy(-15) }, Modifier.size(56.dp)) { SkipIcon(15, back = true) }
+                Box(Modifier.size(72.dp).clip(CircleShape).background(Color.White).clickable { app.player.toggle() }, contentAlignment = Alignment.Center) {
+                    if (ps.buffering && ps.playing) CircularProgressIndicator(Modifier.size(30.dp), color = Color.Black, strokeWidth = 3.dp)
+                    else Icon(if (ps.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ps.playing) "Pause" else "Play", tint = Color.Black, modifier = Modifier.size(40.dp))
+                }
+                IconButton(onClick = { app.player.skipBy(30) }, Modifier.size(56.dp)) { SkipIcon(30, back = false) }
+                IconButton(onClick = { app.player.next() }, Modifier.width(64.dp), enabled = ps.hasNext) { Icon(Icons.Rounded.SkipNext, "Next") }
+            } else Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { app.player.setShuffle(!ps.shuffle) }) {
                     Box(contentAlignment = Alignment.BottomCenter) {
                         Icon(Icons.Rounded.Shuffle, if (ps.shuffle) "Shuffle on" else "Shuffle off", tint = if (ps.shuffle) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f))
@@ -290,7 +309,7 @@ fun NowPlaying() {
             // Lyrics · sleep timer · queue
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { showLyrics = !showLyrics }) {
-                    Icon(Icons.Rounded.Lyrics, "Lyrics", tint = if (showLyrics) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f))
+                    Icon(if (isPod) Icons.AutoMirrored.Rounded.Notes else Icons.Rounded.Lyrics, if (isPod) "Episode notes" else "Lyrics", tint = if (showLyrics) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f))
                 }
                 IconButton(onClick = { showDevices = true }) {
                     Icon(Icons.Rounded.Devices, "Connect to a device", tint = if (ps.remote != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f))
@@ -328,6 +347,28 @@ private fun SeekBar(durationMs: Long) {
             Spacer(Modifier.weight(1f))
             Text(fmtTime(durationMs / 1000.0), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
         }
+    }
+}
+
+private fun speedLabel(v: Float) = (if (v % 1f == 0f) "%.0f" else if ((v * 10) % 1f == 0f) "%.1f" else "%.2f").format(v) + "\u00d7"
+
+/** Back or ahead by some seconds: the circular arrow with the number inside. */
+@Composable
+private fun SkipIcon(sec: Int, back: Boolean) {
+    Box(contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Replay, if (back) "Back $sec seconds" else "Ahead $sec seconds", Modifier.size(40.dp).scale(if (back) 1f else -1f, 1f))
+        Text("$sec", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.offset(y = 2.dp))
+    }
+}
+
+/** An episode's notes, in place of lyrics. */
+@Composable
+private fun NotesPanel(t: Track, modifier: Modifier) {
+    val app = LocalApp.current
+    val notes = remember(t.rel) { app.repo.podcasts.notesOf(t.rel) }
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.25f))) {
+        Text(notes.ifEmpty { "This episode has no notes." }, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(18.dp))
     }
 }
 

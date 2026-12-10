@@ -152,6 +152,7 @@ class Sources(private val repo: Repository) {
 
     /** A song registered from the player's own record of it (after the app restarts mid-queue). */
     fun remember(rel: String, title: String, artist: String, album: String) {
+        if (Podcasts.isPod(rel)) { repo.podcasts.rememberRel(rel, title, artist, album); return }
         if (tracks.containsKey(rel) || !rel.startsWith("@")) return
         tracks[rel] = Track(rel, title, artist.split(", ").first(), artist, album, 0, 0.0, 0.0, src = rel.substring(1).substringBefore('/'))
         _version.value++

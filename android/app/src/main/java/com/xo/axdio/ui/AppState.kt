@@ -51,6 +51,7 @@ class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavH
 
     /** A song's album or artist: the library's, or the source's page for a song from outside the library. */
     fun openTrackAlbum(t: Track) {
+        if (com.xo.axdio.data.Podcasts.isPod(t.rel)) return go("podcast/" + enc(com.xo.axdio.data.Podcasts.showOf(t.rel)) + "/" + enc(""))
         if (!t.isExt) return openAlbum(t)
         val o = runCatching { org.json.JSONObject(t.item ?: "{}") }.getOrNull()
         val id = o?.optString("album_id").orEmpty()
@@ -58,6 +59,7 @@ class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavH
     }
 
     fun openTrackArtist(t: Track) {
+        if (com.xo.axdio.data.Podcasts.isPod(t.rel)) return openTrackAlbum(t)
         if (!t.isExt) return openArtist(t.artist)
         val o = runCatching { org.json.JSONObject(t.item ?: "{}") }.getOrNull()
         val id = o?.optString("artist_id").orEmpty()

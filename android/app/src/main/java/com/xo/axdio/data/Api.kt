@@ -54,6 +54,11 @@ class Prefs(context: Context) {
         get() = sp.getString("site_title", "Axdio") ?: "Axdio"
         set(v) = sp.edit().putString("site_title", v).apply()
 
+    /** Podcast episodes' playing speed (0.5 to 3). */
+    var podSpeed: Float
+        get() = sp.getFloat("pod_speed", 1f)
+        set(v) = sp.edit().putFloat("pod_speed", v).apply()
+
     val signedIn get() = server.isNotEmpty() && (token.isNotEmpty() || guest)
 
     fun clearSession() = sp.edit().remove("token").remove("username").remove("guest").apply()

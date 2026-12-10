@@ -107,7 +107,10 @@ class PlaybackService : MediaLibraryService() {
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) saveQueue()
             }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) podSave() }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) podSave(ended = true) }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                podLeft(reason)
                 if (item != null && player.playWhenReady) app.repo.recordPlay(item.mediaId)   // counts in History, Rewind and charts
                 showLike()
                 matchVolume()
@@ -187,6 +190,9 @@ class PlaybackService : MediaLibraryService() {
             player.repeatMode = resume.getInt("repeat", Player.REPEAT_MODE_OFF)
         }
         main.postDelayed(keepPosition, 15_000)
+        main.postDelayed(podTick, 5_000)
+        podRel = player.currentMediaItem?.mediaId?.takeIf { com.xo.axdio.data.Podcasts.isPod(it) }
+        scope.launch { app.repo.podcasts.speed.collect { applySpeed() } }
         scope.launch { app.sound.settings.collect { matchVolume() } }   // turning it on or off applies at once
         // A like from the app, the widget or another device turns the notification's heart too.
         scope.launch { app.repo.user.collect { showLike() } }
@@ -194,6 +200,51 @@ class PlaybackService : MediaLibraryService() {
         com.xo.axdio.widget.Widget.attach(player)   // the home screen widget
         Connect.start(player, ::resolve)          // the account's other devices see this phone, and can control it
     }
+
+    // --- Podcast episodes: they play like audiobooks (their own speed, where you were kept on the server) ---
+    private var podRel: String? = null      // the episode playing, and how far it got (for when it's left)
+    private var podPos = 0L
+    private var podDur = 0L
+
+    /** Sends where the listener is in the episode playing (when pausing, every half minute, when it ends). */
+    private fun podSave(ended: Boolean = false) {
+        val rel = player.currentMediaItem?.mediaId?.takeIf { com.xo.axdio.data.Podcasts.isPod(it) } ?: return
+        val dur = player.duration.takeIf { it > 0 } ?: 0L
+        val pos = if (ended) dur else player.currentPosition
+        if (pos < 5_000 && !ended) return
+        app.repo.podcasts.save(rel, pos / 1000.0, dur / 1000.0, done = ended || (dur > 0 && dur - pos < 10_000))
+    }
+
+    /** Another item started: the episode left keeps its place (finished when it played to its end), an episode that
+     *  starts on its own picks up where the listener was, and the speed follows what plays (songs always at 1x). */
+    private fun podLeft(reason: Int) {
+        val pods = app.repo.podcasts
+        podRel?.let { rel ->
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) pods.save(rel, podDur / 1000.0, podDur / 1000.0, done = true)
+            else if (podPos >= 5_000) pods.save(rel, podPos / 1000.0, podDur / 1000.0, done = podDur > 0 && podDur - podPos < 10_000)
+        }
+        val cur = player.currentMediaItem?.mediaId
+        podRel = cur?.takeIf { com.xo.axdio.data.Podcasts.isPod(it) }
+        podPos = 0; podDur = 0
+        if (podRel != null && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) pods.startMs(podRel!!).takeIf { it > 0 }?.let { player.seekTo(it) }
+        applySpeed()
+    }
+
+    private fun applySpeed() {
+        val v = if (com.xo.axdio.data.Podcasts.isPod(player.currentMediaItem?.mediaId)) app.repo.podcasts.speed.value else 1f
+        if (player.playbackParameters.speed != v) player.setPlaybackSpeed(v)
+    }
+
+    private val podTick = object : Runnable {
+        override fun run() {
+            if (podRel != null && podRel == player.currentMediaItem?.mediaId) {
+                podPos = player.currentPosition; podDur = player.duration.takeIf { it > 0 } ?: podDur
+                if (player.isPlaying && ++podTicks % 6 == 0) podSave()
+            }
+            main.postDelayed(this, 5_000)
+        }
+    }
+    private var podTicks = 0
 
     // --- Match volume between songs (Settings → Sound): loud masters come down to about -14 LUFS, as on the web ---
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
@@ -301,6 +352,9 @@ class PlaybackService : MediaLibraryService() {
 
     // A downloaded song plays from the phone; anything else streams (through the playback cache).
     private fun resolve(item: MediaItem): MediaItem {
+        // A podcast episode: its audio passed through by the server (never kept in the downloads).
+        if (com.xo.axdio.data.Podcasts.isPod(item.mediaId))
+            return item.buildUpon().setUri(app.api.url(com.xo.axdio.data.Podcasts.streamPath(item.mediaId))).setCustomCacheKey("pod|${item.mediaId}").build()
         app.downloads.offlineSource(item.mediaId)?.let { (uri, key) -> return item.buildUpon().setUri(uri).setCustomCacheKey(key).build() }
         val q = currentQuality(this, app.prefs)
         return item.buildUpon().setUri(app.api.streamUrl(item.mediaId, q)).setCustomCacheKey("${q.key}|${item.mediaId}").build()
@@ -337,6 +391,8 @@ class PlaybackService : MediaLibraryService() {
         scope.cancel()
         com.xo.axdio.widget.Widget.detach()
         main.removeCallbacks(keepPosition)
+        main.removeCallbacks(podTick)
+        podSave()
         if (player.mediaItemCount > 0) saveQueue()
         session?.run { player.release(); release() }
         session = null

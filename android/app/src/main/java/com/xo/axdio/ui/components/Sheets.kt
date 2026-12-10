@@ -19,6 +19,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
@@ -88,6 +90,16 @@ private fun TrackMenuSheet() {
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            // A podcast episode: only what fits an episode (no likes, playlists, downloads or sharing).
+            if (com.xo.axdio.data.Podcasts.isPod(t.rel)) {
+                val places by app.repo.podcasts.places.collectAsState()
+                val played = places[t.rel]?.done == true
+                if (!app.repo.prefs.guest) MenuItem(Icons.Rounded.CheckCircle, if (played) "Mark as not played" else "Mark as played") { app.repo.podcasts.mark(t.rel, !played); close() }
+                MenuItem(Icons.Rounded.SkipNext, "Play next") { app.player.playNext(listOf(t)); app.repo.toast("Playing next"); close() }
+                MenuItem(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") { app.player.addToQueue(listOf(t)); app.repo.toast("Added to queue"); close() }
+                MenuItem(Icons.Rounded.Podcasts, "Go to podcast") { close(); app.openTrackAlbum(t) }
+                return@Column
+            }
             MenuItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
                 tint = if (liked) MaterialTheme.colorScheme.primary else null) {
                 val on = app.repo.toggleLike(t.rel); close()

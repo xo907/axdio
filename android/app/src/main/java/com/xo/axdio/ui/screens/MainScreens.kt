@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Close
@@ -445,6 +446,14 @@ fun LibraryScreen() {
                 }
                 if (!guest) {
                     item { LibRow("Liked Songs", "Playlist · ${plural(user.liked.size + extLikes.size, "song")}", { GradientTile(Collection.LIKED, Modifier.size(56.dp)) }) { app.go("liked") } }
+                    item {
+                        val podsOn by app.repo.podcasts.available.collectAsState()
+                        val shows by app.repo.podcasts.shows.collectAsState()
+                        LaunchedEffect(Unit) { app.repo.podcasts.load() }
+                        if (podsOn) LibRow("Podcasts", shows?.let { if (it.isEmpty()) "Find and follow podcasts" else plural(it.size, "podcast") + " you follow" } ?: "Find and follow podcasts", {
+                            Box(Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(Surface2), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Podcasts, null) }
+                        }) { app.go("podcasts") }
+                    }
                     item { LibRow("Recently played", "${plural(user.history.size, "song")}", { GradientTile(Collection.HISTORY, Modifier.size(56.dp)) }) { app.go("history") } }
                 }
                 items(user.playlists.keys.toList(), key = { "pl:$it" }) { name ->

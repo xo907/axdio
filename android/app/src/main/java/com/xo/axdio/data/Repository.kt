@@ -50,6 +50,8 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     private var libVersion = 0L
     /** Music from outside the library (plugin sources), as the website's player has it. */
     val sources = Sources(this)
+    /** Followed podcasts and where the listener is in their episodes (see Podcasts.kt). */
+    val podcasts = Podcasts(api, prefs, scope)
     var onSignOut: () -> Unit = {}
     private val lyricsCache = HashMap<String, Lyrics?>()
 
@@ -239,6 +241,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         libFile.delete(); userFile.delete()
         _library.value = Library.EMPTY; _user.value = UserData(); libVersion = 0
         sources.clear()
+        podcasts.clear()
         _libState.value = LoadState.IDLE
         _signedIn.value = false
     }
@@ -275,12 +278,13 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     }
 
     /** A song of the library or of a source, by path. */
-    fun trackFor(rel: String?): Track? = rel?.let { _library.value.byRel[it] ?: sources.track(it) }
+    fun trackFor(rel: String?): Track? = rel?.let { _library.value.byRel[it] ?: if (Podcasts.isPod(it)) podcasts.track(it) else sources.track(it) }
 
-    fun isLiked(rel: String) = if (rel.startsWith("@")) sources.isLiked(rel) else rel in _user.value.likedSet
+    fun isLiked(rel: String) = if (Podcasts.isPod(rel)) false else if (rel.startsWith("@")) sources.isLiked(rel) else rel in _user.value.likedSet
 
     fun toggleLike(rel: String): Boolean {
         if (prefs.guest) { toast("Sign in to like songs"); return false }
+        if (Podcasts.isPod(rel)) return false   // episodes aren't songs: no likes
         if (rel.startsWith("@")) return trackFor(rel)?.let { sources.toggleLike(it) } ?: false
         val on = !isLiked(rel)
         _user.update { u -> u.copy(liked = if (on) u.liked + rel else u.liked - rel) }

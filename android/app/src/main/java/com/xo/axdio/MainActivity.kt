@@ -194,6 +194,8 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                     composable("downloads") { CollectionScreen(Collection.DOWNLOADS) }
                     composable("src/album/{s}/{k}") { com.xo.axdio.ui.screens.SrcAlbumScreen(it.arguments?.getString("s").orEmpty(), it.arguments?.getString("k").orEmpty()) }
                     composable("src/artist/{s}/{k}") { com.xo.axdio.ui.screens.SrcArtistScreen(it.arguments?.getString("s").orEmpty(), it.arguments?.getString("k").orEmpty()) }
+                    composable("podcasts") { com.xo.axdio.ui.screens.PodcastsScreen() }
+                    composable("podcast/{k}/{f}") { com.xo.axdio.ui.screens.PodcastScreen(it.arguments?.getString("k").orEmpty(), it.arguments?.getString("f").orEmpty()) }
                     composable("albums") { AllAlbumsScreen() }
                     composable("artists") { AllArtistsScreen() }
                     composable("settings") { SettingsScreen() }

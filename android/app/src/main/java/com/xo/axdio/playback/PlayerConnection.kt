@@ -219,6 +219,27 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         c.prepare()
     }
 
+    /** Podcast episodes: in the order given (no shuffle), the first from where the listener was. */
+    fun playEpisodes(tracks: List<Track>, start: Int = 0) {
+        if (tracks.isEmpty()) return
+        val pods = com.xo.axdio.AxdioApp.instance.repo.podcasts
+        val at = pods.startMs(tracks[start.coerceIn(0, tracks.size - 1)].rel)
+        if (shown != null) { playThere(tracks, start, false); if (at > 0) scope.launch { delay(1500); seekTo(at) }; return }
+        val c = controller ?: return
+        holdUntil = System.currentTimeMillis() + 5_000
+        c.shuffleModeEnabled = false
+        c.playWhenReady = true
+        c.setMediaItems(tracks.map { it.toMediaItem(api) }, start.coerceIn(0, tracks.size - 1), at)
+        c.prepare()
+    }
+
+    /** Back or ahead by some seconds (episodes: back 15, ahead 30). */
+    fun skipBy(sec: Int) {
+        val pos = positionMs + sec * 1000L
+        val dur = _state.value.durationMs
+        seekTo(if (dur > 0) pos.coerceIn(0, dur - 1000) else pos.coerceAtLeast(0))
+    }
+
     fun playNext(tracks: List<Track>) {
         val c = controller ?: return
         if (c.mediaItemCount == 0) { play(tracks); return }
