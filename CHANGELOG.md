@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.49.0
+
+- **Custom cookie server refresh interval.** Under **Cookie server settings** on the Downloader page, admins can now enter any custom automatic refresh interval in **minutes**, **hours**, or **days** (from 1 minute up to 365 days) instead of choosing only 1, 3, or 7 days. The status card updates its next-refresh countdown (including minutes) as soon as you save, and existing day-based settings carry over automatically.
+
 ## 2.48.2
 
 - **Fixed:** **Liked Songs** didn't open (clicking or tapping it did nothing) since 2.47.0, in the web player on computers and phones. It opens again, newest likes first.
