@@ -8,7 +8,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 
 **Listening**
 - Desktop and mobile web apps you can install to the home screen, with gapless playback, crossfade, EQ, volume boost and normalization; on an iPhone and iPad a step-by-step Add to Home Screen guide, a proper Home Screen icon and a dark launch screen, and the bottom bar and mini player sit like a native app's (flush with the home indicator, the page scrolling under them, out of the way while you type); the lock screen shows previous and next song for music (15 s back and 30 s ahead for audiobooks), and text fields don't zoom the page
-- Synced lyrics (from your own .lrc files first, then lyrics inside the song files, then LRCLIB), a queue, a sleep timer, radio and mixes built from your library, and search
+- Synced lyrics (from your own .lrc files first, then lyrics inside the song files, then LRCLIB), a queue you can save as a playlist, a sleep timer, radio and mixes built from your library, and search
 - Search by lyrics: type a line you remember and find the song, from the lyrics files, the lyrics inside the songs and the lyrics fetched before (nothing is looked up online for it)
 - A waveform seek bar: the song's shape, its loud and quiet parts, drawn in the seek bar with the played part filled in
 - Liked songs, playlists and history that sync across devices, live: like a song on the computer and the heart fills on your phone within a second; downloads for offline listening

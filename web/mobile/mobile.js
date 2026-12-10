@@ -27,7 +27,7 @@ const {
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput, audio, D,
   P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder,
   playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next,
-  prev, setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove,
+  prev, setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove,
   queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack, SL,
   setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, share, trackLink, albumLink, artistLink, setOnline, avatarHtml, itAlbum,
@@ -2003,18 +2003,18 @@ function ctxSheet(k, id) {
   h.dl = (b, close) => { close(); toggleCtxDownload(makeCtx(k, id, title, ids)); };
   openSheet(sheetHead(cover, title, sub) + `<div class="sheet-body">${items}</div>`, h);
 }
-function playlistPicker(ids) {
+function playlistPicker(ids, { title = 'Add to playlist', suggested } = {}) {
   const names = Object.keys(U.playlists);
   const single = ids.length === 1 ? L.tracks[ids[0]] : null;
   const inAll = name => { const set = new Set(U.playlists[name]); return ids.every(id => set.has(L.tracks[id].rel)); };
   const pickRow = (sa, name, cover, sub, on) => `<div class="pick${on ? ' on' : ''}" data-sa="${sa}" data-n="${esc(name)}"><div class="row-art">${cover}</div><div class="meta"><div class="t">${esc(name)}</div><div class="s"><span>${esc(sub)}</span></div></div><span class="tick">${ic('check')}</span></div>`;
-  const html = `<div class="sheet-title">Add to playlist</div><div class="sheet-foot" style="padding-top:0"><button class="btn light" data-sa="new">New playlist</button></div><div class="sheet-body">`
+  const html = `<div class="sheet-title">${esc(title)}</div><div class="sheet-foot" style="padding-top:0"><button class="btn light" data-sa="new">New playlist</button></div><div class="sheet-body">`
     + (single ? pickRow('liked', 'Liked Songs', `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, count(U.liked.length, 'song'), U.likedSet.has(single.rel)) : '')
     + names.map(n => pickRow('toggle', n, plCover(U.playlists[n]), count(U.playlists[n].length, 'song'), inAll(n))).join('')
     + Collab.list.map(p => { const set = new Set(Collab.rels(p.id)); return pickRow('ctoggle', p.name, plCover(Collab.rels(p.id)), `Collaborative • ${count(p.tracks.length, 'song')}`, ids.every(id => set.has(L.tracks[id].rel))).replace('data-n=', `data-c="${esc(p.id)}" data-n=`); }).join('')
     + (names.length || Collab.list.length ? '' : '<p class="list-foot" style="text-align:center">You have no playlists yet.</p>') + '</div>';
   openSheet(html, {
-    new: (b, close) => close().then(() => createPlaylist(ids)),
+    new: (b, close) => close().then(() => createPlaylist(ids, suggested)),
     liked: b => { toggleLike(single); b.classList.toggle('on', U.likedSet.has(single.rel)); },
     ctoggle: b => {
       const id = b.dataset.c, p = Collab.get(id); if (!p) return;
@@ -2580,7 +2580,7 @@ function renderQueue() {
   el.qFrom.textContent = P.ctx ? `Playing from ${P.ctx.name}` : '';
   if (!t) { el.qBody.innerHTML = emptyHtml('queue', 'Your queue is empty', 'Play something to get started.'); return; }
   const qrow = (id, idx, kind, removable) => { const x = L.tracks[id]; return `<div class="trk" data-q="${kind}" data-qi="${idx}" data-t="${id}"><div class="row-art">${img(coverUrl(x.rel, 96))}</div><div class="meta"><div class="t">${esc(x.title)}</div><div class="s"><span class="dl-slot" data-dl="${id}">${dlBadge(x.rel)}</span><span>${esc(x.artist)}</span></div></div>${removable ? `<button class="row-act" data-act="q-remove" data-qi="${idx}" aria-label="Remove">${ic('minus-c', 'md')}</button><div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}</div>`; };
-  let h = `<div class="q-sec">Now playing</div><div class="trk playing" data-act="close-queue" data-t="${t.id}"><div class="row-art">${img(coverUrl(t.rel, 96))}${EQB}</div><div class="meta"><div class="t">${esc(t.title)}</div><div class="s"><span>${esc(t.artist)}</span></div></div></div>`;
+  let h = `<div class="q-sec"><span>Now playing</span>${queueSongs(1).length ? '<button data-act="queue-save">Save as playlist</button>' : ''}</div><div class="trk playing" data-act="close-queue" data-t="${t.id}"><div class="row-art">${img(coverUrl(t.rel, 96))}${EQB}</div><div class="meta"><div class="t">${esc(t.title)}</div><div class="s"><span>${esc(t.artist)}</span></div></div></div>`;
   if (P.queue.length) h += `<div class="q-sec"><span>Next in queue</span><button data-act="q-clear">Clear queue</button></div><div class="rows" id="q-user">${P.queue.map((id, i) => qrow(id, i, 'user', true)).join('')}</div>`;
   else if (QueueHistory && QueueHistory.stack.length) h += `<div class="q-sec"><span>Queue history</span><button data-act="queue-restore">Restore previous (${QueueHistory.stack[0].queue.length})</button></div>`;
   const up = upcoming(60);
@@ -2720,6 +2720,7 @@ const ACT = {
   'pl-remove': b => { const pg = curPage(), t = L.tracks[+b.dataset.t]; const undo = removeFromPlaylist(pg.params.name, [t.rel]); toast(`Removed from ${pg.params.name}`, { action: 'Undo', onAction: undo }); },
   'mix-save': b => { const m = getMix(b.dataset.id); if (m) saveMixAsPlaylist(m); },
   'q-clear': queueClear,
+  'queue-save': () => { const ids = queueSongs(); if (ids.length) playlistPicker(ids, { title: `Save ${count(ids.length, 'song')} as a playlist`, suggested: queueSongsName() }); },
   'q-remove': b => { queueRemove(+b.dataset.qi); haptic(); },
   'px-menu': b => { const it = window.AX.Plugins && window.AX.Plugins.menuItems()[+b.dataset.i]; if (it) it.run(); },
   'dl-remove-all': async () => { if (Off.set.size && await confirmDlg({ title: 'Remove all downloads?', text: `${count(Off.set.size, 'song')} will be removed from this device.`, ok: 'Remove', danger: true })) { await Off.removeAll(); toast('All downloads removed'); } },

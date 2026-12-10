@@ -3164,6 +3164,20 @@ function upcoming(n) {
   for (let p = skipHidden(P.pos + 1); p < P.order.length && out.length < n; p = skipHidden(p + 1)) out.push({ id: P.ctx.ids[P.order[p]], pos: p });
   return out;
 }
+// What's playing and everything up next (your queue, then the rest of what you're playing from), once each,
+// for "Save as playlist". Radio streams and songs not in the library can't go in a playlist, so they're left out.
+function queueSongs(max = 5000) {
+  const ids = P.cur == null ? [] : [P.cur];
+  ids.push(...P.queue, ...upcoming(max).map(u => u.id));
+  return uniq(ids).filter(id => { const t = L.tracks[id]; return t && !t.ext && !t.radio; }).slice(0, max);
+}
+// A free name for it: "Queue, Dec 10", then "Queue, Dec 10 (2)" and so on.
+function queueSongsName() {
+  const base = `Queue, ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  let name = base;
+  for (let n = 2; U.playlists[name]; n++) name = `${base} (${n})`;
+  return name;
+}
 function queueJump(i) { const id = P.queue.splice(0, i + 1).pop(); if (id == null) return; P.fromQueue = true; load(id, true); UI.queue(); }
 function ctxJump(pos) { if (!P.ctx || pos < 0 || pos >= P.order.length) return; if (PartyHook.h && PartyHook.h.jump && PartyHook.h.jump(pos)) return; P.pos = pos; P.fromQueue = false; load(P.ctx.ids[P.order[pos]], true); UI.queue(); }
 function queueRemove(i) { P.queue.splice(i, 1); UI.queue(); saveState(); }
@@ -5309,7 +5323,7 @@ window.AX = {
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, shuffleOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
-  setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack,
+  setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
   avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,

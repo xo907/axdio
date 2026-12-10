@@ -21,7 +21,7 @@ const {
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
-  setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, stageTrack,
+  setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, stageTrack,
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
   avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   Src, isLiked, relYear, relDate, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen,
@@ -1419,7 +1419,7 @@ function renderQueuePanel(rp) {
   const t = curTrack();
   let h = `<div class="rp-h"><b>Queue</b><button class="icon-btn" data-act="go" data-view="recent" data-tip="Recently played">${ic('history', 'md')}</button><button class="icon-btn" data-act="close-panel" data-tip="Close">${ic('close', 'md')}</button></div><div class="rp-body" id="rp-body">`;
   if (!t) { rp.innerHTML = h + emptyHtml('queue', 'Add to your queue', 'Tap "Add to queue" from a song\'s menu, or drag songs here.') + '</div>'; return; }
-  h += `<div class="q-sec"><span>Now playing</span></div>${qrow(t, 'now', 0)}`;
+  h += `<div class="q-sec"><span>Now playing</span>${queueSongs(1).length ? '<button data-act="queue-save">Save as playlist</button>' : ''}</div>${qrow(t, 'now', 0)}`;
   if (P.queue.length) h += `<div class="q-sec"><span>Next in queue</span><button data-act="q-clear">Clear queue</button></div><div id="q-user">${P.queue.map((id, i) => qrow(L.tracks[id], 'user', i)).join('')}</div>`;
   else if (QueueHistory && QueueHistory.stack.length) h += `<div class="q-sec"><span>Queue history</span><button data-act="queue-restore">Restore previous (${QueueHistory.stack[0].queue.length})</button></div>`;
   const up = upcoming(80);
@@ -1755,13 +1755,13 @@ function ratingSub(ids) {
   return [5, 4, 3, 2, 1].map(n => ({ label: Ratings.label(n), icon: cur === n ? 'check' : 'blank', on: cur === n, act: () => rate(n) }))
     .concat(ns.some(n => n) ? [{ sep: true }, { label: 'Remove rating', icon: 'close', act: () => rate(0) }] : []);
 }
-function playlistSub(ids) {
+function playlistSub(ids, suggested) {
   const names = Object.keys(U.playlists), collabs = Collab.list;
   const has = n => { const s = new Set(U.playlists[n]); return ids.every(id => s.has(L.tracks[id].rel)); };
   const hasC = p => { const s = new Set(Collab.rels(p.id)); return ids.every(id => s.has(L.tracks[id].rel)); };
   return [
     names.length + collabs.length > 6 ? { find: 'Find a playlist' } : null,
-    { label: 'New playlist', icon: 'plus', act: () => createPlaylistDlg(ids) },
+    { label: 'New playlist', icon: 'plus', act: () => createPlaylistDlg(ids, suggested) },
     names.length || collabs.length ? { sep: true } : null,
     ...names.map(n => ({ label: n, icon: has(n) ? 'check' : 'blank', on: has(n), filterable: true, act: () => { if (has(n)) toast(`Already in ${n}`); else { addToPlaylist(n, ids); toast(`Added to ${n}`); } } })),
     ...collabs.map(p => ({ label: p.name, icon: hasC(p) ? 'check' : 'people', on: hasC(p), filterable: true, act: () => { if (hasC(p)) toast(`Already in ${p.name}`); else { Collab.add(p.id, ids); toast(`Added to ${p.name}`); } } })),
@@ -2965,7 +2965,7 @@ const ACT = {
     { label: 'Playlist folder', icon: 'folder', note: 'Group your playlists', act: () => createFolderDlg() },
     { label: 'Import playlist', icon: 'arrow-dn', note: 'From a file another app saved', act: () => importPlaylistDlg() },
     { label: 'Import / sync from link', icon: 'link', note: 'Paste an M3U8, Deezer or public playlist URL', act: () => importPlaylistUrlDlg() },
-    (P.cur != null) ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(uniq([P.cur, ...P.queue, ...upcoming(100).map(u => u.id)]), 'My queue') } : null]),
+    queueSongs(1).length ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(queueSongs(), queueSongsName()) } : null]),
   'eq-output': b => { setEqOutput(b.dataset.o); render(view.scrollTop); },
   'queue-restore': () => { if (QueueHistory.restore(0)) renderPanel(); },
   'switch-profile': () => profilesModal(),
@@ -3057,6 +3057,7 @@ const ACT = {
   moment: () => { if (window.AX.Moments) window.AX.Moments.open(); },
   'fs-viz': () => { if (!window.AX.Vis) return; window.AX.Vis.toggle(); fsViz(); toast(window.AX.Vis.on ? 'Visuals on' : 'Visuals off'); },
   'q-clear': queueClear,
+  'queue-save': b => { const ids = queueSongs(); if (ids.length) menuAt(b, playlistSub(ids, queueSongsName())); },
   'q-remove': b => queueRemove(+b.dataset.qi),
   'go-ctx': () => {
     const k = (P.ctx && P.ctx.recent) || '';
