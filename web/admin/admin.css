@@ -172,6 +172,8 @@ td.act { text-align: right; white-space: nowrap; width: 1%; }
 .color-ctl input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
 .color-ctl input[type=color]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 .color-ctl .input { width: 130px; font-family: var(--mono); }
+.dur-ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dur-ctl .input { width: 100px; flex-shrink: 0; }
 .swatches { display: flex; gap: 6px; flex-wrap: wrap; }
 .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; }
 .swatch.on { border-color: #fff; }

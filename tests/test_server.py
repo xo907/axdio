@@ -6277,7 +6277,7 @@ class TestYouTubeCookies(Base):
         if server.YTC_FILE.exists(): server.YTC_FILE.unlink()
         p = unittest.mock.patch.object(server, "YTC_TEST_URL", self.yt_url)
         p.start(); self.addCleanup(p.stop)
-        self.addCleanup(self.settings, cookie_server_url="", cookie_server_token="", downloader_youtube_proxy="")
+        self.addCleanup(self.settings, cookie_server_url="", cookie_server_token="", cookie_server_refresh="3d", downloader_youtube_proxy="")
 
     def use(self, base=None, token=None):
         self.settings(cookie_server_url=base or self.base, cookie_server_token=token or self.TOKEN)
@@ -6371,6 +6371,44 @@ class TestYouTubeCookies(Base):
             self.assertFalse(server.YTC_FILE.exists())
         finally:
             db.execute("UPDATE moz_cookies SET name='LOGIN_INFO' WHERE name='LOGIN_INFO_GONE'"); db.commit(); db.close()
+
+    def test_custom_refresh_interval_minutes_hours_days_and_legacy_migration(self):
+        a = self.admin()
+        # Reject invalid or out-of-range values with clear field errors
+        for bad in ("", "0m", "-5h", "1.5h", "abc", "366d", "9000h", "525601m"):
+            r = a.post("/api/admin/v2/config", json={"values": {"cookie_server_refresh": bad}})
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertIn("cookie_server_refresh", r.get_json().get("fields") or {}, bad)
+
+        # Accept manual inputs in minutes, hours, and days (including normalized long unit names)
+        for raw, expected, secs in (("30m", "30m", 1800), ("45 minutes", "45m", 2700), ("6h", "6h", 21600), ("14d", "14d", 14 * 86400)):
+            r = a.post("/api/admin/v2/config", json={"values": {"cookie_server_refresh": raw}})
+            self.assertEqual(r.status_code, 200, (raw, r.get_json()))
+            self.assertEqual(r.get_json()["values"]["cookie_server_refresh"], expected)
+            self.assertEqual(server.ytc_refresh_seconds(), secs)
+
+        # Scheduled refresh follows the custom interval
+        self.use()
+        a.post("/api/admin/v2/config", json={"values": {"cookie_server_refresh": "15m"}})
+        v = server.ytc_run()
+        self.assertEqual(v["next_refresh"], v["saved"] + 900)
+        saved = server._ytc_state()["saved_at"]
+        server._ytc_state()["saved_at"] = saved - 600               # 10 min old < 15 min: not due yet
+        server.ytc_run()
+        self.assertEqual(server._ytc_state()["saved_at"], saved - 600)
+        server._ytc_state()["saved_at"] = saved - 905               # > 15 min: refreshes automatically
+        v2 = server.ytc_run()
+        self.assertGreater(v2["saved"], saved - 10)
+        self.assertEqual(v2["refresh_why"], "scheduled")
+
+        # Backward compatibility: existing cookie_server_days is respected when cookie_server_refresh isn't saved yet
+        raw_cfg = json.loads(server.SETTINGS_FILE.read_text(encoding="utf-8"))
+        raw_cfg.pop("cookie_server_refresh", None)
+        raw_cfg["cookie_server_days"] = "7"
+        server.SETTINGS_FILE.write_text(json.dumps(raw_cfg), encoding="utf-8")
+        server._cfg_state["mtime"] = None
+        self.assertEqual(server.cfg()["cookie_server_refresh"], "7d")
+        self.assertEqual(server.ytc_refresh_seconds(), 7 * 86400)
 
 
 class TestLyricsSearch(Base):

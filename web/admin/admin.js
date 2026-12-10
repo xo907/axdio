@@ -188,6 +188,14 @@ function fieldHtml(f) {
       return `<div class="field wide" data-f="${k}">${head}<div class="ctl"><textarea class="textarea code" data-k="${k}" spellcheck="false" autocapitalize="off"${ph}>${esc(v)}</textarea><div class="err"></div></div></div>`;
     case 'number':
       ctl = `<input class="input" type="number" data-k="${k}" value="${esc(v)}" min="${f.min}" max="${f.max}" style="max-width:140px">`; break;
+    case 'duration': {
+      const m = String(v || f.default || '3d').match(/^(\d+)\s*([mhd])/i);
+      const n = m ? m[1] : '3', u = m ? m[2].toLowerCase() : 'd';
+      const units = f.units || [['m', 'Minutes'], ['h', 'Hours'], ['d', 'Days']];
+      ctl = `<div class="dur-ctl"><input class="input" type="number" inputmode="numeric" min="1" step="1" data-k="${k}" data-dur="n" value="${esc(n)}" aria-label="${esc(f.label)}">`
+        + `<div class="seg" role="radiogroup" aria-label="${esc(f.label)} unit">${units.map(([o, l]) => `<button type="button" role="radio" aria-checked="${o === u}" class="${o === u ? 'on' : ''}" data-k="${k}" data-dur="u" data-v="${esc(o)}">${esc(l)}</button>`).join('')}</div></div>`;
+      break;
+    }
     case 'select': {
       const short = f.options.length <= 8 && f.options.every(o => o[1].length <= 14);
       ctl = short
@@ -217,6 +225,14 @@ function readField(el) {
   const k = el.dataset.k, f = ST.fields[k];
   if (f.type === 'bool') return el.checked;
   if (f.type === 'number') return el.value === '' ? ST.values[k] : Number(el.value);
+  if (f.type === 'duration') {
+    const row = el.closest('.field');
+    const nEl = row && $('[data-dur="n"]', row);
+    const uEl = row && $('[data-dur="u"].on', row);
+    const n = (nEl ? nEl.value : '').trim();
+    const u = uEl ? uEl.dataset.v : 'd';
+    return n ? `${n}${u}` : '';
+  }
   if (f.type === 'multi') return $$(`input[data-k="${k}"]`).filter(x => x.checked).map(x => x.dataset.v);
   if (el.dataset.v != null) return el.dataset.v;
   return el.value;
@@ -234,7 +250,7 @@ function onFieldInput(e) {
   if (!el || !ST.fields[el.dataset.k]) return;
   const k = el.dataset.k, f = ST.fields[k];
   if (el.matches('.seg button, .swatch')) {
-    if (f.type === 'select') $$(`.seg button[data-k="${k}"]`).forEach(b => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+    if (f.type === 'select' || f.type === 'duration') $$(`.seg button[data-k="${k}"]`).forEach(b => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
   }
   const v = readField(el);
   if (f.type === 'color') {
@@ -258,6 +274,7 @@ async function saveDraft() {
     $('#savebar').hidden = true;
     toast(r.changed.length ? 'Settings saved' : 'Nothing changed');
     applyBrand();
+    if ($('#ytc-card') && r.changed.some(k => k.startsWith('cookie_server_'))) $('#ytc-card').dispatchEvent(new CustomEvent('ytc-reload'));
     return true;
   } catch (e) {
     const fields = (e.data && e.data.fields) || {};
@@ -1402,8 +1419,11 @@ const YTC_BADGE = { ok: ['ok', 'Working'], connected: ['info', 'Connected'], pen
   token: ['bad', 'Wrong token'], error: ['bad', 'Problem'], signed_out: ['warn', 'Signed out'], not_working: ['warn', 'Not accepted'] };
 function inDays(t) {
   const s = t - Date.now() / 1000;
-  if (s < 3600) return 'soon';
-  if (s < 86400) return `in ${Math.round(s / 3600)} h`;
+  if (s < 60) return 'soon';
+  const m = Math.round(s / 60);
+  if (m < 60) return `in ${m} m`;
+  const h = Math.round(s / 3600);
+  if (h < 24) return `in ${h} h`;
   return `in ${Math.round(s / 86400)} d`;
 }
 function youtubeCookies(el) {
@@ -1428,6 +1448,7 @@ function youtubeCookies(el) {
       + (v.test_error && v.working == null && v.tested ? `<p class="desc ytc-p">${esc(v.test_error)}</p>` : ''));
   };
   const load = () => api('/api/admin/youtube-cookies').then(draw).catch(() => {});
+  $('#ytc-card').addEventListener('ytc-reload', load);
   $('#ytc-card').addEventListener('click', async e => {
     const b = e.target.closest('[data-ytc]'); if (!b) return;
     const btns = $$('[data-ytc]'); btns.forEach(x => { x.disabled = true; });

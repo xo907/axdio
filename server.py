@@ -5711,9 +5711,10 @@ ADMIN_SCHEMA = [
          "help": "A computer where a browser stays signed in to YouTube, running Axdio's cookie server (tools/youtube-cookies in Axdio's repository). Plugins that reach YouTube, like the Downloader, get fresh cookies from it when YouTube stops accepting the ones they have, and every few days. Keep it on a private network, like Tailscale. Empty: off."},
         {"key": "cookie_server_token", "type": "secret-text", "label": "Cookie server token", "default": "", "max": 200,
          "help": "The token the cookie server made when it first started (python3 axdio-cookies.py --show-token on that computer). It's only sent to the cookie server."},
-        {"key": "cookie_server_days", "type": "select", "label": "Get fresh cookies", "default": "3",
-         "options": [["1", "Every day"], ["3", "Every 3 days"], ["7", "Once a week"]],
-         "help": "Besides whenever YouTube stops accepting them."},
+        {"key": "cookie_server_refresh", "type": "duration", "label": "Get fresh cookies every", "default": "3d",
+         "min_seconds": 60, "max_seconds": 365 * 86400,
+         "units": [["m", "Minutes"], ["h", "Hours"], ["d", "Days"]],
+         "help": "How often to fetch fresh cookies automatically (from 1 minute to 365 days), besides whenever YouTube stops accepting them."},
     ]},
     {"id": "updates", "title": "Updates", "fields": [
         {"key": "updates_check", "type": "bool", "label": "Check for new versions", "default": True,
@@ -5789,6 +5790,12 @@ def cfg():
                     with open(SETTINGS_FILE, "r", encoding="utf-8") as f: data = json.load(f)
                 except Exception: data = dict(_cfg_state["data"])   # mid-write: keep the last good copy
             merged = {**SCHEMA_DEFAULTS, **data}
+            if "cookie_server_refresh" not in data and data.get("cookie_server_days") not in (None, ""):
+                try:
+                    d = max(1, min(365, int(float(data["cookie_server_days"]))))
+                    merged["cookie_server_refresh"] = f"{d}d"
+                except (TypeError, ValueError):
+                    pass
             _cfg_state.update(mtime=mtime, data=merged, raw=data)
             app.permanent_session_lifetime = timedelta(days=int(merged.get("session_days") or 30))
             app.config["SESSION_COOKIE_SECURE"] = bool(merged.get("force_ssl"))
@@ -5808,6 +5815,24 @@ def cfg_save(updates):
         plugin_emit("settings", keys=sorted(updates))
         return cfg()
 
+DURATION_UNITS = {"m": 60, "h": 3600, "d": 86400}
+
+def _parse_duration(value):
+    """Parse a duration like '3d', '12h', '30m' into (n, unit, seconds); raises ValueError otherwise."""
+    s = str(value or "").strip().lower()
+    m = re.fullmatch(r"(\d+)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)", s)
+    if not m: raise ValueError("Enter a whole number and pick minutes, hours, or days.")
+    n, u = int(m.group(1)), m.group(2)[0]
+    if n < 1: raise ValueError("Must be at least 1.")
+    return n, u, n * DURATION_UNITS[u]
+
+def _fmt_duration_bound(secs):
+    for unit, mult in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if secs >= mult and secs % mult == 0:
+            n = secs // mult
+            return f"{n} {unit}{'' if n == 1 else 's'}"
+    return f"{secs} seconds"
+
 def _coerce(field, value):
     """Validate one submitted value against its schema field; raises ValueError with a readable message."""
     t, label = field["type"], field["label"]
@@ -5816,6 +5841,13 @@ def _coerce(field, value):
         try: n = int(float(value))
         except (TypeError, ValueError, OverflowError): raise ValueError(f"{label} must be a number.")
         return max(field.get("min", n), min(field.get("max", n), n))
+    if t == "duration":
+        try: n, u, secs = _parse_duration(value)
+        except ValueError: raise ValueError(f"{label} must be a whole number of minutes, hours, or days.")
+        lo, hi = field.get("min_seconds", 60), field.get("max_seconds", 365 * 86400)
+        if secs < lo: raise ValueError(f"{label} must be at least {_fmt_duration_bound(lo)}.")
+        if secs > hi: raise ValueError(f"{label} can be at most {_fmt_duration_bound(hi)}.")
+        return f"{n}{u}"
     if t == "select":
         if value not in [o[0] for o in field["options"]]: raise ValueError(f"Pick one of the options for {label}.")
         return value
@@ -18645,6 +18677,17 @@ def ytc_status():
     return "connected"
 
 
+def ytc_refresh_seconds():
+    """How often to fetch fresh cookies automatically from the cookie server, in seconds."""
+    c = cfg()
+    try:
+        _, _, secs = _parse_duration(c.get("cookie_server_refresh"))
+        return max(60, min(365 * 86400, secs))
+    except ValueError:
+        try: return max(60, min(365 * 86400, int(float(c.get("cookie_server_days") or 3)) * 86400))
+        except (TypeError, ValueError): return 3 * 86400
+
+
 def ytc_view():
     st, key = _ytc_state(), ytc_status()
     title, hint = YTC_STATUS[key]
@@ -18652,13 +18695,13 @@ def ytc_view():
     srv = st.get("server") or {}
     if key == "error": hint = srv.get("error") or hint
     saved = st.get("saved_at") if YTC_FILE.is_file() else None
-    days = int(cfg().get("cookie_server_days") or 3)
+    interval = ytc_refresh_seconds()
     return {"configured": ytc_configured(), "status": key, "title": title, "hint": hint,
             "problem": key not in ("off", "ok", "connected", "pending"),
             "last_check": srv.get("at"), "last_refresh": (st.get("refresh") or {}).get("at"),
             "refresh_ok": (st.get("refresh") or {}).get("ok"), "refresh_error": (st.get("refresh") or {}).get("error", ""),
             "refresh_why": (st.get("refresh") or {}).get("why", ""), "count": (st.get("refresh") or {}).get("count"),
-            "saved": saved, "next_refresh": saved + days * 86400 if saved else None,
+            "saved": saved, "next_refresh": saved + interval if saved else None,
             "working": (st.get("test") or {}).get("working"), "tested": (st.get("test") or {}).get("at"),
             "test_error": (st.get("test") or {}).get("error", "")}
 
@@ -18674,9 +18717,9 @@ def ytc_run(refresh=False, why="", test=True, force_test=False):
             st["for"] = sig
         before = ytc_status()
         srv = ytc_check_server()
-        days = int(cfg().get("cookie_server_days") or 3)
+        interval = ytc_refresh_seconds()
         age = time.time() - st["saved_at"] if st.get("saved_at") and YTC_FILE.is_file() else None
-        if srv.get("ok") and srv.get("signed_in") and (refresh or age is None or age > days * 86400):
+        if srv.get("ok") and srv.get("signed_in") and (refresh or age is None or age >= interval):
             ytc_fetch(why or ("first time" if age is None else "scheduled"))
         tested = (st.get("test") or {}).get("at") or 0
         if test and YTC_FILE.is_file() and (force_test or time.time() - tested > 3600):
@@ -18706,14 +18749,21 @@ def _ytc_sig():
 
 
 def ytc_loop():
-    """Every 15 minutes, and soon after the cookie server's settings change (the old checks were of another server)."""
+    """Every 15 minutes (or sooner when a scheduled refresh is due), and soon after cookie server settings change."""
     time.sleep(60)
-    last = 0.0
+    last, last_interval = 0.0, None
     while True:
         try:
             if ytc_configured() and not app.config.get("TESTING"):
-                if _ytc_state().get("for") != _ytc_sig(): last = 0.0      # settings changed: check now
-                if time.time() - last >= 900:
+                st = _ytc_state()
+                interval = ytc_refresh_seconds()
+                if st.get("for") != _ytc_sig(): last = 0.0      # settings changed: check now
+                saved = st.get("saved_at")
+                due = bool(saved and YTC_FILE.is_file() and time.time() - saved >= interval)
+                if interval != last_interval:
+                    last_interval = interval
+                    if due: last = 0.0
+                if time.time() - last >= 900 or (due and time.time() - last >= min(300, interval)):
                     last = time.time()
                     ytc_run()
         except Exception as ex:
