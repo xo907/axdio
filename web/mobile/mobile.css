@@ -1183,3 +1183,6 @@ body.is-playing .ep-row.on .ep-pb .pp-pause { display: contents; }
 .ep-len { font-size: 13px; color: var(--text-2); white-space: nowrap; }
 .ep-mk.on { color: var(--accent); }
 .fp-card .pod-notes { padding: 0 16px 16px; font-size: 13.5px; line-height: 1.5; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.pod-io { display: flex; gap: 14px; }
+.pod-imp { padding: 4px 16px 20px; font-size: 13px; text-align: center; }
+.pod-imp .link-btn { background: none; border: 0; padding: 0; color: var(--text, #fff); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }

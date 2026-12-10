@@ -879,8 +879,10 @@ VIEWS.podcasts = pg => {
   if (!U.token) h += emptyHtml('podcast', 'Sign in to follow podcasts', 'You can still search for podcasts and play their episodes.');
   else {
     if (going.length) h += `<div class="sec-h"><h2>Continue listening</h2></div><div class="eps">${going.map(t => epRow(t, { art: true, show: true })).join('')}</div>`;
-    if (subs.length) h += `<div class="sec-h"><h2>Your podcasts</h2></div><div class="rows">${subs.map(p => rowHtml({ ...itPodcast(p), sub: [p.author, p.latest ? 'Latest: ' + Pod.date(p.latest) : ''].filter(Boolean).join(' • ') }, true)).join('')}</div>`;
-    else if (!PODQ.res) h += emptyHtml('podcast', 'No podcasts yet', 'Search for a podcast by name above, or paste the address of its feed (RSS).');
+    const io = `<span class="pod-io"><button class="more" data-act="pod-import">Import</button>${subs.length ? '<button class="more" data-act="pod-export">Export</button>' : ''}</span>`;
+    if (subs.length) h += `<div class="sec-h"><h2>Your podcasts</h2>${io}</div><div class="rows">${subs.map(p => rowHtml({ ...itPodcast(p), sub: [p.author, p.latest ? 'Latest: ' + Pod.date(p.latest) : ''].filter(Boolean).join(' • ') }, true)).join('')}</div>`;
+    else if (!PODQ.res) h += emptyHtml('podcast', 'No podcasts yet', 'Search for a podcast by name above, or paste the address of its feed (RSS).') + `<p class="pod-imp muted">Following podcasts in another app? <button class="link-btn" data-act="pod-import">Import them from an OPML file</button></p>`;
+    else h += `<p class="pod-imp muted">Following podcasts in another app? <button class="link-btn" data-act="pod-import">Import them from an OPML file</button></p>`;
   }
   pg.el.innerHTML = h;
   pg.el.querySelector('[data-pod-find]').addEventListener('submit', e => { e.preventDefault(); podSearch(pg); });
@@ -2862,6 +2864,10 @@ const ACT = {
   'pod-more': b => podSheet(b.dataset.id),
   'pod-all': () => { const pg = curPage(); pg.state = { ...(pg.state || {}), all: true }; renderPage(pg, true); },
   'pod-clear': () => { Object.assign(PODQ, { q: '', res: null, err: '' }); renderPage(curPage(), true); },
+  'pod-import': async () => {
+    try { const d = await Pod.importFile(); if (d) toast(Pod.importNote(d), { ms: 6500 }); } catch (e) { toast(e.message); }
+  },
+  'pod-export': () => Pod.exportFile().catch(e => toast(e.message)),
   'pod-about': b => b.classList.toggle('clamp3'),
   'book-back': () => Book.skip(-15),
   'book-fwd': () => Book.skip(30),

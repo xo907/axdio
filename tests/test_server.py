@@ -7219,6 +7219,39 @@ class TestPodcasts(Social):
         self.assertEqual([(r["title"], r["author"], r["count"], r["subscribed"]) for r in res], [("A Show", "Bea", 12, False)])
         self.assertTrue(res[0]["image"].startswith("/api/podcasts/image?u=https%3A%2F%2Fimg.example"))
 
+    def test_opml_import_and_export(self):
+        opml = ('<?xml version="1.0"?><opml version="2.0"><head><title>x</title></head><body>'
+                '<outline text="Shows"><outline type="rss" text="Fake &amp; Co" xmlUrl="%s"/>'
+                '<outline type="rss" text="Bad" xmlUrl="ftp://nope/feed"/><outline text="No feed"/></outline>'
+                '<outline type="rss" text="Dup" xmlurl="%s"/></body></opml>') % (self.host.url("/feed"), self.host.url("/feed"))
+        self.assertEqual(server.pod_opml_parse(opml.encode()), [(self.host.url("/feed"), "Fake & Co")])
+        self.assertEqual(server.pod_opml_parse(b"https://a.example/rss\nnot one\n  http://b.example/f.xml, \n"),
+                         [("https://a.example/rss", ""), ("http://b.example/f.xml", "")])
+        for bad in (b"", b"just words", b'<?xml version="1.0"?><!DOCTYPE o [<!ENTITY a "a">]><opml/>', b"<opml><body><outline"):
+            with self.assertRaises(server.PodcastError): server.pod_opml_parse(bad)
+        self.assertEqual(server.app.test_client().post("/api/podcasts/opml", data=opml).status_code, 401)
+        self.assertEqual(server.app.test_client().get("/api/podcasts/opml").status_code, 401)
+        r = self.c.post("/api/podcasts/opml", data={"file": (io.BytesIO(opml.encode()), "subs.opml")},
+                        content_type="multipart/form-data", headers=self.ha).get_json()
+        self.assertEqual((r["found"], r["added"], r["already"], r["over"]), (1, 1, 0, 0))
+        pid = server.pod_id(self.host.url("/feed"))
+        for _ in range(100):                                     # the feeds are read after the answer
+            if server.pod_cached(pid): break
+            time.sleep(0.05)
+        self.assertEqual(self.c.post("/api/podcasts/opml", data=opml, headers=self.ha).get_json()["already"], 1)
+        mine = self.c.get("/api/podcasts", headers=self.ha).get_json()["podcasts"]
+        self.assertEqual([(p["id"], p["title"], p["count"]) for p in mine], [(pid, "Fake & Co", 2)])
+        out = self.c.get("/api/podcasts/opml", headers=self.ha)
+        self.assertIn("attachment", out.headers["Content-Disposition"])
+        back = server.pod_opml_parse(out.data)
+        self.assertEqual(back, [(self.host.url("/feed"), "Fake & Co")])         # round trip
+        self.assertNotIn(b"<outline", self.c.get("/api/podcasts/opml", headers=self.hl).data)
+        # Over the limit: the rest is counted, not added.
+        with unittest.mock.patch.object(server, "PODCASTS_MAX", 1):
+            r = server.pod_import("padmin", [("https://c.example/feed", "")], background=False)
+        self.assertEqual((r["added"], r["over"]), (0, 1))
+        self.assertEqual(self.c.post("/api/podcasts/opml", data=b"x" * (server.POD_OPML_MAX + 1), headers=self.ha).status_code, 413)
+
     def test_player_pages_and_single_episode_marks(self):
         # The web player's Podcasts page (and a podcast's own, ?id=) opens straight from its address, also offline.
         for path in ("/podcasts", "/podcasts?id=p0123456789ab"):

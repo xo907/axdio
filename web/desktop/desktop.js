@@ -749,8 +749,10 @@ VIEWS.podcasts = el => {
   if (!U.token) h += emptyHtml('podcast', 'Sign in to follow podcasts', 'You can still search for podcasts and play their episodes.');
   else {
     if (going.length) h += `<section class="sec"><div class="sec-h"><div><h2>Continue listening</h2></div></div><div class="eps">${going.map(t => epRow(t, { art: true, show: true })).join('')}</div></section>`;
-    if (subs.length) h += `<section class="sec"><div class="sec-h"><div><h2>Your podcasts</h2></div></div><div class="grid">${subs.map(p => cardHtml({ ...itPodcast(p), sub: [p.author, p.latest ? 'Latest: ' + Pod.date(p.latest) : ''].filter(Boolean).join(' • ') })).join('')}</div></section>`;
-    else if (!PODQ.res) h += emptyHtml('podcast', 'No podcasts yet', 'Search for a podcast by name above, or paste the address of its feed (RSS).');
+    const io = `<span class="pod-io"><button class="more" data-act="pod-import" title="Follow the podcasts from another app's OPML file">Import</button>${subs.length ? '<button class="more" data-act="pod-export" title="Save the podcasts you follow as an OPML file">Export</button>' : ''}</span>`;
+    if (subs.length) h += `<section class="sec"><div class="sec-h"><div><h2>Your podcasts</h2></div>${io}</div><div class="grid">${subs.map(p => cardHtml({ ...itPodcast(p), sub: [p.author, p.latest ? 'Latest: ' + Pod.date(p.latest) : ''].filter(Boolean).join(' • ') })).join('')}</div></section>`;
+    else if (!PODQ.res) h += emptyHtml('podcast', 'No podcasts yet', 'Search for a podcast by name above, or paste the address of its feed (RSS).') + `<p class="pod-imp muted">Following podcasts in another app? <button class="link-btn" data-act="pod-import">Import them from an OPML file</button></p>`;
+    else h += `<p class="pod-imp muted">Following podcasts in another app? <button class="link-btn" data-act="pod-import">Import them from an OPML file</button></p>`;
   }
   el.innerHTML = h + '</div>';
   const f = el.querySelector('[data-pod-find]');
@@ -3244,6 +3246,10 @@ const ACT = {
   'pod-play': b => { if (P.ctx && P.ctx.recent === 'pod:' + b.dataset.id) togglePlay(); else Pod.playLatest(b.dataset.id); },
   'pod-follow': b => podFollow(b.dataset.id, b),
   'pod-clear': () => { Object.assign(PODQ, { q: '', res: null, err: '' }); render(view.scrollTop); },
+  'pod-import': async () => {
+    try { const d = await Pod.importFile(); if (d) toast(Pod.importNote(d), { ms: 6500 }); } catch (e) { toast(e.message); }
+  },
+  'pod-export': () => Pod.exportFile().catch(e => toast(e.message)),
   'pod-about': b => b.classList.toggle('clamp3'),
   'pod-all': () => { V.podAll = true; render(view.scrollTop); },
   'pod-search': () => podSearch(),

@@ -3997,6 +3997,44 @@ const Pod = {
     await this.load();
     return d;
   },
+  // Podcasts from another app: an OPML file (what podcast apps export) or a list of feed addresses. Resolves with the
+  // server's count ({found, added, already, over}), or null when no file was picked.
+  async importFile() {
+    const file = await new Promise(resolve => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.opml,.xml,.txt,text/x-opml,text/xml,application/xml,text/plain'; inp.style.display = 'none';
+      inp.addEventListener('change', () => { resolve(inp.files[0] || null); inp.remove(); });
+      inp.addEventListener('cancel', () => { resolve(null); inp.remove(); });
+      document.body.appendChild(inp); inp.click();
+    });
+    if (!file) return null;
+    if (file.size > 2 * 1024 * 1024) throw new Error('That file is too big for a list of podcasts (2 MB at most).');
+    const fd = new FormData(); fd.append('file', file, file.name);
+    const headers = {}; if (U.token) headers['X-Auth-Token'] = U.token;
+    if (DEVICE_ID) headers['X-Axdio-Device'] = DEVICE_ID;
+    const res = await fetch('/api/podcasts/opml', { method: 'POST', headers, body: fd, cache: 'no-store' });
+    let d = null; try { d = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok) throw new Error((d && d.error) || "Couldn't read that file");
+    await this.load();
+    return d;
+  },
+  importNote(d) {
+    if (!d) return '';
+    const parts = [d.added ? `Following ${count(d.added, 'more podcast')}. Their episodes show up in a moment.` : 'No new podcasts in that file.'];
+    if (d.already) parts.push(`${count(d.already, 'podcast')} you already follow.`);
+    if (d.over) parts.push(`${count(d.over, 'podcast')} left out: that's the most you can follow.`);
+    return parts.join(' ');
+  },
+  // The followed podcasts as an OPML file, for another podcast app.
+  async exportFile() {
+    const headers = {}; if (U.token) headers['X-Auth-Token'] = U.token;
+    const res = await fetch('/api/podcasts/opml', { headers, cache: 'no-store' });
+    if (!res.ok) throw new Error("Couldn't save your podcasts");
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob()); a.download = 'Axdio podcasts.opml';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
   async unfollow(id) {
     await api(`/api/podcasts/${encodeURIComponent(id)}`, null, 'DELETE');
     for (const rel of Object.keys(this.prog)) if (rel.startsWith(`@pod:${id}/`)) delete this.prog[rel];

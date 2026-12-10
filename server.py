@@ -20091,6 +20091,102 @@ def pod_unfollow(u, pid):
         for k in [k for k in prog if k.startswith(f"@pod:{pid}/")]: prog.pop(k, None)
         save_users(u)
 
+# --- Podcasts in and out: OPML, the file podcast apps use for the list of shows someone follows ---
+POD_OPML_MAX = 2 << 20
+
+def pod_opml_parse(data):
+    """The feeds in an OPML file from another podcast app (or a plain list of feed addresses): [(address, title)]."""
+    data = data or b""
+    if not data.strip(): raise PodcastError("That file is empty.")
+    out, seen = [], set()
+    def add(url, title=""):
+        url = (url or "").strip()
+        try: url = _radio_url(url, "feed address")
+        except RadioError: return
+        if url and url not in seen:
+            seen.add(url); out.append((url, _pod_text(title, 200)))
+    head = data[:65536].lower()
+    if b"<opml" in head or b"<outline" in head:
+        if b"<!entity" in head: raise PodcastError("That file can't be read.")
+        try: root = ET.fromstring(data)
+        except ET.ParseError: raise PodcastError("That OPML file is broken (it isn't valid XML).")
+        for el in root.iter():
+            if not isinstance(el.tag, str) or el.tag.rsplit("}", 1)[-1].lower() != "outline": continue
+            a = {k.lower(): v for k, v in el.attrib.items()}
+            add(a.get("xmlurl") or (a.get("url") if a.get("type", "").lower() == "rss" else ""), a.get("title") or a.get("text"))
+    else:
+        try: text = data.decode("utf-8-sig")
+        except UnicodeDecodeError: raise PodcastError("That isn't an OPML file or a list of feed addresses.")
+        for line in text.splitlines():
+            m = re.search(r"https?://\S+", line)
+            if m: add(m.group(0).rstrip(",;\"'"))
+    if not out: raise PodcastError("There are no podcast feeds in that file.")
+    return out
+
+def pod_opml(u):
+    """The podcasts an account follows, as an OPML file other podcast apps can import."""
+    q = lambda v: _html.escape(str(v or ""), quote=True)
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<opml version="2.0">',
+             f"  <head><title>Podcasts on Axdio</title><dateCreated>{time.strftime('%a, %d %b %Y %H:%M:%S GMT', time.gmtime())}</dateCreated></head>",
+             "  <body>"]
+    for s in pod_subs(u):
+        feed = pod_cached(s["id"]) or {}
+        title = s.get("title") or feed.get("title") or s["feed"]
+        link = feed.get("link") or ""
+        lines.append(f'    <outline type="rss" text="{q(title)}" title="{q(title)}" xmlUrl="{q(s["feed"])}"' + (f' htmlUrl="{q(link)}"' if link else "") + "/>")
+    lines += ["  </body>", "</opml>", ""]
+    return "\n".join(lines)
+
+def pod_import(u, feeds, background=True):
+    """Follow the feeds from an import at once (by the names in the file) and read them after, a few at a time.
+    Returns how many were added, already followed and left out over the limit."""
+    added, have_n, over = [], 0, 0
+    now = int(time.time())
+    with users_lock:
+        mine = users_data[u].setdefault("podcasts", [])
+        have = {p.get("id") for p in mine}
+        for url, title in feeds:
+            pid = pod_id(url)
+            if pid in have: have_n += 1; continue
+            if len(mine) >= PODCASTS_MAX: over += 1; continue
+            sub = {"id": pid, "feed": url, "title": title, "image": "", "added": now}
+            mine.append(sub); have.add(pid); added.append(sub)
+        if added: save_users(u)
+    if added:
+        admin = _pod_admin(u)
+        def read_all():
+            def one(sub):
+                try: feed = pod_feed(sub["feed"], admin)
+                except (PodcastError, RadioError): return
+                except Exception as ex: print(f"[WARN] Reading an imported podcast failed: {ex}"); return
+                with users_lock:
+                    for p in (users_data.get(u) or {}).get("podcasts") or []:
+                        if p.get("id") == sub["id"]:
+                            p["title"] = p.get("title") or feed.get("title") or ""
+                            p["image"] = p.get("image") or feed.get("image") or ""
+            with concurrent.futures.ThreadPoolExecutor(4) as ex: list(ex.map(one, added))
+            save_users(u)
+            changes_note(u, ["podcasts"], device="")
+        if background: threading.Thread(target=read_all, daemon=True, name="podcast-import").start()
+        else: read_all()
+    return {"added": len(added), "already": have_n, "over": over}
+
+@app.route("/api/podcasts/opml", methods=["GET", "POST"])
+def podcasts_opml_api():
+    u = get_current_user()
+    if not u: return _pod_err("Sign in to follow podcasts.", 401)
+    if request.method == "GET":
+        return Response(pod_opml(u), mimetype="text/x-opml", headers={
+            "Content-Disposition": 'attachment; filename="Axdio podcasts.opml"', "Cache-Control": "no-store"})
+    f = request.files.get("file")
+    data = f.read(POD_OPML_MAX + 1) if f else request.get_data(cache=False)[:POD_OPML_MAX + 1]
+    if len(data) > POD_OPML_MAX: return _pod_err("That file is too big for a list of podcasts.", 413)
+    try:
+        _pod_rate(_pod_who(u))
+        feeds = pod_opml_parse(data)
+    except PodcastError as ex: return _pod_err(ex)
+    return jsonify(dict(pod_import(u, feeds), found=len(feeds)))
+
 @app.route("/api/podcasts/search")
 def podcasts_search_api():
     u = get_current_user()
