@@ -8003,7 +8003,7 @@ def ss_get_user(user):
     is_admin = bool(users_data[who].get("is_admin"))
     return ss_response({"user": {"username": who, "email": "", "scrobblingEnabled": True, "adminRole": is_admin, "settingsRole": True,
                                  "downloadRole": bool(cfg().get("feature_offline", True)), "uploadRole": False, "playlistRole": True,
-                                 "coverArtRole": False, "commentRole": False, "podcastRole": False, "streamRole": True, "jukeboxRole": False,
+                                 "coverArtRole": False, "commentRole": False, "podcastRole": podcasts_on(), "streamRole": True, "jukeboxRole": False,
                                  "shareRole": False, "videoConversionRole": False, "folder": [1]}})
 
 # --- Browsing ---
@@ -8341,6 +8341,12 @@ def ss_ext_response(sid, what):
 @ss("stream")
 def ss_stream(user):
     if ss_ext_rel(_need("id")): return ss_ext_response(_need("id"), "stream")
+    m = SS_POD_EP_RE.match(_need("id"))
+    if m:
+        _ss_pod_on()
+        r = pod_relay(user, *m.groups())
+        if isinstance(r, tuple): raise SSError(70 if r[1] == 404 else 0, r[0])
+        return r
     rel, fp = _song_file(_need("id"))
     fmt = (_p("format") or "").lower()
     max_kbps = _pint("maxBitRate", 0, 0, 10000)
@@ -8365,6 +8371,7 @@ def ss_download(user):
 def ss_cover(user):
     sid = _need("id"); lib = ss_library()
     if ss_ext_rel(sid): return ss_ext_response(sid, "cover")
+    if sid.startswith(("pc-", "pe-")): return ss_pod_cover(user, sid)
     if sid in lib["albums"]: sid = lib["albums"][sid]["cover"]
     elif sid in lib["artists"]:
         ar = lib["artists"][sid]
@@ -8375,6 +8382,16 @@ def ss_cover(user):
         return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml")
     if not sid or sid not in lib["songs"]: raise SSError(70, "Cover art not found.")
     return cover_response(lib["songs"][sid]["t"]["rel_path"])
+
+def ss_pod_cover(user, sid):
+    _ss_pod_on()
+    m = SS_POD_EP_RE.match(sid)
+    pid = m.group(1) if m else _ss_pod_pid(sid)
+    feed = pod_cached(pid) or {}
+    e = pod_find_episode(pid, m.group(2))[1] if m else None
+    sub = next((s for s in pod_subs(user) if s["id"] == pid), {})
+    url = (e or {}).get("image") or feed.get("image") or sub.get("image")
+    return pod_image_response(url) or Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml")
 
 @ss("getAvatar")
 def ss_avatar(user):
@@ -8596,11 +8613,122 @@ def ss_radio_delete(user):
             save_users(user)
     return ss_response()
 
+# Podcasts the listener follows (Features → Podcasts), for Subsonic apps: channel ids are "pc-<podcast>", episodes
+# "pe-<podcast>-<episode>" (their streamId too); they play and show their pictures through this server like on the web.
+SS_POD_EP_RE = re.compile(r"^pe-(p[0-9a-f]{12})-([0-9a-f]{16})$")
+
+def _ss_pod_on():
+    if not podcasts_on(): raise SSError(50, "Podcasts are turned off on this server.")
+
+def _ss_pod_pid(sid):
+    pid = (sid or "")[3:] if (sid or "").startswith("pc-") else ""
+    if not POD_ID_RE.match(pid): raise SSError(70, "Podcast not found.")
+    return pid
+
+def ss_pod_episode(feed, e, prog=None):
+    pid = feed.get("id") or pod_id(feed["feed"])
+    sid = f"pe-{pid}-{e['id']}"
+    t = (e.get("type") or "audio/mpeg").split(";")[0].strip().lower()
+    suffix = {"audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac",
+              "audio/ogg": "ogg", "audio/opus": "opus", "audio/flac": "flac", "audio/wav": "wav", "audio/x-wav": "wav"}.get(t, "mp3")
+    out = {"id": sid, "streamId": sid, "channelId": "pc-" + pid, "title": e.get("title") or "", "description": e.get("notes") or "",
+           "status": "completed", "isDir": False, "isVideo": False, "type": "podcast", "mediaType": "song", "genre": "Podcast",
+           "artist": feed.get("author") or feed.get("title") or "", "album": feed.get("title") or "", "coverArt": sid,
+           "contentType": t, "suffix": suffix}
+    if e.get("date"):
+        out["publishDate"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(e["date"]))
+        out["year"] = time.gmtime(e["date"]).tm_year
+    if e.get("dur"): out["duration"] = int(e["dur"])
+    if e.get("size"): out["size"] = int(e["size"])
+    p = (prog or {}).get(f"@pod:{pid}/{e['id']}")
+    if isinstance(p, dict) and p.get("done"): out["playCount"] = 1
+    return out
+
+def ss_pod_channel(user, sub, episodes=True, feed=None):
+    feed = feed or pod_cached(sub["id"]) or {"id": sub["id"], "feed": sub["feed"], "title": sub.get("title"), "episodes": []}
+    out = {"id": "pc-" + sub["id"], "url": sub["feed"], "title": sub.get("title") or feed.get("title") or "",
+           "description": feed.get("about") or "", "coverArt": "pc-" + sub["id"], "status": "completed"}
+    if feed.get("image") or sub.get("image"): out["originalImageUrl"] = feed.get("image") or sub.get("image")
+    if episodes:
+        prog = pod_progress(user)
+        out["episode"] = [ss_pod_episode(feed, e, prog) for e in feed.get("episodes") or []]
+    return out
+
+def _ss_pod_refresh(user, subs, wait=False):
+    """Read followed feeds older than an hour again (in the background unless wait); a failed one keeps its old copy."""
+    stale = [s for s in subs if time.time() - (pod_cached(s["id"]) or {}).get("fetched", 0) >= POD_FEED_TTL]
+    def run():
+        for s in stale:
+            try: pod_feed(s["feed"], _pod_admin(user))
+            except (PodcastError, RadioError): pass
+    if wait: run()
+    elif stale: threading.Thread(target=run, daemon=True).start()
+
 @ss("getPodcasts")
-def ss_podcasts(user): return ss_response({"podcasts": {"channel": []}})
+def ss_podcasts(user):
+    if not podcasts_on(): return ss_response({"podcasts": {"channel": []}})
+    subs = pod_subs(user)
+    want = _p("id")
+    if want:
+        pid = _ss_pod_pid(want)
+        sub = next((s for s in subs if s["id"] == pid), None)
+        if not sub: raise SSError(70, "Podcast not found.")
+        try: feed = pod_feed(sub["feed"], _pod_admin(user))
+        except (PodcastError, RadioError): feed = None
+        return ss_response({"podcasts": {"channel": [ss_pod_channel(user, sub, feed=feed)]}})
+    _ss_pod_refresh(user, subs)
+    eps = (_p("includeEpisodes") or "true").lower() != "false"
+    return ss_response({"podcasts": {"channel": [ss_pod_channel(user, s, eps) for s in subs]}})
 
 @ss("getNewestPodcasts")
-def ss_newest_podcasts(user): return ss_response({"newestPodcasts": {"episode": []}})
+def ss_newest_podcasts(user):
+    if not podcasts_on(): return ss_response({"newestPodcasts": {"episode": []}})
+    subs = pod_subs(user)
+    _ss_pod_refresh(user, subs)
+    prog, eps = pod_progress(user), []
+    for s in subs:
+        feed = pod_cached(s["id"])
+        if feed: eps += [(e.get("date") or 0, feed, e) for e in (feed.get("episodes") or [])[:50]]
+    eps.sort(key=lambda x: -x[0])
+    return ss_response({"newestPodcasts": {"episode": [ss_pod_episode(f, e, prog) for _, f, e in eps[:_pint("count", 20, 1, 500)]]}})
+
+@ss("getPodcastEpisode")
+def ss_podcast_episode(user):
+    _ss_pod_on()
+    m = SS_POD_EP_RE.match(_need("id"))
+    feed, e = pod_find_episode(*m.groups()) if m else (None, None)
+    if not e: raise SSError(70, "Episode not found.")
+    return ss_response({"podcastEpisode": ss_pod_episode(feed, e, pod_progress(user))})
+
+@ss("createPodcastChannel")
+def ss_create_podcast(user):
+    _ss_pod_on()
+    try: pod_follow(user, _need("url"))
+    except (PodcastError, RadioError) as ex: raise SSError(0, str(ex))
+    return ss_response()
+
+@ss("deletePodcastChannel")
+def ss_delete_podcast(user):
+    _ss_pod_on()
+    pid = _ss_pod_pid(_need("id"))
+    if not any(s["id"] == pid for s in pod_subs(user)): raise SSError(70, "Podcast not found.")
+    pod_unfollow(user, pid)
+    return ss_response()
+
+@ss("refreshPodcasts")
+def ss_refresh_podcasts(user):
+    _ss_pod_on()
+    try: _pod_rate(_pod_who(user))
+    except PodcastError as ex: raise SSError(0, str(ex))
+    _ss_pod_refresh(user, pod_subs(user))
+    return ss_response()
+
+@ss("downloadPodcastEpisode", "deletePodcastEpisode")
+def ss_podcast_episode_noop(user):
+    # Episodes always play straight from the podcast (through this server); nothing is kept here to fetch or delete.
+    _ss_pod_on()
+    if not SS_POD_EP_RE.match(_need("id")): raise SSError(70, "Episode not found.")
+    return ss_response()
 
 @ss("getShares")
 def ss_shares(user): return ss_response({"shares": {"share": []}})
@@ -19931,13 +20059,16 @@ def podcasts_api():
         out.sort(key=lambda p: -(p["latest"] or 0))
         return jsonify({"podcasts": out, "progress": pod_progress(u) if u else {}, "signed_in": bool(u)}), 200, {"Cache-Control": "no-store"}
     if not u: return _pod_err("Sign in to follow podcasts.", 401)
-    d = request.get_json(silent=True) or {}
-    try:
-        url = _radio_url(d.get("feed"), "feed address")
-        if not url: raise PodcastError("Add the podcast's feed address.")
-        _pod_rate(_pod_who(u))
-        feed = pod_feed(url, _pod_admin(u))
+    try: feed, sub = pod_follow(u, (request.get_json(silent=True) or {}).get("feed"))
     except (PodcastError, RadioError) as ex: return _pod_err(ex)
+    return jsonify(pod_view(feed, sub, episodes=True))
+
+def pod_follow(u, feed_url):
+    """Follow a podcast by its feed's address: (feed, subscription); PodcastError/RadioError says why not."""
+    url = _radio_url(feed_url, "feed address")
+    if not url: raise PodcastError("Add the podcast's feed address.")
+    _pod_rate(_pod_who(u))
+    feed = pod_feed(url, _pod_admin(u))
     pid = pod_id(url)
     sub = {"id": pid, "feed": url, "title": feed.get("title") or "", "image": feed.get("image") or "", "added": int(time.time())}
     with users_lock:
@@ -19945,9 +20076,17 @@ def podcasts_api():
         have = next((p for p in mine if p.get("id") == pid), None)
         if have: sub = have
         else:
-            if len(mine) >= PODCASTS_MAX: return _pod_err(f"You can follow up to {PODCASTS_MAX} podcasts.")
+            if len(mine) >= PODCASTS_MAX: raise PodcastError(f"You can follow up to {PODCASTS_MAX} podcasts.")
             mine.append(sub); save_users(u)
-    return jsonify(pod_view(feed, sub, episodes=True))
+    return feed, sub
+
+def pod_unfollow(u, pid):
+    """Stop following a podcast and forget where the listener was in its episodes."""
+    with users_lock:
+        users_data[u]["podcasts"] = [p for p in users_data[u].get("podcasts") or [] if p.get("id") != pid]
+        prog = users_data[u].get("podcast_progress") or {}
+        for k in [k for k in prog if k.startswith(f"@pod:{pid}/")]: prog.pop(k, None)
+        save_users(u)
 
 @app.route("/api/podcasts/search")
 def podcasts_search_api():
@@ -19992,14 +20131,19 @@ def podcasts_image_api():
     url, sig = str(request.args.get("u") or ""), str(request.args.get("s") or "")
     want = pod_img(url)
     if not want or not hmac.compare_digest(want.rsplit("&s=", 1)[-1], sig): abort(404)
+    return pod_image_response(url) or abort(404)
+
+def pod_image_response(url):
+    """A podcast's picture (kept for the last few shown), or None when it can't be had."""
+    if not url or not re.match(r"https?://", url): return None
     with _pod_lock:
         hit = _pod_imgs.get(url)
         if hit: _pod_imgs.move_to_end(url)
     if not hit:
         try: data, _, _ = pod_fetch_url(url, False, POD_IMG_MAX)
-        except (PodcastError, RadioError): abort(404)
+        except (PodcastError, RadioError): return None
         kind = _sniff_image(data)[0] if data else None
-        if not kind: abort(404)
+        if not kind: return None
         hit = (kind, data)
         with _pod_lock:
             _pod_imgs[url] = hit
@@ -20014,11 +20158,7 @@ def podcast_api(pid):
     sub = next((p for p in pod_subs(u) if p["id"] == pid), None)
     if request.method == "DELETE":
         if not u: return _pod_err("Sign in to follow podcasts.", 401)
-        with users_lock:
-            users_data[u]["podcasts"] = [p for p in users_data[u].get("podcasts") or [] if p.get("id") != pid]
-            prog = users_data[u].get("podcast_progress") or {}
-            for k in [k for k in prog if k.startswith(f"@pod:{pid}/")]: prog.pop(k, None)
-            save_users(u)
+        pod_unfollow(u, pid)
         return jsonify({"deleted": True, "id": pid})
     if request.method == "POST":
         # Mark every episode played (or none: "played": false).
@@ -20044,13 +20184,17 @@ def podcast_api(pid):
 
 @app.route("/api/podcasts/<pid>/<eid>/stream")
 def podcast_stream_api(pid, eid):
-    u = get_current_user()
     if not POD_ID_RE.match(pid or "") or not POD_EP_RE.match(eid or ""): abort(404)
+    r = pod_relay(get_current_user(), pid, eid)
+    return _pod_err(*r) if isinstance(r, tuple) else r
+
+def pod_relay(u, pid, eid):
+    """An episode's audio passed through from the podcast's server (seeking with Range), or (why, HTTP status)."""
     feed, ep = pod_find_episode(pid, eid)
-    if not ep: return _pod_err("That episode isn't here anymore.", 404)
+    if not ep: return "That episode isn't here anymore.", 404
     who = _pod_who(u)
     with _pod_lock:
-        if _pod_by[who] >= POD_STREAMS_EACH: return _pod_err("You're already playing podcasts on several devices.", 429)
+        if _pod_by[who] >= POD_STREAMS_EACH: return "You're already playing podcasts on several devices.", 429
         _pod_by[who] += 1
     def release():
         with _pod_lock:
@@ -20065,9 +20209,9 @@ def podcast_stream_api(pid, eid):
             if isinstance(r, str): url = _radio_url(r); continue
             conn = r; break
     except RadioError as ex:
-        release(); return _pod_err(str(ex).replace("station", "podcast"), 502)
+        release(); return str(ex).replace("station", "podcast"), 502
     if not conn:
-        release(); return _pod_err("The episode's address sends Axdio round in circles.", 502)
+        release(); return "The episode's address sends Axdio round in circles.", 502
     def relay():
         try:
             while True:

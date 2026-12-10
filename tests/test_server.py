@@ -7144,6 +7144,45 @@ class TestPodcasts(Social):
         got = self.c.get("/api/podcasts", headers=self.ha).get_json()
         self.assertEqual((got["podcasts"], got["progress"]), ([], {}))
 
+    def test_subsonic(self):
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.ha).get_json()["password"]
+        def call(method, **params):
+            q = {"u": "padmin", "t": hashlib.md5((pw + "s4lt").encode()).hexdigest(), "s": "s4lt", "v": "1.16.1", "c": "test", "f": "json", **params}
+            return self.c.get(f"/rest/{method}", query_string=q)
+        def res(method, **params): return call(method, **params).get_json()["subsonic-response"]
+        self.assertTrue(res("getUser", username="padmin")["user"]["podcastRole"])
+        self.assertEqual(res("getPodcasts")["podcasts"]["channel"], [])
+        self.assertEqual(res("createPodcastChannel", url=self.host.url("/page"))["status"], "failed")
+        self.assertEqual(res("createPodcastChannel", url=self.host.url("/feed"))["status"], "ok")
+        ch = res("getPodcasts")["podcasts"]["channel"]
+        self.assertEqual([(c["title"], c["status"]) for c in ch], [("Fake Talk", "completed")])
+        self.assertEqual([e["title"] for e in ch[0]["episode"]], ["New one", "Old one"])
+        new = ch[0]["episode"][0]
+        self.assertEqual((new["streamId"], new["channelId"], new["duration"], new["suffix"], new["publishDate"]),
+                         (new["id"], ch[0]["id"], 95, "mp3", "2024-01-02T10:00:00.000Z"))
+        self.assertNotIn("episode", res("getPodcasts", includeEpisodes="false")["podcasts"]["channel"][0])
+        self.assertEqual(len(res("getPodcasts", id=ch[0]["id"])["podcasts"]["channel"][0]["episode"]), 2)
+        self.assertEqual(res("getPodcasts", id="pc-p000000000000")["error"]["code"], 70)
+        self.assertEqual([e["title"] for e in res("getNewestPodcasts", count=1)["newestPodcasts"]["episode"]], ["New one"])
+        self.assertEqual(res("getPodcastEpisode", id=new["id"])["podcastEpisode"]["title"], "New one")
+        # Episodes play through the server, seeking too; pictures from a private address aren't fetched (a plain one instead).
+        r = call("stream", id=new["streamId"])
+        self.assertEqual((r.status_code, r.get_data()), (200, self.host.audio))
+        self.assertEqual(call("stream", id="pe-p000000000000-0123456789abcdef").get_json()["subsonic-response"]["error"]["code"], 70)
+        self.assertEqual(call("getCoverArt", id=ch[0]["id"]).mimetype, "image/svg+xml")
+        # Played on the web shows as played; another listener sees none of it; unfollowing.
+        self.c.post(f"/api/podcasts/{ch[0]['id'][3:]}", json={"played": True}, headers=self.ha)
+        self.assertEqual(res("getPodcastEpisode", id=new["id"])["podcastEpisode"]["playCount"], 1)
+        self.assertEqual(res("deletePodcastChannel", id=ch[0]["id"])["status"], "ok")
+        self.assertEqual(res("getPodcasts")["podcasts"]["channel"], [])
+        self.assertEqual(res("deletePodcastChannel", id=ch[0]["id"])["error"]["code"], 70)
+        self.settings(feature_podcasts=False)
+        try:
+            self.assertEqual(res("getPodcasts")["podcasts"]["channel"], [])
+            self.assertEqual(res("createPodcastChannel", url=self.host.url("/feed"))["error"]["code"], 50)
+            self.assertFalse(res("getUser", username="padmin")["user"]["podcastRole"])
+        finally: self.settings(feature_podcasts=True)
+
     def test_images_are_signed_and_search(self):
         url = self.host.url("/art.png")
         self.assertEqual(self.c.get("/api/podcasts/image", query_string={"u": url, "s": "0" * 20}).status_code, 404)
