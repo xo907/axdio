@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.51.0
+
+- **Mood & Vibe Tuner Radio.** Start an instant mood session right from Home (**Late Night**, **High Energy**, **Focus**, **Workout**, **Chill**, **Melancholy**, **Party**, **Feel-Good**) or open the **Vibe Tuner** to dial in custom energy and tempo sliders. Blends matching local tracks (using genre, loudness, duration, and your taste) with enabled external music sources.
+- **Release Radar.** See recent albums, EPs, and singles from your followed, taste, and top-played artists on a dedicated Home card and in the **Release Radar** dialog, with one-tap **Find & Play** for releases not yet in your library.
+- **Living-Room Jukebox (QR Guest Queue & Upvoting).** Start a Jukebox from the menu to display a scannable QR code and short link (`/jukebox/<code>`). Friends on the room Wi-Fi or link can search songs, add requests, and upvote the queue from their phone browser with zero sign-in, while the host player automatically pulls the top-voted track next.
+- **Big-Screen TV / Couch Mode (`/tv`).** A dedicated 10-foot living-room view with blurred album art backdrop, live synced lyrics, quick-play library shelf, keyboard/D-pad remote controls, and a Jukebox QR button.
+- **Car / Driving Mode.** High-contrast oversized playback controls, extra-large swipe/tap targets, and Screen Wake Lock to keep the screen awake while driving.
+- **Profile PIN Lock & Clean / Kids Mode.** Listening profiles can now be protected with a 4–6 digit PIN (PBKDF2-hashed on the server) and set to **Clean / Kids Mode** to hide explicit tracks (parsed from file tags and title markers) across playback, Discover, Release Radar, and taste recommendations.
+- **Playlist URL Import & Auto-Sync.** Import playlists directly from public playlist links (including Deezer, M3U/M3U8, XSPF, and CSV URLs) or save them as **Auto-Sync** playlists that re-sync on demand (with optional auto-download via enabled external sources).
+- **Per-Output EQ Profiles.** Save separate equalizer presets and band curves for **Default**, **Headphones**, **Car**, **Speakers**, and **Studio** outputs on desktop and mobile.
+- **Queue History & Undo.** Clearing the queue now offers an instant **Undo** toast and a **Restore previous** option in the Queue view on desktop and mobile.
+- **Save Friend Blend as Playlist.** Save any shared Taste Blend with a friend directly into your playlists with one click.
+
 ## 2.50.0
 
 - **Additional listening profiles.** Multiple people using the same device can now switch between separate listening profiles (desktop avatar menu, mobile Home header, Profile, and Settings — works both signed in and signed out). Each profile keeps its own liked songs, playlists, play history, skips, recents, searches, and music taste.

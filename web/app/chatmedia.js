@@ -514,6 +514,7 @@ document.addEventListener('click', e => {
   else if (act === 'voice') playVoice(b.closest('.axm-voice'));
   else if (act === 'ttl') ttlDialog(cid);
   else if (act === 'blend') playBlend(b.dataset.u);
+  else if (act === 'blend-save') saveBlend(b.dataset.u);
   else if (act === 'secret-accept') Chat.acceptSecret(cid).then(() => toast('Opened here. This secret chat now lives on this device')).catch(e => toast(e.message));
   else if (act === 'cancel' || act === 'dismiss') { const it = (pending.get(cid) || []).find(x => x.lid === b.dataset.lid); if (it) { it.ctl.abort(); drop(cid, it); } }
   else return;
@@ -538,11 +539,20 @@ function blendHtml(pr) {
     + `<div class="axm-blend-art">${covers.map(c => `<img src="${esc(c)}" alt="" loading="lazy">`).join('')}</div>`
     + `<div class="axm-blend-meta"><small>Blend</small><b>${esc(first)} + You</b><span class="axm-blend-sub">${sub} · ${tracks.length} songs</span></div>`
     + `<div class="axm-match" style="--m:${m}"><b>${m}%</b><small>taste match</small></div>`
+    + `<button class="axm-blend-save" data-cm-act="blend-save" data-u="${esc(pr.username)}" aria-label="Save Blend as playlist" title="Save as playlist">${ic('plus')}</button>`
     + `<button class="axm-blend-play" data-cm-act="blend" data-u="${esc(pr.username)}" aria-label="Play">${ic('play')}</button></div>`;
 }
 function playBlend(u) {
   const b = blends.get(u); if (!b) return;
   AX.playCtx(AX.makeCtx('list', 'blend:' + u, b.name, b.ids), 0);
+}
+function saveBlend(u) {
+  const b = blends.get(u); if (!b || !b.ids.length) return;
+  const base = `${b.name} Blend`;
+  let name = base, n = 2;
+  while (AX.U.playlists && AX.U.playlists[name]) name = `${base} (${n++})`;
+  AX.plCreate(name, b.ids);
+  AX.UI.toast(`Saved "${name}" to your playlists`);
 }
 
 function preview(m) {
@@ -621,6 +631,8 @@ form.axm-recording { position: relative; }
 .axm-match b, .axm-match small { position: relative; line-height: 1.05; }
 .axm-match b { font-size: 16px; font-weight: 800; }
 .axm-match small { font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; opacity: .7; text-align: center; max-width: 44px; }
+.axm-blend-save { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: rgba(0,0,0,.28); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.axm-blend-save .i { width: 20px; height: 20px; }
 .axm-blend-play { width: 48px; height: 48px; flex-shrink: 0; border-radius: 50%; border: 0; background: var(--accent, #22c55e); color: #000; display: grid; place-items: center; cursor: pointer; }
 .axm-blend-play .i { width: 24px; height: 24px; }
 @media (max-width: 520px) { .axm-blend { gap: 12px; padding: 12px; } .axm-blend-art { width: 56px; height: 56px; } .axm-blend-meta b { font-size: 17px; } .axm-match { width: 54px; height: 54px; } .axm-blend-play { display: none; } }

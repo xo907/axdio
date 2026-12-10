@@ -6838,3 +6838,103 @@ class TestProfilesAndTaste(Base):
         self.assertTrue(any(t["title"] == "Relevant Radio Song" for t in rec["external"]["tracks"]))
         self.assertTrue(len(rec["external"]["albums"]) >= 1)
         self.assertTrue(len(rec["external"]["shelves"]) >= 1)
+
+
+class TestNewFeaturesSuite(Base):
+    def test_profile_pin_lock_and_clean_mode(self):
+        self.register("pin_user")
+        tok = self.token("pin_user")
+        h = {"X-Auth-Token": tok}
+        r = self.c.post("/api/user/profiles", json={"name": "Kids", "pin": "2468", "clean_mode": True}, headers=h)
+        self.assertEqual(r.status_code, 201)
+        kids = r.get_json()["profile"]
+        self.assertTrue(kids["has_pin"])
+        self.assertTrue(kids["clean_mode"])
+        # Wrong PIN rejected; right PIN accepted.
+        self.assertEqual(self.c.post("/api/user/profiles/verify-pin", json={"profile_id": kids["id"], "pin": "0000"}, headers=h).status_code, 403)
+        self.assertEqual(self.c.post("/api/user/profiles/verify-pin", json={"profile_id": kids["id"], "pin": "2468"}, headers=h).status_code, 200)
+        # Clear PIN and verify open access.
+        r = self.c.patch(f"/api/user/profiles/{kids['id']}", json={"pin": "", "clean_mode": False}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.get_json()["profile"]["has_pin"])
+        self.assertFalse(r.get_json()["profile"]["clean_mode"])
+
+    def test_vibe_tuner_preset_and_custom(self):
+        r = self.c.post("/api/vibe", json={"mood": "late-night", "include_external": False})
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["mood"], "late-night")
+        self.assertTrue(len(d["tracks"]) >= 1)
+        self.assertTrue(len(d["presets"]) >= 6)
+        r2 = self.c.post("/api/vibe", json={"mood": "custom", "energy": 5, "tempo": "fast", "include_external": False})
+        self.assertEqual(r2.status_code, 200)
+        self.assertIn("Energy 5/5", r2.get_json()["name"])
+
+    def test_release_radar_and_tv_route(self):
+        fake_releases = [{"id": "99", "title": "Brand New EP", "artist": "Test Artist", "type": "Single",
+                          "release_date": "2026-12-01", "ts": time.time() - 86400, "cover": "https://img.example/ep.jpg", "explicit": False}]
+        with unittest.mock.patch.object(server, "_radar_fetch_artist", lambda name: fake_releases if name == "Test Artist" else []):
+            r = self.c.get("/api/release-radar")
+        self.assertEqual(r.status_code, 200)
+        rels = r.get_json()["releases"]
+        self.assertTrue(any(x["title"] == "Brand New EP" and not x["in_library"] for x in rels))
+        tv = self.c.get("/tv")
+        self.assertEqual(tv.status_code, 200)
+        self.assertIn("Axdio TV", tv.get_data(as_text=True))
+
+    def test_jukebox_qr_guest_queue_and_voting(self):
+        self.register("jk_host")
+        tok = self.token("jk_host")
+        hh = {"X-Auth-Token": tok}
+        r = self.c.post("/api/jukebox/start", json={"name": "Living Room", "allow_external": False}, headers=hh)
+        self.assertEqual(r.status_code, 201)
+        body = r.get_json()
+        code = body["room"]["code"]
+        self.assertIn("<svg", body["qr_svg"])
+        # Guest page loads without login.
+        page = self.c.get(f"/jukebox/{code}")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Axdio Jukebox", page.get_data(as_text=True))
+        # Guest searches & adds two songs without auth.
+        sr = self.c.get(f"/api/jukebox/{code}/search?q=Test")
+        self.assertEqual(sr.status_code, 200)
+        self.assertTrue(len(sr.get_json()["songs"]) >= 1)
+        rels = sorted(server.library_cache_data.keys())
+        s1, s2 = rels[0], rels[1]
+        a1 = self.c.post(f"/api/jukebox/{code}/add", json={"rel": s1, "guest_id": "g1", "added_by": "Sam"})
+        a2 = self.c.post(f"/api/jukebox/{code}/add", json={"rel": s2, "guest_id": "g2", "added_by": "Lee"})
+        self.assertEqual(a1.status_code, 201)
+        self.assertEqual(a2.status_code, 201)
+        q = a2.get_json()["room"]["queue"]
+        id2 = next(x["id"] for x in q if x["rel"] == s2)
+        # Second guest upvotes s2 so s2 moves ahead of s1.
+        vr = self.c.post(f"/api/jukebox/{code}/vote", json={"id": id2, "guest_id": "g1"})
+        self.assertEqual(vr.status_code, 200)
+        self.assertEqual(vr.get_json()["room"]["queue"][0]["rel"], s2)
+        # Host pops the top-voted song (s2).
+        pr = self.c.post(f"/api/jukebox/{code}/pop", json={}, headers=hh)
+        self.assertEqual(pr.status_code, 200)
+        self.assertEqual(pr.get_json()["item"]["rel"], s2)
+        # Host closes room.
+        self.assertEqual(self.c.post(f"/api/jukebox/{code}/close", json={}, headers=hh).status_code, 200)
+        self.assertEqual(self.c.get(f"/api/jukebox/{code}").status_code, 404)
+
+    def test_playlist_url_import_and_sync(self):
+        self.register("pl_sync_user")
+        tok = self.token("pl_sync_user")
+        hh = {"X-Auth-Token": tok}
+        rels = sorted(server.library_cache_data.keys())
+        m = server.library_cache_data[rels[0]]
+        fake_songs = [{"title": m["title"], "artist": m["artist"]}]
+        with unittest.mock.patch.object(server, "_playlist_from_url", lambda u: ("Road Trip", fake_songs)):
+            imp = self.c.post("/api/playlists/import", json={"url": "https://example.com/list.m3u8"}, headers=hh)
+            self.assertEqual(imp.status_code, 200)
+            self.assertEqual(imp.get_json()["found"], 1)
+            cr = self.c.post("/api/playlists/synced", json={"url": "https://example.com/list.m3u8"}, headers=hh)
+            self.assertEqual(cr.status_code, 201)
+            sid = cr.get_json()["synced"]["id"]
+            sy = self.c.post(f"/api/playlists/synced/{sid}/sync", json={}, headers=hh)
+            self.assertEqual(sy.status_code, 200)
+            self.assertEqual(sy.get_json()["found"], 1)
+            dl = self.c.delete(f"/api/playlists/synced/{sid}", headers=hh)
+            self.assertEqual(dl.status_code, 200)

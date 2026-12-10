@@ -23,12 +23,12 @@ const {
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, PlIO, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches, Off,
-  ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel,
-  FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, audio, D,
+  ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel,
+  FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput, audio, D,
   P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder,
   playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next,
   prev, setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove,
-  queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack, SL,
+  queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack, SL,
   setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, share, trackLink, albumLink, artistLink, setOnline, avatarHtml, itAlbum,
   itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds,
@@ -349,6 +349,7 @@ VIEWS.home = pg => {
   h += appBanner();
   iosGuideOnce();
   h += `<div class="quick">${quick.slice(0, quick.length >= 6 ? (quick.length >= 8 ? 8 : 6) : quick.length).map(quickHtml).join('')}</div>`;
+  if (window.AX.Vibe) h += `<div style="padding:2px 16px 0">${window.AX.Vibe.homeBar()}</div>`;
   if (!Taste.has() && U.history.length < 3) {
     h += `<div class="taste-banner"><div class="flex1"><b>Personalize your music</b><small>Pick your favorite genres &amp; artists to auto-populate music you love.</small></div><button class="btn primary sm" data-act="edit-taste">Pick taste</button></div>`;
   }
@@ -1103,6 +1104,13 @@ VIEWS.settings = pg => {
     + (QuickSignIn.on() ? setRow({ act: 'qs-approve', title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows', chev: true }) : '')
     + setRow({ act: 'export-data', title: 'Download your data', sub: 'Your profile, likes, playlists and history', chev: true })
     + setRow({ act: 'delete-account', title: 'Delete account', sub: 'Permanently remove your account', chev: true });
+  h += `<div class="set-sec">Listening Modes &amp; Extras</div>`
+    + setRow({ act: 'vibe-tuner', title: 'Vibe Tuner', sub: 'Pick a mood or dial in energy and pace', chev: true })
+    + setRow({ act: 'release-radar', title: 'Release Radar', sub: 'New albums & singles from your favorite artists', chev: true })
+    + (U.token ? setRow({ act: 'jukebox', title: 'Living-Room Jukebox (QR)', sub: 'Let guests scan a QR code to add & upvote songs', chev: true }) : '')
+    + setRow({ act: 'car-mode', title: 'Car Mode', sub: 'Oversized driving controls with screen wake lock', chev: true })
+    + setRow({ act: 'tv-mode', title: 'TV / Couch Mode', sub: 'Big-screen player with synced lyrics & remote control', chev: true })
+    + (U.token ? setRow({ act: 'import-url', title: 'Import / sync playlist link', sub: 'Paste a public M3U8, Deezer, Spotify or YouTube link', chev: true }) : '');
   if (extras.length) h += `<div class="set-sec">Extras</div>` + extras.map((m, i) => setRow({ act: 'px-menu', attrs: `data-i="${i}"`, title: m.label, chev: true })).join('');
   if (U.token && (featOn('discord_login') || featOn('discord_presence'))) {
     h += `<div class="set-sec">Discord</div>`
@@ -1167,6 +1175,7 @@ VIEWS.settings = pg => {
 VIEWS.eq = pg => {
   pg.el.innerHTML = topbar('Equalizer') + `<div class="hero" style="padding-bottom:4px"><h1 class="hero-title">Equalizer</h1></div>`
     + setRow({ act: 'eq-toggle', title: 'Equalizer', sub: 'Applies to everything you play on this device', tog: S.eqOn })
+    + `<div class="chips">${EQ_OUTPUTS.map(([k, l]) => `<button class="chip${(S.eqOutput || 'default') === k ? ' on' : ''}" data-act="eq-output" data-o="${k}">${l}</button>`).join('')}</div>`
     + `<div class="chips">${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button class="chip${S.eqPreset === k ? ' on' : ''}" data-act="eq-preset" data-p="${k}">${l}</button>`).join('')}${S.eqPreset === 'custom' ? '<button class="chip on">Custom</button>' : ''}</div>`
     + `<div class="eq-wrap${S.eqOn ? '' : ' disabled'}"><svg class="eq-svg" viewBox="0 0 320 190" preserveAspectRatio="none"></svg><div class="eq-labels">${EQ_BANDS.map(f => `<span>${f >= 1000 ? f / 1000 + 'k' : f}</span>`).join('')}</div></div>`
     + `<p class="list-foot">Drag the points to shape the sound.</p>`
@@ -2569,6 +2578,7 @@ function renderQueue() {
   const qrow = (id, idx, kind, removable) => { const x = L.tracks[id]; return `<div class="trk" data-q="${kind}" data-qi="${idx}" data-t="${id}"><div class="row-art">${img(coverUrl(x.rel, 96))}</div><div class="meta"><div class="t">${esc(x.title)}</div><div class="s"><span class="dl-slot" data-dl="${id}">${dlBadge(x.rel)}</span><span>${esc(x.artist)}</span></div></div>${removable ? `<button class="row-act" data-act="q-remove" data-qi="${idx}" aria-label="Remove">${ic('minus-c', 'md')}</button><div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}</div>`; };
   let h = `<div class="q-sec">Now playing</div><div class="trk playing" data-act="close-queue" data-t="${t.id}"><div class="row-art">${img(coverUrl(t.rel, 96))}${EQB}</div><div class="meta"><div class="t">${esc(t.title)}</div><div class="s"><span>${esc(t.artist)}</span></div></div></div>`;
   if (P.queue.length) h += `<div class="q-sec"><span>Next in queue</span><button data-act="q-clear">Clear queue</button></div><div class="rows" id="q-user">${P.queue.map((id, i) => qrow(id, i, 'user', true)).join('')}</div>`;
+  else if (QueueHistory && QueueHistory.stack.length) h += `<div class="q-sec"><span>Queue history</span><button data-act="queue-restore">Restore previous (${QueueHistory.stack[0].queue.length})</button></div>`;
   const up = upcoming(60);
   if (up.length) h += `<div class="q-sec"><span>Next from: ${esc(P.ctx.name)}</span></div><div class="rows">${up.map(u => qrow(u.id, u.pos, 'ctx', false)).join('')}</div>`;
   else if (S.autoplay) h += `<div class="list-foot">${ic('radio', 'sm')} Autoplay will keep similar music going after this.</div>`;
@@ -2591,6 +2601,14 @@ el.qBody.addEventListener('click', e => {
 const ACT = {
   'switch-profile': () => profilesSheet(),
   'edit-taste': () => tasteSheet(),
+  'eq-output': b => { setEqOutput(b.dataset.o); renderPage(curPage(), true); },
+  'queue-restore': () => { if (QueueHistory && QueueHistory.restore(0)) renderQueue(); },
+  'vibe-tuner': () => window.AX.Vibe && window.AX.Vibe.open(),
+  'release-radar': () => window.AX.Radar && window.AX.Radar.open(),
+  jukebox: () => window.AX.Jukebox && window.AX.Jukebox.open(),
+  'car-mode': () => window.AX.CarMode && window.AX.CarMode.open(),
+  'tv-mode': () => { location.href = '/tv'; },
+  'import-url': () => importPlaylistUrlSheet(),
   'screen-info': () => vpInfo(),
   'install-app': async () => { if (await installApp() === 'ios') iosGuideSheet(); },
   'app-banner-close': b => { LS.setRaw(APP_BANNER, String(Date.now())); const x = b.closest('.app-banner'); if (x) x.remove(); },
@@ -3051,18 +3069,22 @@ function profilesSheet() {
         </div>
         <div class="pt-av" style="background:${esc(p.color || '#1ed760')}">${safeAv ? img(p.avatar) : init}</div>
         <div class="pt-name">${esc(p.name)}</div>
-        <div class="pt-sub">${active ? 'Active' : count(p.liked_count || 0, 'like')}</div>
+        <div class="pt-sub">${active ? 'Active' : count(p.liked_count || 0, 'like')}${p.has_pin ? ' · PIN' : ''}${p.clean_mode ? ' · Clean' : ''}</div>
       </div>`;
     }).join('');
     const form = (adding || editPid !== null) ? (() => {
       const cur = editPid !== null ? list.find(x => x.id === editPid) : null;
       const col = cur ? (cur.color || pickColor) : pickColor;
       return `<div class="prof-form">
-        <label class="lbl" for="mpf-name" style="margin-top:0">${cur ? 'Rename profile' : 'New profile name'}</label>
+        <label class="lbl" for="mpf-name" style="margin-top:0">${cur ? 'Edit profile' : 'New profile name'}</label>
         <input class="input" id="mpf-name" maxlength="32" placeholder="e.g. Alex, Kids, Workout…" value="${esc(cur ? cur.name : '')}">
         ${cur && cur.is_primary ? '' : `<div class="prof-colors">${Profiles.colors.map(c => `<button type="button" class="prof-col${c.toLowerCase() === col.toLowerCase() ? ' on' : ''}" data-pcol="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}</div>`}
+        <label class="lbl" for="mpf-pin">${cur && cur.has_pin ? 'Change PIN (4–6 digits, blank keeps current)' : 'Optional PIN lock (4–6 digits)'}</label>
+        <input class="input" id="mpf-pin" type="password" inputmode="numeric" maxlength="6" placeholder="e.g. 1234">
+        ${cur && cur.has_pin ? '<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:var(--text-2)"><input type="checkbox" id="mpf-clear-pin"> Remove PIN lock</label>' : ''}
+        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px"><input type="checkbox" id="mpf-clean"${cur && cur.clean_mode ? ' checked' : ''}> Kids / Clean mode (hide explicit songs)</label>
         <div class="form-err" id="mpf-err"></div>
-        <div style="display:flex;gap:8px;margin-top:8px">
+        <div style="display:flex;gap:8px;margin-top:10px">
           <button type="button" class="btn ghost" style="flex:1" data-pcancel>Cancel</button>
           <button type="button" class="btn primary" style="flex:1" data-psave>${cur ? 'Save' : 'Create'}</button>
         </div>
@@ -3094,14 +3116,19 @@ function profilesSheet() {
     }
     if (e.target.closest('[data-psave]')) {
       const inp = body.querySelector('#mpf-name'), err = body.querySelector('#mpf-err');
+      const pinInp = body.querySelector('#mpf-pin'), clrPin = body.querySelector('#mpf-clear-pin'), cleanChk = body.querySelector('#mpf-clean');
       const name = inp ? inp.value.trim() : '';
+      const pinVal = pinInp ? pinInp.value.trim() : '';
+      const opts = { clean_mode: !!(cleanChk && cleanChk.checked) };
+      if (clrPin && clrPin.checked) opts.pin = '';
+      else if (pinVal) opts.pin = pinVal;
       if (!name) { if (err) err.textContent = 'Enter a name for this profile.'; return; }
       try {
         if (editPid !== null) {
-          await Profiles.rename(editPid, name, pickColor);
+          await Profiles.rename(editPid, name, pickColor, opts);
           adding = false; editPid = null; refreshAll(); toast('Profile updated'); draw();
         } else {
-          const prof = await Profiles.create(name, pickColor);
+          const prof = await Profiles.create(name, pickColor, opts);
           await Profiles.switchTo(prof.id);
           refreshAll();
           sh.close();
@@ -3115,6 +3142,12 @@ function profilesSheet() {
     if (tile) {
       const pid = tile.dataset.psel;
       if (pid === Profiles.activeId) { sh.close(); return; }
+      const targetProf = (U.token ? Profiles.list : Profiles.refreshLocalList()).find(x => x.id === pid);
+      if (targetProf && targetProf.has_pin) {
+        const entered = await promptDlg({ title: `PIN for ${targetProf.name}`, value: '', ok: 'Unlock' });
+        if (!entered) return;
+        try { await Profiles.verifyPin(pid, entered); } catch (ex) { toast(ex.message || 'Incorrect PIN'); return; }
+      }
       haptic();
       const res = await Profiles.switchTo(pid);
       showTab('home');
@@ -3280,6 +3313,63 @@ function tasteSheet(opts = {}) {
     }
   });
 }
+
+function importPlaylistUrlSheet() {
+  if (!U.token) { toast('Log in first to import playlist links'); return; }
+  const sh = openSheet(`<div class="sheet-title">Import / sync playlist link</div>
+    <div class="sheet-body" style="padding:0 16px 20px">
+      <p class="muted" style="font-size:13px;margin-bottom:10px">Paste a public M3U8, CSV, XSPF, Deezer, Spotify, or YouTube playlist URL.</p>
+      <label class="lbl" for="mipu-url">Playlist URL</label>
+      <input class="input" id="mipu-url" type="url" placeholder="https://…">
+      <label class="lbl" for="mipu-name">Playlist name (optional)</label>
+      <input class="input" id="mipu-name" placeholder="Leave blank for source title">
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="mipu-get"${Src.on() ? ' checked' : ''}> Auto-queue missing songs on sync</label>
+      <div class="form-err" id="mipu-err"></div>
+      <button type="button" class="btn primary block" style="margin-top:12px" data-mipu-go>Import &amp; save link</button>
+      <div id="mipu-list" style="margin-top:16px"></div>
+    </div>`, {}, { tall: true });
+  const listEl = sh.el.querySelector('#mipu-list'), errEl = sh.el.querySelector('#mipu-err');
+  const loadSynced = async () => {
+    try {
+      const list = await PlIO.synced.list();
+      listEl.innerHTML = list.length ? `<div class="lbl">Saved links (${list.length})</div>` + list.map(s => `
+        <div style="display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)">
+          <div class="flex1" style="min-width:0"><b class="ell" style="display:block;font-size:14px">${esc(s.name)}</b><small class="muted">${s.found || 0}/${s.total || 0} in library</small></div>
+          <button type="button" class="pill-btn" data-mipu-sync="${esc(s.id)}">Sync</button>
+          <button type="button" class="pill-btn" style="border-color:var(--danger);color:var(--danger)" data-mipu-del="${esc(s.id)}">×</button>
+        </div>`).join('') : '';
+    } catch (e) { /* ignore */ }
+  };
+  loadSynced();
+  sh.el.addEventListener('click', async e => {
+    if (e.target.closest('[data-mipu-go]')) {
+      const url = sh.el.querySelector('#mipu-url').value.trim(), name = sh.el.querySelector('#mipu-name').value.trim(), autoGet = !!sh.el.querySelector('#mipu-get').checked;
+      if (!url) { errEl.textContent = 'Paste a playlist link.'; return; }
+      errEl.textContent = '';
+      const btn = e.target.closest('[data-mipu-go]'); btn.disabled = true; btn.textContent = 'Importing…';
+      try {
+        const r = await PlIO.synced.add(url, name, autoGet);
+        toast(`Imported "${r.synced.name}" (${r.found}/${r.total} in library)`);
+        sh.el.querySelector('#mipu-url').value = ''; sh.el.querySelector('#mipu-name').value = '';
+        refreshAll(); loadSynced();
+      } catch (ex) { errEl.textContent = ex.message; }
+      btn.disabled = false; btn.textContent = 'Import & save link';
+      return;
+    }
+    const sb = e.target.closest('[data-mipu-sync]');
+    if (sb) {
+      sb.disabled = true; sb.textContent = '…';
+      try {
+        const r = await PlIO.synced.sync(sb.dataset.mipuSync);
+        toast(`Synced "${r.name}": ${r.found}/${r.total} matched`);
+        refreshAll(); loadSynced();
+      } catch (ex) { toast(ex.message); sb.disabled = false; sb.textContent = 'Sync'; }
+      return;
+    }
+    const db = e.target.closest('[data-mipu-del]');
+    if (db) { await PlIO.synced.remove(db.dataset.mipuDel); loadSynced(); toast('Removed link'); }
+  });
+}
 // Plugins' player scripts set up now (see web/app/plugins.js), and redraw what they add to.
 function attachPlugins() {
   const PX = window.AX.Plugins;
@@ -3357,7 +3447,7 @@ boot().catch(err => {
     const el = document.getElementById(id); if (el && !el.hasAttribute(attr)) el.setAttribute(attr, '');
   });
   // A page cached from an older version may not load the shared scripts yet: fetch whatever is missing first.
-  const need = [!window.AX && '/web/app/core.js?v=3.4.0', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Stats) && '/web/app/stats.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
+  const need = [!window.AX && '/web/app/core.js?v=3.5.0', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Stats) && '/web/app/stats.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
   const next = () => {
     const src = need.shift();
     if (!src) { axdioMobile(); return; }

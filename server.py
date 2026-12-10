@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.50.0"
+AXDIO_VERSION = "2.51.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -418,7 +418,11 @@ def _first(tags, *keys):
 def extract_tags_for_file(file_path, rel_path):
     title, artist, album, album_artist, track_num, has_cover, duration = file_path.stem, "Unknown Artist", "Singles", "", None, False, None
     date, genre = "", ""
+    explicit = False
     unread = False
+    def _is_exp(v):
+        s = str(v or "").strip().lower()
+        return s in ("1", "4", "yes", "true", "explicit")
     if HAS_MUTAGEN:
         try:
             ext = file_path.suffix.lower()
@@ -431,6 +435,7 @@ def extract_tags_for_file(file_path, rel_path):
                 track_num = _first(audio, "tracknumber")
                 date = _first(audio, "date", "originaldate", "year") or ""
                 genre = _first(audio, "genre") or ""
+                explicit = _is_exp(_first(audio, "itunesadvisory", "explicit"))
                 has_cover = _save_cover(rel_path, embedded_cover(audio))
             elif ext == ".mp3":
                 audio = MP3(str(file_path))
@@ -442,6 +447,7 @@ def extract_tags_for_file(file_path, rel_path):
                 track_num = _first(tags, "TRCK")
                 date = _first(tags, "TDRC", "TDOR", "TYER") or ""
                 genre = _first(tags, "TCON") or ""
+                explicit = _is_exp(_first(tags, "TXXX:ITUNESADVISORY", "TXXX:EXPLICIT", "TXXX:Explicit"))
                 has_cover = _save_cover(rel_path, embedded_cover(audio))
             else:
                 import mutagen
@@ -455,11 +461,15 @@ def extract_tags_for_file(file_path, rel_path):
                 track_num = str(trk[0][0]) if trk else _first(tags, "tracknumber", "TRCK")
                 date = _first(tags, "\xa9day", "date", "year", "TDRC") or ""
                 genre = _first(tags, "\xa9gen", "genre", "TCON") or ""
+                rtng = tags.get("rtng") if hasattr(tags, "get") else None
+                explicit = bool(rtng and rtng[0] in (1, 4)) or _is_exp(_first(tags, "itunesadvisory", "explicit", "TXXX:ITUNESADVISORY", "TXXX:EXPLICIT"))
                 has_cover = _save_cover(rel_path, embedded_cover(audio))
             duration = round(float(audio.info.length), 3) if audio is not None and getattr(audio, "info", None) else None
         except Exception:
             unread = True           # e.g. a network mount that didn't answer in time: tried again on the next scan
 
+    if not explicit and re.search(r"[\(\[]\s*explicit\s*[\)\]]", str(title or ""), re.I):
+        explicit = True
     clean_t, inf_num = sanitize_title_and_extract_num(title, rel_path)
     entry = {
         "title": clean_t,
@@ -471,6 +481,7 @@ def extract_tags_for_file(file_path, rel_path):
         "date": _release_date(date),                     # when it came out (the player shows it), not when it was added
         "genre": _clean_genre(genre),                    # always there (maybe ""), so older entries are read again once
     }
+    if explicit: entry["explicit"] = True
     if album_artist: entry["album_artist"] = album_artist
     if duration: entry["duration"] = duration
     if unread: entry["unread"] = True
@@ -2211,6 +2222,7 @@ def set_liked(u, rels, times=None):
 PROFILE_MAX = 10
 PROFILE_ID_RE = re.compile(r"^p_[0-9a-f]{8,16}$")
 PROFILE_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+PROFILE_PIN_RE = re.compile(r"^\d{4,6}$")
 PROFILE_COLORS = ("#1ed760", "#3b82f6", "#a855f7", "#f43f5e", "#f59e0b", "#14b8a6", "#ec4899", "#6366f1")
 
 def clean_taste(raw):
@@ -2270,6 +2282,8 @@ def _profiles_list(username, u):
         "avatar": u.get("avatar", ""),
         "color": prefs.get("theme_accent") or "#1ed760",
         "is_primary": True,
+        "has_pin": bool(u.get("profile_pin_hash")),
+        "clean_mode": bool(prefs.get("clean_mode")),
         "taste_done": bool((prefs.get("taste") or {}).get("done")),
         "liked_count": len(u.get("liked_songs") or []),
         "playlist_count": len(u.get("playlists") or {}),
@@ -2284,6 +2298,8 @@ def _profiles_list(username, u):
             "avatar": "",
             "color": p.get("color") or "#3b82f6",
             "is_primary": False,
+            "has_pin": bool(p.get("pin_hash")),
+            "clean_mode": bool(pp.get("clean_mode")),
             "taste_done": bool((pp.get("taste") or {}).get("done")),
             "liked_count": len(p.get("liked_songs") or []),
             "playlist_count": len(p.get("playlists") or {}),
@@ -2308,14 +2324,19 @@ def user_profiles_endpoint():
             color = str(data.get("color") or "").strip()
             if not PROFILE_COLOR_RE.fullmatch(color):
                 color = PROFILE_COLORS[(len(profs) + 1) % len(PROFILE_COLORS)]
+            pin_raw = str(data.get("pin") or "").strip()
+            if pin_raw and not PROFILE_PIN_RE.fullmatch(pin_raw):
+                return jsonify({"error": "PIN must be 4 to 6 digits."}), 400
             pid = "p_" + secrets.token_hex(6)
-            prefs = {"theme_accent": color}
+            prefs = {"theme_accent": color, "clean_mode": bool(data.get("clean_mode"))}
             if isinstance(data.get("taste"), dict): prefs["taste"] = clean_taste(data["taste"])
-            profs[pid] = {
+            rec = {
                 "id": pid, "name": name, "color": color, "created": time.time(),
                 "liked_songs": [], "liked_at": {}, "playlists": {}, "offline_tracks": [],
                 "history": [], "skips": {}, "preferences": prefs,
             }
+            if pin_raw: rec["pin_hash"] = hash_pw(pin_raw)
+            profs[pid] = rec
             save_users(username)
             plist = _profiles_list(username, u)
             created = next((x for x in plist if x["id"] == pid), None)
@@ -2323,14 +2344,53 @@ def user_profiles_endpoint():
         _, pid = _profile_bucket(u)
         return jsonify({"profiles": _profiles_list(username, u), "active_profile": pid})
 
+@app.route("/api/user/profiles/verify-pin", methods=["POST"])
+def user_profile_verify_pin():
+    username = get_current_user()
+    if not username: return jsonify({"error": "Authentication required"}), 401
+    data = request.json or {}
+    pid = str(data.get("profile_id") or "").strip()
+    pin = str(data.get("pin") or "").strip()
+    with users_lock:
+        u = users_data.get(username)
+        if not u: return jsonify({"error": "Account not found"}), 404
+        if pid:
+            p = (u.get("profiles") or {}).get(pid)
+            if not isinstance(p, dict): return jsonify({"error": "Profile not found."}), 404
+            ph = p.get("pin_hash") or ""
+        else:
+            ph = u.get("profile_pin_hash") or ""
+    if not ph: return jsonify({"ok": True})
+    if not pin or not verify_pw(pin, ph):
+        return jsonify({"error": "Incorrect PIN."}), 403
+    return jsonify({"ok": True})
+
 @app.route("/api/user/profiles/<pid>", methods=["PATCH", "DELETE"])
 def user_profile_item_endpoint(pid):
     username = get_current_user()
     if not username: return jsonify({"error": "Authentication required"}), 401
-    if not PROFILE_ID_RE.fullmatch(pid): return jsonify({"error": "Profile not found."}), 404
+    is_main = pid in ("main", "default")
+    if not is_main and not PROFILE_ID_RE.fullmatch(pid): return jsonify({"error": "Profile not found."}), 404
     with users_lock:
         u = users_data.get(username)
         if not u: return jsonify({"error": "Account not found"}), 404
+        if is_main:
+            if request.method == "DELETE": return jsonify({"error": "Can't delete the main profile."}), 400
+            data = request.json or {}
+            if "name" in data:
+                name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())[:32]
+                if not name: return jsonify({"error": "Choose a name for the profile."}), 400
+                u["display_name"] = name
+            if "clean_mode" in data:
+                u.setdefault("preferences", {})["clean_mode"] = bool(data["clean_mode"])
+            if "pin" in data:
+                pin_raw = str(data.get("pin") or "").strip()
+                if not pin_raw: u.pop("profile_pin_hash", None)
+                elif PROFILE_PIN_RE.fullmatch(pin_raw): u["profile_pin_hash"] = hash_pw(pin_raw)
+                else: return jsonify({"error": "PIN must be 4 to 6 digits."}), 400
+            save_users(username)
+            plist = _profiles_list(username, u)
+            return jsonify({"success": True, "profile": plist[0], "profiles": plist})
         profs = u.get("profiles") if isinstance(u.get("profiles"), dict) else {}
         if pid not in profs: return jsonify({"error": "Profile not found."}), 404
         if request.method == "DELETE":
@@ -2348,6 +2408,13 @@ def user_profile_item_endpoint(pid):
             if PROFILE_COLOR_RE.fullmatch(color):
                 p["color"] = color
                 p.setdefault("preferences", {})["theme_accent"] = color
+        if "clean_mode" in data:
+            p.setdefault("preferences", {})["clean_mode"] = bool(data["clean_mode"])
+        if "pin" in data:
+            pin_raw = str(data.get("pin") or "").strip()
+            if not pin_raw: p.pop("pin_hash", None)
+            elif PROFILE_PIN_RE.fullmatch(pin_raw): p["pin_hash"] = hash_pw(pin_raw)
+            else: return jsonify({"error": "PIN must be 4 to 6 digits."}), 400
         save_users(username)
         plist = _profiles_list(username, u)
         updated = next((x for x in plist if x["id"] == pid), None)
@@ -6600,9 +6667,9 @@ def download_app(kind):
 
 # --- Request gates: maintenance, private server, feature switches ---
 _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
-                  "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/")
+                  "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/", "/api/jukebox/", "/jukebox/")
 _PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books",
-               "/link", "/mobile", "/mobile.html"}
+               "/link", "/mobile", "/mobile.html", "/tv"}
 
 def _maintenance_page(c):
     accent = c.get("accent_color") or "#22c55e"
@@ -17279,14 +17346,96 @@ def _import_by_title(by_title, title, artist, s):
     # With an artist named, the best of that artist's songs; with a title alone, only a title no other song has.
     return best[1] if best and (akeys or best[2] == 1) else None
 
+def _playlist_from_url(url):
+    """Fetch a playlist from a public URL (M3U/M3U8/XSPF/CSV, Deezer playlist URL, or Spotify/YouTube public page)."""
+    u = str(url or "").strip()
+    if not re.match(r"^https?://", u, re.I) or len(u) > 2000:
+        raise ValueError("Enter a valid http(s) playlist link.")
+    # SSRF guard: block private / loopback hosts
+    try:
+        host = urllib.parse.urlparse(u).hostname or ""
+        if not host: raise ValueError("Invalid URL.")
+        import ipaddress, socket
+        for info in socket.getaddrinfo(host, None):
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                raise ValueError("Private network URLs aren't allowed.")
+    except ValueError:
+        raise
+    except Exception:
+        pass
+    # Deezer playlist URL -> clean public JSON API
+    dz = re.search(r"deezer\.com/(?:[a-z]{2}/)?playlist/(\d+)", u, re.I)
+    if dz:
+        d = http_json(f"https://api.deezer.com/playlist/{dz.group(1)}", host_gap=0.5) or {}
+        tracks = ((d.get("tracks") or {}).get("data") or [])
+        songs = [{"title": t.get("title") or "", "artist": (t.get("artist") or {}).get("name") or "",
+                  "album": (t.get("album") or {}).get("title") or "", "duration": int(t.get("duration") or 0)}
+                 for t in tracks if isinstance(t, dict) and t.get("title")]
+        if songs: return (d.get("title") or "Deezer playlist")[:200], songs
+    # Fetch raw URL content (cap 2 MB)
+    req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (compatible; Axdio/2.51)"})
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        raw = resp.read(IMPORT_MAX_BYTES + 1)
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+    if len(raw) > IMPORT_MAX_BYTES:
+        raise ValueError("That playlist link is larger than 2 MB.")
+    text = next((raw.decode(enc) for enc in ("utf-8-sig", "cp1252", "latin-1") if _decodes(raw, enc)), "")
+    # If HTML (Spotify/Apple/YouTube/etc.), extract JSON-LD or meta track items before falling back to text parser
+    if "html" in ctype or "<html" in text[:400].lower():
+        songs = []
+        title_m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+        pname = re.sub(r"\s*[\|\-–·]\s*(Spotify|YouTube|Apple Music|Deezer).*$", "",
+                       re.sub(r"\s+", " ", (title_m.group(1) if title_m else "")).strip(), flags=re.I)
+        for m in re.finditer(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', text, re.I | re.S):
+            try: obj = json.loads(m.group(1))
+            except Exception: continue
+            stack = [obj]
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, list): stack.extend(cur); continue
+                if not isinstance(cur, dict): continue
+                if cur.get("@type") in ("MusicRecording", "AudioObject") and cur.get("name"):
+                    by = cur.get("byArtist") or {}
+                    aname = by.get("name") if isinstance(by, dict) else (by[0].get("name") if isinstance(by, list) and by and isinstance(by[0], dict) else "")
+                    songs.append({"title": str(cur["name"]).strip(), "artist": str(aname or "").strip()})
+                for v in cur.values():
+                    if isinstance(v, (dict, list)): stack.append(v)
+        # Spotify embed / meta fallback: <meta name="music:song" ...> or aria/og pairs
+        if not songs:
+            for m in re.finditer(r'"name"\s*:\s*"([^"]{1,140})"[^\}]{0,300}"artists"\s*:\s*\[\s*\{\s*[^\}]{0,200}"name"\s*:\s*"([^"]{1,120})"', text):
+                songs.append({"title": m.group(1), "artist": m.group(2)})
+        if songs:
+            seen, uniq_s = set(), []
+            for s in songs:
+                k = (s["title"].lower(), s["artist"].lower())
+                if k not in seen: seen.add(k); uniq_s.append(s)
+            return (pname or "Imported playlist")[:200], uniq_s[:500]
+    fname = Path(urllib.parse.urlparse(u).path).name or "playlist.m3u8"
+    return playlist_import_parse(text, fname)
+
 @app.route("/api/playlists/import", methods=["POST"])
 def playlist_import_api():
     _me()
     f = request.files.get("file")
+    body = {} if f else (request.get_json(silent=True) or {})
+    if not f and body.get("url"):
+        try:
+            name, songs = _playlist_from_url(body.get("url"))
+        except ValueError as ex:
+            return jsonify({"error": str(ex)}), 400
+        except Exception:
+            return jsonify({"error": "Couldn't read that playlist link. Try exporting it as M3U8 or CSV instead."}), 400
+        if not songs:
+            return jsonify({"error": "No songs found at that link. Public M3U/M3U8, XSPF, CSV, Deezer, and JSON-LD playlists are supported."}), 400
+        rels = playlist_import_match(songs)
+        name = name or "Imported playlist"
+        return jsonify({"name": name, "total": len(songs), "found": sum(1 for r in rels if r),
+                        "songs": [{"title": s.get("title") or Path(s.get("path") or "").name, "artist": s.get("artist") or "", "rel": r}
+                                  for s, r in zip(songs, rels)]})
     if f:
         raw, filename = f.read(IMPORT_MAX_BYTES + 1), f.filename or ""
     else:
-        body = request.get_json(silent=True) or {}
         raw, filename = str(body.get("text") or "").encode("utf-8", "replace"), str(body.get("filename") or "")
     if len(raw) > IMPORT_MAX_BYTES: return jsonify({"error": "That file is too big for a playlist (2 MB at most)."}), 400
     text = next((raw.decode(enc) for enc in ("utf-8-sig", "cp1252", "latin-1") if _decodes(raw, enc)), "")
@@ -17297,6 +17446,95 @@ def playlist_import_api():
     return jsonify({"name": name, "total": len(songs), "found": sum(1 for r in rels if r),
                     "songs": [{"title": s.get("title") or Path(s.get("path") or "").name, "artist": s.get("artist") or "", "rel": r}
                               for s, r in zip(songs, rels)]})
+
+@app.route("/api/playlists/synced", methods=["GET", "POST"])
+def playlist_synced_api():
+    """Save and list external playlist URLs that can be re-synced into a profile's playlists on demand."""
+    u = _me()
+    with users_lock:
+        rec = users_data[u]
+        bucket, _ = _profile_bucket(rec)
+        items = bucket.setdefault("synced_playlists", [])
+        if request.method == "GET":
+            return jsonify({"synced": list(items)})
+        body = request.get_json(silent=True) or {}
+        url = str(body.get("url") or "").strip()[:2000]
+        name = re.sub(r"\s+", " ", str(body.get("name") or "").strip())[:120]
+        auto_get = bool(body.get("auto_get"))
+        if not re.match(r"^https?://", url, re.I): return jsonify({"error": "Enter a valid http(s) playlist link."}), 400
+        if len(items) >= 20: return jsonify({"error": "At most 20 synced playlist links per profile."}), 400
+    try:
+        parsed_name, songs = _playlist_from_url(url)
+    except ValueError as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception:
+        return jsonify({"error": "Couldn't fetch that playlist URL."}), 400
+    if not songs: return jsonify({"error": "No songs found at that URL."}), 400
+    pl_name = name or parsed_name or "Synced playlist"
+    rels = playlist_import_match(songs)
+    found_rels = list(dict.fromkeys(r for r in rels if r))
+    sid = "sp_" + secrets.token_hex(6)
+    entry = {"id": sid, "name": pl_name, "url": url, "auto_get": auto_get,
+             "last_sync": time.time(), "total": len(songs), "found": len(found_rels)}
+    with users_lock:
+        rec = users_data[u]
+        bucket, _ = _profile_bucket(rec)
+        bucket.setdefault("synced_playlists", []).append(entry)
+        if found_rels: bucket.setdefault("playlists", {})[pl_name] = found_rels
+        save_users(u)
+    return jsonify({"synced": entry, "found": len(found_rels), "total": len(songs), "missing": len(songs) - len(found_rels)}), 201
+
+@app.route("/api/playlists/synced/<sid>", methods=["DELETE"])
+def playlist_synced_delete_api(sid):
+    u = _me()
+    with users_lock:
+        rec = users_data[u]
+        bucket, _ = _profile_bucket(rec)
+        items = bucket.get("synced_playlists") or []
+        bucket["synced_playlists"] = [x for x in items if x.get("id") != sid]
+        save_users(u)
+    return jsonify({"success": True})
+
+@app.route("/api/playlists/synced/<sid>/sync", methods=["POST"])
+def playlist_synced_run_api(sid):
+    u = _me()
+    with users_lock:
+        rec = users_data[u]
+        bucket, _ = _profile_bucket(rec)
+        entry = next((dict(x) for x in (bucket.get("synced_playlists") or []) if x.get("id") == sid), None)
+    if not entry: return jsonify({"error": "Synced playlist not found."}), 404
+    try:
+        _, songs = _playlist_from_url(entry["url"])
+    except Exception as ex:
+        return jsonify({"error": str(ex) or "Couldn't reach playlist URL."}), 400
+    rels = playlist_import_match(songs)
+    found_rels = list(dict.fromkeys(r for r in rels if r))
+    queued = 0
+    if entry.get("auto_get"):
+        srcs = [s for s in usable_sources() if s.get("get")]
+        if srcs:
+            src = srcs[0]
+            for s, r in zip(songs, rels):
+                if r or queued >= 10: continue
+                q = f"{s.get('artist', '')} {s.get('title', '')}".strip()
+                if len(q) < 2: continue
+                d, err = _source_call(src, src["search"], q, ttl=900)
+                hits = _source_list(src, "song", (d or {}).get("songs"), 1) if not err and isinstance(d, dict) else []
+                if hits:
+                    try:
+                        src["get"](hits[0])
+                        queued += 1
+                    except Exception:
+                        pass
+    with users_lock:
+        rec = users_data[u]
+        bucket, _ = _profile_bucket(rec)
+        if found_rels: bucket.setdefault("playlists", {})[entry["name"]] = found_rels
+        for x in bucket.get("synced_playlists") or []:
+            if x.get("id") == sid:
+                x["last_sync"] = time.time(); x["total"] = len(songs); x["found"] = len(found_rels)
+        save_users(u)
+    return jsonify({"success": True, "name": entry["name"], "found": len(found_rels), "total": len(songs), "queued": queued})
 
 def _decodes(raw, enc):
     try: raw.decode(enc); return True
@@ -17752,6 +17990,7 @@ def api_discover():
         known = {h.get("rel_path") for h in bucket.get("history") or []} | set(likes)
         prefs = bucket.get("preferences") or {}
         known |= set(clean_hidden(prefs.get("hidden")))     # hidden songs never come up
+        clean_mode = bool(prefs.get("clean_mode"))
         taste = clean_taste(prefs.get("taste")) if isinstance(prefs.get("taste"), dict) else {}
     play_key = f"{u}:{pid}" if pid else u
     every, lib = _discover_songs()
@@ -17777,10 +18016,10 @@ def api_discover():
         if r not in by_friend or c > by_friend[r][1]: by_friend[r] = (f, c)
     shown = _disc_shown.setdefault(play_key, collections.deque(maxlen=800))
     seen = set(shown)
-    pool = [r for r in lib if r not in known and r not in seen]
+    pool = [r for r in lib if r not in known and r not in seen and not (clean_mode and lib[r][0].get("explicit"))]
     if len(pool) < n:           # heard or seen everything: go round again
         shown.clear()
-        pool = [r for r in lib if r not in known] or list(lib)
+        pool = [r for r in lib if r not in known and not (clean_mode and lib[r][0].get("explicit"))] or [r for r in lib if not (clean_mode and lib[r][0].get("explicit"))] or list(lib)
     rng, scored = random.Random(), []
     for r in pool:
         m, a = lib[r][0], lib[r][1]
@@ -18010,6 +18249,7 @@ def api_taste_recommendations():
     """Auto-populate relevant library + similar-artist + external music from the active profile's taste."""
     username = get_current_user()
     hidden = set()
+    clean_mode = False
     taste = {}
     if request.method == "POST" and isinstance(request.json, dict):
         taste = clean_taste(request.json)
@@ -18019,6 +18259,7 @@ def api_taste_recommendations():
             bucket, _ = _profile_bucket(u)
             prefs = bucket.get("preferences") or {}
             hidden = set(clean_hidden(prefs.get("hidden")))
+            clean_mode = bool(prefs.get("clean_mode"))
             if not taste.get("genres") and not taste.get("artists") and isinstance(prefs.get("taste"), dict):
                 taste = clean_taste(prefs.get("taste"))
     genres = taste.get("genres") or []
@@ -18205,10 +18446,472 @@ def api_taste_recommendations():
     with _taste_cache_lock:
         _taste_rec_cache[ck] = (now, res)
         if len(_taste_rec_cache) > 64: _taste_rec_cache.pop(next(iter(_taste_rec_cache)))
-    if hidden:
+    if hidden or clean_mode:
         res = json.loads(json.dumps(res))
-        res["library"]["tracks"] = [r for r in res["library"]["tracks"] if r not in hidden]
+        with library_cache_lock:
+            res["library"]["tracks"] = [r for r in res["library"]["tracks"]
+                                        if r not in hidden and not (clean_mode and (library_cache_data.get(r) or {}).get("explicit"))]
     return jsonify(res)
+
+# ============================================================
+# MOOD / VIBE TUNER RADIO
+# ============================================================
+VIBE_PRESETS = {
+    "late-night": {"name": "Late Night", "desc": "Atmospheric, nocturnal tracks for after hours",
+                   "genres": ("ambient", "synthwave", "lo-fi", "chill", "r&b", "trip hop", "downtempo", "wave", "darkwave", "electronic"),
+                   "lufs": (-22.0, -9.5), "ext_q": "late night chill ambient"},
+    "high-energy": {"name": "High Energy", "desc": "Punchy, driving tracks to keep momentum high",
+                    "genres": ("metal", "metalcore", "phonk", "edm", "drum & bass", "rock", "punk", "trap", "hyperpop", "techno"),
+                    "lufs": (-11.0, -2.0), "ext_q": "high energy electronic rock"},
+    "focus": {"name": "Deep Focus", "desc": "Steady, distraction-free grooves for work and study",
+              "genres": ("lo-fi", "ambient", "classical", "instrumental", "soundtrack", "synthwave", "jazz", "electronic", "post-rock"),
+              "lufs": (-24.0, -10.5), "ext_q": "lofi ambient focus instrumental"},
+    "workout": {"name": "Workout", "desc": "Heavy hitters and fast rhythms built for training",
+                "genres": ("phonk", "hip-hop", "rap", "metal", "edm", "drum & bass", "house", "trap", "drill", "rock"),
+                "lufs": (-10.5, -2.0), "ext_q": "workout phonk edm hip hop"},
+    "chill": {"name": "Chill & Unwind", "desc": "Easygoing songs to slow down and relax",
+              "genres": ("chill", "lo-fi", "indie", "acoustic", "folk", "r&b", "soul", "jazz", "reggae", "dream pop"),
+              "lufs": (-22.0, -10.0), "ext_q": "chill indie r&b relax"},
+    "melancholy": {"name": "Melancholy", "desc": "Moody, introspective tracks for rainy days",
+                   "genres": ("shoegaze", "alternative", "indie", "post-punk", "grunge", "emo", "slowcore", "acoustic", "folk"),
+                   "lufs": (-20.0, -8.5), "ext_q": "melancholy indie alternative"},
+    "party": {"name": "Party", "desc": "Upbeat crowd-pleasers and dancefloor anthems",
+              "genres": ("pop", "dance", "house", "hip-hop", "reggaeton", "latin", "afrobeats", "disco", "funk", "edm"),
+              "lufs": (-11.5, -3.0), "ext_q": "party dance pop hits"},
+    "feel-good": {"name": "Feel-Good", "desc": "Bright, uplifting songs to boost your mood",
+                  "genres": ("pop", "indie pop", "funk", "soul", "reggae", "country", "pop punk", "k-pop", "disco"),
+                  "lufs": (-14.0, -5.0), "ext_q": "feel good upbeat indie pop"},
+}
+
+@app.route("/api/vibe", methods=["GET", "POST"])
+def api_vibe():
+    """Build a dynamic Vibe Radio tracklist from a mood preset or custom Energy/Tempo sliders (+ optional external music)."""
+    body = request.get_json(silent=True) or {} if request.method == "POST" else {}
+    mood = str(body.get("mood") or request.args.get("mood") or "chill").strip().lower()
+    preset = VIBE_PRESETS.get(mood)
+    energy = max(1, min(5, int(body.get("energy") or request.args.get("energy") or 3)))
+    tempo = str(body.get("tempo") or request.args.get("tempo") or "any").strip().lower()
+    include_ext = bool(body.get("include_external", True) if request.method == "POST" else request.args.get("ext", "1") != "0")
+
+    u = get_current_user()
+    hidden, clean_mode, taste_artists = set(), False, set()
+    if u:
+        with users_lock:
+            bucket, _ = _profile_bucket(users_data.get(u) or {})
+            prefs = bucket.get("preferences") or {}
+            hidden = set(clean_hidden(prefs.get("hidden")))
+            clean_mode = bool(prefs.get("clean_mode"))
+            taste = clean_taste(prefs.get("taste")) if isinstance(prefs.get("taste"), dict) else {}
+            taste_artists = {_norm(a.get("name")) for a in (taste.get("artists") or []) if a.get("name")}
+
+    if preset:
+        gterms = _taste_genre_terms(preset["genres"])
+        lufs_lo, lufs_hi = preset["lufs"]
+        label, desc, ext_q = preset["name"], preset["desc"], preset["ext_q"]
+    else:
+        # Custom slider mapping: energy 1 (calm/quiet) -> 5 (loud/intense)
+        custom_map = {
+            1: (("ambient", "lo-fi", "classical", "acoustic", "chill", "folk"), (-24.0, -13.0), "calm ambient acoustic"),
+            2: (("indie", "soul", "r&b", "jazz", "dream pop", "chill"), (-19.0, -10.5), "chill indie soul"),
+            3: (("pop", "alternative", "indie rock", "hip-hop", "funk", "synthwave"), (-14.5, -8.0), "indie pop electronic"),
+            4: (("rock", "electronic", "house", "hip-hop", "rap", "pop punk"), (-11.5, -5.5), "upbeat rock electronic"),
+            5: (("metal", "phonk", "drum & bass", "techno", "edm", "punk", "trap"), (-9.5, -2.0), "high energy metal phonk edm"),
+        }
+        gs, (lufs_lo, lufs_hi), ext_q = custom_map[energy]
+        gterms = _taste_genre_terms(gs)
+        label = f"Custom Vibe (Energy {energy}/5)"
+        desc = f"Energy {energy}/5" + (f" · {tempo} pace" if tempo in ("slow", "mid", "fast") else "")
+
+    # Load cached EBU R128 loudness values from analysis table in one fast query
+    lufs_map = {}
+    with _db_lock:
+        for rel, data_s in db().execute("SELECT rel, data FROM analysis").fetchall():
+            try:
+                d = json.loads(data_s)
+                if isinstance(d.get("lufs"), (int, float)): lufs_map[rel] = float(d["lufs"])
+            except Exception:
+                pass
+
+    with library_cache_lock:
+        items = list(library_cache_data.items())
+
+    rng = random.Random()
+    scored = []
+    for rel, m in items:
+        if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
+        if rel in hidden or (clean_mode and m.get("explicit")): continue
+        score = 1.0
+        if _taste_matches_genre(m.get("genre"), gterms): score += 8.0
+        lu = lufs_map.get(rel)
+        if lu is not None:
+            if lufs_lo <= lu <= lufs_hi: score += 5.0
+            else: score += max(0.0, 2.5 - min(abs(lu - lufs_lo), abs(lu - lufs_hi)) * 0.35)
+        dur = float(m.get("duration") or 0)
+        if tempo == "fast" and 90 <= dur <= 225: score += 2.0
+        elif tempo == "slow" and dur >= 210: score += 2.0
+        pa = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+        if _norm(pa) in taste_artists: score += 3.0
+        scored.append((score + rng.random() * 2.2, rel, pa))
+
+    scored.sort(key=lambda x: -x[0])
+    tracks, per_art = [], Counter()
+    for _, rel, pa in scored:
+        if per_art[pa] >= 3: continue
+        per_art[pa] += 1
+        tracks.append(rel)
+        if len(tracks) >= 35: break
+
+    ext_tracks = []
+    srcs = usable_sources() if include_ext else []
+    if srcs:
+        d, err = _source_call(srcs[0], srcs[0]["search"], ext_q, ttl=1800)
+        if not err and isinstance(d, dict):
+            ext_tracks = _source_list(srcs[0], "song", d.get("songs"), 15)
+
+    return jsonify({"mood": mood, "name": label, "desc": desc, "tracks": tracks, "external": ext_tracks, "presets": [
+        {"id": k, "name": v["name"], "desc": v["desc"]} for k, v in VIBE_PRESETS.items()
+    ]})
+
+# ============================================================
+# RELEASE RADAR: recent releases from artists you follow / love
+# ============================================================
+RADAR_FILE = CONFIG_DIR / "release_radar.json"
+_radar_lock = threading.Lock()
+_radar_mem = {}
+
+def _radar_store():
+    if not _radar_mem and RADAR_FILE.is_file():
+        try: _radar_mem.update(json.loads(RADAR_FILE.read_text("utf-8")))
+        except Exception: pass
+    return _radar_mem
+
+def _radar_fetch_artist(name):
+    """Fetch recent releases for an artist via Deezer public catalog (cached 12 h)."""
+    k = _norm(name)
+    if not k: return []
+    now = time.time()
+    with _radar_lock:
+        hit = _radar_store().get(k)
+    if isinstance(hit, dict) and now - float(hit.get("t") or 0) < 12 * 3600:
+        return list(hit.get("releases") or [])
+    if app.config.get("TESTING"): return []
+    d = http_json("https://api.deezer.com/search/artist?limit=5&q=" + urllib.parse.quote(name), host_gap=0.4) or {}
+    hits = [x for x in (d.get("data") or []) if isinstance(x, dict) and _norm(x.get("name")) == k]
+    hits.sort(key=lambda x: -int(x.get("nb_fan") or 0))
+    rels = []
+    if hits and hits[0].get("id"):
+        ad = http_json(f"https://api.deezer.com/artist/{hits[0]['id']}/albums?limit=15", host_gap=0.4) or {}
+        cutoff = datetime.now().timestamp() - 365 * 86400
+        for al in (ad.get("data") or []):
+            if not isinstance(al, dict) or not al.get("title"): continue
+            rd = str(al.get("release_date") or "").strip()
+            ts = 0.0
+            try: ts = datetime.strptime(rd[:10], "%Y-%m-%d").timestamp() if len(rd) >= 10 else 0.0
+            except Exception: pass
+            if ts and ts < cutoff: continue
+            rels.append({
+                "id": str(al.get("id") or ""),
+                "title": al["title"],
+                "artist": hits[0].get("name") or name,
+                "type": str(al.get("record_type") or "album").capitalize(),
+                "release_date": rd,
+                "ts": ts,
+                "cover": al.get("cover_medium") or al.get("cover_big") or "",
+                "explicit": bool(al.get("explicit_lyrics")),
+            })
+    with _radar_lock:
+        st = _radar_store()
+        st[k] = {"t": now, "releases": rels[:10]}
+        if len(st) > 500:
+            for old_k in sorted(st, key=lambda x: float((st[x] or {}).get("t") or 0))[:100]: st.pop(old_k, None)
+        try: _save_json_file(RADAR_FILE, st)
+        except Exception: pass
+    return rels
+
+@app.route("/api/release-radar")
+def api_release_radar():
+    """Recent releases (last 12 months) from the active profile's followed, favorite taste, and top played artists."""
+    u = get_current_user()
+    seeds, seen_s = [], set()
+    clean_mode = False
+    def add_seed(n):
+        k = _norm(n)
+        if k and k not in seen_s and k != "unknown artist":
+            seen_s.add(k); seeds.append(n)
+    if u:
+        with users_lock:
+            bucket, _ = _profile_bucket(users_data.get(u) or {})
+            prefs = bucket.get("preferences") or {}
+            clean_mode = bool(prefs.get("clean_mode"))
+            taste = clean_taste(prefs.get("taste")) if isinstance(prefs.get("taste"), dict) else {}
+            for a in (taste.get("artists") or []): add_seed(a.get("name"))
+            for fk in (prefs.get("followed_artists") or []): add_seed(fk)
+            hist_counts = Counter()
+            with library_cache_lock:
+                for h in (bucket.get("history") or [])[:200]:
+                    m = library_cache_data.get(h.get("rel_path"))
+                    if m: hist_counts[extract_primary_artist(m.get("artist"), m.get("album_artist"))] += h.get("count", 1)
+            for a, _ in hist_counts.most_common(8): add_seed(a)
+    if not seeds:
+        for a in _taste_library_artists()[:8]: add_seed(a["name"])
+
+    # Index existing library albums so we can mark what's already in the library
+    have = set()
+    with library_cache_lock:
+        for rel, m in library_cache_data.items():
+            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel): continue
+            pa = _norm(extract_primary_artist(m.get("artist"), m.get("album_artist")))
+            al = _norm(m.get("album") or "")
+            if pa and al: have.add((pa, al))
+
+    releases, seen_r = [], set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for batch in pool.map(_radar_fetch_artist, seeds[:10]):
+            for r in batch:
+                if clean_mode and r.get("explicit"): continue
+                rk = (_norm(r["artist"]), _norm(r["title"]))
+                if rk in seen_r: continue
+                seen_r.add(rk)
+                item = dict(r)
+                item["in_library"] = rk in have
+                releases.append(item)
+    releases.sort(key=lambda x: (-float(x.get("ts") or 0), x.get("title", "")))
+    return jsonify({"releases": releases[:40], "seeds": seeds[:10], "has_external": bool(usable_sources())})
+
+# ============================================================
+# LIVING-ROOM JUKEBOX: QR Guest Queue & Upvoting (no login for guests)
+# ============================================================
+_jukebox_rooms = {}   # code -> room dict
+_jukebox_lock = threading.Lock()
+JUKEBOX_TTL = 12 * 3600
+JUKEBOX_CODE_RE = re.compile(r"^[A-Z0-9]{4,8}$")
+
+def _jukebox_prune():
+    cutoff = time.time() - JUKEBOX_TTL
+    for k in [k for k, v in _jukebox_rooms.items() if v.get("touched", 0) < cutoff]:
+        _jukebox_rooms.pop(k, None)
+
+def _jukebox_sorted_queue(room):
+    return sorted(room["queue"], key=lambda it: (-len(it["votes"]), it["added"]))
+
+def _jukebox_public(room, guest_id=""):
+    q = []
+    for it in _jukebox_sorted_queue(room):
+        q.append({
+            "id": it["id"], "rel": it["rel"], "title": it["title"], "artist": it["artist"],
+            "album": it.get("album", ""), "cover": it.get("cover", ""), "duration": it.get("duration", 0),
+            "added_by": it["added_by"], "votes": len(it["votes"]), "voted": bool(guest_id and guest_id in it["votes"]),
+            "ext": it.get("ext") or None,
+        })
+    return {
+        "code": room["code"], "name": room["name"], "host": room["host_name"],
+        "allow_external": room["allow_external"], "now_playing": room.get("now_playing"),
+        "queue": q, "seq": room["seq"],
+    }
+
+@app.route("/jukebox/<code>")
+def jukebox_guest_page(code):
+    resp = send_file(str(SCRIPT_DIR / "web" / "jukebox.html"))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+@app.route("/tv")
+def tv_couch_page():
+    resp = send_file(str(SCRIPT_DIR / "web" / "tv.html"))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+@app.route("/api/jukebox/start", methods=["POST"])
+def api_jukebox_start():
+    u = _me()
+    body = request.get_json(silent=True) or {}
+    with users_lock:
+        rec = users_data.get(u) or {}
+        bucket, pid = _profile_bucket(rec)
+        host_name = bucket.get("name", "Host") if pid else (rec.get("display_name") or u.capitalize())
+    name = re.sub(r"\s+", " ", str(body.get("name") or f"{host_name}'s Jukebox").strip())[:48]
+    allow_ext = bool(body.get("allow_external", True))
+    max_per_guest = max(1, min(20, int(body.get("max_per_guest") or 5)))
+    with _jukebox_lock:
+        _jukebox_prune()
+        # Reuse host's existing open room if they still have one
+        existing = next((r for r in _jukebox_rooms.values() if r["host"] == u), None)
+        if existing and not body.get("fresh"):
+            existing["name"] = name; existing["allow_external"] = allow_ext
+            existing["max_per_guest"] = max_per_guest; existing["touched"] = time.time()
+            room = existing
+        else:
+            if existing: _jukebox_rooms.pop(existing["code"], None)
+            alpha = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            code = "".join(secrets.choice(alpha) for _ in range(6))
+            room = {
+                "code": code, "host": u, "host_name": host_name, "name": name,
+                "allow_external": allow_ext, "max_per_guest": max_per_guest,
+                "created": time.time(), "touched": time.time(), "seq": 1,
+                "now_playing": None, "queue": [],
+            }
+            _jukebox_rooms[code] = room
+    url = request.host_url.rstrip("/") + "/jukebox/" + room["code"]
+    qr_svg = qr_svg_for(url) if "qr_svg_for" in globals() else _jukebox_qr_svg(url)
+    return jsonify({"room": _jukebox_public(room), "url": url, "qr_svg": qr_svg}), 201
+
+def _jukebox_qr_svg(url):
+    try:
+        m = qr_matrix(url)
+        n = len(m)
+        cells = "".join(f'<rect x="{c+2}" y="{r+2}" width="1" height="1"/>' for r, row in enumerate(m) for c, v in enumerate(row) if v)
+        return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n+4} {n+4}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">{cells}</g></svg>'
+    except Exception:
+        return ""
+
+@app.route("/api/jukebox/<code>")
+def api_jukebox_state(code):
+    c = str(code or "").strip().upper()
+    guest = (request.args.get("guest") or request.headers.get("X-Jukebox-Guest") or "")[:64]
+    with _jukebox_lock:
+        _jukebox_prune()
+        room = _jukebox_rooms.get(c)
+        if not room: return jsonify({"error": "Jukebox session not found or ended."}), 404
+        room["touched"] = time.time()
+        return jsonify(_jukebox_public(room, guest))
+
+@app.route("/api/jukebox/<code>/now", methods=["POST"])
+def api_jukebox_now(code):
+    u = _me()
+    c = str(code or "").strip().upper()
+    body = request.get_json(silent=True) or {}
+    with _jukebox_lock:
+        room = _jukebox_rooms.get(c)
+        if not room or room["host"] != u: return jsonify({"error": "Jukebox not found."}), 404
+        np = body.get("now_playing")
+        room["now_playing"] = {
+            "title": str(np.get("title") or "")[:140], "artist": str(np.get("artist") or "")[:140],
+            "album": str(np.get("album") or "")[:140], "cover": str(np.get("cover") or "")[:500],
+            "rel": str(np.get("rel") or "")[:500],
+        } if isinstance(np, dict) and np.get("title") else None
+        room["seq"] += 1; room["touched"] = time.time()
+        return jsonify({"ok": True, "seq": room["seq"]})
+
+@app.route("/api/jukebox/<code>/search")
+def api_jukebox_search(code):
+    c = str(code or "").strip().upper()
+    q = re.sub(r"\s+", " ", (request.args.get("q") or "").strip())[:100]
+    with _jukebox_lock:
+        room = _jukebox_rooms.get(c)
+        if not room: return jsonify({"error": "Jukebox session not found."}), 404
+        allow_ext = room["allow_external"]
+    if len(q) < 2: return jsonify({"songs": []})
+    qn = _norm(q)
+    hits = []
+    with library_cache_lock:
+        for rel, m in library_cache_data.items():
+            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
+            hay = _norm(f"{m.get('title', '')} {m.get('artist', '')} {m.get('album', '')}")
+            if qn in hay:
+                rank = 0 if _norm(m.get("title") or "").startswith(qn) else 1
+                hits.append((rank, {
+                    "rel": rel, "title": m.get("title") or Path(rel).stem,
+                    "artist": m.get("artist") or "Unknown Artist", "album": m.get("album") or "",
+                    "duration": float(m.get("duration") or 0),
+                    "cover": "/api/cover?" + urllib.parse.urlencode({"path": rel, "s": 120}),
+                }))
+    hits.sort(key=lambda x: (x[0], x[1]["title"].lower()))
+    out = [h[1] for h in hits[:20]]
+    if allow_ext and len(out) < 12:
+        srcs = usable_sources()
+        if srcs:
+            d, err = _source_call(srcs[0], srcs[0]["search"], q, ttl=900)
+            if not err and isinstance(d, dict):
+                for s in _source_list(srcs[0], "song", d.get("songs"), 10):
+                    out.append({
+                        "rel": s["path"], "title": s["title"], "artist": s.get("artist") or "",
+                        "album": s.get("album") or "", "duration": float(s.get("duration") or 0),
+                        "cover": s.get("cover") or "", "ext": s,
+                    })
+    return jsonify({"songs": out[:25]})
+
+@app.route("/api/jukebox/<code>/add", methods=["POST"])
+def api_jukebox_add(code):
+    c = str(code or "").strip().upper()
+    body = request.get_json(silent=True) or {}
+    guest_id = str(body.get("guest_id") or request.headers.get("X-Jukebox-Guest") or request.remote_addr or "guest")[:64]
+    added_by = re.sub(r"\s+", " ", str(body.get("added_by") or "Guest").strip())[:24] or "Guest"
+    rel = str(body.get("rel") or "").strip()[:600]
+    if not rel: return jsonify({"error": "Pick a song to add."}), 400
+    with _jukebox_lock:
+        room = _jukebox_rooms.get(c)
+        if not room: return jsonify({"error": "Jukebox session ended."}), 404
+        # Duplicate check: if already queued, upvote it instead!
+        for it in room["queue"]:
+            if it["rel"] == rel:
+                it["votes"].add(guest_id); room["seq"] += 1; room["touched"] = time.time()
+                return jsonify({"ok": True, "upvoted": True, "room": _jukebox_public(room, guest_id)})
+        guest_count = sum(1 for it in room["queue"] if it["guest_id"] == guest_id)
+        if guest_count >= room["max_per_guest"]:
+            return jsonify({"error": f"You already have {room['max_per_guest']} songs in the queue — wait for one to play!"}), 429
+        if len(room["queue"]) >= 60:
+            return jsonify({"error": "The Jukebox queue is full right now."}), 429
+        item = {
+            "id": "jk_" + secrets.token_hex(5), "rel": rel, "guest_id": guest_id, "added_by": added_by,
+            "added": time.time(), "votes": {guest_id},
+            "title": str(body.get("title") or "")[:140], "artist": str(body.get("artist") or "")[:140],
+            "album": str(body.get("album") or "")[:140], "cover": str(body.get("cover") or "")[:500],
+            "duration": float(body.get("duration") or 0), "ext": body.get("ext") if isinstance(body.get("ext"), dict) else None,
+        }
+        if not item["title"]:
+            with library_cache_lock:
+                m = library_cache_data.get(rel) or {}
+                item["title"] = m.get("title") or Path(rel).stem
+                item["artist"] = m.get("artist") or ""
+                item["album"] = m.get("album") or ""
+                item["cover"] = "/api/cover?" + urllib.parse.urlencode({"path": rel, "s": 120})
+        room["queue"].append(item)
+        room["seq"] += 1; room["touched"] = time.time()
+        return jsonify({"ok": True, "room": _jukebox_public(room, guest_id)}), 201
+
+@app.route("/api/jukebox/<code>/vote", methods=["POST"])
+def api_jukebox_vote(code):
+    c = str(code or "").strip().upper()
+    body = request.get_json(silent=True) or {}
+    guest_id = str(body.get("guest_id") or request.headers.get("X-Jukebox-Guest") or request.remote_addr or "guest")[:64]
+    item_id = str(body.get("id") or "").strip()
+    with _jukebox_lock:
+        room = _jukebox_rooms.get(c)
+        if not room: return jsonify({"error": "Jukebox session ended."}), 404
+        it = next((x for x in room["queue"] if x["id"] == item_id), None)
+        if not it: return jsonify({"error": "Song is no longer in the queue."}), 404
+        if guest_id in it["votes"]: it["votes"].discard(guest_id)
+        else: it["votes"].add(guest_id)
+        room["seq"] += 1; room["touched"] = time.time()
+        return jsonify({"ok": True, "room": _jukebox_public(room, guest_id)})
+
+@app.route("/api/jukebox/<code>/pop", methods=["POST"])
+def api_jukebox_pop(code):
+    u = _me()
+    c = str(code or "").strip().upper()
+    body = request.get_json(silent=True) or {}
+    item_id = str(body.get("id") or "").strip()
+    with _jukebox_lock:
+        room = _jukebox_rooms.get(c)
+        if not room or room["host"] != u: return jsonify({"error": "Jukebox not found."}), 404
+        ordered = _jukebox_sorted_queue(room)
+        if not ordered: return jsonify({"item": None, "room": _jukebox_public(room)})
+        target = next((x for x in ordered if x["id"] == item_id), ordered[0]) if item_id else ordered[0]
+        room["queue"] = [x for x in room["queue"] if x["id"] != target["id"]]
+        room["seq"] += 1; room["touched"] = time.time()
+        popped = {k: target[k] for k in ("id", "rel", "title", "artist", "album", "cover", "duration", "added_by", "ext")}
+        popped["votes"] = len(target["votes"])
+        return jsonify({"item": popped, "room": _jukebox_public(room)})
+
+@app.route("/api/jukebox/<code>/close", methods=["POST"])
+def api_jukebox_close(code):
+    u = _me()
+    c = str(code or "").strip().upper()
+    with _jukebox_lock:
+        room = _jukebox_rooms.get(c)
+        if room and room["host"] == u:
+            _jukebox_rooms.pop(c, None)
+    return jsonify({"ok": True})
 
 # Discover plays a short clip from each song's catchiest part, cut ahead of time: a swipe then plays a small file from its
 # first byte instead of loading the song, seeking into it and (with data saver) waiting for it to be converted up to there.

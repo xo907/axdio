@@ -534,6 +534,7 @@ function buildLibrary(raw) {
           genre: String(t.genre || ''),
         };
         if (t.cover_v) tr.cv = +t.cover_v;
+        if (t.explicit) tr.explicit = true;
         if (t.book) { tr.book = true; tr.dur = +t.duration || 0; }      // an audiobook (see Book)
         if (t.src) sources[t.src] = t.src_name || 'another server';
         tracks.push(tr); byRel.set(tr.rel, tr); al.trackIds.push(tr.id); ar.trackIds.push(tr.id); al.seen.set(dupKey, tr.id);
@@ -1254,7 +1255,8 @@ const Profiles = {
       const prefs = (d && d.prefs) || {};
       return {
         id: p.id || '', name: p.name || 'Default', avatar: '', color: p.color || '#1ed760',
-        is_primary: !p.id, taste_done: !!(prefs.taste && prefs.taste.done),
+        is_primary: !p.id, has_pin: !!p.pinHash, clean_mode: !!prefs.clean_mode,
+        taste_done: !!(prefs.taste && prefs.taste.done),
         liked_count: (d.liked || []).length, playlist_count: Object.keys(pl).length,
       };
     });
@@ -1268,52 +1270,83 @@ const Profiles = {
     return this.list.find(p => p.id === this.activeId) || this.list[0] || { id: '', name: U.name || U.username || 'Default', avatar: U.avatar || '', color: U.profileColor || '#1ed760', is_primary: true };
   },
   isSecondary() { return !!this.activeId; },
-  async create(name, color) {
+  cleanMode() { return !!(U.prefs && U.prefs.clean_mode); },
+  _pinHash(pin) { return pin ? 'lp_' + hashStr('axdio_pin:' + String(pin).trim()) : ''; },
+  async verifyPin(pid, pin) {
+    const cleanPin = String(pin || '').trim();
+    if (U.token) {
+      await api('/api/user/profiles/verify-pin', { profile_id: pid || '', pin: cleanPin });
+      return true;
+    }
+    const st = this._localStore();
+    const item = st.list.find(p => (p.id || '') === (pid || ''));
+    if (!item || !item.pinHash) return true;
+    if (this._pinHash(cleanPin) !== item.pinHash) throw new Error('Incorrect PIN.');
+    return true;
+  },
+  async create(name, color, opts = {}) {
     const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 32);
     if (!clean) throw new Error('Choose a name for the profile.');
     const col = /^#[0-9a-f]{6}$/i.test(color || '') ? color : PROFILE_COLORS[(this.list.length + 1) % PROFILE_COLORS.length];
+    const pin = String(opts.pin || '').trim();
+    if (pin && !/^\d{4,6}$/.test(pin)) throw new Error('PIN must be 4 to 6 digits.');
+    const cleanMode = !!opts.clean_mode;
     if (U.token) {
-      const d = await api('/api/user/profiles', { name: clean, color: col });
+      const d = await api('/api/user/profiles', { name: clean, color: col, clean_mode: cleanMode, ...(pin ? { pin } : {}) });
       if (Array.isArray(d.profiles)) this.list = d.profiles;
       return d.profile;
     }
     const st = this._localStore();
     if (st.list.length >= 11) throw new Error('You can have at most 10 additional profiles.');
     const pid = 'p_' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
-    const prof = { id: pid, name: clean, color: col, is_primary: false, created: now() };
+    const prof = { id: pid, name: clean, color: col, is_primary: false, created: now(), ...(pin ? { pinHash: this._pinHash(pin) } : {}) };
     st.list.push(prof);
-    st.data[pid] = { liked: [], liked_at: {}, follows: [], saved: [], history: [], skips: {}, playlists: {}, prefs: { theme_accent: col }, extLikes: [] };
+    st.data[pid] = { liked: [], liked_at: {}, follows: [], saved: [], history: [], skips: {}, playlists: {}, prefs: { theme_accent: col, clean_mode: cleanMode }, extLikes: [] };
     this._saveLocalStore(st);
     this.refreshLocalList();
     return this.list.find(p => p.id === pid) || prof;
   },
-  async rename(pid, name, color) {
+  async rename(pid, name, color, opts = {}) {
     const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 32);
     if (!clean) throw new Error('Choose a name for the profile.');
     const col = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '';
+    const hasPinField = 'pin' in opts;
+    const pin = hasPinField ? String(opts.pin || '').trim() : '';
+    if (hasPinField && pin && !/^\d{4,6}$/.test(pin)) throw new Error('PIN must be 4 to 6 digits.');
     if (U.token) {
-      if (!pid) {
-        await api('/api/user/profile', { display_name: clean });
-        if (!this.activeId) U.name = clean;
-        const d = await api('/api/user/profiles');
-        if (Array.isArray(d.profiles)) this.list = d.profiles;
-        cacheUser();
-        return this.list.find(p => p.id === '');
-      }
-      const d = await api('/api/user/profiles/' + encodeURIComponent(pid), { name: clean, ...(col ? { color: col } : {}) }, 'PATCH');
+      const target = pid || 'main';
+      const payload = { name: clean };
+      if (col && pid) payload.color = col;
+      if ('clean_mode' in opts) payload.clean_mode = !!opts.clean_mode;
+      if (hasPinField) payload.pin = pin;
+      const d = await api('/api/user/profiles/' + encodeURIComponent(target), payload, 'PATCH');
       if (Array.isArray(d.profiles)) this.list = d.profiles;
-      if (this.activeId === pid) { U.name = clean; if (col) { U.profileColor = col; applyAccent(col); } cacheUser(); }
+      if (this.activeId === (pid || '')) {
+        U.name = clean;
+        if (col && pid) { U.profileColor = col; applyAccent(col); }
+        if ('clean_mode' in opts) { U.prefs.clean_mode = !!opts.clean_mode; MIX.key = ''; }
+        cacheUser();
+      }
       return d.profile;
     }
     const st = this._localStore();
-    const item = st.list.find(p => p.id === pid);
+    const item = st.list.find(p => (p.id || '') === (pid || ''));
     if (!item) throw new Error('Profile not found.');
     item.name = clean;
     if (col) item.color = col;
+    if (hasPinField) { if (pin) item.pinHash = this._pinHash(pin); else delete item.pinHash; }
+    if ('clean_mode' in opts) {
+      if (pid) { st.data[pid] = st.data[pid] || {}; st.data[pid].prefs = Object.assign({}, st.data[pid].prefs, { clean_mode: !!opts.clean_mode }); }
+      else { const loc = LS.get(K.local, {}); loc.prefs = Object.assign({}, loc.prefs, { clean_mode: !!opts.clean_mode }); LS.set(K.local, loc); }
+    }
     this._saveLocalStore(st);
     this.refreshLocalList();
-    if (this.activeId === pid) { U.name = clean; if (col) { U.profileColor = col; applyAccent(col); } }
-    return this.list.find(p => p.id === pid);
+    if (this.activeId === (pid || '')) {
+      U.name = clean;
+      if (col) { U.profileColor = col; applyAccent(col); }
+      if ('clean_mode' in opts) { U.prefs.clean_mode = !!opts.clean_mode; MIX.key = ''; }
+    }
+    return this.list.find(p => (p.id || '') === (pid || ''));
   },
   async remove(pid) {
     if (!pid) throw new Error("Can't delete the main profile.");
@@ -2054,7 +2087,7 @@ const Hidden = {
     return Array.isArray(raw) ? raw.filter(r => typeof r === 'string') : [];
   },
   rels() { const raw = U.token ? U.prefs && U.prefs.hidden : LS.get(this.LOCAL, []); if (raw !== this._raw) { this._raw = raw; this._set = new Set(this.list()); } return this._set; },
-  has(id) { const t = L.tracks[id]; return !!t && this.rels().has(t.rel); },
+  has(id) { const t = L.tracks[id]; return !!t && (this.rels().has(t.rel) || (Profiles.cleanMode() && !!t.explicit)); },
   any(ids) { return (ids || []).some(id => this.has(id)); },
   count() { return this.rels().size; },
   // Hides (on) or unhides the songs; returns how many changed.
@@ -2081,6 +2114,18 @@ const Hidden = {
    shows what was found and saves it as a normal playlist. Export: any list of songs as M3U8 or CSV. */
 const PlIO = {
   accept: '.m3u,.m3u8,.csv,.tsv,.txt,.xspf,audio/x-mpegurl,audio/mpegurl,text/csv,text/plain',
+  // Import from a public playlist URL (M3U/M3U8/XSPF/CSV/Deezer/Spotify/YouTube public page).
+  async importUrl(url) {
+    const d = await api('/api/playlists/import', { url });
+    d.ids = uniq((d.songs || []).map(s => s.rel && L.byRel.get(s.rel)).filter(Boolean).map(t => t.id));
+    return d;
+  },
+  synced: {
+    list: () => api('/api/playlists/synced').then(d => d.synced || []),
+    add: (url, name, autoGet) => api('/api/playlists/synced', { url, name, auto_get: !!autoGet }),
+    remove: id => api('/api/playlists/synced/' + encodeURIComponent(id), undefined, 'DELETE'),
+    sync: id => api('/api/playlists/synced/' + encodeURIComponent(id) + '/sync', {}),
+  },
   // Opens the file picker; resolves with the chosen file, or null.
   pick() {
     return new Promise(resolve => {
@@ -2731,9 +2776,28 @@ function setBoost(v) {
   UI.dirty(['settings', 'eq'], true);
 }
 function toggleNormalize() { S.normalize = !S.normalize; saveS(); FX.apply(); if (S.normalize) { FX.ensure(); FX.resume(); } UI.dirty(['settings', 'eq'], true); }
-function toggleEq() { S.eqOn = !S.eqOn; saveS(); FX.apply(); if (S.eqOn) { FX.ensure(); FX.resume(); } UI.dirty(['eq', 'settings'], true); }
-function setEqPreset(k) { if (!EQ_PRESETS[k]) return; S.eqPreset = k; S.eq = EQ_PRESETS[k][1].slice(); S.eqOn = true; saveS(); FX.ensure(); FX.apply(); FX.resume(); UI.dirty(['eq', 'settings'], true); }
-function setEqBand(i, db) { S.eq[i] = db; S.eqPreset = 'custom'; FX.apply(); saveSSoon(); }
+// Per-output EQ profiles (Default, Headphones, Car, Speakers, Studio): saves each device's curve separately.
+const EQ_OUTPUTS = [['default', 'Default'], ['headphones', 'Headphones'], ['car', 'Car'], ['speakers', 'Speakers'], ['studio', 'Studio']];
+function _saveEqProfile() {
+  const out = S.eqOutput || 'default';
+  S.eqProfiles = (S.eqProfiles && typeof S.eqProfiles === 'object') ? S.eqProfiles : {};
+  S.eqProfiles[out] = { on: !!S.eqOn, preset: S.eqPreset, eq: S.eq.slice() };
+}
+function setEqOutput(name) {
+  const key = EQ_OUTPUTS.some(([k]) => k === name) ? name : 'default';
+  _saveEqProfile();
+  S.eqOutput = key;
+  const saved = S.eqProfiles && S.eqProfiles[key];
+  if (saved && Array.isArray(saved.eq) && saved.eq.length === EQ_BANDS.length) {
+    S.eqOn = !!saved.on; S.eqPreset = saved.preset || 'custom'; S.eq = saved.eq.slice();
+  }
+  saveS(); FX.apply(); if (S.eqOn) { FX.ensure(); FX.resume(); }
+  UI.dirty(['eq', 'settings'], true);
+  UI.toast(`EQ output: ${(EQ_OUTPUTS.find(([k]) => k === key) || ['', key])[1]}`);
+}
+function toggleEq() { S.eqOn = !S.eqOn; _saveEqProfile(); saveS(); FX.apply(); if (S.eqOn) { FX.ensure(); FX.resume(); } UI.dirty(['eq', 'settings'], true); }
+function setEqPreset(k) { if (!EQ_PRESETS[k]) return; S.eqPreset = k; S.eq = EQ_PRESETS[k][1].slice(); S.eqOn = true; _saveEqProfile(); saveS(); FX.ensure(); FX.apply(); FX.resume(); UI.dirty(['eq', 'settings'], true); }
+function setEqBand(i, db) { S.eq[i] = db; S.eqPreset = 'custom'; _saveEqProfile(); FX.apply(); saveSSoon(); }
 
 /* ======================================================================
    7. Player engine
@@ -2801,7 +2865,7 @@ function toggleMute() { if (Remote.on) { Remote.cmd('mute', { on: !mutedNow() })
 
 // The first place in the playing order, from p on, whose song isn't hidden (P.order.length when there's none).
 function skipHidden(p) {
-  if (!P.ctx || P.ctx.book || !Hidden.count()) return p;
+  if (!P.ctx || P.ctx.book || (!Hidden.count() && !Profiles.cleanMode())) return p;
   while (p < P.order.length && Hidden.has(P.ctx.ids[P.order[p]])) p++;
   return p;
 }
@@ -3055,7 +3119,29 @@ function queueJump(i) { const id = P.queue.splice(0, i + 1).pop(); if (id == nul
 function ctxJump(pos) { if (!P.ctx || pos < 0 || pos >= P.order.length) return; if (PartyHook.h && PartyHook.h.jump && PartyHook.h.jump(pos)) return; P.pos = pos; P.fromQueue = false; load(P.ctx.ids[P.order[pos]], true); UI.queue(); }
 function queueRemove(i) { P.queue.splice(i, 1); UI.queue(); saveState(); }
 function queueMove(from, to) { const [m] = P.queue.splice(from, 1); P.queue.splice(to, 0, m); UI.queue(); saveState(); }
-function queueClear() { P.queue = []; UI.queue(); saveState(); UI.toast('Queue cleared'); }
+const QueueHistory = {
+  stack: [],
+  push(label) {
+    if (!P.queue.length) return;
+    this.stack.unshift({ at: now(), label: label || `${count(P.queue.length, 'song')}`, ids: P.queue.slice() });
+    if (this.stack.length > 10) this.stack.length = 10;
+  },
+  restore(idx = 0) {
+    const snap = this.stack[idx];
+    if (!snap) return false;
+    P.queue = snap.ids.filter(id => L.tracks[id]);
+    this.stack.splice(idx, 1);
+    UI.queue(); saveState();
+    UI.toast(`Restored ${count(P.queue.length, 'queued song')}`);
+    return true;
+  },
+};
+function queueClear() {
+  if (!P.queue.length) return;
+  QueueHistory.push();
+  P.queue = []; UI.queue(); saveState();
+  UI.toast('Queue cleared', { action: 'Undo', onAction: () => QueueHistory.restore(0) });
+}
 function seek(sec) {
   if (!Remote.on && (curTrack() || {}).radio) return;
   if (PartyHook.h && PartyHook.h.seek(sec)) return;
@@ -5171,9 +5257,9 @@ window.AX = {
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, Hidden, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
-  Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
+  Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
   SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, shuffleOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
-  setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, applyVolume, stageTrack,
+  setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
   avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,

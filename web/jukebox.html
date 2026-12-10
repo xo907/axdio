@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0e11">
+  <title>Axdio Jukebox</title>
+  <link rel="stylesheet" href="/web/fonts/fonts.css">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      min-height: 100dvh; background: #0e0e11; color: #fff;
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      padding: calc(env(safe-area-inset-top, 0px) + 16px) 16px calc(env(safe-area-inset-bottom, 0px) + 28px);
+      max-width: 560px; margin: 0 auto;
+    }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .brand small { display: block; font-size: 10.5px; letter-spacing: .12em; color: #1ed760; font-weight: 800; }
+    .brand h1 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
+    .nick { padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.1); color: #fff; border: 0; font: 700 12.5px/1 inherit; cursor: pointer; }
+    .np { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; background: linear-gradient(135deg, rgba(30,215,96,.18), rgba(255,255,255,.06)); border: 1px solid rgba(255,255,255,.1); margin-bottom: 16px; }
+    .np img { width: 54px; height: 54px; border-radius: 8px; object-fit: cover; background: #27272a; flex-shrink: 0; }
+    .np-meta { flex: 1; min-width: 0; }
+    .np-meta small { font-size: 10px; letter-spacing: .1em; color: #1ed760; font-weight: 800; text-transform: uppercase; }
+    .np-meta b { display: block; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    .np-meta span { display: block; font-size: 12.5px; color: #a1a1aa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .search-box { display: flex; gap: 8px; margin-bottom: 14px; }
+    .search-box input { flex: 1; height: 46px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: #1c1c21; color: #fff; padding: 0 14px; font-size: 16px; outline: 0; }
+    .search-box input:focus { border-color: #1ed760; }
+    h2 { font-size: 15px; font-weight: 800; color: #d4d4d8; margin: 16px 0 10px; display: flex; justify-content: space-between; }
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .row { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: #18181c; border: 1px solid rgba(255,255,255,.06); }
+    .row img { width: 46px; height: 46px; border-radius: 6px; object-fit: cover; background: #27272a; flex-shrink: 0; }
+    .meta { flex: 1; min-width: 0; }
+    .meta b { display: block; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meta span { display: block; font-size: 12.5px; color: #a1a1aa; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .btn { flex-shrink: 0; padding: 8px 14px; border-radius: 999px; border: 0; background: #1ed760; color: #000; font: 800 13px/1 inherit; cursor: pointer; }
+    .btn:disabled { opacity: .5; }
+    .vote { flex-shrink: 0; min-width: 54px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #fff; font: 800 13px/1 inherit; cursor: pointer; }
+    .vote.on { background: rgba(30,215,96,.2); border-color: #1ed760; color: #4ade80; }
+    .empty { padding: 28px 16px; text-align: center; color: #a1a1aa; font-size: 14px; background: #151519; border-radius: 12px; }
+    .toast { position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); max-width: 520px; margin: 0 auto; padding: 12px 16px; border-radius: 10px; background: #f4f4f5; color: #000; font-weight: 700; font-size: 14px; text-align: center; box-shadow: 0 12px 30px rgba(0,0,0,.6); display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><small>AXDIO JUKEBOX</small><h1 id="jk-title">Loading…</h1></div>
+    <button class="nick" id="jk-nick">Guest</button>
+  </header>
+  <div id="jk-np"></div>
+  <div class="search-box"><input id="jk-q" type="search" placeholder="Search a song or artist to queue…" autocomplete="off"></div>
+  <div id="jk-res"></div>
+  <h2><span>Up Next (Upvote to move up)</span><span id="jk-count"></span></h2>
+  <div class="list" id="jk-queue"><div class="empty">Connecting to Jukebox…</div></div>
+  <div class="toast" id="jk-toast"></div>
+  <script>
+  (() => {
+    const code = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '').toUpperCase();
+    const gidKey = 'axdio_jk_gid', nickKey = 'axdio_jk_nick';
+    let guestId = localStorage.getItem(gidKey);
+    if (!guestId) { guestId = 'g_' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4); localStorage.setItem(gidKey, guestId); }
+    let nick = localStorage.getItem(nickKey) || 'Guest';
+    const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const nickBtn = document.getElementById('jk-nick');
+    nickBtn.textContent = nick;
+    nickBtn.onclick = () => {
+      const n = prompt('Your name (shown next to songs you add):', nick);
+      if (n && n.trim()) { nick = n.trim().slice(0, 24); localStorage.setItem(nickKey, nick); nickBtn.textContent = nick; }
+    };
+    let tt;
+    const toast = msg => { const el = document.getElementById('jk-toast'); el.textContent = msg; el.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => { el.style.display = 'none'; }, 2600); };
+
+    let lastSongs = [];
+    function renderRoom(r) {
+      document.getElementById('jk-title').textContent = r.name || 'Jukebox';
+      document.getElementById('jk-count').textContent = `${(r.queue || []).length} queued`;
+      const np = r.now_playing;
+      document.getElementById('jk-np').innerHTML = np ? `<div class="np">${np.cover ? `<img src="${esc(np.cover)}" alt="">` : ''}<div class="np-meta"><small>Now Playing</small><b>${esc(np.title)}</b><span>${esc(np.artist)}</span></div></div>` : '';
+      const q = r.queue || [];
+      document.getElementById('jk-queue').innerHTML = q.length ? q.map(it => `
+        <div class="row">
+          ${it.cover ? `<img src="${esc(it.cover)}" alt="" loading="lazy">` : ''}
+          <div class="meta"><b>${esc(it.title)}</b><span>${esc(it.artist)} · by ${esc(it.added_by)}</span></div>
+          <button class="vote${it.voted ? ' on' : ''}" data-vote="${esc(it.id)}">▲ ${it.votes}</button>
+        </div>`).join('') : '<div class="empty">Queue is empty — search above to add the first song!</div>';
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}?guest=${encodeURIComponent(guestId)}`, { cache: 'no-store' });
+        const d = await res.json();
+        if (!res.ok) { document.getElementById('jk-queue').innerHTML = `<div class="empty">${esc(d.error || 'Jukebox ended.')}</div>`; return; }
+        renderRoom(d);
+      } catch (e) { /* retry */ }
+    }
+    poll();
+    setInterval(poll, 3500);
+
+    let st;
+    const qInput = document.getElementById('jk-q');
+    qInput.addEventListener('input', () => {
+      clearTimeout(st);
+      const q = qInput.value.trim();
+      if (q.length < 2) { document.getElementById('jk-res').innerHTML = ''; return; }
+      st = setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}/search?q=${encodeURIComponent(q)}`);
+          const d = await res.json();
+          lastSongs = d.songs || [];
+          document.getElementById('jk-res').innerHTML = lastSongs.length
+            ? `<h2><span>Results</span></h2><div class="list">${lastSongs.map((s, i) => `
+              <div class="row">
+                ${s.cover ? `<img src="${esc(s.cover)}" alt="" loading="lazy">` : ''}
+                <div class="meta"><b>${esc(s.title)}</b><span>${esc(s.artist)}${s.ext ? ' · External' : ''}</span></div>
+                <button class="btn" data-add="${i}">+ Add</button>
+              </div>`).join('')}</div>`
+            : '<div class="empty">No matching songs found.</div>';
+        } catch (e) { /* ignore */ }
+      }, 280);
+    });
+
+    document.addEventListener('click', async e => {
+      const add = e.target.closest('[data-add]');
+      if (add) {
+        const s = lastSongs[+add.dataset.add]; if (!s) return;
+        add.disabled = true;
+        try {
+          const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}/add`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...s, guest_id: guestId, added_by: nick }),
+          });
+          const d = await res.json();
+          if (!res.ok) { toast(d.error || "Couldn't add song"); add.disabled = false; return; }
+          toast(d.upvoted ? `Upvoted "${s.title}"!` : `Added "${s.title}" to queue!`);
+          qInput.value = ''; document.getElementById('jk-res').innerHTML = '';
+          if (d.room) renderRoom(d.room);
+        } catch (ex) { toast('Network error'); add.disabled = false; }
+        return;
+      }
+      const v = e.target.closest('[data-vote]');
+      if (v) {
+        try {
+          const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}/vote`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: v.dataset.vote, guest_id: guestId }),
+          });
+          const d = await res.json();
+          if (res.ok && d.room) renderRoom(d.room);
+        } catch (ex) { /* ignore */ }
+      }
+    });
+  })();
+  </script>
+</body>
+</html>

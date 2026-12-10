@@ -19,9 +19,9 @@ const {
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, PlIO,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
-  Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand,
+  Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
-  setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, seek, setVolume, toggleMute, stageTrack,
+  setShuffle, cycleRepeat, addToQueue, upcoming, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, stageTrack,
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
   avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   Src, isLiked, relYear, relDate, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen,
@@ -236,7 +236,7 @@ VIEWS.home = el => {
     .map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" data-act="home-filter" data-f="${k}">${l}</button>`).join('');
   let h = `<div class="vbg soft" id="home-bg"></div><div class="content home-top"><div class="chips">${chips}</div>`;
   if (f === 'all') {
-    h += `<h1 class="page-title" style="padding-top:28px;font-size:28px">${greet}${U.name ? ', ' + esc(U.name) : ''}</h1><div class="quick">${quick.map(quickHtml).join('')}</div>${window.AX.homeCards ? window.AX.homeCards() : ''}`;
+    h += `<h1 class="page-title" style="padding-top:28px;font-size:28px">${greet}${U.name ? ', ' + esc(U.name) : ''}</h1><div class="quick">${quick.map(quickHtml).join('')}</div>${window.AX.Vibe ? window.AX.Vibe.homeBar() : ''}${window.AX.homeCards ? window.AX.homeCards() : ''}`;
     if (!Taste.has() && U.history.length < 3) {
       h += `<div class="taste-banner"><div class="flex1"><b>Personalize your music</b><small>Pick your favorite genres and artists so Axdio fills Home with music you love — from your library and external sources.</small></div><button class="btn primary sm" data-act="edit-taste">Pick your taste</button></div>`;
     }
@@ -983,7 +983,8 @@ VIEWS.settings = el => {
     + (SITE.features && SITE.features.transcoding ? setRow({ title: 'Streaming quality', sub: 'Lossless sounds best; smaller streams start faster and use less data. Downloads are always lossless.',
         ctl: `<div class="seg">${Object.entries(QUALITIES).map(([k, l]) => `<button class="${(S.quality || 'original') === k ? 'on' : ''}" data-act="set-quality" data-q="${k}">${esc(l.split(' · ')[0])}</button>`).join('')}</div>` }) : '')
     + setRow({ act: 'eq-toggle', title: 'Equalizer', sub: 'Shape the sound with presets or drag the curve', ctl: tog(S.eqOn) })
-    + `<div class="chips" style="margin:8px 0">${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button class="chip${S.eqPreset === k ? ' on' : ''}" data-act="eq-preset" data-p="${k}">${l}</button>`).join('')}${S.eqPreset === 'custom' ? '<button class="chip on">Custom</button>' : ''}</div>`
+    + `<div class="chips" style="margin:6px 0 4px"><span class="muted" style="font-size:12px;align-self:center;margin-right:4px">Output:</span>${EQ_OUTPUTS.map(([k, l]) => `<button class="chip${(S.eqOutput || 'default') === k ? ' on' : ''}" data-act="eq-output" data-o="${k}">${l}</button>`).join('')}</div>`
+    + `<div class="chips" style="margin:6px 0 8px">${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button class="chip${S.eqPreset === k ? ' on' : ''}" data-act="eq-preset" data-p="${k}">${l}</button>`).join('')}${S.eqPreset === 'custom' ? '<button class="chip on">Custom</button>' : ''}</div>`
     + `<div class="eq-wrap${S.eqOn ? '' : ' disabled'}"><svg class="eq-svg" viewBox="0 0 600 220" preserveAspectRatio="none"></svg><div class="eq-labels">${EQ_BANDS.map(f => `<span>${f >= 1000 ? f / 1000 + ' kHz' : f + ' Hz'}</span>`).join('')}</div></div>`
     + setRow({ title: 'Volume boost', sub: 'Louder output for quiet recordings. Very high values can distort.', ctl: `<div class="seg">${[1, 1.5, 2, 3, 4, 6].map(v => `<button class="${S.boost === v ? 'on' : ''}" data-act="boost" data-v="${v}">${v * 100}%</button>`).join('')}</div>` })
     + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', ctl: tog(S.normalize) })
@@ -1417,6 +1418,7 @@ function renderQueuePanel(rp) {
   if (!t) { rp.innerHTML = h + emptyHtml('queue', 'Add to your queue', 'Tap "Add to queue" from a song\'s menu, or drag songs here.') + '</div>'; return; }
   h += `<div class="q-sec"><span>Now playing</span></div>${qrow(t, 'now', 0)}`;
   if (P.queue.length) h += `<div class="q-sec"><span>Next in queue</span><button data-act="q-clear">Clear queue</button></div><div id="q-user">${P.queue.map((id, i) => qrow(L.tracks[id], 'user', i)).join('')}</div>`;
+  else if (QueueHistory && QueueHistory.stack.length) h += `<div class="q-sec"><span>Queue history</span><button data-act="queue-restore">Restore previous (${QueueHistory.stack[0].queue.length})</button></div>`;
   const up = upcoming(80);
   if (up.length) h += `<div class="q-sec"><span>Next from: ${esc(P.ctx.name)}</span></div>${up.map(u => qrow(L.tracks[u.id], 'ctx', u.pos)).join('')}`;
   else if (S.autoplay) h += `<p class="list-foot">${ic('radio', 'sm')} Autoplay keeps similar music going after this.</p>`;
@@ -2950,12 +2952,15 @@ const ACT = {
     collabOn() ? { label: 'Collaborative playlist', icon: 'people', act: () => newCollabDialog() } : null,
     { label: 'Playlist folder', icon: 'folder', note: 'Group your playlists', act: () => createFolderDlg() },
     { label: 'Import playlist', icon: 'arrow-dn', note: 'From a file another app saved', act: () => importPlaylistDlg() },
+    { label: 'Import / sync from link', icon: 'link', note: 'Paste an M3U8, Deezer or public playlist URL', act: () => importPlaylistUrlDlg() },
     (P.cur != null) ? { label: 'Playlist from queue', icon: 'queue', act: () => createPlaylistDlg(uniq([P.cur, ...P.queue, ...upcoming(100).map(u => u.id)]), 'My queue') } : null]),
+  'eq-output': b => { setEqOutput(b.dataset.o); render(view.scrollTop); },
+  'queue-restore': () => { if (QueueHistory.restore(0)) renderPanel(); },
   'switch-profile': () => profilesModal(),
   'edit-taste': () => tasteModal(),
   'me-menu': b => menuAt(b, U.token
-    ? [{ head: U.name || U.username }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, { sep: true }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() && !Profiles.isSecondary() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() && !Profiles.isSecondary() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('stats') && window.AX.Stats ? { label: 'Your stats', icon: 'stats', act: () => window.AX.Stats.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
-    : [{ head: Profiles.current().name }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, { sep: true }, { label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, { label: 'Settings', icon: 'gear', act: () => go('settings') }, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }]),
+    ? [{ head: U.name || U.username }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, { sep: true }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() && !Profiles.isSecondary() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() && !Profiles.isSecondary() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null, window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null, window.AX.Jukebox ? { label: 'Living-Room Jukebox (QR)', icon: 'queue', act: () => window.AX.Jukebox.open() } : null, window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null, { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } }, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('stats') && window.AX.Stats ? { label: 'Your stats', icon: 'stats', act: () => window.AX.Stats.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
+    : [{ head: Profiles.current().name }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null, window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null, window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null, { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } }, { sep: true }, { label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, { label: 'Settings', icon: 'gear', act: () => go('settings') }, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }]),
   'toggle-np': () => setPanel('np'),
   'toggle-friends': () => setPanel('friends'),
   'party': () => { setPanel('party'); if (window.AX.Party && RP.mode === 'party') window.AX.Party.refresh(); },
@@ -3321,18 +3326,22 @@ function profilesModal() {
             </div>
             <div class="pt-av" style="background:${esc(p.color || '#1ed760')}">${safeAv ? img(p.avatar) : init}</div>
             <div class="pt-name">${esc(p.name)}</div>
-            <div class="pt-sub">${active ? 'Active' : `${count(p.liked_count || 0, 'like')}`}</div>
+            <div class="pt-sub">${active ? 'Active' : `${count(p.liked_count || 0, 'like')}`}${p.has_pin ? ' · PIN' : ''}${p.clean_mode ? ' · Clean' : ''}</div>
           </div>`;
         }).join('');
         const form = (adding || editPid !== null) ? (() => {
           const cur = editPid !== null ? list.find(x => x.id === editPid) : null;
           const col = cur ? (cur.color || pickColor) : pickColor;
           return `<div class="prof-form">
-            <label class="lbl" for="pf-name" style="margin-top:0">${cur ? 'Rename profile' : 'New profile name'}</label>
+            <label class="lbl" for="pf-name" style="margin-top:0">${cur ? 'Edit profile' : 'New profile name'}</label>
             <input class="field" id="pf-name" maxlength="32" placeholder="e.g. Alex, Kids, Workout…" value="${esc(cur ? cur.name : '')}">
             ${cur && cur.is_primary ? '' : `<div class="prof-colors">${Profiles.colors.map(c => `<button type="button" class="prof-col${c.toLowerCase() === col.toLowerCase() ? ' on' : ''}" data-pcol="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}</div>`}
+            <label class="lbl" for="pf-pin">${cur && cur.has_pin ? 'Change PIN (4–6 digits, leave blank to keep)' : 'Optional PIN lock (4–6 digits)'}</label>
+            <input class="field" id="pf-pin" type="password" inputmode="numeric" maxlength="6" placeholder="e.g. 1234">
+            ${cur && cur.has_pin ? '<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:var(--text-2)"><input type="checkbox" id="pf-clear-pin"> Remove PIN lock</label>' : ''}
+            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px"><input type="checkbox" id="pf-clean"${cur && cur.clean_mode ? ' checked' : ''}> Kids / Clean mode (hide explicit songs)</label>
             <div class="form-err" id="pf-err"></div>
-            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
               <button type="button" class="btn ghost sm" data-pcancel>Cancel</button>
               <button type="button" class="btn primary sm" data-psave>${cur ? 'Save' : 'Create & pick music'}</button>
             </div>
@@ -3366,14 +3375,19 @@ function profilesModal() {
         }
         if (e.target.closest('[data-psave]')) {
           const inp = box.querySelector('#pf-name'), err = box.querySelector('#pf-err');
+          const pinInp = box.querySelector('#pf-pin'), clrPin = box.querySelector('#pf-clear-pin'), cleanChk = box.querySelector('#pf-clean');
           const name = inp ? inp.value.trim() : '';
+          const pinVal = pinInp ? pinInp.value.trim() : '';
+          const opts = { clean_mode: !!(cleanChk && cleanChk.checked) };
+          if (clrPin && clrPin.checked) opts.pin = '';
+          else if (pinVal) opts.pin = pinVal;
           if (!name) { if (err) err.textContent = 'Enter a name for this profile.'; return; }
           try {
             if (editPid !== null) {
-              await Profiles.rename(editPid, name, pickColor);
+              await Profiles.rename(editPid, name, pickColor, opts);
               adding = false; editPid = null; renderMe(); refreshAll(); toast('Profile updated'); draw();
             } else {
-              const prof = await Profiles.create(name, pickColor);
+              const prof = await Profiles.create(name, pickColor, opts);
               await Profiles.switchTo(prof.id);
               renderMe(); refreshAll();
               done(prof);
@@ -3387,6 +3401,12 @@ function profilesModal() {
         if (tile) {
           const pid = tile.dataset.psel;
           if (pid === Profiles.activeId) { done(null); return; }
+          const targetProf = (U.token ? Profiles.list : Profiles.refreshLocalList()).find(x => x.id === pid);
+          if (targetProf && targetProf.has_pin) {
+            const entered = await promptDlg({ title: `Enter PIN for ${targetProf.name}`, label: '4–6 digit profile PIN', placeholder: '••••', ok: 'Unlock' });
+            if (!entered) return;
+            try { await Profiles.verifyPin(pid, entered); } catch (ex) { toast(ex.message || 'Incorrect PIN'); return; }
+          }
           const res = await Profiles.switchTo(pid);
           renderMe(); refreshAll(); go('home', {}, { replace: true, force: true });
           done(res.profile);
@@ -3553,6 +3573,66 @@ function tasteModal(opts = {}) {
           go('home', {}, { replace: true, force: true });
           toast('Your Home feed has been personalized!');
         }
+      });
+    },
+  });
+}
+
+async function importPlaylistUrlDlg() {
+  if (!U.token) { toast('Log in first to import and sync playlist links'); return; }
+  modal({
+    title: 'Import / sync from playlist link', ok: null, cancel: 'Close',
+    body: `<p class="muted" style="margin:0 0 12px;font-size:13.5px">Paste a public M3U8, CSV, XSPF, Deezer, Spotify, or YouTube playlist URL. Save it to keep re-syncing new songs anytime.</p>
+      <label class="lbl" for="ipu-url">Playlist URL</label>
+      <input class="field" id="ipu-url" type="url" placeholder="https://…">
+      <label class="lbl" for="ipu-name">Playlist name (optional)</label>
+      <input class="field" id="ipu-name" placeholder="Leave blank to use source title">
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="ipu-get"${Src.on() ? ' checked' : ''}> Auto-queue missing songs via external downloader on sync</label>
+      <div class="form-err" id="ipu-err"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="btn primary sm" data-ipu-go>Import &amp; save link</button></div>
+      <div id="ipu-list" style="margin-top:16px"></div>`,
+    init: (w, done) => {
+      const box = w.querySelector('#ipu-list'), err = w.querySelector('#ipu-err');
+      const loadSynced = async () => {
+        try {
+          const list = await PlIO.synced.list();
+          box.innerHTML = list.length ? `<div class="lbl" style="margin-top:0">Saved playlist links (${list.length})</div>` + list.map(s => `
+            <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)">
+              <div class="flex1" style="min-width:0"><b class="ell" style="display:block;font-size:13.5px">${esc(s.name)}</b><small class="muted">${s.found || 0}/${s.total || 0} in library</small></div>
+              <button type="button" class="btn ghost sm" data-ipu-sync="${esc(s.id)}">Sync now</button>
+              <button type="button" class="btn danger sm" data-ipu-del="${esc(s.id)}">Remove</button>
+            </div>`).join('') : '';
+        } catch (e) { /* ignore */ }
+      };
+      loadSynced();
+      w.addEventListener('click', async e => {
+        if (e.target.closest('[data-ipu-go]')) {
+          const url = w.querySelector('#ipu-url').value.trim(), name = w.querySelector('#ipu-name').value.trim(), autoGet = !!w.querySelector('#ipu-get').checked;
+          if (!url) { err.textContent = 'Paste a playlist link.'; return; }
+          err.textContent = '';
+          const btn = e.target.closest('[data-ipu-go]'); btn.disabled = true; btn.textContent = 'Importing…';
+          try {
+            const r = await PlIO.synced.add(url, name, autoGet);
+            toast(`Imported "${r.synced.name}" (${r.found} of ${r.total} songs in library)`);
+            await AX.api('/api/user/sync').then(() => refreshAll());
+            w.querySelector('#ipu-url').value = ''; w.querySelector('#ipu-name').value = '';
+            loadSynced();
+          } catch (ex) { err.textContent = ex.message; }
+          btn.disabled = false; btn.textContent = 'Import & save link';
+          return;
+        }
+        const sb = e.target.closest('[data-ipu-sync]');
+        if (sb) {
+          sb.disabled = true; sb.textContent = 'Syncing…';
+          try {
+            const r = await PlIO.synced.sync(sb.dataset.ipuSync);
+            toast(`Synced "${r.name}": ${r.found}/${r.total} matched${r.queued ? `, ${r.queued} queued to download` : ''}`);
+            refreshAll(); loadSynced();
+          } catch (ex) { toast(ex.message); sb.disabled = false; sb.textContent = 'Sync now'; }
+          return;
+        }
+        const db = e.target.closest('[data-ipu-del]');
+        if (db) { await PlIO.synced.remove(db.dataset.ipuDel); loadSynced(); toast('Removed synced link'); }
       });
     },
   });
