@@ -380,6 +380,7 @@ Axdio sends no telemetry, and the apps load nothing from other sites (fonts are 
 | MusicBrainz and the Cover Art Archive, iTunes, Deezer | Songs without a cover in their file or folder: the album's artist and name (or the song's, for songs without an album) are looked up after a scan and on **Find missing covers**; albums nothing was found for are asked again after a month (turn off under **Library → Find missing covers online**) |
 | Deezer | Artists without a picture in their folder: the artist's name, after a scan and on **Find missing covers**; artists nothing was found for are asked again after a month (the same setting turns it off) |
 | Deezer | A listener opens Release Radar: the names of up to 10 artists they follow, picked in their music taste or play most, each looked up at most every 12 hours (turn off under **Features → Release Radar**) |
+| Apple Podcasts directory (itunes.apple.com) and podcast hosts | A listener searches for a podcast by name (only what they type is sent), and the feeds, episodes and pictures of podcasts they open or follow, read by the server so listeners' addresses stay private (turn off under **Features → Podcasts**) |
 | Other Axdio servers | You share libraries with them (songs, artwork and the song list travel between the two servers) |
 | Discord | Someone signs in with Discord. The Discord status helper runs on the listener's computer and talks to your server and their Discord app |
 | ListenBrainz, Last.fm | A listener connected their account |

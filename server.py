@@ -2131,7 +2131,8 @@ def clean_pl_folders(raw):
 # or from before a restart, is told to fetch everything again ("reset").
 CHANGE_KINDS = {"liked_songs": "liked", "subsonic_starred": "liked", "playlists": "playlists", "smart_playlists": "smart",
                 "preferences": "prefs", "history": "history", "offline_tracks": "downloads", "book_progress": "books",
-                "display_name": "profile", "avatar": "profile"}
+                "display_name": "profile", "avatar": "profile",
+                "podcasts": "podcasts", "podcast_progress": "podcasts"}
 CHANGE_ALL = sorted(set(CHANGE_KINDS.values()) | {"collab", "friends"})
 CHANGES_WAIT = 25          # seconds a long poll waits before answering "nothing new"
 CHANGES_KEPT = 100         # entries kept per account
@@ -5896,6 +5897,8 @@ ADMIN_SCHEMA = [
          "help": "The seek bar in the player shows the shape of the song (its loud and quiet parts). Each song's outline is made once with ffmpeg in the background the first time it plays (a second or two of CPU at low priority) and kept, about 1 KB per song."},
         {"key": "feature_radio", "type": "bool", "label": "Internet radio", "default": True,
          "help": "Listeners can play internet radio stations in the player, with the song that's on when the station sends it. Admins add stations for everyone under Radio in the player. Streams go through this server, so http stations play on an HTTPS server and listeners' addresses stay private (each listener uses the station's bandwidth on your server's connection)."},
+        {"key": "feature_podcasts", "type": "bool", "label": "Podcasts", "default": True,
+         "help": "Listeners can follow podcasts, found by name in Apple's podcast directory (iTunes Search, only what they type is sent) or added with the feed's address, and play the episodes, picking up where they stopped on any device. This server reads the feeds (each about once an hour while someone looks at it) and passes the episodes and their pictures through, so listeners' addresses stay private; each episode uses the podcast's bandwidth on your server's connection."},
         {"key": "radio_user_stations", "type": "bool", "label": "Listeners can add their own stations", "default": True,
          "help": "Each listener's own stations are only theirs. They can only point at stations on the internet, not at addresses on your own network; stations admins add can."},
         {"key": "feature_books", "type": "bool", "label": "Audiobooks", "default": True,
@@ -6608,7 +6611,8 @@ def get_public_settings():
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social", "folders")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
                            rewind=rewind_on(), stats=stats_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
-                           ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on(), radar=bool(c.get("feature_radar", True)))
+                           ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on(), radar=bool(c.get("feature_radar", True)),
+                           podcasts=podcasts_on())
     if chat_on():
         out["chat_media"] = {k: bool(c.get(key, True)) for k, key in MEDIA_KINDS.items()}
         out["chat_media"].update(max=media_max(), chunk=CHAT_CHUNK)
@@ -6728,6 +6732,8 @@ def admin_v2_gates():
         return jsonify({"error": "The waveform seek bar is turned off on this server.", "disabled": True, "off": True}), 403
     if p.startswith("/api/books") and not c.get("feature_books", True):
         return jsonify({"error": "Audiobooks are turned off on this server.", "disabled": True}), 403
+    if p.startswith("/api/podcasts") and not c.get("feature_podcasts", True):
+        return jsonify({"error": "Podcasts are turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/radio") and not c.get("feature_radio", True):
         return jsonify({"error": "Internet radio is turned off on this server.", "disabled": True}), 403
     if p.startswith("/api/party") and not c.get("feature_party", True):
@@ -19401,8 +19407,9 @@ class RadioConn:
             try: x.close()
             except Exception: pass
 
-def _radio_open(url, allow_private, timeout=8):
-    """One request to a station (no redirects or playlists followed): a RadioConn, a redirect target, or RadioError."""
+def _radio_open(url, allow_private, timeout=8, extra=None):
+    """One request to a station (no redirects or playlists followed): a RadioConn, a redirect target, or RadioError.
+    extra: more request header lines (podcasts send Range); then a partial answer (206) is fine too."""
     p = urllib.parse.urlsplit(url)
     tls = p.scheme == "https"
     port = p.port or (443 if tls else 80)
@@ -19428,7 +19435,7 @@ def _radio_open(url, allow_private, timeout=8):
         if p.query: path += "?" + urllib.parse.quote(p.query, safe="/%:@!$&'()*+,;=-._~?")
         host = f"[{p.hostname}]" if ":" in p.hostname else p.hostname
         if p.port: host += f":{p.port}"
-        lines = [f"GET {path} HTTP/1.0", f"Host: {host}", f"User-Agent: Axdio/{AXDIO_VERSION}", "Accept: */*", "Icy-MetaData: 1", "Connection: close"]
+        lines = [f"GET {path} HTTP/1.0", f"Host: {host}", f"User-Agent: Axdio/{AXDIO_VERSION}", "Accept: */*"] + (list(extra) if extra is not None else ["Icy-MetaData: 1"]) + ["Connection: close"]
         if p.username:
             cred = urllib.parse.unquote(p.username) + ":" + urllib.parse.unquote(p.password or "")
             lines.append("Authorization: Basic " + base64.b64encode(cred.encode()).decode())
@@ -19446,11 +19453,12 @@ def _radio_open(url, allow_private, timeout=8):
         if code in (301, 302, 303, 307, 308) and headers.get("location"):
             f.close(); sock.close()
             return urllib.parse.urljoin(url, headers["location"])
-        if code != 200:
+        if code != 200 and not (code == 206 and extra is not None):
             f.close(); sock.close()
             raise RadioError({401: "The station wants a password.", 403: "The station refused to play here.",
                               404: "There's no stream at that address."}.get(code, f"The station answered with an error ({code})."))
-        return RadioConn(sock, f, headers, url)
+        conn = RadioConn(sock, f, headers, url); conn.status = code
+        return conn
     except (OSError, ssl.SSLError, UnicodeError) as ex:
         try: sock.close()
         except Exception: pass
@@ -19673,6 +19681,411 @@ def radio_now_api(sid):
 
 
 
+# --- PODCASTS ---
+# Each listener can follow podcasts: found by name through the iTunes podcast directory or added with their feed's
+# address. Feeds are read by this server (RSS with enclosures, the usual podcast kind), kept for an hour and shared by
+# everyone who follows the same one (a podcast's id is a hash of its feed address). Episodes, like radio, play through
+# this server (/api/podcasts/<id>/<episode>/stream, seeking passed on with Range), so listeners' addresses stay private
+# and http feeds play on an HTTPS server; artwork comes through it too (signed addresses, so it's no open proxy). Where
+# each listener is in each episode is kept like audiobook places (podcast_progress: "@pod:<id>/<episode>" → position),
+# so it carries over between their devices; "done" is played.
+PODCASTS_MAX = 200
+POD_FEED_MAX = 10 << 20              # the biggest feed read
+POD_EPISODES_MAX = 600               # newest episodes kept of a feed
+POD_FEED_TTL = 3600
+POD_IMG_MAX = 3 << 20
+POD_STREAMS_EACH = 4
+POD_ID_RE = re.compile(r"^p[0-9a-f]{12}$")
+POD_EP_RE = re.compile(r"^[0-9a-f]{16}$")
+POD_REL_RE = re.compile(r"^@pod:(p[0-9a-f]{12})/([0-9a-f]{16})$")
+_pod_lock = threading.Lock()
+_pod_mem = {}                        # podcast id -> feed as read (also kept in the kv store)
+_pod_fetching = {}                   # podcast id -> lock, so one feed is read once at a time
+_pod_by = Counter()                  # listener -> episode relays open now
+_pod_checks = {}                     # listener -> times of recent searches and feed reads
+_pod_imgs = collections.OrderedDict()  # image address -> (type, bytes), the last few shown
+POD_NS = {"http://www.itunes.com/dtds/podcast-1.0.dtd": "itunes", "http://purl.org/rss/1.0/modules/content/": "content",
+          "http://search.yahoo.com/mrss/": "media", "http://www.w3.org/2005/Atom": "atom",
+          "https://podcastindex.org/namespace/1.0": "podcast"}
+
+class PodcastError(Exception):
+    """Why a podcast can't be added or played, in words for the listener."""
+
+def podcasts_on(): return bool(cfg().get("feature_podcasts", True))
+
+def pod_id(feed): return "p" + hashlib.sha1(feed.encode()).hexdigest()[:12]
+
+def _pod_who(u): return u or "ip:" + client_ip()
+
+def _pod_rate(who, n=40):
+    with _pod_lock:
+        t = [x for x in _pod_checks.get(who, []) if x > time.time() - 600]
+        if len(t) >= n: raise PodcastError("That's a lot of podcasts at once. Try again in a few minutes.")
+        _pod_checks[who] = t + [time.time()]
+
+def pod_img(url):
+    """The address the apps load a podcast's picture from (through this server), or ""."""
+    if not url or not re.match(r"https?://", url) or len(url) > 1000: return ""
+    sig = hmac.new(str(app.secret_key).encode(), b"pod-img:" + url.encode(), hashlib.sha256).hexdigest()[:20]
+    return "/api/podcasts/image?u=" + urllib.parse.quote(url, safe="") + "&s=" + sig
+
+def _pod_text(v, n=300):
+    v = _html.unescape(re.sub(r"<[^>]+>", " ", str(v or "")))
+    return re.sub(r"\s+", " ", v).strip()[:n]
+
+def _pod_notes(v, n=4000):
+    """Show notes as plain text with their paragraphs."""
+    v = re.sub(r"(?i)<br\s*/?>|</li>", "\n", str(v or ""))
+    v = re.sub(r"(?i)</p>|</h\d>", "\n\n", v)
+    v = _html.unescape(re.sub(r"<[^>]+>", "", v))
+    v = re.sub(r"[ \t\r\f\v]+", " ", v)
+    return re.sub(r"\n\s*\n+", "\n\n", v).strip()[:n]
+
+def _pod_duration(v):
+    v = str(v or "").strip()
+    if not v: return 0
+    try:
+        if ":" not in v: return max(0, int(float(v)))
+        parts = [float(x) for x in v.split(":")][-3:]
+        return max(0, int(sum(x * 60 ** i for i, x in enumerate(reversed(parts)))))
+    except ValueError: return 0
+
+def _pod_date(v):
+    v = str(v or "").strip()
+    if not v: return 0
+    try:
+        import email.utils
+        d = email.utils.parsedate_to_datetime(v)
+        return int(d.timestamp())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        try: return int(datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp())
+        except ValueError: return 0
+
+def pod_parse(data, url):
+    """A podcast feed (RSS) as {"title", "author", "image", "about", "link", "episodes": [...]}; PodcastError when
+    it isn't one. Episodes come newest first; only ones with sound in them."""
+    if not data: raise PodcastError("The feed was empty.")
+    head = data[:4096].lower()
+    if b"<!entity" in data[:65536].lower(): raise PodcastError("That feed can't be read.")
+    if b"<rss" not in head and b"<rss" not in data[:65536].lower():
+        if b"<html" in head or b"<!doctype html" in head:
+            raise PodcastError("That address is a web page, not a podcast feed. Look for the podcast's RSS feed link, or search for it by name.")
+        raise PodcastError("That doesn't look like a podcast feed (RSS).")
+    try: root = ET.fromstring(data)
+    except ET.ParseError: raise PodcastError("That feed is broken (it isn't valid XML).")
+    for el in root.iter():
+        if isinstance(el.tag, str) and el.tag.startswith("{"):
+            ns, _, local = el.tag[1:].partition("}")
+            el.tag = (POD_NS[ns] + ":" + local) if ns in POD_NS else local
+    ch = root.find("channel")
+    if ch is None: raise PodcastError("That doesn't look like a podcast feed (RSS).")
+    def txt(el, *names):
+        for n in names:
+            x = el.find(n)
+            if x is not None and (x.text or "").strip(): return x.text.strip()
+        return ""
+    def image(el):
+        x = el.find("itunes:image")
+        if x is not None and x.get("href"): return x.get("href").strip()
+        x = el.find("image/url")
+        if x is not None and (x.text or "").strip(): return x.text.strip()
+        return ""
+    pod = {"title": _pod_text(txt(ch, "title"), 200) or urllib.parse.urlsplit(url).hostname or "Podcast",
+           "author": _pod_text(txt(ch, "itunes:author", "author", "managingEditor"), 120),
+           "about": _pod_notes(txt(ch, "itunes:summary", "description", "itunes:subtitle"), 2000),
+           "image": image(ch), "link": txt(ch, "link") if re.match(r"https?://", txt(ch, "link")) else ""}
+    eps, seen = [], set()
+    for it in ch.findall("item"):
+        enc = it.find("enclosure")
+        media = enc.get("url") if enc is not None else ""
+        kind = (enc.get("type") or "").lower() if enc is not None else ""
+        if not media:
+            m = it.find("media:content")
+            if m is not None: media, kind = m.get("url") or "", (m.get("type") or "").lower()
+        media = (media or "").strip()
+        if not re.match(r"https?://", media) or len(media) > 2000: continue
+        if kind.startswith("video/") or (not kind.startswith("audio/") and re.search(r"\.(mp4|m4v|mov|webm|mkv)(\?|$)", media, re.I)): continue
+        guid = txt(it, "guid") or media
+        eid = hashlib.sha1(guid.encode()).hexdigest()[:16]
+        if eid in seen: continue
+        seen.add(eid)
+        try: size = int((enc.get("length") if enc is not None else 0) or 0)
+        except ValueError: size = 0
+        ep = {"id": eid, "title": _pod_text(txt(it, "title", "itunes:title"), 300) or "Episode",
+              "date": _pod_date(txt(it, "pubDate", "dc:date", "atom:published")), "dur": _pod_duration(txt(it, "itunes:duration")),
+              "url": media, "type": kind if kind.startswith("audio/") else "", "size": max(0, size),
+              "notes": _pod_notes(txt(it, "content:encoded", "description", "itunes:summary", "itunes:subtitle"))}
+        img = image(it)
+        if img and img != pod["image"]: ep["image"] = img
+        n, s = txt(it, "itunes:episode"), txt(it, "itunes:season")
+        if n.isdigit(): ep["no"] = int(n)
+        if s.isdigit(): ep["season"] = int(s)
+        eps.append(ep)
+    if not eps and ch.find("item") is None: raise PodcastError("That feed has no episodes.")
+    eps.sort(key=lambda e: -e["date"])
+    pod["episodes"] = eps[:POD_EPISODES_MAX]
+    return pod
+
+def pod_fetch_url(url, allow_private, limit=POD_FEED_MAX):
+    """The bytes at an address (redirects followed), read through the same careful connection as radio."""
+    for _ in range(8):
+        try: r = _radio_open(url, allow_private, timeout=12, extra=["Accept-Encoding: identity"])
+        except RadioError as ex: raise PodcastError(str(ex).replace("station's server", "podcast's server").replace("the station", "the podcast").replace("station", "podcast"))
+        if isinstance(r, str):
+            url = _radio_url(r, "feed address"); continue
+        try:
+            data = r.body.read(limit + 1)
+            if len(data) > limit: raise PodcastError("That feed is too big.")
+            return data, url, r.headers
+        finally: r.close()
+    raise PodcastError("The address sends Axdio round in circles (too many redirects).")
+
+def pod_store(pid, feed):
+    with _pod_lock: _pod_mem[pid] = feed
+    _kv_set("podcast:" + pid, json.dumps(feed))
+
+def pod_cached(pid):
+    with _pod_lock: f = _pod_mem.get(pid)
+    if f is None:
+        try: f = json.loads(_kv_get("podcast:" + pid) or "null")
+        except ValueError: f = None
+        if f:
+            with _pod_lock: _pod_mem[pid] = f
+    return f
+
+def pod_feed(url, allow_private=False, fresh=False):
+    """A podcast's feed, read now or (within the hour) as read before. Raises PodcastError when it can't be read and
+    there's no earlier copy; an earlier copy is given with "stale" when reading it again fails."""
+    pid = pod_id(url)
+    old = pod_cached(pid)
+    if old and not fresh and time.time() - old.get("fetched", 0) < POD_FEED_TTL: return old
+    with _pod_lock: lk = _pod_fetching.setdefault(pid, threading.Lock())
+    with lk:
+        old = pod_cached(pid)
+        if old and not fresh and time.time() - old.get("fetched", 0) < POD_FEED_TTL: return old
+        try:
+            data, _, _ = pod_fetch_url(url, allow_private)
+            feed = pod_parse(data, url)
+        except PodcastError:
+            if old: return dict(old, stale=True)
+            raise
+        feed.update(id=pid, feed=url, fetched=int(time.time()))
+        pod_store(pid, feed)
+        return feed
+
+def pod_subs(u):
+    if not u: return []
+    with users_lock: return [dict(p) for p in (users_data.get(u) or {}).get("podcasts") or [] if isinstance(p, dict)]
+
+def pod_progress(u):
+    with users_lock: return dict((users_data.get(u) or {}).get("podcast_progress") or {})
+
+def pod_episode_view(pid, e):
+    out = {k: e[k] for k in ("id", "title", "date", "dur", "notes", "no", "season") if k in e}
+    out["rel"] = f"@pod:{pid}/{e['id']}"
+    if e.get("image"): out["image"] = pod_img(e["image"])
+    if e.get("size"): out["size"] = e["size"]
+    return out
+
+def pod_view(feed, sub=None, episodes=False):
+    pid = feed.get("id") or pod_id(feed["feed"])
+    eps = feed.get("episodes") or []
+    out = {"id": pid, "title": (sub or {}).get("title") or feed.get("title") or "", "author": feed.get("author") or "",
+           "image": pod_img(feed.get("image")), "about": feed.get("about") or "", "link": feed.get("link") or "",
+           "latest": eps[0]["date"] if eps else 0, "count": len(eps), "subscribed": bool(sub), "fetched": feed.get("fetched", 0)}
+    if sub: out.update(feed=feed.get("feed"), added=sub.get("added", 0))
+    if feed.get("stale"): out["stale"] = True
+    if episodes: out["episodes"] = [pod_episode_view(pid, e) for e in eps]
+    return out
+
+def pod_find_episode(pid, eid):
+    feed = pod_cached(pid)
+    if not feed: return None, None
+    return feed, next((e for e in feed.get("episodes") or [] if e.get("id") == eid), None)
+
+def pod_search(term):
+    """Podcasts by name from the iTunes podcast directory: [{"feed", "title", "author", "image"}]."""
+    d = http_json("https://itunes.apple.com/search?media=podcast&entity=podcast&limit=25&term=" + urllib.parse.quote(term[:100]), host_gap=3.2) or {}
+    out, seen = [], set()
+    for r in d.get("results") or []:
+        feed = str(r.get("feedUrl") or "").strip()
+        if not re.match(r"https?://", feed) or feed in seen: continue
+        seen.add(feed)
+        out.append({"id": pod_id(feed), "feed": feed, "title": _pod_text(r.get("collectionName") or r.get("trackName"), 200),
+                    "author": _pod_text(r.get("artistName"), 120), "image": pod_img(r.get("artworkUrl600") or r.get("artworkUrl100") or ""),
+                    "genre": _pod_text(r.get("primaryGenreName"), 60), "count": int(r.get("trackCount") or 0)})
+    return out
+
+def _pod_err(ex, code=400): return jsonify({"error": str(ex)}), code
+
+def _pod_admin(u): return bool(u and (users_data.get(u) or {}).get("is_admin"))
+
+@app.route("/api/podcasts", methods=["GET", "POST"])
+def podcasts_api():
+    u = get_current_user()
+    if request.method == "GET":
+        out = []
+        for sub in pod_subs(u):
+            feed = pod_cached(sub["id"]) or {"id": sub["id"], "feed": sub["feed"], "title": sub.get("title"), "image": sub.get("image"), "episodes": []}
+            out.append(pod_view(feed, sub))
+        out.sort(key=lambda p: -(p["latest"] or 0))
+        return jsonify({"podcasts": out, "progress": pod_progress(u) if u else {}, "signed_in": bool(u)}), 200, {"Cache-Control": "no-store"}
+    if not u: return _pod_err("Sign in to follow podcasts.", 401)
+    d = request.get_json(silent=True) or {}
+    try:
+        url = _radio_url(d.get("feed"), "feed address")
+        if not url: raise PodcastError("Add the podcast's feed address.")
+        _pod_rate(_pod_who(u))
+        feed = pod_feed(url, _pod_admin(u))
+    except (PodcastError, RadioError) as ex: return _pod_err(ex)
+    pid = pod_id(url)
+    sub = {"id": pid, "feed": url, "title": feed.get("title") or "", "image": feed.get("image") or "", "added": int(time.time())}
+    with users_lock:
+        mine = users_data[u].setdefault("podcasts", [])
+        have = next((p for p in mine if p.get("id") == pid), None)
+        if have: sub = have
+        else:
+            if len(mine) >= PODCASTS_MAX: return _pod_err(f"You can follow up to {PODCASTS_MAX} podcasts.")
+            mine.append(sub); save_users(u)
+    return jsonify(pod_view(feed, sub, episodes=True))
+
+@app.route("/api/podcasts/search")
+def podcasts_search_api():
+    u = get_current_user()
+    q = str(request.args.get("q") or "").strip()
+    if not q: return jsonify({"results": []})
+    try:
+        _pod_rate(_pod_who(u))
+        if re.match(r"https?://", q):
+            # A feed's address: that podcast (read now), to look at before following it.
+            feed = pod_feed(_radio_url(q, "feed address"), _pod_admin(u))
+            res = [{"id": feed["id"], "feed": feed["feed"], "title": feed.get("title") or "", "author": feed.get("author") or "",
+                    "image": pod_img(feed.get("image")), "count": len(feed.get("episodes") or [])}]
+        else: res = pod_search(q)
+    except (PodcastError, RadioError) as ex: return _pod_err(ex)
+    subs = {p["id"] for p in pod_subs(u)}
+    for r in res: r["subscribed"] = r["id"] in subs
+    return jsonify({"results": res})
+
+@app.route("/api/podcasts/progress", methods=["POST"])
+def podcasts_progress_api():
+    u = get_current_user()
+    if not u: return jsonify({"error": "Sign in to keep your place in podcasts on every device.", "login_required": True}), 401
+    d = request.get_json(silent=True) or {}
+    items = d.get("items") if isinstance(d.get("items"), list) else [d]
+    out = {}
+    for it in items[:50]:
+        if not isinstance(it, dict) or not POD_REL_RE.match(str(it.get("rel") or "")): continue
+        rel = it["rel"]
+        try:
+            pos = None if it.get("pos") is None else float(it["pos"])
+            dur = None if it.get("dur") is None else float(it["dur"])
+        except (TypeError, ValueError): return _pod_err("That position doesn't look right.")
+        if (pos is not None and pos != pos) or (dur is not None and dur != dur): return _pod_err("That position doesn't look right.")
+        out[rel] = book_set(u, rel, pos, dur, it.get("done") if isinstance(it.get("done"), bool) else None,
+                            clear=bool(it.get("clear")), field="podcast_progress")
+    if not out and items: return _pod_err("That isn't a podcast episode.")
+    return jsonify({"ok": True, "progress": out})
+
+@app.route("/api/podcasts/image")
+def podcasts_image_api():
+    url, sig = str(request.args.get("u") or ""), str(request.args.get("s") or "")
+    want = pod_img(url)
+    if not want or not hmac.compare_digest(want.rsplit("&s=", 1)[-1], sig): abort(404)
+    with _pod_lock:
+        hit = _pod_imgs.get(url)
+        if hit: _pod_imgs.move_to_end(url)
+    if not hit:
+        try: data, _, _ = pod_fetch_url(url, False, POD_IMG_MAX)
+        except (PodcastError, RadioError): abort(404)
+        kind = _sniff_image(data)[0] if data else None
+        if not kind: abort(404)
+        hit = (kind, data)
+        with _pod_lock:
+            _pod_imgs[url] = hit
+            while len(_pod_imgs) > 64: _pod_imgs.popitem(last=False)
+    kind = hit[0] if "/" in hit[0] else "image/" + hit[0]
+    return Response(hit[1], mimetype=kind, headers={"Cache-Control": "public, max-age=604800"})
+
+@app.route("/api/podcasts/<pid>", methods=["GET", "DELETE", "POST"])
+def podcast_api(pid):
+    u = get_current_user()
+    if not POD_ID_RE.match(pid or ""): return _pod_err("That podcast isn't here.", 404)
+    sub = next((p for p in pod_subs(u) if p["id"] == pid), None)
+    if request.method == "DELETE":
+        if not u: return _pod_err("Sign in to follow podcasts.", 401)
+        with users_lock:
+            users_data[u]["podcasts"] = [p for p in users_data[u].get("podcasts") or [] if p.get("id") != pid]
+            prog = users_data[u].get("podcast_progress") or {}
+            for k in [k for k in prog if k.startswith(f"@pod:{pid}/")]: prog.pop(k, None)
+            save_users(u)
+        return jsonify({"deleted": True, "id": pid})
+    if request.method == "POST":
+        # Mark every episode played (or none: "played": false).
+        if not u or not sub: return _pod_err("Follow the podcast first.", 400)
+        feed = pod_cached(pid) or {}
+        played = (request.get_json(silent=True) or {}).get("played", True) is not False
+        for e in (feed.get("episodes") or [])[:BOOK_PROGRESS_MAX // 2]:
+            rel = f"@pod:{pid}/{e['id']}"
+            if played: book_set(u, rel, e.get("dur") or 0, e.get("dur") or None, True, field="podcast_progress")
+            else: book_set(u, rel, clear=True, field="podcast_progress")
+        return jsonify({"ok": True, "progress": pod_progress(u)})
+    # Followed podcasts are read again after an hour (or now with ?fresh=1); others only when someone read them in
+    # the last hour (from a search), so this can't be used to fetch any address.
+    try:
+        if sub:
+            if request.args.get("fresh"): _pod_rate(_pod_who(u))
+            feed = pod_feed(sub["feed"], _pod_admin(u), fresh=bool(request.args.get("fresh")))
+        else:
+            feed = pod_cached(pid)
+            if not feed: return _pod_err("That podcast isn't here. Search for it again.", 404)
+    except PodcastError as ex: return _pod_err(ex, 502)
+    return jsonify(pod_view(feed, sub, episodes=True)), 200, {"Cache-Control": "no-store"}
+
+@app.route("/api/podcasts/<pid>/<eid>/stream")
+def podcast_stream_api(pid, eid):
+    u = get_current_user()
+    if not POD_ID_RE.match(pid or "") or not POD_EP_RE.match(eid or ""): abort(404)
+    feed, ep = pod_find_episode(pid, eid)
+    if not ep: return _pod_err("That episode isn't here anymore.", 404)
+    who = _pod_who(u)
+    with _pod_lock:
+        if _pod_by[who] >= POD_STREAMS_EACH: return _pod_err("You're already playing podcasts on several devices.", 429)
+        _pod_by[who] += 1
+    def release():
+        with _pod_lock:
+            _pod_by[who] -= 1
+            if _pod_by[who] <= 0: del _pod_by[who]
+    rng = request.headers.get("Range", "")
+    extra = ["Accept-Encoding: identity"] + ([f"Range: {rng}"] if re.match(r"^bytes=\d*-\d*$", rng) else [])
+    url, conn = ep["url"], None
+    try:
+        for _ in range(10):        # podcast hosts often go through a few counting services first
+            r = _radio_open(url, _pod_admin(u), timeout=12, extra=extra)
+            if isinstance(r, str): url = _radio_url(r); continue
+            conn = r; break
+    except RadioError as ex:
+        release(); return _pod_err(str(ex).replace("station", "podcast"), 502)
+    if not conn:
+        release(); return _pod_err("The episode's address sends Axdio round in circles.", 502)
+    def relay():
+        try:
+            while True:
+                chunk = conn.body.read1(65536)
+                if not chunk: break
+                yield chunk
+        except (OSError, ssl.SSLError): pass
+        finally:
+            conn.close(); release()
+    h = conn.headers
+    ct = h.get("content-type", "").split(";")[0].strip().lower()
+    if not ct.startswith("audio/"): ct = ep.get("type") or "audio/mpeg"
+    headers = {"Cache-Control": "no-store", "Accept-Ranges": "bytes"}
+    for k in ("content-length", "content-range"):
+        if h.get(k) and re.match(r"^[\d\-/ *a-z]+$", h[k]): headers[k.title()] = h[k]
+    return Response(relay(), status=conn.status, mimetype=ct, direct_passthrough=True, headers=headers)
+
+
 # --- AUDIOBOOKS ---
 # Songs in an audiobook folder or with an audiobook genre (Features → Audiobooks), and every .m4b file, are books. The
 # library index marks them ("book": true) and the players treat them differently: they play in order, never crossfade,
@@ -19827,12 +20240,13 @@ def book_chapters(rel):
 def book_progress(u):
     with users_lock: return dict((users_data.get(u) or {}).get("book_progress") or {})
 
-def book_set(u, rel, pos=None, dur=None, done=None, clear=False):
-    """Where a listener is in a book's file (pos in seconds); done when they reached its end. Returns the entry."""
+def book_set(u, rel, pos=None, dur=None, done=None, clear=False, field="book_progress"):
+    """Where a listener is in a book's file (pos in seconds); done when they reached its end. Returns the entry.
+    Podcast episodes keep theirs the same way, in field "podcast_progress"."""
     with users_lock:
         rec = users_data.get(u)
         if rec is None: return None
-        prog = rec.setdefault("book_progress", {})
+        prog = rec.setdefault(field, {})
         if clear:
             prog.pop(rel, None); save_users(u); return None
         old = prog.get(rel) or {}

@@ -7025,3 +7025,140 @@ class TestNewFeaturesSuite(Base):
             self.assertEqual(sy.get_json()["found"], 1)
             dl = self.c.delete(f"/api/playlists/synced/{sid}", headers=hh)
             self.assertEqual(dl.status_code, 200)
+
+
+class FakePodcastHost:
+    """A podcast on 127.0.0.1: an RSS feed (through a redirect), episodes that answer Range, and a web page."""
+    FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel><title>Fake Talk</title><itunes:author>Ann Host</itunes:author><description>&lt;p&gt;Talk about &lt;b&gt;things&lt;/b&gt;.&lt;/p&gt;</description>
+<itunes:image href="http://127.0.0.1:{port}/art.png"/>
+<item><title>Old one</title><guid>ep-1</guid><pubDate>Mon, 01 Jan 2024 10:00:00 GMT</pubDate><itunes:duration>1:02:03</itunes:duration>
+<enclosure url="http://127.0.0.1:{port}/track/ep1.mp3" type="audio/mpeg" length="100"/></item>
+<item><title>New one</title><guid>ep-2</guid><pubDate>Tue, 02 Jan 2024 10:00:00 GMT</pubDate><itunes:duration>95</itunes:duration>
+<content:encoded>&lt;p&gt;First line&lt;/p&gt;&lt;p&gt;Second &amp;amp; last&lt;/p&gt;</content:encoded>
+<enclosure url="http://127.0.0.1:{port}/ep2.mp3" type="audio/mpeg" length="100"/></item>
+<item><title>A video</title><guid>ep-3</guid><enclosure url="http://127.0.0.1:{port}/v.mp4" type="video/mp4"/></item>
+<item><title>No sound</title><guid>ep-4</guid></item>
+</channel></rss>"""
+
+    def __init__(self):
+        import http.server
+        outer = self
+        self.audio = bytes(range(100))
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def send(self, code, ctype, body=b"", extra=()):
+                self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
+                for k, v in extra: self.send_header(k, v)
+                self.end_headers(); self.wfile.write(body)
+            def do_GET(self):
+                outer.seen.append((self.path, self.headers.get("Range")))
+                if self.path == "/feed": self.send(302, "text/html", extra=[("Location", "/feed.xml")])
+                elif self.path == "/feed.xml": self.send(200, "application/rss+xml", outer.FEED.replace("{port}", str(outer.port)).encode())
+                elif self.path == "/page": self.send(200, "text/html", b"<!doctype html><html><body>hi</body></html>")
+                elif self.path.startswith("/track/"): self.send(302, "text/html", extra=[("Location", "/ep1.mp3")])
+                elif self.path in ("/ep1.mp3", "/ep2.mp3"):
+                    m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+                    if m:
+                        a = int(m.group(1)); b = int(m.group(2) or 99)
+                        self.send(206, "audio/mpeg", outer.audio[a:b + 1], extra=[("Content-Range", f"bytes {a}-{b}/100"), ("Accept-Ranges", "bytes")])
+                    else: self.send(200, "audio/mpeg", outer.audio)
+                else: self.send(404, "text/plain")
+        self.seen = []
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+    def url(self, path): return f"http://127.0.0.1:{self.port}{path}"
+    def stop(self): self.srv.shutdown(); self.srv.server_close()
+
+
+class TestPodcasts(Social):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.host = FakePodcastHost()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.host.stop()
+
+    def setUp(self):
+        super().setUp()
+        self.ha = self.user("padmin")                     # the fake host is on 127.0.0.1: only admins may reach it
+        with server.users_lock: server.users_data["padmin"]["is_admin"] = True
+        self.hl = self.user("plistener")
+        with server._pod_lock: server._pod_mem.clear(); server._pod_checks.clear()
+
+    def test_parse_feed(self):
+        feed = server.pod_parse(FakePodcastHost.FEED.replace("{port}", "1").encode(), "http://x/feed")
+        self.assertEqual((feed["title"], feed["author"], feed["about"]), ("Fake Talk", "Ann Host", "Talk about things."))
+        self.assertEqual([e["title"] for e in feed["episodes"]], ["New one", "Old one"])   # newest first, video and silent left out
+        new, old = feed["episodes"]
+        self.assertEqual((new["dur"], old["dur"]), (95, 3723))
+        self.assertEqual(new["notes"], "First line\n\nSecond & last")
+        self.assertEqual(old["date"], 1704103200)
+        with self.assertRaises(server.PodcastError): server.pod_parse(b"<!doctype html><html></html>", "http://x")
+        with self.assertRaises(server.PodcastError): server.pod_parse(b'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaa">]><rss><channel/></rss>', "http://x")
+        with self.assertRaises(server.PodcastError): server.pod_parse(b"<rss><channel><item>", "http://x")
+
+    def test_follow_play_and_resume(self):
+        # Listeners can't make the server read addresses on its own network; admins can (that's where the fake host is).
+        self.assertEqual(self.c.post("/api/podcasts", json={"feed": self.host.url("/feed")}, headers=self.hl).status_code, 400)
+        page = self.c.post("/api/podcasts", json={"feed": self.host.url("/page")}, headers=self.ha)
+        self.assertEqual(page.status_code, 400)
+        self.assertIn("web page", page.get_json()["error"])
+        self.assertEqual(server.app.test_client().post("/api/podcasts", json={"feed": self.host.url("/feed")}).status_code, 401)
+        p = self.c.post("/api/podcasts", json={"feed": self.host.url("/feed")}, headers=self.ha).get_json()
+        self.assertTrue(p["subscribed"] and p["id"].startswith("p"))
+        self.assertEqual(p["title"], "Fake Talk")
+        self.assertTrue(p["image"].startswith("/api/podcasts/image?u="))
+        self.assertNotIn("127.0.0.1", json.dumps(p["episodes"]))           # episodes play through the server
+        new = p["episodes"][0]
+        self.assertEqual(new["rel"], f"@pod:{p['id']}/{new['id']}")
+        mine = self.c.get("/api/podcasts", headers=self.ha).get_json()
+        self.assertEqual([x["title"] for x in mine["podcasts"]], ["Fake Talk"])
+        self.assertEqual(self.c.get("/api/podcasts", headers=self.hl).get_json()["podcasts"], [])   # only theirs
+        # Playing: whole file, a range (seeking), and an episode behind a counting redirect.
+        r = self.c.get(f"/api/podcasts/{p['id']}/{new['id']}/stream", headers=self.ha)
+        self.assertEqual((r.status_code, r.mimetype, r.get_data()), (200, "audio/mpeg", self.host.audio))
+        r = self.c.get(f"/api/podcasts/{p['id']}/{new['id']}/stream", headers={**self.ha, "Range": "bytes=10-19"})
+        self.assertEqual((r.status_code, r.headers["Content-Range"], r.get_data()), (206, "bytes 10-19/100", self.host.audio[10:20]))
+        old = p["episodes"][1]
+        self.assertEqual(self.c.get(f"/api/podcasts/{p['id']}/{old['id']}/stream", headers=self.ha).get_data(), self.host.audio)
+        self.assertEqual(self.c.get(f"/api/podcasts/{p['id']}/0123456789abcdef/stream", headers=self.ha).status_code, 404)
+        # Where the listener is, and played.
+        self.assertEqual(self.c.post("/api/podcasts/progress", json={"items": [{"rel": "@pod:nope", "pos": 1}]}, headers=self.ha).status_code, 400)
+        self.c.post("/api/podcasts/progress", json={"items": [{"rel": new["rel"], "pos": 40, "dur": 95}]}, headers=self.ha)
+        prog = self.c.get("/api/podcasts", headers=self.ha).get_json()["progress"]
+        self.assertEqual((prog[new["rel"]]["pos"], prog[new["rel"]].get("done")), (40, None))
+        mk = self.c.post(f"/api/podcasts/{p['id']}", json={"played": True}, headers=self.ha)
+        self.assertEqual(mk.status_code, 200, mk.get_data())
+        prog = self.c.get("/api/podcasts", headers=self.ha).get_json()["progress"]
+        self.assertTrue(prog[new["rel"]]["done"] and prog[old["rel"]]["done"])
+        # Another listener can open a podcast someone just read (from a search), but not reach unknown ids.
+        self.assertEqual(self.c.get(f"/api/podcasts/{p['id']}", headers=self.hl).get_json()["subscribed"], False)
+        self.assertEqual(self.c.get("/api/podcasts/p000000000000", headers=self.hl).status_code, 404)
+        # Unfollowing forgets the places too.
+        self.c.delete(f"/api/podcasts/{p['id']}", headers=self.ha)
+        got = self.c.get("/api/podcasts", headers=self.ha).get_json()
+        self.assertEqual((got["podcasts"], got["progress"]), ([], {}))
+
+    def test_images_are_signed_and_search(self):
+        url = self.host.url("/art.png")
+        self.assertEqual(self.c.get("/api/podcasts/image", query_string={"u": url, "s": "0" * 20}).status_code, 404)
+        self.assertEqual(self.c.get(server.pod_img(url)).status_code, 404)    # on a private network: never fetched
+        with unittest.mock.patch.object(server, "http_json", return_value={"results": [
+                {"feedUrl": "https://example.com/a.xml", "collectionName": "A Show", "artistName": "Bea", "artworkUrl600": "https://img.example/a.jpg", "trackCount": 12},
+                {"collectionName": "No feed"}]}) as hj:
+            res = self.c.get("/api/podcasts/search?q=a show", headers=self.hl).get_json()["results"]
+        self.assertIn("media=podcast", hj.call_args[0][0])
+        self.assertEqual([(r["title"], r["author"], r["count"], r["subscribed"]) for r in res], [("A Show", "Bea", 12, False)])
+        self.assertTrue(res[0]["image"].startswith("/api/podcasts/image?u=https%3A%2F%2Fimg.example"))
+
+    def test_turned_off(self):
+        self.settings(feature_podcasts=False)
+        try:
+            self.assertEqual(self.c.get("/api/podcasts", headers=self.hl).status_code, 403)
+            self.assertFalse(self.c.get("/api/library/cache").get_json()["settings"]["features"]["podcasts"])
+        finally: self.settings(feature_podcasts=True)
