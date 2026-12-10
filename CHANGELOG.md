@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.49.1
+
+- **Fixed:** In the iOS Home Screen web app (such as iPhone 14 Pro Max), the bottom navigation bar is no longer clipped and the empty gap below it is gone — the app now fills the full screen edge to edge with all navigation icons and labels fully visible, including Now Playing and bottom sheets.
+
 ## 2.49.0
 
 - **Custom cookie server refresh interval.** Under **Cookie server settings** on the Downloader page, admins can now enter any custom automatic refresh interval in **minutes**, **hours**, or **days** (from 1 minute up to 365 days) instead of choosing only 1, 3, or 7 days. The status card updates its next-refresh countdown (including minutes) as soon as you save, and existing day-based settings carry over automatically.
