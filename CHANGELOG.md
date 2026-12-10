@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.52.0
 
 - **Save your queue as a playlist.** The Queue has a new **Save as playlist** button next to **Now playing**, on the computer and the phone. It takes the song that's playing and everything up next (your queue, then the rest of the album or playlist you're playing from) and saves it as a new playlist, named after today's date so you can find it, or adds it to one you already have. Radio stations and songs from music sources that aren't in your library are left out. The **Create** menu's **Playlist from queue** now saves the whole queue too (it used to stop after 100 songs).
 - **Rate your songs.** Give a song 1 to 5 stars under **Rate** in its menu on the computer (pick several songs to rate them all at once), in the **Rating** row of its menu on the phone, or with the stars under the title in Now Playing. Tap the same star again to take the rating off. Your ratings follow you to your other devices straight away, and nobody else sees them. **Liked Songs** can be sorted by **Highest rated**, and smart playlists have a new **Rating** rule ("Rating more than 3 stars", "Rating is Not rated") and a **Highest rated** order, plus a ready-made **Top rated** playlist to start from. Apps that use Axdio's Subsonic connection (Symfonium, DSub, Feishin and others) now show the same ratings and can set them too, so a song rated in one of them shows its stars in Axdio. Moving or renaming song files keeps their ratings, and their hidden state too. The Android app doesn't show ratings yet.
