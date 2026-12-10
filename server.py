@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.49.1"
+AXDIO_VERSION = "2.50.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -2206,6 +2206,153 @@ def set_liked(u, rels, times=None):
     u["liked_at"] = at
     return rels
 
+# Additional listening profiles (sub-profiles under one account so multiple people on the same device
+# get completely separate likes, playlists, play history, skips, and music taste).
+PROFILE_MAX = 10
+PROFILE_ID_RE = re.compile(r"^p_[0-9a-f]{8,16}$")
+PROFILE_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+PROFILE_COLORS = ("#1ed760", "#3b82f6", "#a855f7", "#f43f5e", "#f59e0b", "#14b8a6", "#ec4899", "#6366f1")
+
+def clean_taste(raw):
+    """Sanitize a music-taste questionnaire record: {genres, artists, done, skipped, updated}."""
+    if not isinstance(raw, dict): return {}
+    genres, seen_g = [], set()
+    for g in (raw.get("genres") or []):
+        if not isinstance(g, str): continue
+        s = re.sub(r"\s+", " ", g.strip())[:48]
+        k = s.lower()
+        if s and k not in seen_g:
+            seen_g.add(k); genres.append(s)
+            if len(genres) >= 30: break
+    artists, seen_a = [], set()
+    for a in (raw.get("artists") or []):
+        if isinstance(a, str): a = {"name": a}
+        if not isinstance(a, dict): continue
+        name = re.sub(r"\s+", " ", str(a.get("name") or "").strip())[:120]
+        k = name.lower()
+        if not name or k in seen_a: continue
+        seen_a.add(k)
+        item = {"name": name}
+        key = str(a.get("key") or "").strip()[:180]
+        if key: item["key"] = key
+        cover = str(a.get("cover") or "").strip()[:500]
+        if cover and (cover.startswith("/") or re.match(r"https?://", cover, re.I)): item["cover"] = cover
+        ext = str(a.get("ext") or "").strip()[:32]
+        if ext: item["ext"] = ext
+        artists.append(item)
+        if len(artists) >= 40: break
+    out = {
+        "genres": genres,
+        "artists": artists,
+        "done": bool(raw.get("done")) or bool(genres or artists),
+        "skipped": bool(raw.get("skipped")),
+        "updated": float(raw.get("updated") or time.time()),
+    }
+    return out
+
+def _req_profile_id():
+    if not has_request_context(): return ""
+    pid = (request.headers.get("X-Axdio-Profile") or request.args.get("profile") or "").strip()
+    return pid if PROFILE_ID_RE.fullmatch(pid) else ""
+
+def _profile_bucket(u, pid=None):
+    """Return (bucket_dict, active_pid) for an account: primary account dict when pid is empty/unknown."""
+    if pid is None: pid = _req_profile_id()
+    if pid and isinstance(u.get("profiles"), dict) and isinstance(u["profiles"].get(pid), dict):
+        return u["profiles"][pid], pid
+    return u, ""
+
+def _profiles_list(username, u):
+    prefs = u.get("preferences") or {}
+    out = [{
+        "id": "",
+        "name": u.get("display_name") or username.capitalize(),
+        "avatar": u.get("avatar", ""),
+        "color": prefs.get("theme_accent") or "#1ed760",
+        "is_primary": True,
+        "taste_done": bool((prefs.get("taste") or {}).get("done")),
+        "liked_count": len(u.get("liked_songs") or []),
+        "playlist_count": len(u.get("playlists") or {}),
+    }]
+    profs = u.get("profiles") if isinstance(u.get("profiles"), dict) else {}
+    for pid, p in sorted(profs.items(), key=lambda kv: float((kv[1] or {}).get("created") or 0)):
+        if not isinstance(p, dict): continue
+        pp = p.get("preferences") or {}
+        out.append({
+            "id": pid,
+            "name": p.get("name") or "Profile",
+            "avatar": "",
+            "color": p.get("color") or "#3b82f6",
+            "is_primary": False,
+            "taste_done": bool((pp.get("taste") or {}).get("done")),
+            "liked_count": len(p.get("liked_songs") or []),
+            "playlist_count": len(p.get("playlists") or {}),
+        })
+    return out
+
+@app.route("/api/user/profiles", methods=["GET", "POST"])
+def user_profiles_endpoint():
+    username = get_current_user()
+    if not username: return jsonify({"error": "Authentication required"}), 401
+    with users_lock:
+        u = users_data.get(username)
+        if not u: return jsonify({"error": "Account not found"}), 404
+        if request.method == "POST":
+            data = request.json or {}
+            name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())[:32]
+            if not name: return jsonify({"error": "Choose a name for the profile."}), 400
+            profs = u.setdefault("profiles", {})
+            if not isinstance(profs, dict): profs = u["profiles"] = {}
+            if len(profs) >= PROFILE_MAX:
+                return jsonify({"error": f"You can have at most {PROFILE_MAX} additional profiles."}), 400
+            color = str(data.get("color") or "").strip()
+            if not PROFILE_COLOR_RE.fullmatch(color):
+                color = PROFILE_COLORS[(len(profs) + 1) % len(PROFILE_COLORS)]
+            pid = "p_" + secrets.token_hex(6)
+            prefs = {"theme_accent": color}
+            if isinstance(data.get("taste"), dict): prefs["taste"] = clean_taste(data["taste"])
+            profs[pid] = {
+                "id": pid, "name": name, "color": color, "created": time.time(),
+                "liked_songs": [], "liked_at": {}, "playlists": {}, "offline_tracks": [],
+                "history": [], "skips": {}, "preferences": prefs,
+            }
+            save_users(username)
+            plist = _profiles_list(username, u)
+            created = next((x for x in plist if x["id"] == pid), None)
+            return jsonify({"success": True, "profile": created, "profiles": plist}), 201
+        _, pid = _profile_bucket(u)
+        return jsonify({"profiles": _profiles_list(username, u), "active_profile": pid})
+
+@app.route("/api/user/profiles/<pid>", methods=["PATCH", "DELETE"])
+def user_profile_item_endpoint(pid):
+    username = get_current_user()
+    if not username: return jsonify({"error": "Authentication required"}), 401
+    if not PROFILE_ID_RE.fullmatch(pid): return jsonify({"error": "Profile not found."}), 404
+    with users_lock:
+        u = users_data.get(username)
+        if not u: return jsonify({"error": "Account not found"}), 404
+        profs = u.get("profiles") if isinstance(u.get("profiles"), dict) else {}
+        if pid not in profs: return jsonify({"error": "Profile not found."}), 404
+        if request.method == "DELETE":
+            del profs[pid]
+            save_users(username)
+            return jsonify({"success": True, "profiles": _profiles_list(username, u)})
+        data = request.json or {}
+        p = profs[pid]
+        if "name" in data:
+            name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())[:32]
+            if not name: return jsonify({"error": "Choose a name for the profile."}), 400
+            p["name"] = name
+        if "color" in data:
+            color = str(data.get("color") or "").strip()
+            if PROFILE_COLOR_RE.fullmatch(color):
+                p["color"] = color
+                p.setdefault("preferences", {})["theme_accent"] = color
+        save_users(username)
+        plist = _profiles_list(username, u)
+        updated = next((x for x in plist if x["id"] == pid), None)
+        return jsonify({"success": True, "profile": updated, "profiles": plist})
+
 @app.route("/api/user/sync", methods=["GET", "POST"])
 def user_sync_data():
     username = get_current_user()
@@ -2213,22 +2360,27 @@ def user_sync_data():
         return jsonify({"authenticated": False, "liked_songs": [], "playlists": {}, "offline_tracks": [], "history": []})
     with users_lock:
         u = users_data.get(username, {})
+        bucket, pid = _profile_bucket(u)
         if request.method == "POST":
             data = request.json or {}
             for k in ["playlists", "offline_tracks"]:
-                if k in data: u[k] = data[k]
-            if "liked_songs" in data: set_liked(u, data["liked_songs"], data.get("liked_at"))
+                if k in data: bucket[k] = data[k]
+            if "liked_songs" in data: set_liked(bucket, data["liked_songs"], data.get("liked_at"))
             save_users(username)
-            return jsonify({"success": True})
+            return jsonify({"success": True, "active_profile": pid})
+        prefs = bucket.get("preferences") if isinstance(bucket.get("preferences"), dict) else {}
         return jsonify({
             "authenticated": True, "username": username,
-            "display_name": u.get("display_name", username.capitalize()),
-            "avatar": u.get("avatar", ""),
-            "preferences": u.get("preferences", {}),
-            "liked_songs": u.get("liked_songs", []), "liked_at": u.get("liked_at") or {},
-            "playlists": u.get("playlists", {}),
-            "offline_tracks": u.get("offline_tracks", []), "history": u.get("history", []),
-            "skips": u.get("skips") if isinstance(u.get("skips"), dict) else {},
+            "display_name": bucket.get("name", "Profile") if pid else u.get("display_name", username.capitalize()),
+            "avatar": "" if pid else u.get("avatar", ""),
+            "profile_color": bucket.get("color", "#3b82f6") if pid else (prefs.get("theme_accent") or "#1ed760"),
+            "active_profile": pid,
+            "profiles": _profiles_list(username, u),
+            "preferences": prefs,
+            "liked_songs": bucket.get("liked_songs", []), "liked_at": bucket.get("liked_at") or {},
+            "playlists": bucket.get("playlists", {}),
+            "offline_tracks": bucket.get("offline_tracks", []), "history": bucket.get("history", []),
+            "skips": bucket.get("skips") if isinstance(bucket.get("skips"), dict) else {},
             "discord": {k: (u.get("discord") or {}).get(k, "") for k in ("username", "name")} if u.get("discord") else None,
             "password_login": u.get("password_login", True) is not False, "presence": bool(u.get("presence")),
         })
@@ -2241,27 +2393,41 @@ def user_profile_endpoint():
 
     with users_lock:
         u = users_data.get(username, {})
+        bucket, pid = _profile_bucket(u)
         if request.method == "POST":
             data = request.json or {}
             if "display_name" in data:
-                u["display_name"] = str(data["display_name"]).strip()[:32]
-            if "avatar" in data:
+                dn = str(data["display_name"]).strip()[:32]
+                if pid:
+                    if dn: bucket["name"] = dn
+                else:
+                    u["display_name"] = dn
+            if not pid and "avatar" in data:
                 av = str(data["avatar"] or "").strip()
                 if av != u.get("avatar", ""):
                     if av and not re.match(r"https?://", av, re.I):
                         return jsonify({"error": "Upload a photo instead, or use an http(s) image link."}), 400
                     drop_avatar_file(u)
                     u["avatar"] = av[:500]
+            if pid and "color" in data and PROFILE_COLOR_RE.fullmatch(str(data["color"] or "").strip()):
+                bucket["color"] = str(data["color"]).strip()
             if "preferences" in data and isinstance(data["preferences"], dict):
                 prefs = dict(data["preferences"])
                 if "pl_folders" in prefs: prefs["pl_folders"] = clean_pl_folders(prefs["pl_folders"])
                 if "hidden" in prefs: prefs["hidden"] = clean_hidden(prefs["hidden"])
-                u.setdefault("preferences", {}).update(prefs)
+                if "taste" in prefs: prefs["taste"] = clean_taste(prefs["taste"])
+                bucket.setdefault("preferences", {}).update(prefs)
             save_users(username)
-            return jsonify({"success": True, "display_name": u.get("display_name"), "preferences": u.get("preferences")})
+            return jsonify({
+                "success": True,
+                "display_name": bucket.get("name") if pid else u.get("display_name"),
+                "preferences": bucket.get("preferences", {}),
+                "active_profile": pid,
+                "profiles": _profiles_list(username, u),
+            })
 
-        # Calculate top artists & listening metrics from user play history
-        history = u.get("history", [])
+        # Calculate top artists & listening metrics from active profile play history
+        history = bucket.get("history", [])
         artist_counts = Counter()
         total_plays = sum(h.get("count", 1) for h in history)
         
@@ -2276,14 +2442,17 @@ def user_profile_endpoint():
 
         return jsonify({
             "username": username,
-            "display_name": u.get("display_name", username.capitalize()),
-            "avatar": u.get("avatar", ""),
+            "display_name": bucket.get("name", "Profile") if pid else u.get("display_name", username.capitalize()),
+            "avatar": "" if pid else u.get("avatar", ""),
+            "profile_color": bucket.get("color", "#3b82f6") if pid else ((bucket.get("preferences") or {}).get("theme_accent") or "#1ed760"),
+            "active_profile": pid,
+            "profiles": _profiles_list(username, u),
             "created": u.get("created", "2026-01-01"),
-            "liked_count": len(u.get("liked_songs", [])),
-            "playlist_count": len(u.get("playlists", {})),
+            "liked_count": len(bucket.get("liked_songs", [])),
+            "playlist_count": len(bucket.get("playlists", {})),
             "total_plays": total_plays,
             "top_artists": top_artists,
-            "preferences": u.get("preferences", {})
+            "preferences": bucket.get("preferences", {})
         })
 
 # Profile photos: re-encoded by ffmpeg to a 512 px square JPEG (which also drops camera and location data)
@@ -2396,7 +2565,7 @@ def user_record_play():
     rel_path = (request.json or {}).get("rel_path")
     if not rel_path: return jsonify({"error": "No track specified"}), 400
     if is_source_path(rel_path): return jsonify({"success": True, "skipped": "not in the library yet"})
-    record_play_for(username, rel_path)
+    record_play_for(username, rel_path, _req_profile_id())
     return jsonify({"success": True})
 
 # Songs a listener skips early (the web player reports a skip in the first 30 seconds), counted per song so shuffle can
@@ -2413,18 +2582,20 @@ def user_record_skip():
     with users_lock:
         u = users_data.get(username)
         if u is None: return jsonify({"success": False})
-        skips = u.get("skips") if isinstance(u.get("skips"), dict) else {}
+        bucket, _ = _profile_bucket(u)
+        skips = bucket.get("skips") if isinstance(bucket.get("skips"), dict) else {}
         n = min(int(skips.pop(rel_path, 0) or 0) + 1, 99)
         skips[rel_path] = n
         while len(skips) > SKIPS_KEEP: skips.pop(next(iter(skips)))
-        u["skips"] = skips
+        bucket["skips"] = skips
         save_users(username)
     return jsonify({"success": True, "skips": n})
 
-def record_play_for(username, rel_path):
+def record_play_for(username, rel_path, pid=""):
     with users_lock:
         u = users_data.get(username, {})
-        history = u.setdefault("history", [])
+        bucket, active_pid = _profile_bucket(u, pid)
+        history = bucket.setdefault("history", [])
         for item in history:
             if item.get("rel_path") == rel_path:
                 item["count"] = item.get("count", 1) + 1
@@ -2432,13 +2603,13 @@ def record_play_for(username, rel_path):
                 break
         else:
             history.insert(0, {"rel_path": rel_path, "count": 1, "last_played": datetime.now().isoformat()})
-            u["history"] = history[:1000]
-        skips = u.get("skips")
+            bucket["history"] = history[:1000]
+        skips = bucket.get("skips")
         if isinstance(skips, dict) and rel_path in skips:
             if skips[rel_path] > 1: skips[rel_path] -= 1
             else: del skips[rel_path]
         save_users(username)
-    log_play(username, rel_path)
+    log_play(f"{username}:{active_pid}" if active_pid else username, rel_path)
 
 @app.route("/admin/setup", methods=["GET", "POST"])
 def admin_setup_page():
@@ -17574,17 +17745,21 @@ def api_discover():
     n = max(1, min(30, request.args.get("n", 12, type=int)))
     with users_lock:
         rec = users_data[u]
-        friends = [f for f in social_rec(rec)["friends"] if f in users_data and social_rec(users_data[f])["share_activity"]]
+        bucket, pid = _profile_bucket(rec)
+        friends = [f for f in social_rec(rec)["friends"] if f in users_data and social_rec(users_data[f])["share_activity"]] if not pid else []
         names = {f: user_card(f)["display_name"] for f in friends}
-        likes = [x for x in rec.get("liked_songs") or [] if isinstance(x, str)]
-        known = {h.get("rel_path") for h in rec.get("history") or []} | set(likes)
-        known |= set(clean_hidden((rec.get("preferences") or {}).get("hidden")))     # hidden songs never come up
+        likes = [x for x in bucket.get("liked_songs") or [] if isinstance(x, str)]
+        known = {h.get("rel_path") for h in bucket.get("history") or []} | set(likes)
+        prefs = bucket.get("preferences") or {}
+        known |= set(clean_hidden(prefs.get("hidden")))     # hidden songs never come up
+        taste = clean_taste(prefs.get("taste")) if isinstance(prefs.get("taste"), dict) else {}
+    play_key = f"{u}:{pid}" if pid else u
     every, lib = _discover_songs()
     fav = Counter()
     for r in likes:
         if r in every: fav[every[r][1]] += 3
     with _db_lock:
-        mine = db().execute("SELECT rel, SUM(n) FROM plays WHERE user = ? GROUP BY rel", (u,)).fetchall()
+        mine = db().execute("SELECT rel, SUM(n) FROM plays WHERE user = ? GROUP BY rel", (play_key,)).fetchall()
         hot = []
         if friends:
             marks = ",".join("?" * len(friends))
@@ -17595,10 +17770,12 @@ def api_discover():
         if r in every: fav[every[r][1]] += c
     fav.pop("Unknown Artist", None)
     loved = {a for a, _ in fav.most_common(25)}
+    taste_artists = {_norm(a.get("name")) for a in (taste.get("artists") or []) if a.get("name")}
+    taste_gterms = _taste_genre_terms(taste.get("genres") or [])
     by_friend = {}
     for f, r, c in hot:
         if r not in by_friend or c > by_friend[r][1]: by_friend[r] = (f, c)
-    shown = _disc_shown.setdefault(u, collections.deque(maxlen=800))
+    shown = _disc_shown.setdefault(play_key, collections.deque(maxlen=800))
     seen = set(shown)
     pool = [r for r in lib if r not in known and r not in seen]
     if len(pool) < n:           # heard or seen everything: go round again
@@ -17606,9 +17783,12 @@ def api_discover():
         pool = [r for r in lib if r not in known] or list(lib)
     rng, scored = random.Random(), []
     for r in pool:
-        a = lib[r][1]
+        m, a = lib[r][0], lib[r][1]
         if r in by_friend: w, why = 6.0, {"kind": "friend", "text": f"{names[by_friend[r][0]]} has it on repeat", "user": by_friend[r][0]}
+        elif _norm(a) in taste_artists: w, why = 4.5, {"kind": "artist", "text": f"Because you like {a}"}
         elif a in loved: w, why = 4.0, {"kind": "artist", "text": f"More from {a}"}
+        elif taste_gterms and _taste_matches_genre(m.get("genre"), taste_gterms):
+            w, why = 3.5, {"kind": "genre", "text": f"Matches your taste · {m.get('genre') or 'Genre'}"}
         else: w, why = 1.0, {"kind": "new", "text": "Something new for you"}
         scored.append((rng.random() ** (1 / w), r, a, why))     # a weighted draw without replacement
     scored.sort(reverse=True)
@@ -17631,6 +17811,404 @@ def api_discover():
         it["clip"] = "/api/discover/clip?" + urllib.parse.urlencode({"path": it["rel"], "start": it["clip_start"], **({"q": q} if q else {})})
         if k < 6: clip_want(it["rel"], it["clip_start"], QUALITY_KBPS.get(q, CLIP_KBPS))   # the first cards are ready before they're swiped to
     return jsonify({"items": out})
+
+# ============================================================
+# TASTE QUESTIONNAIRE & PERSONALIZED RECOMMENDATIONS
+# ============================================================
+CURATED_GENRES = (
+    "Pop", "Hip-Hop", "Rap", "Rock", "Alternative", "Indie", "Metal", "R&B",
+    "Electronic", "EDM", "House", "Techno", "Drum & Bass", "Lo-Fi", "Phonk",
+    "Punk", "Pop Punk", "Soul", "Funk", "Jazz", "Blues", "Classical", "Country",
+    "Folk", "Latin", "Reggaeton", "K-Pop", "J-Pop", "Anime", "Reggae",
+    "Afrobeats", "Ambient", "Synthwave", "Vaporwave", "Hyperpop", "Shoegaze",
+    "Drill", "Trap", "Grunge", "Soundtrack",
+)
+_TASTE_GENRE_ALIASES = {
+    "hip-hop": ("hip-hop", "hip hop", "hiphop", "rap", "trap", "drill"),
+    "rap": ("rap", "hip-hop", "hip hop", "hiphop", "trap", "drill"),
+    "r&b": ("r&b", "rnb", "rhythm and blues", "neo-soul", "soul"),
+    "electronic": ("electronic", "edm", "electro", "electronica", "dance", "house", "techno"),
+    "edm": ("edm", "electronic", "electro", "dance", "dubstep", "future bass", "house"),
+    "lo-fi": ("lo-fi", "lofi", "chillhop"),
+    "k-pop": ("k-pop", "kpop", "korean pop"),
+    "j-pop": ("j-pop", "jpop", "japanese pop"),
+    "metal": ("metal", "metalcore", "heavy metal", "nu metal", "death metal", "alt metal", "djent"),
+    "alternative": ("alternative", "alt-rock", "alt rock", "indie rock"),
+    "indie": ("indie", "indie pop", "indie rock", "bedroom pop"),
+    "pop punk": ("pop punk", "pop-punk", "emo", "punk rock"),
+    "drum & bass": ("drum & bass", "drum and bass", "dnb", "jungle"),
+    "phonk": ("phonk", "drift phonk", "wave"),
+}
+_taste_rec_cache = {}
+_taste_art_cache = {}
+_taste_cache_lock = threading.Lock()
+_TASTE_GENRE_SPLIT = re.compile(r"[,;/|]+")
+
+def _taste_genre_terms(genres):
+    terms = set()
+    for g in (genres or []):
+        low = str(g or "").strip().lower()
+        if not low: continue
+        terms.add(low)
+        for alias in _TASTE_GENRE_ALIASES.get(low, ()):
+            terms.add(alias)
+    return terms
+
+def _taste_matches_genre(tag_val, terms):
+    if not tag_val or not terms: return False
+    low = str(tag_val).lower()
+    parts = [p.strip() for p in _TASTE_GENRE_SPLIT.split(low) if p.strip()]
+    for t in terms:
+        if t in parts: return True
+        if len(t) >= 3 and t in low: return True
+    return False
+
+def _taste_library_artists():
+    """Index local library artists with track counts, genres, and cover URLs."""
+    by_norm = {}
+    with library_cache_lock:
+        items = list(library_cache_data.items())
+    for rel, m in items:
+        if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
+        name = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+        if not name or name == "Unknown Artist": continue
+        k = _norm(name)
+        if not k: continue
+        rec = by_norm.get(k)
+        if not rec:
+            rec = {"name": name, "count": 0, "genres": set(), "rel": rel}
+            by_norm[k] = rec
+        rec["count"] += 1
+        g = (m.get("genre") or "").strip()
+        if g:
+            for part in _TASTE_GENRE_SPLIT.split(g):
+                part = part.strip()
+                if part: rec["genres"].add(part)
+    with _found_lock:
+        apics = dict(_apic_store())
+    out = []
+    for k, rec in by_norm.items():
+        pic = apics.get(k)
+        if isinstance(pic, dict) and pic.get("file"):
+            cover = "/api/artist-picture?" + urllib.parse.urlencode({"name": rec["name"], "v": pic.get("v") or 1, "s": 200})
+        else:
+            cover = "/api/cover?" + urllib.parse.urlencode({"path": rec["rel"], "s": 200})
+        out.append({"name": rec["name"], "norm": k, "count": rec["count"], "genres": rec["genres"], "cover": cover, "in_library": True})
+    return out
+
+@app.route("/api/taste/genres")
+def api_taste_genres():
+    """Genres present in the local library merged with a broad catalog so listeners can pick or search any genre."""
+    counts = Counter()
+    canon = {}
+    with library_cache_lock:
+        for rel, m in library_cache_data.items():
+            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
+            g = (m.get("genre") or "").strip()
+            if not g: continue
+            for part in _TASTE_GENRE_SPLIT.split(g):
+                s = re.sub(r"\s+", " ", part.strip())[:48]
+                if not s or len(s) < 2 or s.lower() in ("unknown", "other", "none", "n/a", "misc"): continue
+                k = s.lower()
+                counts[k] += 1
+                if k not in canon: canon[k] = s
+    seen, out = set(), []
+    for k, c in counts.most_common(40):
+        seen.add(k); out.append({"name": canon[k], "count": c})
+    for g in CURATED_GENRES:
+        k = g.lower()
+        if k not in seen:
+            seen.add(k); out.append({"name": g, "count": counts.get(k, 0)})
+    return jsonify({"genres": out})
+
+@app.route("/api/taste/search-artists")
+def api_taste_search_artists():
+    """Search artists across local library, enabled external music sources, and online artist catalog."""
+    q = re.sub(r"\s+", " ", (request.args.get("q") or "").strip())[:100]
+    genres_raw = [g.strip() for g in (request.args.get("genres") or "").split(",") if g.strip()][:8]
+    gterms = _taste_genre_terms(genres_raw)
+    lib_arts = _taste_library_artists()
+    qn = _norm(q)
+
+    results, by_key = [], {}
+    def add_hit(item):
+        k = _norm(item.get("name"))
+        if not k: return
+        cur = by_key.get(k)
+        if cur:
+            if not cur.get("cover") and item.get("cover"): cur["cover"] = item["cover"]
+            if not cur.get("key") and item.get("key"): cur["key"] = item["key"]
+            if not cur.get("ext") and item.get("ext"): cur["ext"] = item["ext"]
+            if item.get("in_library"): cur["in_library"] = True; cur["count"] = max(cur.get("count", 0), item.get("count", 0))
+            return
+        by_key[k] = item
+        results.append(item)
+
+    if qn:
+        # Prefix matches first, then substring matches, ordered by library track count
+        scored = []
+        for a in lib_arts:
+            if qn in a["norm"]:
+                rank = 0 if a["norm"] == qn else (1 if a["norm"].startswith(qn) else 2)
+                scored.append((rank, -a["count"], a))
+        scored.sort(key=lambda x: (x[0], x[1]))
+        for _, _, a in scored[:16]:
+            add_hit({"name": a["name"], "cover": a["cover"], "in_library": True, "count": a["count"]})
+    else:
+        # Suggested artists filtered by selected genres first, then popular library artists
+        scored = []
+        for a in lib_arts:
+            gm = 1 if (gterms and any(_taste_matches_genre(g, gterms) for g in a["genres"])) else 0
+            scored.append((-gm, -a["count"], a))
+        scored.sort(key=lambda x: (x[0], x[1]))
+        for _, _, a in scored[:18]:
+            add_hit({"name": a["name"], "cover": a["cover"], "in_library": True, "count": a["count"]})
+
+    # External music sources: query with user's search term or top selected genres
+    srcs = usable_sources()
+    ext_queries = [q] if len(q) >= 2 else (genres_raw[:2] if genres_raw else [])
+    if srcs and ext_queries:
+        for eq in ext_queries[:2]:
+            for src in srcs[:2]:
+                d, err = _source_call(src, src["search"], eq, ttl=900)
+                if err or not isinstance(d, dict): continue
+                for a in _source_list(src, "artist", d.get("artists"), 8):
+                    add_hit({"name": a["name"], "key": f"@{src['id']}-artist:{a['id']}", "ext": src["id"],
+                             "cover": a.get("cover", ""), "in_library": False})
+                # Also surface distinct artists from returned songs/albums when searching
+                for s in _source_list(src, "song", d.get("songs"), 8):
+                    an = extract_primary_artist(s.get("artist"), "")
+                    if an and an != "Unknown Artist":
+                        add_hit({"name": an, "ext": src["id"], "cover": s.get("cover", ""), "in_library": False})
+
+    # Online artist catalog fallback (Deezer public API) so any artist in the world is searchable with photos
+    if len(q) >= 2 and len(results) < 12 and not app.config.get("TESTING"):
+        ck = qn
+        now = time.time()
+        with _taste_cache_lock:
+            cached = _taste_art_cache.get(ck)
+        if cached and now - cached[0] < 3600:
+            dz_hits = cached[1]
+        else:
+            d = http_json("https://api.deezer.com/search/artist?limit=8&q=" + urllib.parse.quote(q), host_gap=0.5) or {}
+            dz_hits = []
+            for x in (d.get("data") or [])[:8]:
+                if not isinstance(x, dict) or not x.get("name"): continue
+                pic = x.get("picture_medium") or x.get("picture_big") or ""
+                if "/artist//" in pic: pic = ""
+                dz_hits.append({"name": x["name"], "cover": pic, "in_library": False})
+            with _taste_cache_lock:
+                _taste_art_cache[ck] = (now, dz_hits)
+                if len(_taste_art_cache) > 200: _taste_art_cache.pop(next(iter(_taste_art_cache)))
+        for h in dz_hits:
+            add_hit(dict(h))
+
+    return jsonify({"artists": results[:24], "has_external": bool(srcs)})
+
+@app.route("/api/taste/recommendations", methods=["GET", "POST"])
+def api_taste_recommendations():
+    """Auto-populate relevant library + similar-artist + external music from the active profile's taste."""
+    username = get_current_user()
+    hidden = set()
+    taste = {}
+    if request.method == "POST" and isinstance(request.json, dict):
+        taste = clean_taste(request.json)
+    if username:
+        with users_lock:
+            u = users_data.get(username) or {}
+            bucket, _ = _profile_bucket(u)
+            prefs = bucket.get("preferences") or {}
+            hidden = set(clean_hidden(prefs.get("hidden")))
+            if not taste.get("genres") and not taste.get("artists") and isinstance(prefs.get("taste"), dict):
+                taste = clean_taste(prefs.get("taste"))
+    genres = taste.get("genres") or []
+    artists = taste.get("artists") or []
+    if not genres and not artists:
+        return jsonify({"empty": True, "library": {"artists": [], "albums": [], "tracks": [], "by_genre": {}},
+                        "external": {"artists": [], "albums": [], "tracks": [], "shelves": []},
+                        "similar_names": [], "has_external": bool(usable_sources())})
+
+    srcs = usable_sources()
+    src_ids = tuple(s["id"] for s in srcs)
+    sig_raw = json.dumps({"g": genres, "a": [a.get("name") for a in artists], "v": library_version, "s": src_ids}, sort_keys=True)
+    ck = hashlib.md5(sig_raw.encode("utf-8")).hexdigest()
+    now = time.time()
+    with _taste_cache_lock:
+        hit = _taste_rec_cache.get(ck)
+    if hit and now - hit[0] < 1800:
+        out = hit[1]
+        if hidden:
+            out = json.loads(json.dumps(out))
+            out["library"]["tracks"] = [r for r in out["library"]["tracks"] if r not in hidden]
+        return jsonify(out)
+
+    fav_names = [a["name"] for a in artists if a.get("name")]
+    fav_norms = {_norm(n): n for n in fav_names if _norm(n)}
+    gterms = _taste_genre_terms(genres)
+
+    # 1. Discover similar / relevant artists via ListenBrainz + Last.fm + local relations
+    similar_map = {}   # norm -> (display_name, seed_artist_name)
+    similar_order = []
+    def _fetch_sim(seed):
+        try: names, _ = similar_artist_names(seed)
+        except Exception: names = []
+        return seed, names[:8]
+    if fav_names:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            for seed, sims in pool.map(_fetch_sim, fav_names[:5]):
+                for sn in sims:
+                    kn = _norm(sn)
+                    if kn and kn not in fav_norms and kn not in similar_map:
+                        similar_map[kn] = (sn, seed)
+                        similar_order.append(sn)
+
+    # 2. Match local library tracks, albums, and artists
+    with library_cache_lock:
+        lib_items = list(library_cache_data.items())
+
+    track_scored = []
+    album_scores = {}   # (artist_norm, album_norm) -> dict
+    artist_scores = {}  # artist_norm -> dict
+    by_genre = {g: {} for g in genres[:4]}
+    per_genre_terms = {g: _taste_genre_terms([g]) for g in genres[:4]}
+
+    for rel, m in lib_items:
+        if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
+        pa = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+        an = _norm(pa)
+        raw_artist_n = _norm(m.get("artist") or "")
+        score = 0
+        reason = ""
+        if an in fav_norms or any(fn in raw_artist_n for fn in fav_norms if len(fn) >= 3):
+            score += 10
+            reason = f"Because you like {fav_norms.get(an, pa)}"
+        elif an in similar_map:
+            score += 6
+            reason = f"Similar to {similar_map[an][1]}"
+        genre_hit = None
+        for g in genres[:4]:
+            if _taste_matches_genre(m.get("genre"), per_genre_terms[g]):
+                genre_hit = g
+                break
+        if not genre_hit and gterms and _taste_matches_genre(m.get("genre"), gterms):
+            genre_hit = genres[0]
+        if genre_hit:
+            score += 4
+            if not reason: reason = f"{genre_hit} pick"
+        if score <= 0: continue
+
+        track_scored.append((score, rel, pa))
+        if an and pa != "Unknown Artist":
+            ar = artist_scores.get(an)
+            if not ar: ar = artist_scores[an] = {"name": pa, "score": 0, "count": 0, "reason": reason}
+            ar["score"] = max(ar["score"], score)
+            ar["count"] += 1
+        alb = (m.get("album") or "").strip()
+        if alb and pa != "Unknown Artist":
+            ak = (an, _norm(alb))
+            al = album_scores.get(ak)
+            if not al: al = album_scores[ak] = {"artist": pa, "album": alb, "rel": rel, "score": score, "count": 0, "reason": reason}
+            al["score"] = max(al["score"], score)
+            al["count"] += 1
+            if genre_hit and genre_hit in by_genre and ak not in by_genre[genre_hit]:
+                by_genre[genre_hit][ak] = {"artist": pa, "album": alb, "rel": rel, "score": score}
+
+    # Build diverse ranked local track list (at most 4 songs per artist)
+    rng = random.Random(hashlib.md5(sig_raw.encode("utf-8")).hexdigest())
+    track_scored.sort(key=lambda x: (-x[0], rng.random()))
+    lib_tracks, per_art = [], Counter()
+    for _, rel, pa in track_scored:
+        if per_art[pa] >= 4: continue
+        per_art[pa] += 1
+        lib_tracks.append(rel)
+        if len(lib_tracks) >= 60: break
+
+    lib_artists = sorted(artist_scores.values(), key=lambda x: (-x["score"], -x["count"]))[:20]
+    lib_albums = sorted(album_scores.values(), key=lambda x: (-x["score"], -x["count"]))[:24]
+    lib_by_genre = {g: list(d.values())[:12] for g, d in by_genre.items() if d}
+
+    # 3. External music sources: pull favorite artists, similar artists, radio, and genre picks in parallel
+    ext_artists, ext_albums, ext_tracks, ext_shelves = [], [], [], []
+    seen_ea, seen_eal, seen_et = set(), set(), set()
+
+    def _add_ea(a):
+        k = (a.get("source"), a.get("id"))
+        if a.get("id") and k not in seen_ea:
+            seen_ea.add(k); ext_artists.append(a)
+    def _add_eal(a):
+        k = (a.get("source"), a.get("id"))
+        if a.get("id") and k not in seen_eal:
+            seen_eal.add(k); ext_albums.append(a)
+    def _add_et(s):
+        k = s.get("path") or (s.get("source"), s.get("id"))
+        if s.get("id") and k not in seen_et:
+            seen_et.add(k); ext_tracks.append(s)
+
+    if srcs:
+        primary_src = srcs[0]
+        # Prioritize favorite artists with few/no local tracks, then remaining favorite artists
+        fav_sorted = sorted(fav_names, key=lambda n: artist_scores.get(_norm(n), {}).get("count", 0))
+        queries = []
+        for n in fav_sorted[:4]:
+            queries.append(("fav", n, n))
+        for sn in similar_order[:4]:
+            queries.append(("sim", sn, sn))
+        for g in genres[:3]:
+            queries.append(("genre", g, f"{g} music"))
+
+        def _run_ext(task):
+            kind, label, qstr = task
+            d, err = _source_call(primary_src, primary_src["search"], qstr, ttl=1800)
+            if err or not isinstance(d, dict): return kind, label, [], [], []
+            return (kind, label,
+                    _source_list(primary_src, "artist", d.get("artists"), 3),
+                    _source_list(primary_src, "album", d.get("albums"), 4),
+                    _source_list(primary_src, "song", d.get("songs"), 6))
+
+        seed_radio_item = None
+        fav_shelf_albums, sim_shelf_albums, genre_shelves = [], [], {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            for kind, label, arts, albs, songs in pool.map(_run_ext, queries):
+                for a in arts: _add_ea(a)
+                for a in albs:
+                    _add_eal(a)
+                    if kind == "fav": fav_shelf_albums.append(a)
+                    elif kind == "sim": sim_shelf_albums.append(a)
+                    elif kind == "genre": genre_shelves.setdefault(label, []).append(a)
+                for s in songs:
+                    _add_et(s)
+                    if kind == "fav" and not seed_radio_item and s.get("id"):
+                        seed_radio_item = s
+
+        # External radio from a favorite artist's top track for even more relevant music
+        if seed_radio_item and primary_src.get("radio"):
+            rd, rerr = _source_call(primary_src, primary_src["radio"], seed_radio_item["id"], ttl=3600)
+            if not rerr and rd:
+                rsongs = _source_list(primary_src, "song", rd.get("songs") if isinstance(rd, dict) else rd, 18)
+                for s in rsongs: _add_et(s)
+
+        if fav_shelf_albums:
+            ext_shelves.append({"kicker": "From your favorite artists", "title": "Picked for you", "albums": fav_shelf_albums[:12]})
+        if sim_shelf_albums:
+            ext_shelves.append({"kicker": "Relevant music", "title": "Artists similar to your taste", "albums": sim_shelf_albums[:12]})
+        for g, albs in list(genre_shelves.items())[:2]:
+            if albs:
+                ext_shelves.append({"kicker": "Explore your genres", "title": f"More in {g}", "albums": albs[:12]})
+
+    res = {
+        "empty": False,
+        "library": {"artists": lib_artists, "albums": lib_albums, "tracks": lib_tracks, "by_genre": lib_by_genre},
+        "external": {"artists": ext_artists[:16], "albums": ext_albums[:20], "tracks": ext_tracks[:40], "shelves": ext_shelves},
+        "similar_names": similar_order[:16],
+        "has_external": bool(srcs),
+    }
+    with _taste_cache_lock:
+        _taste_rec_cache[ck] = (now, res)
+        if len(_taste_rec_cache) > 64: _taste_rec_cache.pop(next(iter(_taste_rec_cache)))
+    if hidden:
+        res = json.loads(json.dumps(res))
+        res["library"]["tracks"] = [r for r in res["library"]["tracks"] if r not in hidden]
+    return jsonify(res)
 
 # Discover plays a short clip from each song's catchiest part, cut ahead of time: a swipe then plays a small file from its
 # first byte instead of loading the song, seeking into it and (with data saver) waiting for it to be converted up to there.

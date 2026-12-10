@@ -1082,3 +1082,55 @@ html.standalone #layers, html.standalone #toast, html.standalone #offline { posi
 @media (display-mode: standalone) and (max-width: 520px), (display-mode: fullscreen) and (max-width: 520px) {
   .dy-card, .dc-frame, .st-card, .rw-frame, .ach-card, .ch-card { height: 100vh; }
 }
+
+/* Profiles switcher & music taste questionnaire */
+.prof-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 8px 16px 4px; }
+.prof-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 16px 10px 14px; border-radius: 12px; background: rgba(255,255,255,.06); border: 2px solid transparent; text-align: center; }
+.prof-tile:active { transform: scale(.97); }
+.prof-tile.on { border-color: var(--accent); background: rgba(30,215,96,.12); }
+.prof-tile .pt-av { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; font-size: 24px; font-weight: 800; color: #fff; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+.prof-tile .pt-av img { width: 100%; height: 100%; object-fit: cover; }
+.prof-tile .pt-name { font-size: 14px; font-weight: 700; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prof-tile .pt-sub { font-size: 11.5px; color: var(--text-2); }
+.prof-tile .pt-acts { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
+.prof-tile .pt-ic { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.45); color: #fff; }
+.prof-tile .pt-ic .i { width: 14px; height: 14px; }
+.prof-tile.add .pt-av { background: rgba(255,255,255,.1); border: 2px dashed rgba(255,255,255,.28); color: var(--text-2); box-shadow: none; }
+.prof-form { margin: 12px 16px 4px; padding: 14px; border-radius: 12px; background: rgba(255,255,255,.06); }
+.prof-colors { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0 14px; }
+.prof-col { width: 30px; height: 30px; border-radius: 50%; border: 3px solid transparent; }
+.prof-col.on { border-color: #fff; transform: scale(1.1); }
+
+.taste-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 16px 4px; flex-shrink: 0; }
+.taste-head h3 { font-size: 19px; font-weight: 800; letter-spacing: -.01em; }
+.taste-steps { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: var(--text-2); flex-shrink: 0; }
+.taste-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.2); }
+.taste-dot.on { background: var(--accent); width: 18px; border-radius: 99px; }
+.taste-sub { padding: 0 16px 10px; font-size: 13px; color: var(--text-2); line-height: 1.4; flex-shrink: 0; }
+.taste-search { margin: 0 16px 10px; display: flex; align-items: center; gap: 8px; height: 42px; border-radius: 8px; background: var(--elev-3); padding: 0 12px; flex-shrink: 0; }
+.taste-search .i { width: 18px; height: 18px; color: var(--text-2); }
+.taste-search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #fff; font-size: 16px; }
+.taste-picked { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; max-height: 74px; overflow-y: auto; flex-shrink: 0; }
+.taste-picked:empty { display: none; padding: 0; }
+.taste-tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(30,215,96,.2); border: 1px solid rgba(30,215,96,.45); color: #fff; font-size: 12.5px; font-weight: 600; }
+.taste-tag button { display: grid; place-items: center; color: var(--text-2); font-size: 16px; line-height: 1; padding: 0 2px; }
+.taste-genres { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 16px 14px; }
+.tg-pill { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 999px; background: rgba(255,255,255,.1); color: #fff; font-size: 13.5px; font-weight: 600; }
+.tg-pill:active { transform: scale(.96); }
+.tg-pill.on { background: var(--accent); color: var(--on-accent); }
+.tg-pill small { opacity: .7; font-size: 11px; }
+.taste-artists { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 2px 16px 14px; }
+.ta-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; border-radius: 10px; background: rgba(255,255,255,.05); border: 2px solid transparent; text-align: center; }
+.ta-card:active { transform: scale(.97); }
+.ta-card.on { border-color: var(--accent); background: rgba(30,215,96,.14); }
+.ta-av { width: 68px; height: 68px; border-radius: 50%; overflow: hidden; background: var(--elev-3); display: grid; place-items: center; font-size: 24px; font-weight: 800; color: var(--text-2); flex-shrink: 0; }
+.ta-av img { width: 100%; height: 100%; object-fit: cover; }
+.ta-chk { position: absolute; right: 4px; top: 4px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: none; place-items: center; }
+.ta-card.on .ta-chk { display: grid; }
+.ta-chk .i { width: 14px; height: 14px; }
+.ta-name { font-size: 12px; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ta-meta { font-size: 10px; color: var(--text-2); }
+.taste-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); flex-shrink: 0; }
+.taste-banner { margin: 12px 16px 4px; padding: 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(30,215,96,.22), rgba(59,130,246,.16)); border: 1px solid rgba(255,255,255,.12); display: flex; align-items: center; gap: 12px; }
+.taste-banner b { display: block; font-size: 14.5px; }
+.taste-banner small { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 2px; line-height: 1.35; }

@@ -18,7 +18,7 @@ const {
   SITE, feat, featOn, CREDIT, minPassword, pendingInvite, PH, coverUrl, img, tone, hexRgb, dominant, applyAccent,
   ACCENTS, setAccent, setThemeColor, L, sortName, fileExt, buildLibrary, albumArtist, albumSource,
   albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX,
-  PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
+  PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, Profiles, Taste, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, PlIO, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
@@ -326,20 +326,32 @@ function iosGuideOnce() {
 VIEWS.home = pg => {
   const hr = new Date().getHours();
   const greet = hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
-  let h = `<header class="root-h home-h">${avatarBtn()}<h1 class="greet">${greet}</h1>${chatBtn()}${chatOn() ? '' : `<button class="hb" data-act="nav" data-view="recent" aria-label="Recently played">${ic('history')}</button>`}<button class="hb" data-act="nav" data-view="settings" aria-label="Settings">${ic('gear')}</button></header>`;
+  let h = `<header class="root-h home-h">${avatarBtn()}<h1 class="greet">${greet}</h1><button class="hb" data-act="switch-profile" aria-label="Switch profile">${ic('people')}</button>${chatBtn()}${chatOn() ? '' : `<button class="hb" data-act="nav" data-view="recent" aria-label="Recently played">${ic('history')}</button>`}<button class="hb" data-act="nav" data-view="settings" aria-label="Settings">${ic('gear')}</button></header>`;
   if (!L.ready) { pg.el.innerHTML = h + skeletonShelves(); return; }
-  const rand = rng(dayKey() + U.username);
-  // Quick picks: pinned + recently used, topped up with albums you've played or a daily random pick.
+  const rand = rng(dayKey() + U.username + Profiles.activeId);
+  const trec = Taste.rec;
+  if (Taste.has() && !trec && !Taste._busy) Taste.loadRecs();
+  // Quick picks: pinned + recently used, topped up with taste-matched music (local + external) before daily randoms.
   const seen = new Set(), quick = [];
   const addQ = it => { if (it && !seen.has(it.ck) && quick.length < 8) { seen.add(it.ck); quick.push(it); } };
   if (U.liked.length) addQ(itLiked());
   RECENTS.forEach(r => addQ(itFromKey(r.k)));
   U.history.forEach(hh => { const t = L.byRel.get(hh.rel_path); if (t) addQ(itAlbum(albumOf(t))); });
-  const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book);
-  shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
+  if (trec) {
+    Src.blend(trec.libAlbums.map(itAlbum), trec.extAlbums.map(itAlbum)).slice(0, 8).forEach(addQ);
+    trec.libArtists.slice(0, 4).forEach(ar => addQ(itArtist(ar)));
+    trec.extArtists.slice(0, 4).forEach(ar => addQ(itArtist(ar)));
+  }
+  if (quick.length < 8) {
+    const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book);
+    shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
+  }
   h += appBanner();
   iosGuideOnce();
   h += `<div class="quick">${quick.slice(0, quick.length >= 6 ? (quick.length >= 8 ? 8 : 6) : quick.length).map(quickHtml).join('')}</div>`;
+  if (!Taste.has() && U.history.length < 3) {
+    h += `<div class="taste-banner"><div class="flex1"><b>Personalize your music</b><small>Pick your favorite genres &amp; artists to auto-populate music you love.</small></div><button class="btn primary sm" data-act="edit-taste">Pick taste</button></div>`;
+  }
   // On the phone the cards are a row that scrolls sideways, so it can be focused and scrolled from the keyboard.
   if (window.AX.homeCards) h += `<div class="hc-wrap">${window.AX.homeCards().replace('<div class="hcards">', '<div class="hcards" tabindex="0" role="region" aria-label="Highlights">')}</div>`;
   h += friendsShelf();
@@ -349,18 +361,45 @@ VIEWS.home = pg => {
   h += shelf('Continue listening', Book.inProgress().slice(0, 14).map(itBook), { more: 'data-act="open" data-k="books"' });
   const mixes = buildMixes();
   h += shelf(U.name ? U.name : 'Made for you', mixes.map(itMix), { kicker: U.name ? 'Made for' : '', big: true, more: 'data-act="open" data-k="list" data-id="mixes"' });
+  // Taste-driven song picks (blending library + external music)
+  if (trec && (trec.libTrackIds.length || trec.extTrackIds.length)) {
+    const pickIds = [];
+    const maxN = Math.max(trec.libTrackIds.length, trec.extTrackIds.length);
+    for (let i = 0; i < maxN && pickIds.length < 6; i++) {
+      if (i < trec.libTrackIds.length) pickIds.push(trec.libTrackIds[i]);
+      if (i < trec.extTrackIds.length && pickIds.length < 6) pickIds.push(trec.extTrackIds[i]);
+    }
+    if (pickIds.length) {
+      const ctx = pageCtx(pg, 'list', 'taste-picks', 'Picked for your taste', uniq(pickIds));
+      h += `<div class="sec-h"><div><div class="kicker">Based on your music taste</div><h2>Songs picked for you</h2></div><button class="more" data-act="edit-taste">Edit taste</button></div>${trackList(ctx)}`;
+    }
+  }
+  if (trec) {
+    if (trec.libAlbums.length || trec.extAlbums.length) {
+      const tasteAlbs = Src.blend(trec.libAlbums.map(itAlbum), trec.extAlbums.map(itAlbum)).slice(0, 14);
+      if (tasteAlbs.length) h += shelf('Picked for your taste', tasteAlbs, { kicker: 'Because of what you like', more: 'data-act="edit-taste"' });
+    }
+    for (const sh of (trec.extShelves || []).slice(0, 2)) {
+      h += shelf(sh.title, sh.albums.slice(0, 14).map(itAlbum), { kicker: sh.kicker });
+    }
+    for (const [g, als] of Object.entries(trec.byGenre || {}).slice(0, 2)) {
+      if (als.length) h += shelf(`Best of ${g}`, als.slice(0, 12).map(itAlbum), { kicker: 'From your favorite genres' });
+    }
+  }
   if (Radio.on()) h += shelf('Radio', Radio.list.slice(0, 14).map(itStation), { more: 'data-act="open" data-k="radio"' });
-  h += shelf('Recently added', L.newestAlbums.slice(0, 14).map(id => itAlbum(L.albums[id])), { more: 'data-act="open" data-k="list" data-id="recent-albums"' });
   const tops = topArtists(12);
   if (tops.length >= 3) h += shelf('Your top artists', tops.map(itArtist));
-  else h += shelf('Artists to explore', shuffled(L.artists.filter(a => a.trackIds.length >= 5), rand).slice(0, 12).map(itArtist), { more: 'data-act="open" data-k="list" data-id="artists"' });
-  const anchor = tops[0] || pick(L.artists.filter(a => a.rel.size), rand);
+  else if (trec && (trec.libArtists.length || trec.extArtists.length)) {
+    h += shelf('Artists for you', Src.blend(trec.libArtists.map(itArtist), trec.extArtists.map(itArtist)).slice(0, 14), { kicker: 'Matches your music taste', more: 'data-act="edit-taste"' });
+  } else h += shelf('Artists to explore', shuffled(L.artists.filter(a => a.trackIds.length >= 5), rand).slice(0, 12).map(itArtist), { more: 'data-act="open" data-k="list" data-id="artists"' });
+  const anchor = tops[0] || (trec && trec.libArtists[0]) || pick(L.artists.filter(a => a.rel.size), rand);
   if (anchor) {
     const rel = relatedArtists(anchor, 12);
     const albs = uniq(rel.flatMap(r => r.albumIds.slice(0, 2))).map(id => itAlbum(L.albums[id]));
     const ext = Src.recFor(L.tracks[popular(anchor, 1)[0]]);
-    if (albs.length + ext.length >= 3) h += shelf(`More like ${anchor.name}`, Src.blend(shuffled(albs, rand), ext), { kicker: tops[0] ? 'Because you listen to' : 'Artists you might like' });
+    if (albs.length + ext.length >= 3) h += shelf(`More like ${anchor.name}`, Src.blend(shuffled(albs, rand), ext), { kicker: tops[0] || (trec && trec.libArtists[0]) ? 'Because you like' : 'Artists you might like' });
   }
+  h += shelf('Recently added', L.newestAlbums.slice(0, 14).map(id => itAlbum(L.albums[id])), { more: 'data-act="open" data-k="list" data-id="recent-albums"' });
   const followed = U.follows.map(k => L.artistByKey.get(k)).filter(a => a && a.trackIds.length);
   if (followed.length) h += shelf('New from artists you follow', uniq(followed.flatMap(a => a.albumIds.slice(0, 2))).sort((a, b) => L.albums[b].mtime - L.albums[a].mtime).slice(0, 12).map(id => itAlbum(L.albums[id])));
   const playedAlbums = new Set(U.history.map(x => { const t = L.byRel.get(x.rel_path); return t ? t.albumId : -1; }));
@@ -1056,7 +1095,9 @@ VIEWS.settings = pg => {
   const eqLabel = S.eqOn ? (EQ_PRESETS[S.eqPreset] ? EQ_PRESETS[S.eqPreset][0] : 'Custom') : 'Off';
   let h = topbar('Settings') + `<div class="hero" style="padding-bottom:0"><h1 class="hero-title">Settings</h1></div>`;
   const px = window.AX.Plugins, extras = px ? px.menuItems() : [];
-  h += `<div class="set-sec">Account</div><div class="set-row" data-act="nav" data-view="profile">${avatarHtml()}<div class="meta"><div class="t">${esc(U.token ? U.name || U.username : 'Not logged in')}</div><div class="s">${U.token ? 'View profile' : 'Log in to sync likes, playlists and history'}</div></div>${ic('back', 'chev')}</div>`;
+  h += `<div class="set-sec">Account &amp; Profiles</div><div class="set-row" data-act="nav" data-view="profile">${avatarHtml()}<div class="meta"><div class="t">${esc(U.token ? U.name || U.username : Profiles.current().name)}</div><div class="s">${U.token ? 'View profile' : 'Log in to sync likes, playlists and history'}</div></div>${ic('back', 'chev')}</div>`
+    + setRow({ act: 'switch-profile', title: 'Listening profiles', sub: `Active: ${Profiles.current().name}. Separate music for everyone using this device`, chev: true })
+    + setRow({ act: 'edit-taste', title: 'Music taste', sub: Taste.has() ? `${count((Taste.get().genres || []).length, 'genre')} • ${count((Taste.get().artists || []).length, 'favorite artist')}` : 'Pick favorite genres & artists to personalize Home', chev: true });
   if (U.token && !U.passwordLogin) h += setRow({ act: 'change-pw', title: 'Set a password', sub: 'You sign in with Discord. Add a password to sign in without it too.', chev: true });
   if (U.token) h += setRow({ act: 'devices-signed', title: 'Signed-in devices', sub: "Sign out devices you don't use", chev: true })
     + (QuickSignIn.on() ? setRow({ act: 'qs-approve', title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows', chev: true }) : '')
@@ -1171,6 +1212,7 @@ function signedIn(who) {
   Social.start();
   if (window.AX.Party) window.AX.Party.start();
   approvePending();
+  if (Taste.needsOnboarding()) setTimeout(() => tasteSheet({ onboarding: true }), 450);
 }
 // Sign in a device (Settings, or the QR code another device shows, which opens /link here).
 function approveSheet(secret) {
@@ -1191,7 +1233,7 @@ VIEWS.profile = pg => {
     const st = pg.state || (pg.state = { mode: (pg.params && pg.params.mode) || 'login' });
     if (reg === 'closed') st.mode = 'login';
     const r = st.mode === 'register';
-    pg.el.innerHTML = topbar('Account') + `<div class="prof-hero">${avatarHtml('lg')}<h1>${r ? 'Create your account' : 'Welcome back'}</h1><div class="muted">${r && reg === 'invite' ? 'Sign-ups here need an invite code from the admin.' : 'Sync liked songs, playlists and history across devices.'}</div></div>`
+    pg.el.innerHTML = topbar('Account') + `<div class="prof-hero">${avatarHtml('lg')}<h1>${r ? 'Create your account' : 'Welcome back'}</h1><div class="muted">${r && reg === 'invite' ? 'Sign-ups here need an invite code from the admin.' : 'Sync liked songs, playlists and history across devices.'}</div><div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:12px"><button class="pill-btn" data-act="switch-profile">Switch profile (${esc(Profiles.current().name)})</button><button class="pill-btn" data-act="edit-taste">${Taste.has() ? 'Music taste' : 'Pick taste'}</button></div></div>`
       + `<div class="auth-card">${reg !== 'closed' ? `<div class="seg" style="margin:0 0 6px"><button class="${r ? '' : 'on'}" data-act="auth-mode" data-m="login">Log in</button><button class="${r ? 'on' : ''}" data-act="auth-mode" data-m="register">Sign up</button></div>` : ''}${discordButton(r ? 'Sign up with Discord' : 'Continue with Discord')}`
       + `<form id="auth-form" novalidate>${r ? '<label class="lbl" for="au-name">Display name</label><input class="input" id="au-name" autocomplete="nickname">' : ''}<label class="lbl" for="au-user">Username</label><input class="input" id="au-user" autocomplete="username" autocapitalize="off" spellcheck="false" required><label class="lbl" for="au-pass">Password</label><input class="input" id="au-pass" type="password" autocomplete="${r ? 'new-password' : 'current-password'}" required>`
       + (r && reg === 'invite' ? `<label class="lbl" for="au-invite">Invite code</label><input class="input" id="au-invite" value="${esc(pendingInvite())}" autocapitalize="characters" spellcheck="false" placeholder="ABCD-1234">` : '')
@@ -1219,9 +1261,9 @@ VIEWS.profile = pg => {
     return;
   }
   const plays = U.history.reduce((s, h) => s + h.count, 0);
-  let h = topbar(U.name || U.username) + `<div class="wash"></div><div class="prof-hero">${feat('avatars') ? `<button class="prof-av" data-act="edit-profile" aria-label="Edit profile">${avatarHtml('lg')}</button>` : avatarHtml('lg')}<h1>${esc(U.name || U.username)}</h1><div class="muted">@${esc(U.username)}</div>`
+  let h = topbar(U.name || U.username) + `<div class="wash"></div><div class="prof-hero">${feat('avatars') && !Profiles.isSecondary() ? `<button class="prof-av" data-act="edit-profile" aria-label="Edit profile">${avatarHtml('lg')}</button>` : avatarHtml('lg')}<h1>${esc(U.name || U.username)}</h1><div class="muted">${Profiles.isSecondary() ? 'Listening profile · ' : ''}@${esc(U.username)}</div>`
     + `<div class="prof-stats"><div><b>${nf(Object.keys(U.playlists).length)}</b><span>PLAYLISTS</span></div><div><b>${nf(U.liked.length)}</b><span>LIKED</span></div><div><b>${nf(U.follows.length)}</b><span>FOLLOWING</span></div><div><b>${nf(plays)}</b><span>PLAYS</span></div></div>`
-    + `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:10px"><button class="pill-btn" data-act="edit-profile">Edit profile</button>${feat('stats') && window.AX.Stats ? '<button class="pill-btn" data-act="stats">Your stats</button>' : ''}${socialOn() ? `<button class="pill-btn soc" data-act="nav" data-view="friends">Friends${(Social.me.friends || []).length ? ' · ' + Social.me.friends.length : ''}<span class="soc-badge" data-b="req"></span></button>` : ''}<button class="pill-btn" data-act="change-pw">Change password</button></div></div>`;
+    + `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:10px"><button class="pill-btn" data-act="switch-profile">Switch profile</button><button class="pill-btn" data-act="edit-taste">${Taste.has() ? 'Music taste' : 'Set music taste'}</button><button class="pill-btn" data-act="edit-profile">Edit profile</button>${feat('stats') && window.AX.Stats ? '<button class="pill-btn" data-act="stats">Your stats</button>' : ''}${socialOn() && !Profiles.isSecondary() ? `<button class="pill-btn soc" data-act="nav" data-view="friends">Friends${(Social.me.friends || []).length ? ' · ' + Social.me.friends.length : ''}<span class="soc-badge" data-b="req"></span></button>` : ''}${Profiles.isSecondary() ? '' : '<button class="pill-btn" data-act="change-pw">Change password</button>'}</div></div>`;
   const tops = topArtists(10);
   h += shelf('Top artists this month', tops.map(itArtist), { kicker: 'Only visible to you' });
   const recentIds = uniq(U.history.map(x => L.byRel.get(x.rel_path)).filter(Boolean).map(t => t.id)).slice(0, 5);
@@ -2547,6 +2589,8 @@ el.qBody.addEventListener('click', e => {
    12. Actions, gestures, Connect & boot
    ====================================================================== */
 const ACT = {
+  'switch-profile': () => profilesSheet(),
+  'edit-taste': () => tasteSheet(),
   'screen-info': () => vpInfo(),
   'install-app': async () => { if (await installApp() === 'ios') iosGuideSheet(); },
   'app-banner-close': b => { LS.setRaw(APP_BANNER, String(Date.now())); const x = b.closest('.app-banner'); if (x) x.remove(); },
@@ -2982,6 +3026,259 @@ async function boot() {
   if (pendingInvite() && !U.token && SITE.registration !== 'closed' && !document.getElementById('ax-gate')) openPage('profile', { mode: 'register' });
   Boot.log('OK', 'Startup complete. Tap anywhere to continue.');
   Boot.done();
+  if (Taste.needsOnboarding() && !document.getElementById('ax-gate')) {
+    setTimeout(() => { if (!byId('layers').children.length) tasteSheet({ onboarding: true }); }, 1300);
+  }
+}
+
+/* ======================================================================
+   Profiles switcher & Music taste questionnaire (sheets)
+   ====================================================================== */
+function profilesSheet() {
+  let adding = false, editPid = null, pickColor = Profiles.colors[1];
+  const sh = openSheet('<div class="sheet-title">Who\'s listening?</div><div class="sheet-body" id="m-prof-body"></div><div class="sheet-foot" style="gap:10px;border-top:1px solid var(--line)"><button class="btn ghost" style="flex:1" data-ptaste>Music taste</button><button class="btn light" style="flex:1" data-pclose>Done</button></div>', {}, { tall: true });
+  const body = sh.el.querySelector('#m-prof-body');
+  const draw = () => {
+    const list = U.token ? (Profiles.list.length ? Profiles.list : [Profiles.current()]) : Profiles.refreshLocalList();
+    const tiles = list.map(p => {
+      const active = p.id === Profiles.activeId;
+      const init = esc((p.name || '?').trim().charAt(0).toUpperCase() || '?');
+      const safeAv = p.avatar && /^(https?:|data:image\/|\/)/i.test(p.avatar);
+      return `<div class="prof-tile${active ? ' on' : ''}" data-psel="${esc(p.id)}" role="button" tabindex="0">
+        <div class="pt-acts">
+          <button class="pt-ic" data-pedit="${esc(p.id)}" aria-label="Edit profile">${ic('edit')}</button>
+          ${p.is_primary ? '' : `<button class="pt-ic" data-pdel="${esc(p.id)}" aria-label="Delete profile">${ic('trash')}</button>`}
+        </div>
+        <div class="pt-av" style="background:${esc(p.color || '#1ed760')}">${safeAv ? img(p.avatar) : init}</div>
+        <div class="pt-name">${esc(p.name)}</div>
+        <div class="pt-sub">${active ? 'Active' : count(p.liked_count || 0, 'like')}</div>
+      </div>`;
+    }).join('');
+    const form = (adding || editPid !== null) ? (() => {
+      const cur = editPid !== null ? list.find(x => x.id === editPid) : null;
+      const col = cur ? (cur.color || pickColor) : pickColor;
+      return `<div class="prof-form">
+        <label class="lbl" for="mpf-name" style="margin-top:0">${cur ? 'Rename profile' : 'New profile name'}</label>
+        <input class="input" id="mpf-name" maxlength="32" placeholder="e.g. Alex, Kids, Workout…" value="${esc(cur ? cur.name : '')}">
+        ${cur && cur.is_primary ? '' : `<div class="prof-colors">${Profiles.colors.map(c => `<button type="button" class="prof-col${c.toLowerCase() === col.toLowerCase() ? ' on' : ''}" data-pcol="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}</div>`}
+        <div class="form-err" id="mpf-err"></div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button type="button" class="btn ghost" style="flex:1" data-pcancel>Cancel</button>
+          <button type="button" class="btn primary" style="flex:1" data-psave>${cur ? 'Save' : 'Create'}</button>
+        </div>
+      </div>`;
+    })() : '';
+    body.innerHTML = `<p class="muted" style="padding:0 16px 6px;font-size:13px;text-align:center">Each profile keeps its own likes, playlists, history and music taste.</p>
+      <div class="prof-grid">${tiles}${list.length < 11 ? `<button type="button" class="prof-tile add" data-padd><div class="pt-av">${ic('plus')}</div><div class="pt-name">Add profile</div><div class="pt-sub">Separate music</div></button>` : ''}</div>${form}`;
+    const inp = body.querySelector('#mpf-name');
+    if (inp) setTimeout(() => inp.focus(), 60);
+  };
+  draw();
+  sh.el.addEventListener('click', async e => {
+    if (e.target.closest('[data-pclose]')) { sh.close(); return; }
+    if (e.target.closest('[data-ptaste]')) { sh.close(); setTimeout(() => tasteSheet(), 200); return; }
+    if (e.target.closest('[data-padd]')) { adding = true; editPid = null; pickColor = Profiles.colors[(Profiles.list.length + 1) % Profiles.colors.length]; draw(); return; }
+    if (e.target.closest('[data-pcancel]')) { adding = false; editPid = null; draw(); return; }
+    const colBtn = e.target.closest('[data-pcol]');
+    if (colBtn) { pickColor = colBtn.dataset.pcol; body.querySelectorAll('.prof-col').forEach(x => x.classList.toggle('on', x === colBtn)); return; }
+    const ed = e.target.closest('[data-pedit]');
+    if (ed) { e.stopPropagation(); adding = false; editPid = ed.dataset.pedit; const cur = Profiles.list.find(x => x.id === editPid); pickColor = (cur && cur.color) || pickColor; draw(); return; }
+    const del = e.target.closest('[data-pdel]');
+    if (del) {
+      e.stopPropagation();
+      const pid = del.dataset.pdel, cur = Profiles.list.find(x => x.id === pid);
+      if (await confirmDlg({ title: `Delete "${cur ? cur.name : 'profile'}"?`, text: 'Its liked songs, playlists and history will be removed.', ok: 'Delete', danger: true })) {
+        try { await Profiles.remove(pid); refreshAll(); toast('Profile deleted'); draw(); } catch (ex) { toast(ex.message); }
+      }
+      return;
+    }
+    if (e.target.closest('[data-psave]')) {
+      const inp = body.querySelector('#mpf-name'), err = body.querySelector('#mpf-err');
+      const name = inp ? inp.value.trim() : '';
+      if (!name) { if (err) err.textContent = 'Enter a name for this profile.'; return; }
+      try {
+        if (editPid !== null) {
+          await Profiles.rename(editPid, name, pickColor);
+          adding = false; editPid = null; refreshAll(); toast('Profile updated'); draw();
+        } else {
+          const prof = await Profiles.create(name, pickColor);
+          await Profiles.switchTo(prof.id);
+          refreshAll();
+          sh.close();
+          toast(`Switched to ${prof.name}`);
+          setTimeout(() => tasteSheet({ onboarding: true }), 240);
+        }
+      } catch (ex) { if (err) err.textContent = ex.message; }
+      return;
+    }
+    const tile = e.target.closest('[data-psel]');
+    if (tile) {
+      const pid = tile.dataset.psel;
+      if (pid === Profiles.activeId) { sh.close(); return; }
+      haptic();
+      const res = await Profiles.switchTo(pid);
+      showTab('home');
+      refreshAll();
+      sh.close();
+      toast(`Switched to ${res.profile.name}`);
+      if (res.needsOnboarding) setTimeout(() => tasteSheet({ onboarding: true }), 260);
+    }
+  });
+}
+
+function tasteSheet(opts = {}) {
+  const cur = Taste.get();
+  const selGenres = new Set((cur.genres || []).map(g => g.trim()).filter(Boolean));
+  const selArtists = new Map((cur.artists || []).filter(a => a && a.name).map(a => [a.name.toLowerCase(), a]));
+  let step = 1, allGenres = [], artistHits = [], artistBusy = false, qGenre = '', qArtist = '';
+  const hasGenre = g => [...selGenres].some(x => x.toLowerCase() === g.toLowerCase());
+  const toggleGenre = g => {
+    const hit = [...selGenres].find(x => x.toLowerCase() === g.toLowerCase());
+    if (hit) selGenres.delete(hit); else if (selGenres.size < 30) selGenres.add(g.trim());
+  };
+  const sh = openSheet('<div id="m-taste-wrap" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>', {}, { tall: true });
+  const wrap = sh.el.querySelector('#m-taste-wrap');
+
+  const fetchArtists = debounce(async () => {
+    artistBusy = true; renderResults();
+    const d = await Taste.searchArtists(qArtist.trim(), [...selGenres]);
+    artistHits = d.artists || [];
+    artistBusy = false; renderResults();
+  }, 260);
+
+  const renderPicked = () => {
+    const el = wrap.querySelector('#mt-picked');
+    if (!el) return;
+    if (step === 1) {
+      el.innerHTML = [...selGenres].map(g => `<span class="taste-tag">${esc(g)}<button type="button" data-rmg="${esc(g)}" aria-label="Remove ${esc(g)}">&times;</button></span>`).join('');
+    } else {
+      el.innerHTML = [...selArtists.values()].map(a => `<span class="taste-tag">${esc(a.name)}<button type="button" data-rma="${esc(a.name.toLowerCase())}" aria-label="Remove ${esc(a.name)}">&times;</button></span>`).join('');
+    }
+  };
+
+  const renderResults = () => {
+    const body = wrap.querySelector('#mt-body');
+    if (!body) return;
+    if (step === 1) {
+      const q = qGenre.trim(), ql = q.toLowerCase();
+      const list = allGenres.filter(g => !ql || g.name.toLowerCase().includes(ql));
+      const exact = q && (allGenres.some(g => g.name.toLowerCase() === ql) || hasGenre(q));
+      let h = '<div class="taste-genres">';
+      if (q && !exact) h += `<button type="button" class="tg-pill" data-tg="${esc(q)}">+ Add "${esc(q)}"</button>`;
+      h += list.map(g => `<button type="button" class="tg-pill${hasGenre(g.name) ? ' on' : ''}" data-tg="${esc(g.name)}">${esc(g.name)}${g.count ? `<small>${g.count}</small>` : ''}</button>`).join('');
+      h += '</div>';
+      body.innerHTML = h;
+    } else {
+      const q = qArtist.trim(), ql = q.toLowerCase();
+      if (artistBusy && !artistHits.length) { body.innerHTML = '<div class="muted" style="padding:32px;text-align:center">Searching artists…</div>'; return; }
+      const exact = q && (artistHits.some(a => a.name.toLowerCase() === ql) || selArtists.has(ql));
+      let h = '';
+      if (q && !exact) h += `<div style="padding:0 16px 10px"><button type="button" class="tg-pill" data-addcustom="${esc(q)}">+ Add "${esc(q)}"</button></div>`;
+      if (!artistHits.length) {
+        h += '<div class="muted" style="padding:28px 16px;text-align:center">Type any artist name above to search your library and external music.</div>';
+      } else {
+        h += '<div class="taste-artists">' + artistHits.map((a, i) => {
+          const on = selArtists.has(a.name.toLowerCase());
+          const init = esc((a.name || '?').trim().charAt(0).toUpperCase() || '?');
+          const meta = a.in_library ? (a.count ? count(a.count, 'song') : 'In library') : (a.ext ? 'External' : 'Artist');
+          return `<button type="button" class="ta-card${on ? ' on' : ''}" data-ta="${i}">
+            <span class="ta-chk">${ic('check')}</span>
+            <div class="ta-av">${a.cover ? `<img src="${esc(a.cover)}" alt="" loading="lazy">` : init}</div>
+            <div class="ta-name">${esc(a.name)}</div>
+            <div class="ta-meta">${esc(meta)}</div>
+          </button>`;
+        }).join('') + '</div>';
+      }
+      body.innerHTML = h;
+    }
+    renderPicked();
+  };
+
+  const renderStep = () => {
+    const who = Profiles.current().name;
+    wrap.innerHTML = `<div class="taste-head">
+        <h3>${step === 1 ? (opts.onboarding ? `What does ${esc(who)} like?` : 'Favorite genres') : 'Favorite artists'}</h3>
+        <div class="taste-steps"><span class="taste-dot${step === 1 ? ' on' : ''}"></span><span class="taste-dot${step === 2 ? ' on' : ''}"></span><span>${step}/2</span></div>
+      </div>
+      <div class="taste-sub">${step === 1 ? 'Pick genres you love, or search to add any genre.' : 'Search any artist from your library or external music — we\'ll populate relevant music too.'}</div>
+      <div class="taste-search">${ic('search')}<input id="mt-q" type="search" autocomplete="off" placeholder="${step === 1 ? 'Search or add any genre…' : 'Search any artist…'}" value="${esc(step === 1 ? qGenre : qArtist)}"></div>
+      <div class="taste-picked" id="mt-picked"></div>
+      <div class="sheet-body" id="mt-body"></div>
+      <div class="taste-foot">
+        ${step === 1
+          ? `<button type="button" class="btn ghost" data-tskip>${opts.onboarding ? 'Skip' : 'Cancel'}</button><button type="button" class="btn primary" style="flex:1" data-tnext>Next: Artists</button>`
+          : `<button type="button" class="btn ghost" data-tback>Back</button><button type="button" class="btn primary" style="flex:1" data-tdone>Save &amp; populate</button>`}
+      </div>`;
+    renderResults();
+    const inp = wrap.querySelector('#mt-q');
+    if (inp) {
+      inp.addEventListener('input', () => {
+        if (step === 1) { qGenre = inp.value; renderResults(); }
+        else { qArtist = inp.value; fetchArtists(); }
+      });
+      inp.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const val = inp.value.trim();
+        if (!val) return;
+        if (step === 1) { if (!hasGenre(val)) toggleGenre(val); qGenre = ''; inp.value = ''; renderResults(); }
+        else { Taste.searchArtists(val, [...selGenres]).then(d => { artistHits = d.artists || []; artistBusy = false; renderResults(); }); }
+      });
+    }
+  };
+
+  renderStep();
+  Taste.genres().then(g => { allGenres = g; if (step === 1) renderResults(); });
+
+  wrap.addEventListener('click', async e => {
+    const tg = e.target.closest('[data-tg]');
+    if (tg) { haptic(); toggleGenre(tg.dataset.tg); if (qGenre.trim().toLowerCase() === tg.dataset.tg.toLowerCase()) { qGenre = ''; const inp = wrap.querySelector('#mt-q'); if (inp) inp.value = ''; } renderResults(); return; }
+    const rmg = e.target.closest('[data-rmg]');
+    if (rmg) { toggleGenre(rmg.dataset.rmg); renderResults(); return; }
+    const ta = e.target.closest('[data-ta]');
+    if (ta) {
+      haptic();
+      const a = artistHits[+ta.dataset.ta];
+      if (!a) return;
+      const k = a.name.toLowerCase();
+      if (selArtists.has(k)) selArtists.delete(k);
+      else if (selArtists.size < 40) selArtists.set(k, { name: a.name, ...(a.key ? { key: a.key } : {}), ...(a.cover ? { cover: a.cover } : {}), ...(a.ext ? { ext: a.ext } : {}) });
+      renderResults();
+      return;
+    }
+    const addc = e.target.closest('[data-addcustom]');
+    if (addc) {
+      haptic();
+      const name = addc.dataset.addcustom.trim();
+      if (name && selArtists.size < 40) selArtists.set(name.toLowerCase(), { name });
+      qArtist = ''; const inp = wrap.querySelector('#mt-q'); if (inp) inp.value = '';
+      renderResults();
+      return;
+    }
+    const rma = e.target.closest('[data-rma]');
+    if (rma) { selArtists.delete(rma.dataset.rma); renderResults(); return; }
+    if (e.target.closest('[data-tskip]')) {
+      if (opts.onboarding) await Taste.skip();
+      sh.close(); return;
+    }
+    if (e.target.closest('[data-tnext]')) {
+      step = 2; renderStep();
+      artistBusy = true; renderResults();
+      const d = await Taste.searchArtists(qArtist.trim(), [...selGenres]);
+      artistHits = d.artists || []; artistBusy = false; renderResults();
+      return;
+    }
+    if (e.target.closest('[data-tback]')) { step = 1; renderStep(); return; }
+    if (e.target.closest('[data-tdone]')) {
+      const btn = e.target.closest('[data-tdone]');
+      btn.disabled = true; btn.textContent = 'Building feed…';
+      await Taste.save({ genres: [...selGenres], artists: [...selArtists.values()], done: true, skipped: false });
+      sh.close();
+      showTab('home');
+      refreshAll();
+      toast('Your Home feed has been personalized!');
+    }
+  });
 }
 // Plugins' player scripts set up now (see web/app/plugins.js), and redraw what they add to.
 function attachPlugins() {
@@ -3060,7 +3357,7 @@ boot().catch(err => {
     const el = document.getElementById(id); if (el && !el.hasAttribute(attr)) el.setAttribute(attr, '');
   });
   // A page cached from an older version may not load the shared scripts yet: fetch whatever is missing first.
-  const need = [!window.AX && '/web/app/core.js?v=3.2.0', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Stats) && '/web/app/stats.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
+  const need = [!window.AX && '/web/app/core.js?v=3.4.0', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Stats) && '/web/app/stats.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
   const next = () => {
     const src = need.shift();
     if (!src) { axdioMobile(); return; }

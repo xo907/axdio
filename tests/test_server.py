@@ -6738,3 +6738,103 @@ class TestArtistPictures(Base):
         with unittest.mock.patch.object(server, "http_json", lambda url, **kw: {"data": blank}), \
              unittest.mock.patch.object(server, "fetch_bytes", fetch):
             self.assertEqual(server._artist_picture_online("Nobody"), (None, None))   # Deezer's placeholder
+
+
+class TestProfilesAndTaste(Base):
+    def test_additional_profiles_isolate_music_and_taste(self):
+        self.register("multi_prof_user")
+        tok = self.token("multi_prof_user")
+        h_main = {"X-Auth-Token": tok}
+        # Initially only the primary profile exists.
+        r = self.c.get("/api/user/profiles", headers=h_main)
+        self.assertEqual(r.status_code, 200)
+        profs = r.get_json()["profiles"]
+        self.assertEqual(len(profs), 1)
+        self.assertTrue(profs[0]["is_primary"])
+
+        # Create a secondary profile for another person on the same device.
+        r = self.c.post("/api/user/profiles", json={"name": "Alex", "color": "#3b82f6"}, headers=h_main)
+        self.assertEqual(r.status_code, 201)
+        alex = r.get_json()["profile"]
+        pid = alex["id"]
+        self.assertEqual(alex["name"], "Alex")
+        self.assertFalse(alex["is_primary"])
+        h_alex = {"X-Auth-Token": tok, "X-Axdio-Profile": pid}
+
+        # Sync different likes, playlists, plays, skips, and taste into each profile.
+        rels = sorted(server.library_cache_data.keys())
+        song_a, song_b = rels[0], rels[1]
+        self.c.post("/api/user/sync", json={"liked_songs": [song_a], "playlists": {"Main Mix": [song_a]}}, headers=h_main)
+        self.c.post("/api/user/sync", json={"liked_songs": [song_b], "playlists": {"Alex Gym": [song_b]}}, headers=h_alex)
+        self.c.post("/api/user/record_play", json={"rel_path": song_b}, headers=h_alex)
+        self.c.post("/api/user/record_skip", json={"rel_path": song_a}, headers=h_alex)
+        self.c.post("/api/user/profile", json={"preferences": {"taste": {"genres": ["Phonk", "Metal"], "artists": [{"name": "Other Artist"}], "done": True}}}, headers=h_alex)
+
+        main_sync = self.c.get("/api/user/sync", headers=h_main).get_json()
+        alex_sync = self.c.get("/api/user/sync", headers=h_alex).get_json()
+        self.assertEqual(main_sync["liked_songs"], [song_a])
+        self.assertEqual(alex_sync["liked_songs"], [song_b])
+        self.assertEqual(list(main_sync["playlists"].keys()), ["Main Mix"])
+        self.assertEqual(list(alex_sync["playlists"].keys()), ["Alex Gym"])
+        self.assertEqual(alex_sync["display_name"], "Alex")
+        self.assertEqual(alex_sync["active_profile"], pid)
+        self.assertEqual(len(alex_sync["history"]), 1)
+        self.assertEqual(len(main_sync["history"]), 0)
+        self.assertEqual(alex_sync["skips"].get(song_a), 1)
+        self.assertEqual(main_sync["skips"], {})
+        self.assertEqual(alex_sync["preferences"]["taste"]["genres"], ["Phonk", "Metal"])
+        self.assertNotIn("taste", main_sync["preferences"])
+
+        # Rename and delete the secondary profile.
+        r = self.c.patch(f"/api/user/profiles/{pid}", json={"name": "Jordan", "color": "#a855f7"}, headers=h_main)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["profile"]["name"], "Jordan")
+        r = self.c.delete(f"/api/user/profiles/{pid}", headers=h_main)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.get_json()["profiles"]), 1)
+
+    def test_taste_genres_search_and_recommendations_with_external_source(self):
+        # Register a temporary external source plugin to verify external artist search & recommendations.
+        def fake_search(q):
+            return {
+                "artists": [{"id": "ext-a1", "name": f"{q} Live", "cover": "https://img.example/a.jpg"}],
+                "albums": [{"id": "ext-al1", "title": f"{q} Essentials", "artist": f"{q} Live", "cover": "https://img.example/al.jpg"}],
+                "songs": [{"id": "ext-s1", "title": f"{q} Anthem", "artist": f"{q} Live", "album": f"{q} Essentials", "duration": 200, "cover": "https://img.example/s.jpg"}],
+            }
+        def fake_radio(item_id):
+            return {"songs": [{"id": "ext-r1", "title": "Relevant Radio Song", "artist": "Similar Act", "album": "Radio EP", "duration": 180}]}
+        sid = "tastemock"
+        server.LIBRARY_SOURCES[sid] = {
+            "id": sid, "name": "TasteMock", "plugin": "test",
+            "search": fake_search, "stream": lambda i: ("", {}), "radio": fake_radio, "ready": lambda: (True, ""),
+        }
+        server.cfg_save({server.source_setting(sid): True})
+        self.addCleanup(lambda: (server.LIBRARY_SOURCES.pop(sid, None), server._source_cache.clear(), server._taste_rec_cache.clear()))
+
+        # Genres include both library genres and curated universal genres.
+        genres = self.c.get("/api/taste/genres").get_json()["genres"]
+        names = {g["name"].lower() for g in genres}
+        self.assertIn("rock", names)
+        self.assertIn("phonk", names)
+
+        # Artist search combines local library matches and external source results.
+        hits = self.c.get("/api/taste/search-artists?q=Test").get_json()
+        self.assertTrue(hits["has_external"])
+        hit_names = [a["name"] for a in hits["artists"]]
+        self.assertIn("Test Artist", hit_names)
+        self.assertIn("Test Live", hit_names)
+
+        # Recommendations return matching library tracks/albums/artists AND external songs/albums/shelves.
+        with unittest.mock.patch.object(server, "similar_artist_names", lambda name: (["Other Artist"], "library")):
+            rec = self.c.post("/api/taste/recommendations", json={
+                "genres": ["Rock", "Synthwave"],
+                "artists": [{"name": "Test Artist"}],
+            }).get_json()
+        self.assertFalse(rec["empty"])
+        self.assertTrue(rec["has_external"])
+        self.assertTrue(any(a["name"] == "Test Artist" for a in rec["library"]["artists"]))
+        self.assertTrue(len(rec["library"]["tracks"]) >= 1)
+        self.assertTrue(len(rec["external"]["tracks"]) >= 2)
+        self.assertTrue(any(t["title"] == "Relevant Radio Song" for t in rec["external"]["tracks"]))
+        self.assertTrue(len(rec["external"]["albums"]) >= 1)
+        self.assertTrue(len(rec["external"]["shelves"]) >= 1)

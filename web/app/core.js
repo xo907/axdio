@@ -238,6 +238,7 @@ const K = {
   recents: 'axdio_m_recents', searches: 'axdio_m_searches', dlQueue: 'axdio_m_dlqueue',
   accent: 'spotdl_mobile_accent', playlists: 'spotdl_playlists', device: 'spotdl_device_id', token: 'auth_token',
   collab: 'axdio_collab', smart: 'axdio_smart', social: 'axdio_social', chats: 'axdio_chats',
+  profiles: 'axdio_profiles', activeProfile: 'axdio_active_profile',
 };
 const S = Object.assign({
   autoplay: true, smartShuffle: true, dynColor: true, boost: 1, eqOn: false, eqPreset: 'flat', eq: [0, 0, 0, 0, 0, 0], normalize: false,
@@ -653,10 +654,43 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
 const MIX = { key: '', list: [], byId: new Map() };
 const PALETTE = ['#dc148c', '#006450', '#8400e7', '#1e3264', '#e8115b', '#27856a', '#477d95', '#503750', '#ba5d07', '#148a08', '#e13300', '#509bf5', '#af2896', '#8d67ab', '#e91429', '#0d73ec'];
 function buildMixes() {
-  const key = [dayKey(), U.history.length, U.liked.length, L.tracks.length, U.username].join('|');
+  const tasteSig = Taste.sig();
+  const key = [dayKey(), U.history.length, U.liked.length, L.tracks.length, U.username, Profiles.activeId, tasteSig].join('|');
   if (MIX.key === key) return MIX.list;
   const rand = rng(key), list = [];
+  // If the listener filled in the music taste questionnaire, lead with a mix built from their artists, genres & external picks.
+  const trec = Taste.rec;
+  if (trec && (trec.libTrackIds.length || trec.extTrackIds.length)) {
+    const mixed = [];
+    const libT = shuffled(trec.libTrackIds, rand), extT = shuffled(trec.extTrackIds, rand);
+    const maxN = Math.max(libT.length, extT.length);
+    for (let i = 0; i < maxN && mixed.length < 40; i++) {
+      if (i < libT.length) mixed.push(libT[i]);
+      if (i < extT.length && mixed.length < 40) mixed.push(extT[i]);
+    }
+    const ids = uniq(mixed);
+    if (ids.length) {
+      const t = Taste.get();
+      const descParts = [
+        ...(t.artists || []).slice(0, 3).map(a => a.name),
+        ...(t.genres || []).slice(0, 2),
+      ].filter(Boolean);
+      const firstTrack = L.tracks[ids[0]];
+      list.push({
+        id: 'taste-mix', name: 'Your Taste Mix',
+        desc: descParts.length ? descParts.join(', ') + ' and relevant picks' : 'Tailored to your favorite artists and genres',
+        ids,
+        cover: firstTrack && firstTrack.cover
+          ? { type: 'band', img: coverUrl(firstTrack.cover), m1: '#1ed760', label: 'Made for you' }
+          : { type: 'typo', m1: '#1ed760', m2: '#1e3264' },
+      });
+    }
+  }
   let anchors = topArtists(8);
+  if (anchors.length < 4 && trec && trec.libArtists.length) {
+    const tAnchors = trec.libArtists.filter(a => a && a.trackIds.length >= 2 && !anchors.includes(a));
+    anchors = anchors.concat(tAnchors.slice(0, 4 - anchors.length));
+  }
   if (anchors.length < 4) {
     const extra = shuffled(L.artists.filter(a => a.trackIds.length >= 6 && !anchors.includes(a)), rng(dayKey()));
     anchors = anchors.concat(extra.slice(0, 4 - anchors.length));
@@ -1013,13 +1047,15 @@ const Src = {
   saveLikes() {
     const o = {};
     for (const [k, v] of this.likes) { const { link, rel, explicit, ...keep } = v; o[k] = keep; }
-    LS.set('axdio_src_likes', o);
+    if (!Profiles.activeId) LS.set('axdio_src_likes', o);
     if (U.token) { U.prefs.external_likes = o; pushPrefs(); }
+    else if (Profiles.activeId) saveLocalUser();
   },
-  // The account's, once it's read (the first time, it takes what this device liked before).
+  // The account's, once it's read (the first time on the primary profile, it takes what this device liked before).
   fromPrefs() {
     const o = U.token && U.prefs && U.prefs.external_likes;
-    if (o && typeof o === 'object') { this.likes = new Map(Object.entries(o)); LS.set('axdio_src_likes', o); }
+    if (o && typeof o === 'object') { this.likes = new Map(Object.entries(o)); if (!Profiles.activeId) LS.set('axdio_src_likes', o); }
+    else if (Profiles.activeId) this.likes = new Map();
     else if (U.token && this.likes.size) this.saveLikes();
   },
   addLikes(entries) {
@@ -1193,8 +1229,274 @@ async function refreshLibrary() {
    5. User data (auth, likes, playlists, history, follows)
    ====================================================================== */
 const U = {
-  token: LS.raw(K.token) || '', username: '', name: '', avatar: '', prefs: {}, discord: null, passwordLogin: true, presence: false,
+  token: LS.raw(K.token) || '', username: '', name: '', avatar: '', profileColor: '', prefs: {}, discord: null, passwordLogin: true, presence: false,
   liked: [], likedAt: {}, likedSet: new Set(), playlists: {}, history: [], plays: new Map(), skips: new Map(), follows: [], saved: [],
+};
+const PROFILE_COLORS = ['#1ed760', '#3b82f6', '#a855f7', '#f43f5e', '#f59e0b', '#14b8a6', '#ec4899', '#6366f1'];
+const Profiles = {
+  colors: PROFILE_COLORS,
+  activeId: LS.raw(K.activeProfile) || '',
+  list: [],
+  _hooks: [],
+  onSwitch(fn) { this._hooks.push(fn); },
+  storageKey(base) { return this.activeId ? `${base}:${this.activeId}` : base; },
+  _localStore() {
+    const raw = LS.get(K.profiles, null);
+    if (raw && Array.isArray(raw.list) && raw.list.length) return raw;
+    return { list: [{ id: '', name: 'Default', color: '#1ed760', is_primary: true }], data: {} };
+  },
+  _saveLocalStore(st) { LS.set(K.profiles, st); },
+  refreshLocalList() {
+    const st = this._localStore();
+    this.list = st.list.map(p => {
+      const d = p.id ? (st.data[p.id] || {}) : LS.get(K.local, {});
+      const pl = p.id ? (d.playlists || {}) : (LS.get(K.playlists, {}) || {});
+      const prefs = (d && d.prefs) || {};
+      return {
+        id: p.id || '', name: p.name || 'Default', avatar: '', color: p.color || '#1ed760',
+        is_primary: !p.id, taste_done: !!(prefs.taste && prefs.taste.done),
+        liked_count: (d.liked || []).length, playlist_count: Object.keys(pl).length,
+      };
+    });
+    if (this.activeId && !this.list.some(p => p.id === this.activeId)) {
+      this.activeId = ''; LS.setRaw(K.activeProfile, '');
+    }
+    return this.list;
+  },
+  current() {
+    if (!this.list.length && !U.token) this.refreshLocalList();
+    return this.list.find(p => p.id === this.activeId) || this.list[0] || { id: '', name: U.name || U.username || 'Default', avatar: U.avatar || '', color: U.profileColor || '#1ed760', is_primary: true };
+  },
+  isSecondary() { return !!this.activeId; },
+  async create(name, color) {
+    const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 32);
+    if (!clean) throw new Error('Choose a name for the profile.');
+    const col = /^#[0-9a-f]{6}$/i.test(color || '') ? color : PROFILE_COLORS[(this.list.length + 1) % PROFILE_COLORS.length];
+    if (U.token) {
+      const d = await api('/api/user/profiles', { name: clean, color: col });
+      if (Array.isArray(d.profiles)) this.list = d.profiles;
+      return d.profile;
+    }
+    const st = this._localStore();
+    if (st.list.length >= 11) throw new Error('You can have at most 10 additional profiles.');
+    const pid = 'p_' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
+    const prof = { id: pid, name: clean, color: col, is_primary: false, created: now() };
+    st.list.push(prof);
+    st.data[pid] = { liked: [], liked_at: {}, follows: [], saved: [], history: [], skips: {}, playlists: {}, prefs: { theme_accent: col }, extLikes: [] };
+    this._saveLocalStore(st);
+    this.refreshLocalList();
+    return this.list.find(p => p.id === pid) || prof;
+  },
+  async rename(pid, name, color) {
+    const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 32);
+    if (!clean) throw new Error('Choose a name for the profile.');
+    const col = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '';
+    if (U.token) {
+      if (!pid) {
+        await api('/api/user/profile', { display_name: clean });
+        if (!this.activeId) U.name = clean;
+        const d = await api('/api/user/profiles');
+        if (Array.isArray(d.profiles)) this.list = d.profiles;
+        cacheUser();
+        return this.list.find(p => p.id === '');
+      }
+      const d = await api('/api/user/profiles/' + encodeURIComponent(pid), { name: clean, ...(col ? { color: col } : {}) }, 'PATCH');
+      if (Array.isArray(d.profiles)) this.list = d.profiles;
+      if (this.activeId === pid) { U.name = clean; if (col) { U.profileColor = col; applyAccent(col); } cacheUser(); }
+      return d.profile;
+    }
+    const st = this._localStore();
+    const item = st.list.find(p => p.id === pid);
+    if (!item) throw new Error('Profile not found.');
+    item.name = clean;
+    if (col) item.color = col;
+    this._saveLocalStore(st);
+    this.refreshLocalList();
+    if (this.activeId === pid) { U.name = clean; if (col) { U.profileColor = col; applyAccent(col); } }
+    return this.list.find(p => p.id === pid);
+  },
+  async remove(pid) {
+    if (!pid) throw new Error("Can't delete the main profile.");
+    if (U.token) {
+      const d = await api('/api/user/profiles/' + encodeURIComponent(pid), undefined, 'DELETE');
+      if (Array.isArray(d.profiles)) this.list = d.profiles;
+    } else {
+      const st = this._localStore();
+      st.list = st.list.filter(p => p.id !== pid);
+      delete st.data[pid];
+      this._saveLocalStore(st);
+      this.refreshLocalList();
+    }
+    LS.del(`${K.recents}:${pid}`); LS.del(`${K.searches}:${pid}`);
+    if (this.activeId === pid) await this.switchTo('');
+  },
+  async switchTo(pid) {
+    const nextId = pid || '';
+    if (!U.token) saveLocalUser();
+    try { pause(); } catch (e) { /* ignore */ }
+    this.activeId = nextId;
+    LS.setRaw(K.activeProfile, nextId);
+    reloadProfileRecents();
+    MIX.key = '';
+    Taste.clearCache();
+    if (U.token) {
+      LS.del(K.userCache);
+      await syncUser();
+    } else {
+      loadLocalUser();
+    }
+    const cur = this.current();
+    const acc = (U.prefs && U.prefs.theme_accent) || (cur && cur.color) || '#1ed760';
+    if (nextId && acc) applyAccent(acc);
+    else applyAccent(LS.raw(K.accent) || acc);
+    if (Taste.has()) Taste.loadRecs(true);
+    this._hooks.forEach(fn => { try { fn(cur); } catch (e) { /* ignore */ } });
+    UI.dirty(['home', 'library', 'search', 'profile', 'settings']);
+    UI.refresh();
+    return { profile: cur, needsOnboarding: Taste.needsOnboarding() };
+  },
+};
+
+const Taste = {
+  rec: null,
+  _genres: null,
+  _busy: false,
+  _loadedKey: '',
+  get() { return (U.prefs && typeof U.prefs.taste === 'object' && U.prefs.taste) ? U.prefs.taste : {}; },
+  has() { const t = this.get(); return !!((t.genres && t.genres.length) || (t.artists && t.artists.length)); },
+  sig() {
+    const t = this.get();
+    const recTag = this.rec ? `${this.rec.libTrackIds.length}:${this.rec.extTrackIds.length}` : '0';
+    return [(t.genres || []).join(','), (t.artists || []).map(a => a.name).join(','), recTag].join('/');
+  },
+  needsOnboarding() {
+    const t = this.get();
+    if (t.done || t.skipped) return false;
+    return U.history.length === 0 && U.liked.length === 0;
+  },
+  clearCache() { this.rec = null; this._loadedKey = ''; },
+  async genres() {
+    if (this._genres) return this._genres;
+    try {
+      const d = await api('/api/taste/genres');
+      this._genres = Array.isArray(d.genres) ? d.genres : [];
+      return this._genres;
+    } catch (e) {
+      return ['Pop', 'Hip-Hop', 'Rock', 'Alternative', 'Indie', 'Metal', 'R&B', 'Electronic', 'Lo-Fi', 'Phonk', 'Jazz', 'Classical', 'Country', 'Latin', 'K-Pop', 'Ambient'].map(name => ({ name, count: 0 }));
+    }
+  },
+  async searchArtists(q, genres = []) {
+    const qs = new URLSearchParams();
+    if (q) qs.set('q', q);
+    if (genres && genres.length) qs.set('genres', genres.slice(0, 6).join(','));
+    try {
+      return await api('/api/taste/search-artists?' + qs.toString());
+    } catch (e) {
+      const qn = norm(q || '');
+      const local = L.artists
+        .filter(a => !a.ext && (!qn || norm(a.name).includes(qn)))
+        .sort((a, b) => b.trackIds.length - a.trackIds.length)
+        .slice(0, 20)
+        .map(a => ({ name: a.name, cover: coverUrl(a.cover, 200), in_library: true, count: a.trackIds.length }));
+      return { artists: local, has_external: Src.on() };
+    }
+  },
+  async save(payload) {
+    const taste = {
+      genres: uniq((payload.genres || []).map(s => String(s || '').trim()).filter(Boolean)).slice(0, 30),
+      artists: (payload.artists || []).filter(a => a && a.name).slice(0, 40).map(a => ({
+        name: String(a.name).trim(),
+        ...(a.key ? { key: a.key } : {}),
+        ...(a.cover ? { cover: a.cover } : {}),
+        ...(a.ext ? { ext: a.ext } : {}),
+      })),
+      done: payload.done !== false,
+      skipped: !!payload.skipped,
+      updated: Date.now() / 1000,
+    };
+    U.prefs = Object.assign({}, U.prefs, { taste });
+    if (U.token) {
+      try {
+        const d = await api('/api/user/profile', { preferences: { taste } });
+        if (d.preferences) U.prefs = d.preferences;
+        if (Array.isArray(d.profiles)) Profiles.list = d.profiles;
+      } catch (e) { /* keep local copy, retried on next pref save */ }
+      cacheUser();
+    } else {
+      saveLocalUser();
+      Profiles.refreshLocalList();
+    }
+    MIX.key = '';
+    this.clearCache();
+    if (this.has()) await this.loadRecs(true);
+    UI.dirty(['home', 'library', 'profile']);
+    UI.refresh();
+    return taste;
+  },
+  async skip() {
+    const cur = this.get();
+    return this.save({ genres: cur.genres || [], artists: cur.artists || [], done: !!cur.done, skipped: true });
+  },
+  async loadRecs(force = false) {
+    if (!this.has()) { this.clearCache(); return null; }
+    const t = this.get();
+    const key = [Profiles.activeId, U.username, (t.genres || []).join(','), (t.artists || []).map(a => a.name).join(','), L.tracks.length].join('|');
+    if (!force && this._loadedKey === key && this.rec) return this.rec;
+    if (this._busy && !force) return this.rec;
+    this._busy = true;
+    try {
+      const d = await api('/api/taste/recommendations', { genres: t.genres || [], artists: t.artists || [] });
+      this.rec = this._resolve(d);
+      this._loadedKey = key;
+      MIX.key = '';
+      UI.dirty(['home']);
+      UI.refresh();
+      return this.rec;
+    } catch (e) {
+      return this.rec;
+    } finally {
+      this._busy = false;
+    }
+  },
+  _resolve(d) {
+    if (!d || d.empty) return null;
+    const lib = d.library || {}, ext = d.external || {};
+    const libTrackIds = (lib.tracks || []).map(r => L.byRel.get(r)).filter(t => t && !t.book).map(t => t.id);
+    const libArtists = [], seenLa = new Set();
+    for (const a of (lib.artists || [])) {
+      const ar = L.artistByKey.get(norm(a.name));
+      if (ar && !seenLa.has(ar.id)) { seenLa.add(ar.id); libArtists.push(ar); }
+    }
+    const libAlbums = [], seenLal = new Set();
+    for (const a of (lib.albums || [])) {
+      const tr = L.byRel.get(a.rel);
+      const al = tr ? L.albums[tr.albumId] : null;
+      if (al && !al.book && !seenLal.has(al.id)) { seenLal.add(al.id); libAlbums.push(al); }
+    }
+    const byGenre = {};
+    for (const [g, list] of Object.entries(lib.by_genre || {})) {
+      const als = [], seen = new Set();
+      for (const a of list) {
+        const tr = L.byRel.get(a.rel);
+        const al = tr ? L.albums[tr.albumId] : null;
+        if (al && !al.book && !seen.has(al.id)) { seen.add(al.id); als.push(al); }
+      }
+      if (als.length) byGenre[g] = als;
+    }
+    const extArtists = (ext.artists || []).map(a => Src.libArtist(a) || Src.artist(a)).filter(Boolean);
+    const extAlbums = (ext.albums || []).map(a => Src.libAlbum(a) || Src.album(a)).filter(Boolean);
+    const extTracks = (ext.tracks || []).map(s => Src.libSong(s) || Src.track(s)).filter(Boolean);
+    const extTrackIds = extTracks.map(t => t.id);
+    const extShelves = (ext.shelves || []).map(sh => ({
+      kicker: sh.kicker || '', title: sh.title || '',
+      albums: (sh.albums || []).map(a => Src.libAlbum(a) || Src.album(a)).filter(Boolean),
+    })).filter(sh => sh.albums.length);
+    return {
+      libTrackIds, libArtists, libAlbums, byGenre,
+      extArtists, extAlbums, extTracks, extTrackIds, extShelves,
+      similarNames: d.similar_names || [], hasExternal: !!d.has_external,
+    };
+  },
 };
 function setLiked(arr, at) {
   U.liked = uniq((arr || []).filter(x => typeof x === 'string')); U.likedSet = new Set(U.liked);
@@ -1222,23 +1524,55 @@ function setSkips(obj) {
 }
 const skipsObj = () => Object.fromEntries([...U.skips].slice(-2000));
 function loadLocalUser() {
-  const loc = LS.get(K.local, {});
-  setLiked(loc.liked, loc.liked_at); setHistory(loc.history); setSkips(loc.skips);
-  U.follows = loc.follows || []; U.saved = loc.saved || [];
-  U.playlists = LS.get(K.playlists, {}) || {};
-  U.username = ''; U.name = ''; U.avatar = ''; U.prefs = {};
+  Profiles.refreshLocalList();
+  const pid = Profiles.activeId;
+  if (pid) {
+    const st = Profiles._localStore(), d = st.data[pid] || {};
+    const cur = st.list.find(p => p.id === pid);
+    setLiked(d.liked, d.liked_at); setHistory(d.history); setSkips(d.skips);
+    U.follows = d.follows || []; U.saved = d.saved || [];
+    U.playlists = (d.playlists && typeof d.playlists === 'object') ? d.playlists : {};
+    U.username = ''; U.name = (cur && cur.name) || 'Profile'; U.avatar = ''; U.profileColor = (cur && cur.color) || '#3b82f6';
+    U.prefs = (d.prefs && typeof d.prefs === 'object') ? d.prefs : {};
+    Src.likes = new Map((d.extLikes || []).filter(x => x && x.path).map(x => [x.path, x]));
+  } else {
+    const loc = LS.get(K.local, {});
+    const cur = Profiles.current();
+    setLiked(loc.liked, loc.liked_at); setHistory(loc.history); setSkips(loc.skips);
+    U.follows = loc.follows || []; U.saved = loc.saved || [];
+    U.playlists = LS.get(K.playlists, {}) || {};
+    U.username = ''; U.name = (cur && cur.name !== 'Default') ? cur.name : ''; U.avatar = ''; U.profileColor = (cur && cur.color) || '#1ed760';
+    U.prefs = (loc.prefs && typeof loc.prefs === 'object') ? loc.prefs : {};
+    Src.likes = new Map(Object.entries(LS.get('axdio_src_likes', {}) || {}));
+  }
   Collab.set([], true); Smart.set([], true);
 }
 function saveLocalUser() {
-  LS.set(K.local, { liked: U.liked, liked_at: U.likedAt, follows: U.follows, saved: U.saved, history: U.history.slice(0, 300), skips: skipsObj() });
+  const pid = Profiles.activeId;
+  if (pid) {
+    const st = Profiles._localStore();
+    st.data[pid] = {
+      liked: U.liked, liked_at: U.likedAt, follows: U.follows, saved: U.saved,
+      history: U.history.slice(0, 300), skips: skipsObj(), playlists: U.playlists,
+      prefs: U.prefs, extLikes: [...Src.likes.values()],
+    };
+    Profiles._saveLocalStore(st);
+    Profiles.refreshLocalList();
+    return;
+  }
+  LS.set(K.local, { liked: U.liked, liked_at: U.likedAt, follows: U.follows, saved: U.saved, history: U.history.slice(0, 300), skips: skipsObj(), prefs: U.prefs });
   LS.set(K.playlists, U.playlists);
+  Profiles.refreshLocalList();
 }
 function cacheUser() {
   if (!U.token) return;
-  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, prefs: U.prefs, liked: U.liked, liked_at: U.likedAt, playlists: U.playlists, history: U.history.slice(0, 400), skips: skipsObj(), follows: U.follows, saved: U.saved });
+  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, profile_color: U.profileColor, active_profile: Profiles.activeId, profiles: Profiles.list, prefs: U.prefs, liked: U.liked, liked_at: U.likedAt, playlists: U.playlists, history: U.history.slice(0, 400), skips: skipsObj(), follows: U.follows, saved: U.saved });
 }
 function applyUser(d) {
   U.username = d.username || ''; U.name = d.display_name || d.name || U.username; U.avatar = d.avatar || '';
+  if ('profile_color' in d) U.profileColor = d.profile_color || '';
+  if (Array.isArray(d.profiles)) Profiles.list = d.profiles;
+  if ('active_profile' in d) { Profiles.activeId = d.active_profile || ''; LS.setRaw(K.activeProfile, Profiles.activeId); }
   U.prefs = d.preferences || d.prefs || {};
   Src.fromPrefs();
   setLiked(d.liked_songs || d.liked, d.liked_at); setHistory(d.history); setSkips(d.skips);
@@ -1248,12 +1582,14 @@ function applyUser(d) {
   if ('discord' in d) U.discord = d.discord || null;
   if ('password_login' in d) U.passwordLogin = d.password_login !== false;
   if ('presence' in d) U.presence = !!d.presence;
-  if (!LS.raw(K.accent) && U.prefs.theme_accent) applyAccent(U.prefs.theme_accent);
+  if (Profiles.activeId && (U.prefs.theme_accent || U.profileColor)) applyAccent(U.prefs.theme_accent || U.profileColor);
+  else if (!LS.raw(K.accent) && U.prefs.theme_accent) applyAccent(U.prefs.theme_accent);
 }
 async function api(path, body, method) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (U.token) headers['X-Auth-Token'] = U.token;
+  if (U.token && Profiles.activeId) headers['X-Axdio-Profile'] = Profiles.activeId;
   if (DEVICE_ID) headers['X-Axdio-Device'] = DEVICE_ID;    // so this device's own changes don't come back to it (Live)
   const res = await fetch(path, { method: method || (body !== undefined ? 'POST' : 'GET'), headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: 'no-store' });
   let data = null;
@@ -1445,6 +1781,9 @@ function signOut(silent) {
   const was = U.username;
   SIGNOUT.forEach(f => { try { f(was); } catch (e) { /* keep signing out */ } });
   U.token = ''; LS.del(K.token); LS.del(K.userCache);
+  Profiles.activeId = ''; LS.setRaw(K.activeProfile, '');
+  reloadProfileRecents();
+  Taste.clearCache(); MIX.key = '';
   loadLocalUser();
   UI.refresh();
   Src.load();
@@ -2169,23 +2508,28 @@ function smartWho(x) {
 }
 const fmtLong = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} hr ${m} min` : `${m} min`; };
 
-/* Recently opened / played contexts, and recent searches (both mutated in place). */
-const RECENTS = LS.get(K.recents, []);
+/* Recently opened / played contexts, and recent searches (both mutated in place, scoped per active profile). */
+const RECENTS = LS.get(Profiles.storageKey(K.recents), []);
 function touchRecent(k) {
   if (!k) return;
   const next = [{ k, t: now() }, ...RECENTS.filter(r => r.k !== k)].slice(0, 80);
   RECENTS.splice(0, RECENTS.length, ...next);
-  LS.set(K.recents, RECENTS);
+  LS.set(Profiles.storageKey(K.recents), RECENTS);
   UI.dirty(['home', 'library']);
 }
 const recentTs = k => { const r = RECENTS.find(x => x.k === k); return r ? r.t : 0; };
-const SEARCHES = LS.get(K.searches, []);
+const SEARCHES = LS.get(Profiles.storageKey(K.searches), []);
 function rememberSearch(k, key) {
   const next = [{ k, key }, ...SEARCHES.filter(s => !(s.k === k && s.key === key))].slice(0, 20);
-  SEARCHES.splice(0, SEARCHES.length, ...next); LS.set(K.searches, SEARCHES);
+  SEARCHES.splice(0, SEARCHES.length, ...next); LS.set(Profiles.storageKey(K.searches), SEARCHES);
 }
-function forgetSearch(k, key) { const i = SEARCHES.findIndex(s => s.k === k && s.key === key); if (i >= 0) SEARCHES.splice(i, 1); LS.set(K.searches, SEARCHES); }
-function clearSearches() { SEARCHES.splice(0, SEARCHES.length); LS.set(K.searches, SEARCHES); }
+function forgetSearch(k, key) { const i = SEARCHES.findIndex(s => s.k === k && s.key === key); if (i >= 0) SEARCHES.splice(i, 1); LS.set(Profiles.storageKey(K.searches), SEARCHES); }
+function clearSearches() { SEARCHES.splice(0, SEARCHES.length); LS.set(Profiles.storageKey(K.searches), SEARCHES); }
+function reloadProfileRecents() {
+  const r = LS.get(Profiles.storageKey(K.recents), []), s = LS.get(Profiles.storageKey(K.searches), []);
+  RECENTS.splice(0, RECENTS.length, ...(Array.isArray(r) ? r : []));
+  SEARCHES.splice(0, SEARCHES.length, ...(Array.isArray(s) ? s : []));
+}
 
 /* ======================================================================
    6. Offline downloads & audio effects
@@ -4053,9 +4397,12 @@ window.addEventListener('pagehide', () => saveState());
 
 /* Shared view helpers: the item model behind cards, rows and tiles in both UIs */
 function avatarHtml(cls = '') {
-  const init = esc((U.name || U.username || '?').trim().charAt(0).toUpperCase() || '?');
+  const label = (U.name || U.username || '').trim();
+  const init = esc(label.charAt(0).toUpperCase() || '?');
   const safe = /^(https?:|data:image\/|\/)/i.test(U.avatar || '');
-  return `<span class="avatar ${cls}" data-i="${U.token ? init : ''}">${U.avatar && safe ? img(U.avatar) : U.token ? init : ic('person', 'md')}</span>`;
+  const showInit = !!(U.token || Profiles.activeId || label);
+  const bg = (Profiles.activeId && U.profileColor) ? ` style="background:${esc(U.profileColor)};color:#fff"` : '';
+  return `<span class="avatar ${cls}"${bg} data-i="${showInit ? init : ''}">${U.avatar && safe ? img(U.avatar) : showInit ? init : ic('person', 'md')}</span>`;
 }
 function itAlbum(al) { return { ext: al.ext, k: 'album', id: al.id, title: al.title, sub: `${al.type} • ${albumArtist(al)}`, cover: img(coverUrl(al.cover, 384)), ck: 'album:' + al.key, ts: al.mtime, ids: al.trackIds }; }
 function itArtist(ar) { return { ext: ar.ext, k: 'artist', id: ar.id, title: ar.name, sub: 'Artist', cover: img(coverUrl(ar.cover, 384)), circle: true, ck: 'artist:' + ar.key, ts: ar.mtime }; }
@@ -4807,7 +5154,8 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   if (pendingDl.length && navigator.onLine) Off.enqueue(pendingDl);
   Connect.init(platform);
   Live.start();
-  Src.load();
+  await Src.load();
+  if (Taste.has()) Taste.loadRecs();
   Radio.load();
   TagEdit.check();
   loadApps();
@@ -4819,7 +5167,7 @@ window.AX = {
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, likedAll, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
-  U, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
+  U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, Hidden, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,

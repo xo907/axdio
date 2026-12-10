@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.50.0
+
+- **Additional listening profiles.** Multiple people using the same device can now switch between separate listening profiles (desktop avatar menu, mobile Home header, Profile, and Settings — works both signed in and signed out). Each profile keeps its own liked songs, playlists, play history, skips, recents, searches, and music taste.
+- **Beginning music taste questionnaire & personalized Home.** New profiles and fresh listeners are guided through a two-step questionnaire to pick favorite genres and artists — with search for any genre (including adding custom genres) and any artist across the local library, enabled external music sources, and online artist catalog. Axdio uses these picks, similar artists, and external music sources (including source radio) to auto-populate Quick Picks, Your Taste Mix, Songs Picked for You, Artists for You, genre shelves, and Discover instead of showing random library items.
+
 ## 2.49.1
 
 - **Fixed:** In the iOS Home Screen web app (such as iPhone 14 Pro Max), the bottom navigation bar is no longer clipped and the empty gap below it is gone — the app now fills the full screen edge to edge with all navigation icons and labels fully visible, including Now Playing and bottom sheets.
