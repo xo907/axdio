@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.52.0"
+AXDIO_VERSION = "2.53.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -5859,7 +5859,9 @@ ADMIN_SCHEMA = [
          "help": "Encrypted on the sender's device before they're uploaded, like the messages themselves. Location and camera details are removed from photos before sending."},
         {"key": "chat_media_videos", "type": "bool", "label": "Videos in messages", "default": True},
         {"key": "chat_media_voice", "type": "bool", "label": "Voice messages", "default": True},
-        {"key": "chat_media_max_mb", "type": "number", "label": "Largest photo, video or voice message (MB)", "default": 100, "min": 1, "max": 4096},
+        {"key": "chat_media_files", "type": "bool", "label": "Files in messages", "default": True,
+         "help": "Documents, archives, audio and any other file — encrypted on the sender's device before uploading, so the server only stores unreadable chunks."},
+        {"key": "chat_media_max_mb", "type": "number", "label": "Largest attachment (MB)", "default": 100, "min": 1, "max": 4096},
         {"key": "chat_media_quota_mb", "type": "number", "label": "Space for each listener's attachments (MB)", "default": 2048, "min": 0, "max": 1000000,
          "help": "How much each listener can have stored in chats at once. Unsending, disappearing messages and deleting old messages free it up. 0 means no limit."},
         {"key": "feature_collab", "type": "bool", "label": "Collaborative playlists", "default": True, "help": "Playlist owners can invite friends to add, remove and reorder songs."},
@@ -10516,11 +10518,11 @@ def chat_message_delete(cid, mid):
 # Photos, videos and voice messages are encrypted on the sender's device with a key of their own, which travels inside
 # the (end-to-end encrypted) message. The server gets numbered chunks of ciphertext, stores each as a file under
 # CHAT_DIR/media, and hands them back to the conversation's members. It never sees the key, the file name or the type
-# beyond "image", "video" or "voice", which it needs for the admin's limits.
+# beyond "image", "video", "voice" or "file", which it needs for the admin's limits.
 CHAT_CHUNK = 512 * 1024           # plaintext bytes per chunk: small enough for default proxy body limits (nginx: 1 MB)
 CHUNK_TAG = 16                    # AES-GCM adds a 16-byte tag to each chunk
 FILE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{22}$")
-MEDIA_KINDS = {"image": "chat_media_images", "video": "chat_media_videos", "voice": "chat_media_voice"}
+MEDIA_KINDS = {"image": "chat_media_images", "video": "chat_media_videos", "voice": "chat_media_voice", "file": "chat_media_files"}
 MB = 1024 * 1024
 
 def media_max(): return max(1, int(cfg().get("chat_media_max_mb") or 100)) * MB
@@ -10553,7 +10555,7 @@ def chat_file_create(cid):
     kind, size = d.get("kind"), d.get("size")
     if kind not in MEDIA_KINDS: return jsonify({"error": "That kind of file can't be sent."}), 400
     if not cfg().get(MEDIA_KINDS[kind], True):
-        return jsonify({"error": {"image": "Photos", "video": "Videos", "voice": "Voice messages"}[kind] + " are turned off on this server."}), 403
+        return jsonify({"error": {"image": "Photos", "video": "Videos", "voice": "Voice messages", "file": "Files"}[kind] + " are turned off on this server."}), 403
     if not isinstance(size, int) or size < 1: return jsonify({"error": "Bad size."}), 400
     if size > media_max(): return jsonify({"error": f"Attachments can be up to {media_max() // MB} MB on this server."}), 413
     if c["kind"] in ("dm", "secret"):
@@ -10563,7 +10565,7 @@ def chat_file_create(cid):
     quota = int(cfg().get("chat_media_quota_mb") or 0) * MB
     with _db_lock: used = db().execute("SELECT COALESCE(SUM(size), 0) FROM files WHERE sender = ?", (u,)).fetchone()[0]
     if quota and used + size > quota:
-        return jsonify({"error": f"You've used your {quota // MB} MB for attachments. Unsend some older photos or videos to make room.", "quota": True}), 413
+        return jsonify({"error": f"You've used your {quota // MB} MB for attachments. Unsend some older attachments to make room.", "quota": True}), 413
     if not rate_ok(("file", u), 120, 3600): return jsonify({"error": "You've sent a lot of attachments. Try again later."}), 429
     fid, chunks = secrets.token_urlsafe(16), -(-size // CHAT_CHUNK)
     media_dir(fid).mkdir(parents=True, exist_ok=True)

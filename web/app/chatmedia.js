@@ -1,8 +1,8 @@
-/* Axdio — photos, videos and voice messages in private chats, plus disappearing messages (loaded after social.js).
+/* Axdio — photos, videos, voice messages and encrypted files in private chats, plus disappearing messages (loaded after social.js).
    Every attachment is encrypted on this device with a fresh AES-256-GCM key, in 512 KiB chunks, before it's uploaded.
    The key travels inside the end-to-end encrypted message, so the server stores only numbered ciphertext chunks it
    can't read. Photos are redrawn before sending, which drops their location and camera details. Received files are
-   decrypted into memory for viewing and never written to disk unless the listener saves one. */
+   decrypted into memory for viewing or saving and never written to disk unless the listener saves one. */
 (() => {
 'use strict';
 const AX = window.AX;
@@ -17,7 +17,9 @@ const rand = n => crypto.getRandomValues(new Uint8Array(n));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const toast = m => UI.toast && UI.toast(m);
 const fmtDur = s => { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const fmtSize = b => b >= 1048576 ? (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+const fmtSize = b => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+const fileExt = name => { const m = String(name || '').match(/\.([A-Za-z0-9]{1,5})$/); return m ? m[1].toUpperCase() : ''; };
+const safeFileName = (name, fb) => { const s = String(name || '').replace(/[\x00-\x1f/\\<>:"|?*]+/g, '_').replace(/^\.+/, '').trim().slice(0, 120); return s || fb; };
 const aad = (fid, i, n) => te.encode(`axdio-file-v1|${fid}|${i}|${n}`);
 const ivFor = (nb, i) => { const iv = new Uint8Array(12); iv.set(nb, 0); new DataView(iv.buffer).setUint32(8, i); return iv; };
 // Only types that are safe to hand to <img>, <video> and <audio>. Anything else (HTML, SVG…) is treated as plain bytes.
@@ -85,7 +87,7 @@ function fetchFile(cid, f, onProgress) {
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, n) }, worker));
-    return URL.createObjectURL(new Blob(parts, { type: safeMime(f.mime) }));
+    return URL.createObjectURL(new Blob(parts, { type: f.kind === 'file' ? 'application/octet-stream' : safeMime(f.mime) }));
   })();
   files.set(f.id, { p, bytes: f.size || 0, t: Date.now() });
   p.catch(() => files.delete(f.id));
@@ -154,30 +156,55 @@ async function canSend(cid) {
 }
 const pending = new Map();    // conversation id -> [{ lid, kind, thumb, w, h, p, ctl, err }]
 let lidSeq = 0;
-function kindOf(file) { return /^image\//.test(file.type) ? 'image' : /^video\//.test(file.type) ? 'video' : /^audio\//.test(file.type) ? 'voice' : ''; }
+function kindOf(file) {
+  const l = lim() || {}, t = String((file && file.type) || '');
+  if (l.image && /^image\/(jpeg|png|gif|webp|avif)$/i.test(t)) return 'image';
+  if (l.video && /^video\/(mp4|webm|quicktime)$/i.test(t)) return 'video';
+  if (l.file) return 'file';
+  if (l.image && /^image\//.test(t)) return 'image';
+  if (l.video && /^video\//.test(t)) return 'video';
+  if (l.voice && /^audio\//.test(t)) return 'voice';
+  return '';
+}
 async function send(cid, file, opts = {}) {
-  const kind = opts.kind || kindOf(file);
-  if (!kind) { toast("Only photos, videos and voice messages can be sent"); return; }
-  if (!allowed(kind)) { toast({ image: 'Photos', video: 'Videos', voice: 'Voice messages' }[kind] + " can't be sent on this server"); return; }
+  if (!file || !(file.size > 0)) { toast("Empty files can't be sent"); return; }
+  let kind = opts.kind || kindOf(file);
+  if (!kind) { toast("That kind of file can't be sent on this server"); return; }
+  if (!allowed(kind)) { toast({ image: 'Photos', video: 'Videos', voice: 'Voice messages', file: 'Files' }[kind] + " can't be sent on this server"); return; }
   const l = lim();
   if (file.size > l.max && kind !== 'image') { toast(`That's too big: attachments can be up to ${fmtSize(l.max)} here`); return; }
   if (!(await canSend(cid))) return;
-  const item = { lid: 'u' + (++lidSeq), kind, thumb: '', w: 4, h: 3, p: 0, ctl: new AbortController(), err: '' };
+  const item = { lid: 'u' + (++lidSeq), kind, name: String(file.name || '').slice(0, 120), size: file.size || 0, thumb: '', w: 4, h: 3, p: 0, ctl: new AbortController(), err: '' };
   const list = pending.get(cid) || []; list.push(item); pending.set(cid, list);
   const redraw = () => refresh(cid);
   try {
-    const prep = kind === 'image' ? await prepImage(file) : kind === 'video' ? await prepVideo(file) : { blob: file, mime: opts.mime || file.type, dur: opts.dur, wave: opts.wave };
+    let prep;
+    if (kind === 'image') {
+      try { prep = await prepImage(file); }
+      catch (e) {
+        if (!allowed('file')) throw e;
+        kind = 'file'; item.kind = 'file';
+        prep = { blob: file, mime: 'application/octet-stream' };
+      }
+    } else if (kind === 'video') {
+      prep = await prepVideo(file);
+    } else if (kind === 'voice') {
+      prep = { blob: file, mime: opts.mime || file.type, dur: opts.dur, wave: opts.wave };
+    } else {
+      prep = { blob: file, mime: 'application/octet-stream' };
+    }
     if (prep.blob.size > l.max) throw new Error(`That's too big: attachments can be up to ${fmtSize(l.max)} here`);
-    Object.assign(item, { thumb: prep.thumb || '', w: prep.w || 4, h: prep.h || 3 });
+    Object.assign(item, { thumb: prep.thumb || '', w: prep.w || 4, h: prep.h || 3, size: prep.blob.size });
     redraw();
     const up = await upload(cid, prep.blob, kind, p => { item.p = p; paintProgress(item); }, item.ctl.signal);
-    const meta = Object.assign(up, { kind, mime: safeMime(prep.mime) });
+    const meta = Object.assign(up, { kind, mime: kind === 'file' ? 'application/octet-stream' : safeMime(prep.mime) });
     ['w', 'h', 'thumb', 'wave'].forEach(k => { if (prep[k]) meta[k] = prep[k]; });
     if (prep.dur) meta.dur = Math.round(prep.dur * 10) / 10;
-    if (kind !== 'voice' && file.name) meta.name = String(file.name).slice(0, 120);
+    if (kind !== 'voice' && (file.name || kind === 'file')) meta.name = String(file.name || 'file').slice(0, 120);
     await Chat.post(cid, { t: String(opts.caption || '').slice(0, 4000), f: meta }, 0, [up.id]);
     // What was sent is already here: keep it so the bubble shows at once, without downloading it back.
-    files.set(up.id, { p: Promise.resolve(URL.createObjectURL(prep.blob)), bytes: prep.blob.size, t: Date.now() });
+    const cachedBlob = kind === 'file' ? new Blob([prep.blob], { type: 'application/octet-stream' }) : prep.blob;
+    files.set(up.id, { p: Promise.resolve(URL.createObjectURL(cachedBlob)), bytes: prep.blob.size, t: Date.now() });
     drop(cid, item);
   } catch (e) {
     if (e.name === 'AbortError') { drop(cid, item); return; }
@@ -190,10 +217,16 @@ function refresh(cid) { if (UI.social) try { UI.social('thread', cid); } catch (
 function paintProgress(item) { document.querySelectorAll(`[data-up="${item.lid}"] .axm-bar i`).forEach(i => { i.style.width = (item.p * 100).toFixed(1) + '%'; }); }
 function pendingHtml(cid) {
   return (pending.get(cid) || []).map(it => {
-    const box = it.kind === 'voice'
-      ? `<div class="axm axm-voice up"><span class="axm-vplay">${ic('mic', 'sm')}</span><span class="axm-uptext">${it.err ? esc(it.err) : 'Sending voice message…'}</span></div>`
-      : `<div class="axm axm-${it.kind === 'video' ? 'vid' : 'img'} up" style="${dims(it.w, it.h)}">${it.thumb ? `<img class="axm-thumb" src="${esc(it.thumb)}" alt="">` : ''}`
+    let box;
+    if (it.kind === 'voice') {
+      box = `<div class="axm axm-voice up"><span class="axm-vplay">${ic('mic', 'sm')}</span><span class="axm-uptext">${it.err ? esc(it.err) : 'Sending voice message…'}</span></div>`;
+    } else if (it.kind === 'file') {
+      const ext = fileExt(it.name);
+      box = `<div class="axm axm-file up"><span class="axm-ficon">${ext ? `<b>${esc(ext)}</b>` : ic('file')}</span><span class="axm-fmeta"><span class="axm-fname">${esc(it.name || 'File')}</span><span class="axm-fsub">${ic('lock', 'sm')} <span>${it.err ? esc(it.err) : `Encrypting & sending · ${fmtSize(it.size)}`}</span></span></span></div>`;
+    } else {
+      box = `<div class="axm axm-${it.kind === 'video' ? 'vid' : 'img'} up" style="${dims(it.w, it.h)}">${it.thumb ? `<img class="axm-thumb" src="${esc(it.thumb)}" alt="">` : ''}`
         + (it.err ? `<span class="axm-err">${esc(it.err)}</span>` : '<span class="axm-spin"></span>') + '</div>';
+    }
     return `<div class="msg mine axm-pend" data-up="${it.lid}"><div class="msg-col"><div class="msg-body">${box}<div class="axm-bar"><i style="width:${(it.p * 100).toFixed(1)}%"></i></div>`
       + `<button class="axm-cancel" data-cm-act="${it.err ? 'dismiss' : 'cancel'}" data-lid="${it.lid}" data-cid="${esc(cid)}">${it.err ? 'Dismiss' : 'Cancel'}</button></div></div></div>`;
   }).join('');
@@ -222,6 +255,13 @@ function html(cid, m) {
     const wave = f.wave && f.wave.length ? f.wave : Array.from({ length: 40 }, (_, i) => 8 + ((i * 7) % 13));
     return `<div class="axm axm-voice" data-cm="${f.id}"><button class="axm-vplay" data-cm-act="voice" aria-label="Play voice message">${ic('play', 'sm')}</button>`
       + `<span class="axm-wave">${wave.map(v => `<i style="height:${Math.round(12 + v * 2.6)}%"></i>`).join('')}</span><span class="axm-dur">${fmtDur(f.dur)}</span></div>`;
+  }
+  if (f.kind === 'file') {
+    const fname = f.name || 'Encrypted file', ext = fileExt(fname);
+    return `<button type="button" class="axm axm-file" data-cm="${f.id}" data-cm-act="save-file" aria-label="Download encrypted file ${esc(fname)}">`
+      + `<span class="axm-ficon">${ext ? `<b>${esc(ext)}</b>` : ic('file')}</span>`
+      + `<span class="axm-fmeta"><span class="axm-fname">${esc(fname)}</span><span class="axm-fsub">${ic('lock', 'sm')} <span class="axm-fstat">${fmtSize(f.size)} · Encrypted</span></span></span>`
+      + `<span class="axm-fdl">${ic('dl')}</span></button>`;
   }
   const video = f.kind === 'video';
   return `<div class="axm axm-${video ? 'vid' : 'img'}" data-cm="${f.id}" data-cm-act="${video ? 'play' : 'open'}" style="${dims(f.w, f.h)}" role="button" aria-label="${video ? 'Play video' : 'Open photo'}">`
@@ -298,6 +338,24 @@ async function playVoice(el) {
 function seekVoice(el, e) {
   const a = el._audio, w = el.querySelector('.axm-wave'); if (!a || !w || !isFinite(a.duration)) return;
   const r = w.getBoundingClientRect(); a.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * a.duration;
+}
+async function saveFile(el) {
+  const m = meta.get(el.dataset.cm); if (!m || el.classList.contains('loading')) return;
+  const stat = el.querySelector('.axm-fstat'), idle = `${fmtSize(m.f.size)} · Encrypted`;
+  el.classList.add('loading');
+  if (stat) stat.textContent = 'Decrypting…';
+  try {
+    const url = await fetchFile(m.cid, m.f, p => { if (stat) stat.textContent = `Decrypting ${Math.round(p * 100)}%…`; });
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeFileName(m.f.name, `axdio-${m.f.id.slice(0, 8)}.bin`);
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) {
+    toast("Couldn't decrypt or download this file");
+  } finally {
+    el.classList.remove('loading');
+    if (stat) stat.textContent = idle;
+  }
 }
 
 /* ---- Full-screen viewer ---- */
@@ -391,18 +449,20 @@ const Rec = {
 // `cls`: the app's own button class, so these match the buttons beside them.
 function buttons(cls = '') {
   const l = lim(); if (!l) return '';
-  return (l.image || l.video ? `<button type="button" class="axm-btn ${cls}" data-cm-act="pick" aria-label="Send a photo or video" title="Photo or video">${ic('image')}</button>` : '')
-    + (l.voice && Rec.supported() ? `<button type="button" class="axm-btn ${cls}" data-cm-act="rec" aria-label="Record a voice message" title="Voice message">${ic('mic')}</button>` : '');
+  const attachBtn = l.file
+    ? `<button type="button" class="axm-btn ${cls}" data-cm-act="pick" aria-label="Attach a file, photo or video" title="Attach file, photo or video">${ic('attach')}</button>`
+    : (l.image || l.video ? `<button type="button" class="axm-btn ${cls}" data-cm-act="pick" aria-label="Send a photo or video" title="Photo or video">${ic('image')}</button>` : '');
+  return attachBtn + (l.voice && Rec.supported() ? `<button type="button" class="axm-btn ${cls}" data-cm-act="rec" aria-label="Record a voice message" title="Voice message">${ic('mic')}</button>` : '');
 }
 function mount(form, cid, dropZone) {
   if (!form || form.dataset.cmMounted === cid) return;
   form.dataset.cmMounted = cid; form.dataset.cid = cid;
   const input = form.querySelector('textarea');
   if (input) input.addEventListener('paste', e => {
-    const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter(f => kindOf(f) === 'image' || kindOf(f) === 'video');
+    const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter(f => !!kindOf(f));
     if (!fs.length || !lim()) return;
     e.preventDefault();
-    fs.forEach(f => send(cid, f, { caption: takeCaption(form) }));
+    fs.slice(0, 10).forEach((f, i) => send(cid, f, { caption: i ? '' : takeCaption(form) }));
   });
   const zone = dropZone || form.parentElement;
   if (zone) {
@@ -413,7 +473,7 @@ function mount(form, cid, dropZone) {
       const fs = [...((e.dataTransfer && e.dataTransfer.files) || [])];
       if (!fs.length || !lim()) return;
       e.preventDefault();
-      fs.slice(0, 10).forEach(f => send(cid, f, { caption: takeCaption(form) }));
+      fs.slice(0, 10).forEach((f, i) => send(cid, f, { caption: i ? '' : takeCaption(form) }));
     });
   }
 }
@@ -425,7 +485,7 @@ function pick(cid, form) {
   const l = lim(); if (!l) return;
   const inp = document.createElement('input');
   inp.type = 'file'; inp.multiple = true;
-  inp.accept = [l.image ? 'image/*' : '', l.video ? 'video/*' : ''].filter(Boolean).join(',');
+  if (!l.file) inp.accept = [l.image ? 'image/*' : '', l.video ? 'video/*' : ''].filter(Boolean).join(',');
   inp.onchange = () => { const cap = takeCaption(form); [...inp.files].slice(0, 10).forEach((f, i) => send(cid, f, { caption: i ? '' : cap })); };
   inp.click();
 }
@@ -444,7 +504,7 @@ function ttlDialog(cid) {
   const cur = c.ttl | 0;
   const w = document.createElement('div');
   w.className = 'axm-dlg-wrap';
-  w.innerHTML = `<div class="axm-dlg" role="dialog" aria-label="Disappearing messages"><h3>${ic('timer')} Disappearing messages</h3><p>New messages in this chat disappear for everyone once they're this old, photos and videos included. Anyone in the chat can change this.</p>`
+  w.innerHTML = `<div class="axm-dlg" role="dialog" aria-label="Disappearing messages"><h3>${ic('timer')} Disappearing messages</h3><p>New messages in this chat disappear for everyone once they're this old, photos, videos and files included. Anyone in the chat can change this.</p>`
     + TTLS.map(([s, name]) => `<label class="axm-opt"><input type="radio" name="axm-ttl" value="${s}"${s === cur ? ' checked' : ''}><span>${name}</span></label>`).join('')
     + `<div class="axm-dlg-b"><button class="btn ghost sm" data-d="x">Cancel</button><button class="btn primary sm" data-d="ok">Save</button></div></div>`;
   const close = () => w.remove();
@@ -512,6 +572,7 @@ document.addEventListener('click', e => {
   else if (act === 'open') openViewer(b);
   else if (act === 'play') playVideo(b);
   else if (act === 'voice') playVoice(b.closest('.axm-voice'));
+  else if (act === 'save-file') saveFile(b.closest('.axm-file'));
   else if (act === 'ttl') ttlDialog(cid);
   else if (act === 'blend') playBlend(b.dataset.u);
   else if (act === 'blend-save') saveBlend(b.dataset.u);
@@ -558,7 +619,7 @@ function saveBlend(u) {
 function preview(m) {
   const f = m && m.body && m.body.f;
   if (!f) return '';
-  return f.kind === 'voice' ? 'Sent a voice message' : f.kind === 'video' ? 'Sent a video' : 'Sent a photo';
+  return f.kind === 'voice' ? 'Sent a voice message' : f.kind === 'video' ? 'Sent a video' : f.kind === 'file' ? (f.name ? `Sent a file: ${f.name}` : 'Sent a file') : 'Sent a photo';
 }
 
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: `
@@ -588,6 +649,21 @@ document.head.appendChild(Object.assign(document.createElement('style'), { textC
 .axm-wave { flex: 1; height: 30px; display: flex; align-items: center; gap: 2px; cursor: pointer; -webkit-mask: linear-gradient(90deg, #000 var(--vp), rgba(0,0,0,.45) var(--vp)); mask: linear-gradient(90deg, #000 var(--vp), rgba(0,0,0,.45) var(--vp)); }
 .axm-wave i { flex: 1; min-width: 2px; border-radius: 2px; background: currentColor; }
 .axm-voice .axm-dur { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; opacity: .85; }
+.axm-file { display: flex; align-items: center; gap: 11px; padding: 10px 12px; width: 276px; max-width: 100%; border: 0; border-radius: 14px; font: inherit; color: inherit; text-align: left; transition: opacity .15s, transform .12s; }
+.axm-file:hover { opacity: .94; }
+.axm-file:active { transform: scale(.99); }
+.msg.mine .axm-file { background: var(--accent, #22c55e); color: #000; }
+.axm-ficon { flex-shrink: 0; width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; background: rgba(255,255,255,.14); }
+.msg.mine .axm-ficon { background: rgba(0,0,0,.16); color: #000; }
+.axm-ficon b { font-size: 11px; font-weight: 800; letter-spacing: .04em; }
+.axm-fmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.axm-fname { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.axm-fsub { display: flex; align-items: center; gap: 4px; font-size: 11.5px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.axm-fsub .i { width: 12px; height: 12px; flex-shrink: 0; }
+.axm-fdl { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.14); }
+.msg.mine .axm-fdl { background: rgba(0,0,0,.16); }
+.axm-fdl .i { width: 18px; height: 18px; }
+.axm-file.loading .axm-fdl { opacity: .5; animation: axm-blink 1s ease-in-out infinite; }
 .axm-uptext { font-size: 13px; font-weight: 600; }
 :where(.axm-btn) { flex-shrink: 0; width: 38px; height: 38px; border: 0; border-radius: 50%; background: none; color: inherit; display: grid; place-items: center; cursor: pointer; }
 .axm-btn { flex-shrink: 0; }

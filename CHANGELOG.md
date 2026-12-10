@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.53.0
+
+- **Encrypted file uploads in chats.** Private DMs, group chats, and secret chats now support attaching, dragging and dropping, or pasting any file type (PDFs, archives, documents, audio files, installers, etc.). Every file is encrypted client-side in 512 KiB chunks with a fresh AES-256-GCM key whose details travel only inside the end-to-end encrypted message — the server never sees keys, filenames, or contents. Recipients see an encrypted file card with extension badge, size, and one-tap in-memory decryption/download, and admins can toggle **Files in messages** (`chat_media_files`) alongside the existing attachment size and quota limits.
+
 ## 2.52.0
 
 - **Save your queue as a playlist.** The Queue has a new **Save as playlist** button next to **Now playing**, on the computer and the phone. It takes the song that's playing and everything up next (your queue, then the rest of the album or playlist you're playing from) and saves it as a new playlist, named after today's date so you can find it, or adds it to one you already have. Radio stations and songs from music sources that aren't in your library are left out. The **Create** menu's **Playlist from queue** now saves the whole queue too (it used to stop after 100 songs).

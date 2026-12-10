@@ -2823,6 +2823,30 @@ class TestPrivateMedia(Social):
         finally:
             self.settings(chat_media_videos=True, chat_media_max_mb=100, chat_media_quota_mb=2048)
 
+    def test_encrypted_arbitrary_files(self):
+        ha, hb, cid = self.chat("encfile_a", "encfile_b")
+        hs = self.user("encfile_c")
+        branding = self.c.get("/api/branding", headers=ha).get_json()["settings"]["chat_media"]
+        self.assertTrue(branding["file"])
+        size = server.CHAT_CHUNK + 2048
+        r, f = self.upload(ha, cid, size, kind="file")
+        self.assertEqual(r.status_code, 200)
+        msg = dict(sealed(), id="f" * 20, v=1, sig=b64(86), files=[f["id"]])
+        self.assertEqual(self.c.post(f"/api/chat/{cid}/messages", json=msg, headers=ha).status_code, 200)
+        got = self.c.get(f"/api/chat/{cid}/files/{f['id']}/1", headers=hb)
+        self.assertEqual((got.status_code, len(got.data)), (200, 2048 + 16))
+        got.close()
+        self.assertEqual(self.c.get(f"/api/chat/{cid}/files/{f['id']}/1", headers=hs).status_code, 404)
+        try:
+            self.settings(chat_media_files=False)
+            self.assertFalse(self.c.get("/api/branding", headers=ha).get_json()["settings"]["chat_media"]["file"])
+            self.assertEqual(self.c.post(f"/api/chat/{cid}/files", json={"kind": "file", "size": 128}, headers=ha).status_code, 403)
+        finally:
+            self.settings(chat_media_files=True)
+        self.assertEqual(self.c.delete(f"/api/chat/{cid}/messages/{msg['id']}", headers=ha).status_code, 200)
+        self.assertEqual(self.c.get(f"/api/chat/{cid}/files/{f['id']}/0", headers=hb).status_code, 404)
+        self.assertFalse((server.CHAT_MEDIA_DIR / f["id"][:2] / f["id"]).exists())
+
     def test_disappearing_messages(self):
         ha, hb, cid = self.chat("ned", "ola")
         self.assertEqual(self.c.post(f"/api/chat/{cid}/ttl", json={"ttl": 5}, headers=ha).status_code, 400)

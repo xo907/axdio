@@ -805,7 +805,7 @@ function previewText(c) {
   if (m.err) return "Can't decrypt this message";
   if (m.body.re) return who + (m.body.re.e ? 'Reacted ' + m.body.re.e : 'Removed a reaction');
   const f = m.body.f;
-  if (f && !m.body.t) return who + (f.kind === 'voice' ? 'Sent a voice message' : f.kind === 'video' ? 'Sent a video' : 'Sent a photo');
+  if (f && !m.body.t) return who + (f.kind === 'voice' ? 'Sent a voice message' : f.kind === 'video' ? 'Sent a video' : f.kind === 'file' ? (f.name ? `Sent a file: ${f.name}` : 'Sent a file') : 'Sent a photo');
   const a = m.body.a;
   if (a && !m.body.t) return who + 'Sent ' + (a.k === 'track' ? (a.at ? 'a moment' : 'a song') : a.k === 'album' ? 'an album' : a.k === 'artist' ? 'an artist' : 'a playlist');
   return who + m.body.t;
