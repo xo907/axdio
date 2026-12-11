@@ -16,6 +16,7 @@ Created by [xo.st](https://xo.st). Read more on the [Axdio page](https://xo.st/a
 - Hide songs you don't want to hear: they're skipped in albums, playlists, shuffle, radio and mixes on all your devices (the Android app too), but stay where they are
 - Rate songs from 1 to 5 stars in the song menu and Now Playing, on the computer, the phone and in the Android app; ratings follow you to your other devices, Liked Songs can be sorted by them, smart playlists have a Rating rule and a Highest rated order, and Subsonic apps read and set the same ratings
 - Smarter shuffle: songs by the same artist and from the same album are spread out, and songs you usually skip come later (a setting, on by default), in the web player and the Android app
+- Sort a playlist's page by title, artist, album or rating without changing its saved order (remembered per playlist on each device), or keep its own order
 - Playlist folders: group playlists into folders in Your Library (drag them in on the computer), synced across devices
 - Playlist covers: give a playlist or smart playlist a picture of your own instead of its album covers (Edit details on the computer, Change cover in its menu on the phone); it shows on all your devices, in the Android app and in Subsonic apps
 - Playlist import and export: bring playlists from other apps (M3U/M3U8, CSV such as a Spotify export, XSPF or a plain list of songs), matched to your library with a list of what's missing, and save any playlist as M3U8 or CSV

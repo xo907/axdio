@@ -2025,6 +2025,7 @@ function plRename(name, nn) {
   LS.set(K.recents, RECENTS);
   PlFolders.rekey('playlist:' + name, 'playlist:' + nn);
   PlCovers.rekey('playlist:' + name, 'playlist:' + nn);
+  const srt = PlSort.get(name); if (srt) { PlSort.set(name, ''); PlSort.set(nn, srt); }
   pushLibrary();
   UI.dirty(['playlist', 'library', 'home', 'profile'], true);
   return '';
@@ -2033,6 +2034,7 @@ function plDelete(name) {
   delete U.playlists[name];
   PlFolders.forget('playlist:' + name);
   PlCovers.forget('playlist:' + name);
+  PlSort.set(name, '');
   pushLibrary();
   UI.dirty(['library', 'home', 'profile', 'playlist'], true);
 }
@@ -2201,6 +2203,23 @@ const Ratings = {
   // The id of the song a star button belongs to.
   idOf(b) { const box = b.closest('[data-stars]'); return box ? (box.dataset.stars === 'cur' ? P.cur : box.dataset.stars) : null; },
 };
+/* How a playlist's page shows its songs: its own order or sorted, per playlist on this device.
+   Only the view (and what Play plays from it) changes; the saved order stays as it is. */
+const PlSort = {
+  KEY: 'axdio_pl_sort', OPTS: [['', 'Custom order'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['rating', 'Highest rated']],
+  map() { const m = LS.get(this.KEY, {}); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; },
+  get(name) { const k = this.map()[name] || ''; return this.OPTS.some(o => o[0] === k) ? k : ''; },
+  set(name, k) { const m = this.map(); if (k) m[name] = k; else delete m[name]; LS.set(this.KEY, m); },
+  label(k) { return (this.OPTS.find(o => o[0] === k) || this.OPTS[0])[1]; },
+  // Track ids in the chosen order; ties keep the playlist's own order (Array.sort is stable).
+  apply(ids, k) {
+    const by = { title: t => t.title, artist: t => t.artist, album: t => albumOf(t).title }[k];
+    if (by) return ids.slice().sort((a, b) => collator.compare(by(L.tracks[a]), by(L.tracks[b])));
+    if (k === 'rating') return ids.slice().sort((a, b) => Ratings.get(b) - Ratings.get(a));
+    return ids;
+  },
+};
+SIGNOUT.push(() => LS.del(PlSort.KEY));
 /* Playlist import and export. Import: a playlist file from another app (M3U/M3U8, CSV such as a Spotify export,
    XSPF, or lines of "Artist - Title") goes to the server, which says which library song each line is; the player
    shows what was found and saves it as a normal playlist. Export: any list of songs as M3U8 or CSV. */
@@ -5633,7 +5652,7 @@ window.AX = {
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, likedAll, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, Hidden, Ratings, pushLibrary, pushPrefs, Collab, Live,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, PlSort, Hidden, Ratings, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, Pod, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,

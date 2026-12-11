@@ -16,7 +16,7 @@ const {
   LS, S, saveS, saveSSoon, META_CACHE, QUALITIES, setQuality, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, coverUrl, img, tone, hexRgb, dominant, ACCENTS, setAccent, setThemeColor,
   L, sortName, fileExt, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
-  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, Ratings, PlIO,
+  addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, Ratings, PlSort, PlIO,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, Pod, itPodcasts, itPodcast, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
@@ -575,13 +575,13 @@ VIEWS.playlist = (el, p) => {
   if (!L.ready) { el.innerHTML = loading(); return; }
   const name = p.name, rels = U.playlists[name];
   if (!rels) { VIEWS.missing(el); return; }
-  const ids = rels.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
-  const ctx = vctx('playlist', name, name, ids, 'playlist:' + name);
+  const ids = rels.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id), srt = PlSort.get(name);
+  const ctx = vctx('playlist', name, name, PlSort.apply(ids, srt), 'playlist:' + name);
   ctx.plName = name;
   const line = `${avatarHtml()}<b>${esc(U.name || 'You')}</b><span class="dot"></span><span class="muted">${count(ids.length, 'song')}</span>`;
   let h = '<div class="vbg"></div>' + vhead(name, ctx) + heroHtml({ kind: 'Playlist', cover: plCover(rels, 'playlist:' + name, true), title: name, line, editable: 'pl-rename', coverAct: PlCovers.can('playlist:' + name) ? 'pl-rename' : '' })
-    + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}${moreBtn('playlist', name)}<span class="flex1"></span>${ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in playlist" autocomplete="off"></label>` : ''}</div><div class="content">`;
-  if (ids.length) h += tableShell(ctx, { pl: name });
+    + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}${moreBtn('playlist', name)}<span class="flex1"></span>${ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in playlist" autocomplete="off"></label>` : ''}${ids.length > 1 ? `<button class="sort-btn" data-act="pl-sort" data-tip="Sort the songs on this page">${PlSort.label(srt)}${ic('down', 'sm')}</button>` : ''}</div><div class="content">`;
+  if (ids.length) h += tableShell(ctx, { pl: name, sorted: !!srt });
   h += `<section class="sec"><div class="sec-h"><div><h2>${ids.length ? 'Recommended' : "Let's find something for your playlist"}</h2>${ids.length ? '<div class="kicker" style="margin-top:4px">Based on what\'s in this playlist</div>' : ''}</div></div><label class="filter-box" style="width:min(420px,100%);height:40px;margin-bottom:12px">${ic('search')}<input id="pl-find" placeholder="Search for songs to add" autocomplete="off" style="width:100%"></label><div id="pl-rec"></div></section>`;
   el.innerHTML = h + '</div>';
   fillTables(el);
@@ -1276,7 +1276,7 @@ const TT = new Map();   // table options by context id
 function tableShell(ctx, o = {}) {
   TT.set(ctx.rid, o);
   const head = o.noHead ? '' : `<div class="tt-h"><div>#</div><div>Title</div>${o.noAlbum ? '' : '<div>Album</div>'}<div>${o.plays ? 'Plays' : ''}</div></div>`;
-  return `<div class="tt${o.noAlbum ? ' no-album' : ''}" data-ctx="${ctx.rid}"${o.pl ? ` data-pl="${esc(o.pl)}"` : ''}${o.cpl ? ` data-cpl="${esc(o.cpl)}"` : ''}>${head}<div class="tt-rows"></div></div>`;
+  return `<div class="tt${o.noAlbum ? ' no-album' : ''}" data-ctx="${ctx.rid}"${o.pl ? ` data-pl="${esc(o.pl)}"` : ''}${o.cpl ? ` data-cpl="${esc(o.cpl)}"` : ''}${o.sorted ? ' data-sorted="1"' : ''}>${head}<div class="tt-rows"></div></div>`;
 }
 function trRow(t, i, o = {}) {
   const liked = U.likedSet.has(t.rel) || Src.liked(t), off = !navigator.onLine && !Off.set.has(t.rel);
@@ -2460,7 +2460,7 @@ document.addEventListener('dragstart', e => {
     const tt = row.closest('.tt'), i = +row.dataset.i;
     if (!(SEL.tt === tt && SEL.set.has(i))) SEL.only(tt, i);
     ids = SEL.ids();
-    DRAG.from = tt.dataset.pl || tt.dataset.cpl ? { pl: tt.dataset.pl, cpl: tt.dataset.cpl, tt, idx: [...SEL.set].sort((a, b) => a - b) } : null;
+    DRAG.from = (tt.dataset.pl || tt.dataset.cpl) && !tt.dataset.sorted ? { pl: tt.dataset.pl, cpl: tt.dataset.cpl, tt, idx: [...SEL.set].sort((a, b) => a - b) } : null;
     $$('.tr.sel').forEach(r => r.classList.add('dragging-src'));
   } else if (item) { ids = itemIds(item.dataset.k, item.dataset.id); DRAG.from = null; DRAG.ck = ['playlist', 'cpl', 'spl'].includes(item.dataset.k) ? item.dataset.ck : null; }
   else return;
@@ -3161,6 +3161,7 @@ const ACT = {
     if (addToPlaylist(p.name, [+b.dataset.t])) toast(`Added to ${p.name}`);
   },
   'new-playlist': () => createPlaylistDlg(),
+  'pl-sort': b => { const name = V.route.params.name, cur = PlSort.get(name); menuAt(b, PlSort.OPTS.map(([k, l]) => ({ label: l, icon: cur === k ? 'check' : 'blank', on: cur === k, act: () => { PlSort.set(name, k); render(view.scrollTop); } }))); },
   'liked-sort': b => menuAt(b, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['rating', 'Highest rated']].map(([k, l]) => ({ label: l, icon: LIKED.sort === k ? 'check' : 'blank', on: LIKED.sort === k, act: () => { LIKED.sort = k; render(view.scrollTop); } }))),
   'artist-more': () => { V.artist.more = !V.artist.more; render(view.scrollTop); },
   'disc-chip': b => { V.artist.disc = b.dataset.f; render(view.scrollTop); },
