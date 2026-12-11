@@ -366,6 +366,23 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         push(); return null
     }
 
+    /** Change cover / Use the album covers: [image] a picture for playlist [name] (the server keeps a 768 px square
+     *  JPEG of it, shown on every device), or null for the covers of its songs again. */
+    fun setPlaylistCover(name: String, image: ByteArray?, mime: String = "image/jpeg") {
+        if (prefs.guest) return
+        scope.launch {
+            try {
+                awaitPush()   // a playlist made a moment ago has to be on the server first
+                val o = api.setPlaylistCover("playlist:$name", image, mime)
+                val covers = LinkedHashMap<String, String>()
+                o.optJSONObject("pl_covers")?.let { c -> c.keys().forEach { k -> covers[k] = c.optString(k) } }
+                _user.update { u -> u.copy(plCovers = covers.filterValues { UserData.isCoverUrl(it) }) }
+                toast(if (image == null) "Using the album covers" else "Cover changed")
+            } catch (e: ApiException) { toast(e.message ?: "Couldn't change the cover")
+            } catch (e: Exception) { toast("Couldn't change the cover. Check your connection.") }
+        }
+    }
+
     private val warmed = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** Songs likely to play soon (the next in the queue, the first of a page): the server keeps their starts on its

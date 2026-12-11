@@ -170,6 +170,7 @@ data class UserData(
 
     companion object {
         private val PL_COVER_URL = Regex("/api/playlist-cover/[0-9a-f]{20}\\.jpg")
+        fun isCoverUrl(v: String) = PL_COVER_URL.matches(v)
 
         fun parse(o: JSONObject): UserData {
             val liked = o.optJSONArray("liked_songs")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } }.orEmpty().distinct()

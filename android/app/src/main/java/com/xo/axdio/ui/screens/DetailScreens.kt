@@ -21,7 +21,9 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SearchOff
@@ -38,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -206,6 +209,27 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
+    val pickCtx = androidx.compose.ui.platform.LocalContext.current
+    val coverScope = androidx.compose.runtime.rememberCoroutineScope()
+    // Change cover: the picture goes to the server as it is (up to 10 MB); the server cuts it to a square JPEG.
+    val coverPicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && name != null) coverScope.launch {
+            val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    pickCtx.contentResolver.openInputStream(uri)?.use { inp ->
+                        val buf = java.io.ByteArrayOutputStream(); val chunk = ByteArray(64 * 1024); var total = 0
+                        while (true) { val n = inp.read(chunk); if (n < 0) break; total += n; if (total > 10 * 1024 * 1024) return@runCatching ByteArray(0); buf.write(chunk, 0, n) }
+                        buf.toByteArray()
+                    }
+                }.getOrNull()
+            }
+            when {
+                got == null -> app.repo.toast("Couldn't open that picture")
+                got.isEmpty() -> app.repo.toast("That image is over 10 MB.")
+                else -> app.repo.setPlaylistCover(name, got, pickCtx.contentResolver.getType(uri) ?: "image/jpeg")
+            }
+        }
+    }
 
     DetailPage(
         title = title,
@@ -226,6 +250,10 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Playlist options", tint = TextMid) }
                     DropdownMenu(menu, { menu = false }, containerColor = Surface1) {
                         DropdownMenuItem({ Text("Rename") }, { menu = false; rename = true }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
+                        DropdownMenuItem({ Text("Change cover") }, { menu = false; coverPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            leadingIcon = { Icon(Icons.Rounded.Image, null) })
+                        if (user.playlistCover(name!!) != null) DropdownMenuItem({ Text("Use the album covers") }, { menu = false; app.repo.setPlaylistCover(name, null) },
+                            leadingIcon = { Icon(Icons.Rounded.HideImage, null) })
                         DropdownMenuItem({ Text("Delete playlist") }, { menu = false; delete = true }, leadingIcon = { Icon(Icons.Rounded.Delete, null) })
                     }
                 }

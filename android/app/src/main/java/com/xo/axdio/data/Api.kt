@@ -233,6 +233,14 @@ class Api(private val prefs: Prefs) {
         }
     }
 
+    /** A playlist's own cover ([key] "playlist:<name>"): [image] the picture's bytes, or null to go back to the covers
+     *  of its songs. The server cuts it to a square JPEG; answers the account's whole pl_covers list. */
+    suspend fun setPlaylistCover(key: String, image: ByteArray?, mime: String = "image/jpeg"): JSONObject {
+        val u = url("/api/user/playlist-cover?key=" + Uri.encode(key))
+        val b = Request.Builder().url(u)
+        return call(if (image == null) b.delete().build() else b.post(image.toRequestBody(mime.toMediaType())).build(), true)
+    }
+
     // --- plumbing ---
 
     private suspend fun getJson(u: String): JSONObject = call(Request.Builder().url(u).header("Cache-Control", "no-store").build(), true)
