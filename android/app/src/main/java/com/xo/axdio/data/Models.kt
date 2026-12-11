@@ -160,10 +160,17 @@ data class UserData(
     /** How often each song was skipped early (song path → 1 to 99, newest last), kept with the account like the web
      *  player's; smarter shuffle plays those later. A full play takes one off. */
     val skips: Map<String, Int> = emptyMap(),
+    /** Playlist covers chosen in the web player (preferences.pl_covers): "playlist:<name>" → the picture's address. */
+    val plCovers: Map<String, String> = emptyMap(),
 ) {
+    /** The address of the picture chosen for a playlist, or null (its first song's cover is shown then). */
+    fun playlistCover(name: String): String? = plCovers["playlist:$name"]
+
     val likedSet: Set<String> by lazy { liked.toSet() }
 
     companion object {
+        private val PL_COVER_URL = Regex("/api/playlist-cover/[0-9a-f]{20}\\.jpg")
+
         fun parse(o: JSONObject): UserData {
             val liked = o.optJSONArray("liked_songs")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } }.orEmpty().distinct()
             val pl = LinkedHashMap<String, List<String>>()
@@ -182,7 +189,11 @@ data class UserData(
             }
             val skips = LinkedHashMap<String, Int>()
             o.optJSONObject("skips")?.let { r -> r.keys().forEach { k -> val n = r.optInt(k, 0); if (n > 0) skips[k] = minOf(n, 99) } }
-            return UserData(o.optString("username"), o.optString("display_name").ifEmpty { o.optString("username") }, liked, pl, hist, hidden, ratings, skips)
+            val covers = LinkedHashMap<String, String>()
+            o.optJSONObject("preferences")?.optJSONObject("pl_covers")?.let { c ->
+                c.keys().forEach { k -> val v = c.optString(k); if (PL_COVER_URL.matches(v)) covers[k] = v }
+            }
+            return UserData(o.optString("username"), o.optString("display_name").ifEmpty { o.optString("username") }, liked, pl, hist, hidden, ratings, skips, covers)
         }
     }
 }

@@ -32,7 +32,7 @@ const {
   setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, share, trackLink, albumLink, artistLink, setOnline, avatarHtml, itAlbum,
   itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds,
-  itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort, Src, isLiked, relYear, relDate,
+  itemCtx, plCover, PlCovers, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort, Src, isLiked, relYear, relDate,
   REDUCED, smooth, holdFocus,
 } = window.AX;
 
@@ -756,7 +756,7 @@ VIEWS.playlist = pg => {
   const ctx = pageCtx(pg, 'playlist', name, name, ids, 'playlist:' + name);
   ctx.plName = name;
   const by = `<div class="hero-by">${avatarHtml()}${esc(U.name || 'You')}</div>`;
-  let h = topbar(name, ctx) + '<div class="wash"></div>' + heroHtml({ cover: plCover(rels), title: name, by, sub: count(ids.length, 'song') });
+  let h = topbar(name, ctx) + '<div class="wash"></div>' + heroHtml({ cover: plCover(rels, 'playlist:' + name, true), title: name, by, sub: count(ids.length, 'song') });
   h += `<div class="actions">${dlBtn(ctx)}<button class="ib" data-act="pl-add" aria-label="Add songs">${ic('pl-add')}</button><button class="ib${st.edit ? ' lit' : ''}" data-act="pl-edit" aria-label="Edit playlist">${ic('edit')}</button><button class="ib" data-act="more-ctx" data-k="playlist" data-id="${esc(name)}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${st.edit ? '<button class="btn light" data-act="pl-edit">Done</button>' : shuffleBtn() + playBtn(ctx)}</div>`;
   if (!ids.length) h += emptyHtml('note', "Let's start building your playlist", 'Find songs you love and add them here.', '<button class="btn light" data-act="pl-add">Add to this playlist</button>');
   else if (st.edit) h += `<div class="rows" data-ctx="${ctx.rid}" data-sortable>${ids.map((id, i) => trackRow(L.tracks[id], i, { drag: true, tail: `<button class="row-act" data-act="pl-remove" data-t="${id}" aria-label="Remove">${ic('minus-c', 'md')}</button>` })).join('')}</div>`;
@@ -767,7 +767,7 @@ VIEWS.playlist = pg => {
   }
   pg.el.innerHTML = h;
   afterRender(pg);
-  if (ids.length) paint(pg, L.tracks[ids[0]].rel);
+  paint(pg, PlCovers.url('playlist:' + name) || (ids.length ? L.tracks[ids[0]].rel : ''));
   const sortable = pg.el.querySelector('[data-sortable]');
   if (sortable) dragSort(sortable, '.trk', '.page', (from, to) => { reorderPlaylist(name, ids, from, to); renderPage(pg, true); });
 };
@@ -779,13 +779,13 @@ VIEWS.spl = pg => {
   const ids = Smart.ids(pl.id);
   const ctx = pageCtx(pg, 'playlist', 'spl:' + pl.id, pl.name, ids, 'spl:' + pl.id);
   const by = `<div class="hero-by">${avatarHtml()}${esc(U.name || 'You')}</div>`;
-  let h = topbar(pl.name, ctx) + '<div class="wash"></div>' + heroHtml({ cover: plCover(pl.rels), title: pl.name, desc: smartSummary(pl), by, sub: `Smart playlist • ${count(ids.length, 'song')}${pl.duration ? ' • ' + fmtLong(pl.duration) : ''}` });
+  let h = topbar(pl.name, ctx) + '<div class="wash"></div>' + heroHtml({ cover: Smart.cover(pl, true), title: pl.name, desc: smartSummary(pl), by, sub: `Smart playlist • ${count(ids.length, 'song')}${pl.duration ? ' • ' + fmtLong(pl.duration) : ''}` });
   h += `<div class="actions">${dlBtn(ctx)}<button class="ib" data-act="spl-edit" aria-label="Edit rules">${ic('tune')}</button><button class="ib" data-act="more-ctx" data-k="spl" data-id="${esc(pl.id)}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${ids.length ? shuffleBtn() + playBtn(ctx) : ''}</div>`;
   h += ids.length ? `<div class="rows" data-ctx="${ctx.rid}"></div>` : emptyHtml('tune', 'No songs match yet', 'Songs show up here by themselves once they match the rules.', '<button class="btn light" data-act="spl-edit">Edit rules</button>');
   pg.el.innerHTML = h;
   if (ids.length) chunked(pg, pg.el.querySelector('.rows'), ids.length, i => trackRow(L.tracks[ids[i]], i));
   afterRender(pg);
-  if (ids.length) paint(pg, L.tracks[ids[0]].rel);
+  paint(pg, PlCovers.url('spl:' + pl.id) || (ids.length ? L.tracks[ids[0]].rel : ''));
 };
 function smartSheet(id) {
   const pl = id ? Smart.get(id) : null;
@@ -2083,12 +2083,13 @@ function ctxSheet(k, id) {
     if (chatOn()) { items += si('send', 'send', 'Send to a friend'); h.send = (b, close) => close().then(() => sendTo(attachArtist(ar))); }
   } else if (k === 'playlist') {
     const rels = U.playlists[id]; if (!rels) return;
-    cover = plCover(rels); title = id; sub = `Playlist • ${count(rels.length, 'song')}`; ids = rels.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
-    items = si('rename', 'edit', 'Rename playlist') + si('add', 'pl-add', 'Add songs') + (collabOn() ? si('invite', 'person-add', 'Invite collaborators') : '') + si('folder', 'folder', 'Move to folder') + exportSi(ids) + si('delete', 'trash', 'Delete playlist', { danger: true });
+    cover = plCover(rels, 'playlist:' + id); title = id; sub = `Playlist • ${count(rels.length, 'song')}`; ids = rels.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id);
+    items = si('rename', 'edit', 'Rename playlist') + (PlCovers.can('playlist:' + id) ? si('cover', 'image', 'Change cover') : '') + si('add', 'pl-add', 'Add songs') + (collabOn() ? si('invite', 'person-add', 'Invite collaborators') : '') + si('folder', 'folder', 'Move to folder') + exportSi(ids) + si('delete', 'trash', 'Delete playlist', { danger: true });
     h.export = (b, close) => close().then(() => exportSheet(id, ids));
     h.folder = (b, close) => close().then(() => folderSheet('playlist:' + id));
     h.invite = (b, close) => close().then(() => inviteSheet({ personal: id }));
     h.rename = (b, close) => close().then(() => renamePlaylist(id));
+    h.cover = (b, close) => close().then(() => playlistCoverSheet('playlist:' + id, rels));
     h.add = (b, close) => close().then(() => addSongsSheet(id));
     h.delete = (b, close) => close().then(() => deletePlaylist(id));
   } else if (k === 'cpl') {
@@ -2108,9 +2109,10 @@ function ctxSheet(k, id) {
   } else if (k === 'spl') {
     const pl = Smart.get(id); if (!pl) return;
     cover = Smart.cover(pl); title = pl.name; sub = `Smart playlist • ${count(pl.rels.length, 'song')}`; ids = Smart.ids(id);
-    items = si('edit', 'tune', 'Edit rules') + (ids.length ? si('copy', 'add', 'Save a copy as a playlist') : '') + si('folder', 'folder', 'Move to folder') + exportSi(ids) + si('delete', 'trash', 'Delete smart playlist', { danger: true });
+    items = si('edit', 'tune', 'Edit rules') + (PlCovers.can('spl:' + id) ? si('cover', 'image', 'Change cover') : '') + (ids.length ? si('copy', 'add', 'Save a copy as a playlist') : '') + si('folder', 'folder', 'Move to folder') + exportSi(ids) + si('delete', 'trash', 'Delete smart playlist', { danger: true });
     h.export = (b, close) => close().then(() => exportSheet(pl.name, ids));
     h.edit = (b, close) => close().then(() => smartSheet(id));
+    h.cover = (b, close) => close().then(() => playlistCoverSheet('spl:' + id, pl.rels));
     h.folder = (b, close) => close().then(() => folderSheet('spl:' + id));
     h.copy = (b, close) => close().then(() => createPlaylist(ids.slice(), pl.name));
     h.delete = (b, close) => close().then(() => deleteSmart(pl));
@@ -2151,7 +2153,7 @@ function playlistPicker(ids, { title = 'Add to playlist', suggested } = {}) {
   const pickRow = (sa, name, cover, sub, on) => `<div class="pick${on ? ' on' : ''}" data-sa="${sa}" data-n="${esc(name)}"><div class="row-art">${cover}</div><div class="meta"><div class="t">${esc(name)}</div><div class="s"><span>${esc(sub)}</span></div></div><span class="tick">${ic('check')}</span></div>`;
   const html = `<div class="sheet-title">${esc(title)}</div><div class="sheet-foot" style="padding-top:0"><button class="btn light" data-sa="new">New playlist</button></div><div class="sheet-body">`
     + (single ? pickRow('liked', 'Liked Songs', `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, count(U.liked.length, 'song'), U.likedSet.has(single.rel)) : '')
-    + names.map(n => pickRow('toggle', n, plCover(U.playlists[n]), count(U.playlists[n].length, 'song'), inAll(n))).join('')
+    + names.map(n => pickRow('toggle', n, plCover(U.playlists[n], 'playlist:' + n), count(U.playlists[n].length, 'song'), inAll(n))).join('')
     + Collab.list.map(p => { const set = new Set(Collab.rels(p.id)); return pickRow('ctoggle', p.name, plCover(Collab.rels(p.id)), `Collaborative • ${count(p.tracks.length, 'song')}`, ids.every(id => set.has(L.tracks[id].rel))).replace('data-n=', `data-c="${esc(p.id)}" data-n=`); }).join('')
     + (names.length || Collab.list.length ? '' : '<p class="list-foot" style="text-align:center">You have no playlists yet.</p>') + '</div>';
   openSheet(html, {
@@ -2367,6 +2369,40 @@ function lyricSyncSheet(t) {
   const sh = openSheet(`<div class="sheet-title">Sync lyrics</div><div class="sheet-body ls-sheet"><div class="ls-sub">${esc(t.title)} <span>· ${esc(t.artist)}</span></div><div class="ls-host"></div></div>`,
     { onClose: () => { if (stop) stop(); } }, { tall: true });
   stop = LyrSync.mount(sh.el.querySelector('.ls-host'), t, { close: () => sh.close(), toast });
+}
+// A playlist's cover: a picture of your own, or back to its albums' covers.
+function playlistCoverSheet(ck, rels) {
+  let blob = null, removed = false, preview = '';
+  const sh = openSheet(`<div class="sheet-title">Change cover</div><div class="sheet-body" style="padding:0 16px 16px">`
+    + `<div class="ep-m"><button class="ph-pick pl-pick" data-sa="pick" aria-label="Choose a picture"><span class="ph-img"></span><span class="ph-cam">${ic('edit')}</span></button><div class="ep-btns"><button class="ep-link" data-sa="pick">Choose a picture</button><button class="ep-link" data-sa="remove">Use the album covers</button></div></div>`
+    + `<p class="pl-pick-note">Shows on all your devices and in Subsonic apps.</p><div class="form-err" id="ep-err"></div><button class="btn primary block" data-sa="save">Save</button></div>`, {
+    pick: async () => {
+      const file = await pickImage(); if (!file) return;
+      try {
+        blob = await squarePhoto(file, 1024, true);
+        if (preview) URL.revokeObjectURL(preview);
+        preview = URL.createObjectURL(blob); removed = false; face();
+      } catch (e) { sh.el.querySelector('#ep-err').textContent = e.message; }
+    },
+    remove: () => { if (preview) URL.revokeObjectURL(preview); blob = null; preview = ''; removed = true; face(); },
+    save: async (b, close) => {
+      const err = sh.el.querySelector('#ep-err');
+      b.disabled = true; err.textContent = '';
+      try {
+        const had = !!PlCovers.url(ck);
+        if (blob) await PlCovers.set(ck, blob);
+        else if (removed && had) await PlCovers.remove(ck);
+        if (preview) URL.revokeObjectURL(preview);
+        close(); if (blob || (removed && had)) toast(blob ? 'Cover changed' : 'Cover removed');
+      } catch (e) { err.textContent = e.message; b.disabled = false; }
+    },
+  });
+  function face() {
+    const box = sh.el.querySelector('.ph-img'); if (!box) return;
+    box.innerHTML = preview ? `<img src="${preview}" alt="">` : removed ? plCover(rels) : plCover(rels, ck, true);
+    sh.el.querySelector('[data-sa="remove"]').hidden = !(preview || (PlCovers.url(ck) && !removed));
+  }
+  face();
 }
 function editProfileSheet() {
   const photos = feat('avatars');

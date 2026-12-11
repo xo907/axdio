@@ -205,6 +205,7 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
     DetailPage(
         title = title,
         coverRel = if (kind == Collection.PLAYLIST) tracks.firstOrNull()?.rel else null,
+        coverUrl = if (kind == Collection.PLAYLIST) user.playlistCover(name!!)?.let { app.api.url(it) } else null,
         coverIcon = when (kind) { Collection.LIKED -> Icons.Rounded.Favorite; Collection.HISTORY -> Icons.Rounded.History; Collection.DOWNLOADS -> Icons.Rounded.DownloadForOffline; else -> Icons.AutoMirrored.Rounded.QueueMusic },
         header = {
             val ctx = androidx.compose.ui.platform.LocalContext.current

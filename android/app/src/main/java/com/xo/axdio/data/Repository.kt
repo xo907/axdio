@@ -347,7 +347,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     }
 
     fun deletePlaylist(name: String) {
-        _user.update { u -> u.copy(playlists = u.playlists - name) }
+        _user.update { u -> u.copy(playlists = u.playlists - name, plCovers = u.plCovers - "playlist:$name") }
         push()
     }
 
@@ -355,7 +355,12 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         val n = new.trim()
         if (n.isEmpty()) return "Give your playlist a name"
         if (n != old && _user.value.playlists.containsKey(n)) return "You already have a playlist with that name"
-        _user.update { u -> u.copy(playlists = LinkedHashMap<String, List<String>>().apply { u.playlists.forEach { (k, v) -> put(if (k == old) n else k, v) } }) }
+        // The server moves the playlist's cover to the new name too (it sees the same songs under a new name).
+        _user.update { u ->
+            val cover = u.plCovers["playlist:$old"]
+            u.copy(playlists = LinkedHashMap<String, List<String>>().apply { u.playlists.forEach { (k, v) -> put(if (k == old) n else k, v) } },
+                plCovers = if (cover == null || n == old) u.plCovers else u.plCovers - "playlist:$old" + ("playlist:$n" to cover))
+        }
         push(); return null
     }
 

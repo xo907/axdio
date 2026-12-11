@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.ArrowCircleDown
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -391,6 +392,21 @@ fun CoverUrl(url: String?, modifier: Modifier = Modifier, shape: Shape = Rounded
         if (url != null) SubcomposeAsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             loading = { Placeholder(icon) }, error = { Placeholder(icon) })
         else Placeholder(icon)
+    }
+}
+
+/** A playlist's cover: the picture chosen for it in the web player, else its first song's cover. */
+@Composable
+fun PlaylistCover(name: String, rels: List<String>, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(6.dp)) {
+    val app = LocalApp.current
+    val user by app.repo.user.collectAsState()
+    val own = user.playlistCover(name)
+    if (own == null) return Cover(rels.firstOrNull(), modifier, shape, Icons.AutoMirrored.Rounded.QueueMusic)
+    BoxWithConstraints(modifier.clip(shape).background(Surface2), contentAlignment = Alignment.Center) {
+        val w = constraints.maxWidth
+        val size = when { w <= 96 -> 96; w <= 192 -> 192; w <= 384 -> 384; else -> null }
+        SubcomposeAsyncImage(model = app.api.url(own + if (size != null) "?s=$size" else ""), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(), loading = { Placeholder(Icons.AutoMirrored.Rounded.QueueMusic) }, error = { Placeholder(Icons.AutoMirrored.Rounded.QueueMusic) })
     }
 }
 

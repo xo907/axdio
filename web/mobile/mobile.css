@@ -135,6 +135,11 @@ a { color: inherit; }
 .ep-m { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 4px 0 6px; }
 .ph-pick { position: relative; border-radius: 50%; }
 .ph-img { display: block; }
+.pl-pick { border-radius: 8px; }
+.pl-pick .ph-img { position: relative; width: 168px; height: 168px; border-radius: 8px; overflow: hidden; background: var(--elev-3); box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+.pl-pick .ph-img > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pl-pick .ph-cam { right: -8px; bottom: -8px; }
+.pl-pick-note { font-size: 13px; color: var(--text-2); text-align: center; margin: 4px 0 14px; }
 .ph-cam { position: absolute; right: 2px; bottom: 2px; width: 36px; height: 36px; border-radius: 50%; background: #fff; color: #000; display: grid; place-items: center; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
 .ph-cam .i { width: 18px; height: 18px; }
 .ep-btns { display: flex; gap: 6px; }

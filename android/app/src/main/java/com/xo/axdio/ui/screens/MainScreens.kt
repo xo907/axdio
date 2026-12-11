@@ -458,7 +458,7 @@ fun LibraryScreen() {
                 }
                 items(user.playlists.keys.toList(), key = { "pl:$it" }) { name ->
                     val rels = user.playlists[name].orEmpty()
-                    LibRow(name, "Playlist · ${plural(rels.size, "song")}", { Cover(rels.firstOrNull(), Modifier.size(56.dp), RoundedCornerShape(6.dp), Icons.AutoMirrored.Rounded.QueueMusic) }) { app.openPlaylist(name) }
+                    LibRow(name, "Playlist · ${plural(rels.size, "song")}", { com.xo.axdio.ui.components.PlaylistCover(name, rels, Modifier.size(56.dp), RoundedCornerShape(6.dp)) }) { app.openPlaylist(name) }
                 }
                 if (guest) item { EmptyState(Icons.AutoMirrored.Rounded.QueueMusic, "Sign in for playlists", "Liked songs and playlists are saved to your account.") }
                 else item {

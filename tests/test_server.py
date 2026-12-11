@@ -4822,6 +4822,92 @@ class TestSmartPlaylists(Social):
         self.assertFalse(any(p["name"] == "Nineties" for p in call("getPlaylists")["playlists"]["playlist"]))
 
 
+class TestPlaylistCovers(Social):
+    """A picture of your own for a playlist: upload, follow renames, Subsonic, tidy-up."""
+    def setUp(self):
+        super().setUp()
+        TestPlaylistCovers.n = getattr(TestPlaylistCovers, "n", 0) + 1
+        self.name = f"plc{TestPlaylistCovers.n}"
+        self.h = self.user(self.name)
+        self.one = self.rel("Opening")
+        self.c.post("/api/user/sync", json={"playlists": {"Road trip": [self.one], "Other": []}}, headers=self.h)
+
+    def upload(self, key, data=None, status=200):
+        r = self.c.post("/api/user/playlist-cover", query_string={"key": key}, data=data or image_bytes(size="900x600"),
+                        headers={**self.h, "Content-Type": "image/png"})
+        self.assertEqual(r.status_code, status, r.get_json())
+        return r.get_json()
+
+    def covers(self): return self.c.get("/api/user/sync", headers=self.h).get_json()["preferences"].get("pl_covers") or {}
+
+    def test_upload_serve_replace_and_remove(self):
+        d = self.upload("playlist:Road trip")
+        url = d["url"]
+        self.assertRegex(url, r"^/api/playlist-cover/[0-9a-f]{20}\.jpg$")
+        self.assertEqual(self.covers(), {"playlist:Road trip": url})
+        got = self.c.get(url)
+        self.assertEqual((got.status_code, got.mimetype), (200, "image/jpeg"))
+        self.assertEqual(jpeg_size(got.data), (server.PL_COVER_SIZE, server.PL_COVER_SIZE))
+        self.assertEqual(self.c.get(url + "?s=96").status_code, 200)                       # a small copy (or the picture until it's made)
+        self.assertEqual(self.upload("playlist:Nope", status=404)["error"], "That playlist isn't there any more.")
+        self.assertEqual(self.upload("album:x", status=404)["error"], "Choose a playlist.")
+        self.assertEqual(self.upload("playlist:Other", data=b"<svg></svg>", status=400)["error"], "Use a JPEG, PNG, WebP or GIF image.")
+        self.assertEqual(server.app.test_client().post("/api/user/playlist-cover?key=playlist:Other", data=image_bytes()).status_code, 401)
+        url2 = self.upload("playlist:Road trip")["url"]
+        self.assertNotEqual(url, url2)
+        old = server.pl_cover_file(url); os.utime(old, (1, 1))
+        self.assertEqual(server.pl_covers_tidy(), 1)                                         # the replaced picture goes
+        self.assertFalse(old.exists()); self.assertTrue(server.pl_cover_file(url2).exists())
+        r = self.c.delete("/api/user/playlist-cover", query_string={"key": "playlist:Road trip"}, headers=self.h)
+        self.assertEqual(r.get_json()["pl_covers"], {})
+        # Junk in the settings is dropped when they're saved.
+        self.c.post("/api/user/profile", json={"preferences": {"pl_covers": {"playlist:Other": "https://evil.example/x.jpg", "x": url2, "spl:a": 5}}}, headers=self.h)
+        self.assertEqual(self.covers(), {})
+
+    def test_follows_renames_and_deletes(self):
+        url = self.upload("playlist:Road trip")["url"]
+        self.c.post("/api/user/profile", json={"preferences": {"pl_folders": [{"id": "f1", "name": "F", "items": ["playlist:Road trip"]}]}}, headers=self.h)
+        # An app that only sends the new list (the Android app's rename): same songs under a new name.
+        self.c.post("/api/user/sync", json={"playlists": {"Summer": [self.one], "Other": []}}, headers=self.h)
+        prefs = self.c.get("/api/user/sync", headers=self.h).get_json()["preferences"]
+        self.assertEqual(prefs["pl_covers"], {"playlist:Summer": url})
+        self.assertEqual(prefs["pl_folders"][0]["items"], ["playlist:Summer"])
+        # Subsonic rename and delete.
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.h).get_json()["password"]
+        call = lambda m, **p: self.c.get(f"/rest/{m}", query_string={"u": self.name, "p": pw, "v": "1.16.1", "c": "t", "f": "json", **p})
+        lists = call("getPlaylists").get_json()["subsonic-response"]["playlists"]["playlist"]
+        sp = next(p for p in lists if p["name"] == "Summer")
+        self.assertEqual(sp["coverArt"], "plc-" + url.split("/")[-1][:-4])
+        self.assertEqual(next(p for p in lists if p["name"] == "Other").get("coverArt"), None)
+        art = call("getCoverArt", id=sp["coverArt"], size=192)
+        self.assertEqual((art.status_code, art.mimetype), (200, "image/jpeg"))
+        call("updatePlaylist", playlistId=sp["id"], name="Winter")
+        self.assertEqual(self.covers(), {"playlist:Winter": url})
+        # Someone else can't get it through their Subsonic app.
+        other = self.user(self.name + "x")
+        pw2 = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=other).get_json()["password"]
+        r = self.c.get("/rest/getCoverArt", query_string={"u": self.name + "x", "p": pw2, "v": "1.16.1", "c": "t", "f": "json", "id": sp["coverArt"]})
+        self.assertEqual(r.get_json()["subsonic-response"]["error"]["code"], 70)
+        sp = next(p for p in call("getPlaylists").get_json()["subsonic-response"]["playlists"]["playlist"] if p["name"] == "Winter")
+        call("deletePlaylist", id=sp["id"])
+        self.assertEqual(self.covers(), {})
+        # A deleted playlist (web or app) lets its cover go too.
+        url = self.upload("playlist:Other")["url"]
+        self.c.post("/api/user/sync", json={"playlists": {}}, headers=self.h)
+        self.assertEqual(self.covers(), {})
+
+    def test_smart_playlist(self):
+        pl = self.c.post("/api/smart-playlists", json={"name": "Jazz", "rules": [{"f": "genre", "op": "is", "v": "Jazz"}]}, headers=self.h).get_json()
+        url = self.upload("spl:" + pl["id"])["url"]
+        self.assertEqual(self.upload("spl:nope", status=404)["error"], "That playlist isn't there any more.")
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.h).get_json()["password"]
+        q = {"u": self.name, "p": pw, "v": "1.16.1", "c": "t", "f": "json"}
+        lists = self.c.get("/rest/getPlaylists", query_string=q).get_json()["subsonic-response"]["playlists"]["playlist"]
+        self.assertEqual(next(p for p in lists if p["id"] == "spl-" + pl["id"])["coverArt"], "plc-" + url.split("/")[-1][:-4])
+        self.c.delete(f"/api/smart-playlists/{pl['id']}", headers=self.h)
+        self.assertEqual(self.covers(), {})
+
+
 class TestSmartPlaylistRules(Social):
     """Every rule against a small library with the tags real libraries have: featured artists, accents, punctuation,
     hyphenated and multi-genre tags, songs without a year on an album that has one, lengths in minutes."""

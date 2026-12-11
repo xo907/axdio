@@ -2432,8 +2432,10 @@ def user_sync_data():
         bucket, pid = _profile_bucket(u)
         if request.method == "POST":
             data = request.json or {}
+            old_pls = bucket.get("playlists")
             for k in ["playlists", "offline_tracks"]:
                 if k in data: bucket[k] = data[k]
+            if "playlists" in data: follow_pl_renames(bucket, old_pls, bucket["playlists"])
             if "liked_songs" in data: set_liked(bucket, data["liked_songs"], data.get("liked_at"))
             save_users(username)
             return jsonify({"success": True, "active_profile": pid})
@@ -2485,6 +2487,7 @@ def user_profile_endpoint():
                 if "pl_folders" in prefs: prefs["pl_folders"] = clean_pl_folders(prefs["pl_folders"])
                 if "hidden" in prefs: prefs["hidden"] = clean_hidden(prefs["hidden"])
                 if "ratings" in prefs: prefs["ratings"] = clean_ratings(prefs["ratings"])
+                if "pl_covers" in prefs: prefs["pl_covers"] = clean_pl_covers(prefs["pl_covers"])
                 if "taste" in prefs: prefs["taste"] = clean_taste(prefs["taste"])
                 bucket.setdefault("preferences", {}).update(prefs)
             save_users(username)
@@ -2549,16 +2552,21 @@ def drop_avatar_file(rec):
 
 def save_avatar(data):
     """Store an uploaded image as a profile photo. Returns its URL, or raises ValueError with a message for the user."""
+    return f"/api/avatar/{save_square_jpeg(data, AVATAR_DIR, 512)}.jpg"
+
+def save_square_jpeg(data, folder, size):
+    """An uploaded image as a `size` px square JPEG (cropped to its middle) under a new random name in `folder`.
+    Returns the name (without .jpg), or raises ValueError with a message for the user."""
     kind = _avatar_kind(data)
     if not kind: raise ValueError("Use a JPEG, PNG, WebP or GIF image.")
-    AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     name = secrets.token_hex(10)
-    src, out = AVATAR_DIR / f".{name}.upload", AVATAR_DIR / f"{name}.jpg"
+    src, out = folder / f".{name}.upload", folder / f"{name}.jpg"
     try:
         src.write_bytes(data)
         # The demuxer is fixed to the sniffed image type so ffmpeg never treats the upload as a playlist or other format.
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file", "-f", _AVATAR_DEMUXERS[kind], "-i", str(src),
-                        "-filter_complex", "color=c=0x282828:s=512x512[bg];[0:v]crop='min(iw,ih)':'min(iw,ih)',scale=512:512:flags=lanczos[fg];"
+                        "-filter_complex", f"color=c=0x282828:s={size}x{size}[bg];[0:v]crop='min(iw,ih)':'min(iw,ih)',scale={size}:{size}:flags=lanczos[fg];"
                         "[bg][fg]overlay=format=auto:shortest=1,format=yuvj420p",
                         "-frames:v", "1", "-q:v", "3", str(out)], check=True, capture_output=True, timeout=30)
         if not out.exists() or out.stat().st_size < 100: raise ValueError
@@ -2567,7 +2575,7 @@ def save_avatar(data):
         raise ValueError("That image couldn't be read. Try a JPEG or PNG.")
     finally:
         src.unlink(missing_ok=True)
-    return f"/api/avatar/{name}.jpg"
+    return name
 
 @app.route("/api/user/avatar", methods=["POST", "DELETE"])
 def user_avatar():
@@ -2602,6 +2610,137 @@ def serve_avatar(name):
     if not f or not f.exists(): abort(404)
     resp = send_file(f, mimetype="image/jpeg", max_age=31536000)
     resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return resp
+
+# Playlist covers: a picture of the listener's own choosing for one of their playlists (or smart playlists), shown
+# instead of the four-album mosaic in the players, the Android app and Subsonic apps. Re-encoded like profile photos
+# (to a 768 px square JPEG, which drops camera and location data) and kept in config/playlist_covers under a random
+# name; the account's preferences.pl_covers says which playlist has which ("playlist:<name>" or "spl:<id>", the keys
+# playlist folders use), so every device shows it. Pictures no account uses any more are deleted after an hour.
+PL_COVER_DIR = CONFIG_DIR / "playlist_covers"
+PL_COVER_SIZE = 768
+PL_COVERS_MAX = 2000
+_PL_COVER_URL = re.compile(r"/api/playlist-cover/([0-9a-f]{20})\.jpg")
+_PL_COVER_KEY = re.compile(r"(playlist|spl):.{1,300}", re.S)
+
+def clean_pl_covers(v):
+    """preferences.pl_covers: {"playlist:<name>" or "spl:<id>": "/api/playlist-cover/<name>.jpg"}."""
+    if not isinstance(v, dict): return {}
+    out = {}
+    for k, url in v.items():
+        if isinstance(k, str) and _PL_COVER_KEY.fullmatch(k) and isinstance(url, str) and _PL_COVER_URL.fullmatch(url):
+            out[k] = url
+            if len(out) >= PL_COVERS_MAX: break
+    return out
+
+def pl_cover_file(url):
+    m = _PL_COVER_URL.fullmatch(url or "")
+    return PL_COVER_DIR / f"{m.group(1)}.jpg" if m else None
+
+def pl_cover_url(bucket, key):
+    """The cover picture's address a listener chose for a playlist ("playlist:<name>" / "spl:<id>"), or None."""
+    covers = (bucket.get("preferences") or {}).get("pl_covers")
+    url = covers.get(key) if isinstance(covers, dict) else None
+    return url if isinstance(url, str) and _PL_COVER_URL.fullmatch(url) else None
+
+def follow_pl_renames(bucket, old, new, renamed=None):
+    """After an app saved a listener's whole playlist list: a playlist that was renamed (one name gone and one new with
+    the same songs) keeps its cover and folder, and a deleted one's cover is let go. The web player does this itself;
+    this covers the Android app and anything else that only sends the new list. Call with users_lock held."""
+    if not isinstance(old, dict) or not isinstance(new, dict): return
+    gone = [n for n in old if n not in new]
+    if not gone: return
+    added = [n for n in new if n not in old]
+    prefs = bucket.get("preferences") if isinstance(bucket.get("preferences"), dict) else None
+    if not prefs: return
+    rekey = {}
+    if renamed: rekey["playlist:" + renamed[0]] = "playlist:" + renamed[1]
+    elif len(gone) == 1 and len(added) == 1 and old[gone[0]] == new[added[0]]: rekey["playlist:" + gone[0]] = "playlist:" + added[0]
+    covers = prefs.get("pl_covers")
+    if isinstance(covers, dict) and covers:
+        out = {}
+        for k, v in covers.items():
+            if k in rekey: out[rekey[k]] = v
+            elif not (k.startswith("playlist:") and k[9:] in gone): out[k] = v
+        if out != covers: prefs["pl_covers"] = out
+    if rekey and isinstance(prefs.get("pl_folders"), list):
+        for f in prefs["pl_folders"]:
+            if isinstance(f, dict) and isinstance(f.get("items"), list): f["items"] = [rekey.get(x, x) for x in f["items"]]
+
+def _pl_covers_in_use():
+    used = set()
+    with users_lock:
+        for u in users_data.values():
+            if not isinstance(u, dict): continue
+            buckets = [u] + [p for p in (u.get("profiles") or {}).values() if isinstance(p, dict)] if isinstance(u.get("profiles"), dict) else [u]
+            for b in buckets:
+                covers = (b.get("preferences") or {}).get("pl_covers") if isinstance(b.get("preferences"), dict) else None
+                if isinstance(covers, dict): used.update(v for v in covers.values() if isinstance(v, str))
+    return used
+
+def pl_covers_tidy(min_age=3600):
+    """Delete playlist cover pictures no account uses any more (older than `min_age` s, so one being chosen stays)."""
+    try: files = list(PL_COVER_DIR.glob("*.jpg"))
+    except OSError: return 0
+    if not files: return 0
+    used, n, cutoff = _pl_covers_in_use(), 0, time.time() - min_age
+    for f in files:
+        try:
+            if f"/api/playlist-cover/{f.name}" not in used and f.stat().st_mtime < cutoff:
+                f.unlink(); n += 1
+                for t in THUMBS_DIR.glob(f"{f.stem}-*.jpg"): t.unlink(missing_ok=True)
+        except OSError: pass
+    return n
+
+def _pl_cover_target(username, bucket, key):
+    """None when `key` names one of this listener's playlists, else an error message."""
+    if not isinstance(key, str) or not _PL_COVER_KEY.fullmatch(key): return "Choose a playlist."
+    if key.startswith("playlist:"):
+        return None if key[9:] in (bucket.get("playlists") or {}) else "That playlist isn't there any more."
+    return None if smartpl_on() and smart_get(username, key[4:]) else "That playlist isn't there any more."
+
+@app.route("/api/user/playlist-cover", methods=["POST", "DELETE"])
+def user_playlist_cover():
+    """POST ?key=playlist:<name> (or spl:<id>) with an image as the body or a "file" field: that playlist's cover.
+    DELETE ?key=…: back to the covers of its songs. Answers {"pl_covers": the listener's whole list}."""
+    username = _me()
+    key = request.args.get("key") or ""
+    data = None
+    if request.method == "POST":
+        f = request.files.get("file")
+        data = f.read(AVATAR_MAX_BYTES + 1) if f else request.get_data(cache=False)
+        if not data: return jsonify({"error": "No image received."}), 400
+        if len(data) > AVATAR_MAX_BYTES: return jsonify({"error": "That image is over 10 MB."}), 413
+    with users_lock:
+        bucket, _pid = _profile_bucket(users_data.get(username) or {})
+        err = _pl_cover_target(username, bucket, key)
+    if err: return jsonify({"error": err}), 404
+    url = None
+    if data is not None:
+        try: url = f"/api/playlist-cover/{save_square_jpeg(data, PL_COVER_DIR, PL_COVER_SIZE)}.jpg"
+        except ValueError as ex: return jsonify({"error": str(ex)}), 400
+    with users_lock:
+        u = users_data.get(username)
+        if u is None:
+            if url: pl_cover_file(url).unlink(missing_ok=True)
+            return jsonify({"error": "Sign in first."}), 401
+        bucket, _pid = _profile_bucket(u)
+        prefs = bucket.setdefault("preferences", {})
+        covers = clean_pl_covers(prefs.get("pl_covers"))
+        if url: covers[key] = url
+        else: covers.pop(key, None)
+        prefs["pl_covers"] = covers
+        save_users(username)
+    pl_covers_tidy()
+    return jsonify({"ok": True, "pl_covers": covers, "url": url or ""})
+
+@app.route("/api/playlist-cover/<name>")
+def serve_playlist_cover(name):
+    f = pl_cover_file("/api/playlist-cover/" + name)
+    if not f or not f.exists(): abort(404)
+    resp = send_cover_file(f, request.args.get("s"))
+    if resp.status_code == 200 and request.args.get("s") is None:
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
 
 @app.route("/api/user/change_password", methods=["POST"])
@@ -6550,6 +6689,7 @@ def user_delete_account():
         drop_avatar_file(users_data[u])
         del users_data[u]
         save_users()
+    pl_covers_tidy(300)                                 # their playlist covers
     session.pop("user", None); session.pop("epoch", None)
     activity("account", f"{u} deleted their account", u, "warn")
     return jsonify({"ok": True})
@@ -7375,6 +7515,7 @@ def av2_user_action(username, action):
             drop_avatar_file(rec)
             del users_data[username]
             save_users()
+            threading.Thread(target=pl_covers_tidy, args=(300,), daemon=True).start()   # their playlist covers
             activity("user", f"Deleted account {username}", me, "warn")
             return jsonify({"ok": True})
         else: return jsonify({"error": "Unknown action."}), 404
@@ -8213,6 +8354,12 @@ def ss_search(user):
 # --- Playlists (the account's own playlists from the web app) ---
 def _pl_id(user, name): return _sid("pl-", user + "\x00" + name)
 
+def _ss_pl_cover(user, key):
+    """The cover id ("plc-<picture>") of a playlist cover the listener chose, or None. A new picture is a new id, so
+    apps that keep covers by id show the new one."""
+    with users_lock: url = pl_cover_url(users_data.get(user) or {}, key)
+    return "plc-" + _PL_COVER_URL.fullmatch(url).group(1) if url else None
+
 def _pl_find(user, pid):
     with users_lock:
         for name in (users_data.get(user) or {}).get("playlists", {}):
@@ -8224,7 +8371,8 @@ def ss_playlist(user, name, lib, ctx, entries=False):
     sids = [lib["by_rel"][r] for r in rels if r in lib["by_rel"]]
     out = {"id": _pl_id(user, name), "name": name, "owner": user, "public": False, "songCount": len(sids),
            "duration": sum(int(lib["songs"][s]["t"].get("duration") or 0) for s in sids),
-           "created": _iso(SERVER_START_TIME), "changed": _iso(time.time()), "coverArt": sids[0] if sids else None}
+           "created": _iso(SERVER_START_TIME), "changed": _iso(time.time()),
+           "coverArt": _ss_pl_cover(user, "playlist:" + name) or (sids[0] if sids else None)}
     if entries: out["entry"] = [ss_song(s, lib, ctx) for s in sids]
     return out
 
@@ -8256,7 +8404,7 @@ def ss_smart_playlist(user, pl, lib, ctx, entries=False):
     out = {"id": "spl-" + pl["id"], "name": pl["name"], "owner": user, "public": False, "readonly": True, "comment": "Smart playlist",
            "songCount": len(rels), "duration": sum(dur(r) for r in rels),
            "created": _iso(pl.get("created") or SERVER_START_TIME), "changed": _iso(time.time()),
-           "coverArt": (lib["by_rel"][first] if first in lib["by_rel"] else ss_ext_id(items[first])) if first else None}
+           "coverArt": _ss_pl_cover(user, "spl:" + pl["id"]) or ((lib["by_rel"][first] if first in lib["by_rel"] else ss_ext_id(items[first])) if first else None)}
     if entries: out["entry"] = [ss_song(lib["by_rel"][r], lib, ctx) if r in lib["by_rel"] else ss_ext_song(items[r], ctx) for r in rels]
     return out
 
@@ -8312,7 +8460,10 @@ def ss_update_playlist(user):
         rels = [r for i, r in enumerate(rels) if i not in drop] + _rels_for(request.values.getlist("songIdToAdd"), lib)
         new_name = (_p("name") or "").strip()[:100]
         if new_name and new_name != name and new_name not in pls:
-            del pls[name]; name = new_name
+            before = dict(pls)
+            del pls[name]; pls[new_name] = rels
+            follow_pl_renames(users_data[user], before, pls, renamed=(name, new_name))
+            name = new_name
         pls[name] = rels
         save_users(user)
     return ss_response()
@@ -8322,7 +8473,9 @@ def ss_delete_playlist(user):
     _ss_not_smart(_need("id"))
     name = _pl_find(user, _need("id"))
     with users_lock:
+        before = dict(users_data[user]["playlists"])
         users_data[user]["playlists"].pop(name, None)
+        follow_pl_renames(users_data[user], before, users_data[user]["playlists"])
         save_users(user)
     return ss_response()
 
@@ -8387,6 +8540,12 @@ def ss_cover(user):
         sid = lib["albums"][ar["albums"][0]]["cover"] if ar["albums"] else None
     elif sid.startswith("pl-"):
         return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml")
+    elif sid.startswith("plc-"):
+        url = f"/api/playlist-cover/{sid[4:]}.jpg"
+        with users_lock: mine = url in clean_pl_covers(((users_data.get(user) or {}).get("preferences") or {}).get("pl_covers")).values()
+        f = pl_cover_file(url) if mine else None
+        if not f or not f.exists(): raise SSError(70, "Cover art not found.")
+        return send_cover_file(f, _p("size"))
     if not sid or sid not in lib["songs"]: raise SSError(70, "Cover art not found.")
     return cover_response(lib["songs"][sid]["t"]["rel_path"])
 
@@ -17506,6 +17665,8 @@ def smart_playlist_api(pid):
     if request.method == "DELETE":
         with users_lock:
             users_data[u]["smart_playlists"] = [p for p in users_data[u].get("smart_playlists") or [] if p.get("id") != pid]
+            prefs = users_data[u].get("preferences")
+            if isinstance(prefs, dict) and isinstance(prefs.get("pl_covers"), dict): prefs["pl_covers"].pop("spl:" + pid, None)
             save_users(u)
         return jsonify({"deleted": True, "id": pid})
     new, err = smart_clean(request.get_json(silent=True), keep_id=pid)

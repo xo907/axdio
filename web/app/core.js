@@ -379,6 +379,7 @@ const coverUrl = (rel, size) => {
   rel = rel || '';
   if (rel.startsWith('/api/sources/')) return size ? rel + '&px=' + size : rel;
   if (rel.startsWith('/api/artist-picture?')) return size ? rel + '&s=' + size : rel;
+  if (rel.startsWith('/api/playlist-cover/')) return size ? rel + '?s=' + size : rel;
   if (rel.startsWith('https://')) return rel;
   if (rel.startsWith('@radio:')) return Radio.art(rel.slice(7));
   if (rel.startsWith('/api/podcasts/image?')) return rel;
@@ -2023,6 +2024,7 @@ function plRename(name, nn) {
   RECENTS.forEach(r => { if (r.k === 'playlist:' + name) r.k = 'playlist:' + nn; });
   LS.set(K.recents, RECENTS);
   PlFolders.rekey('playlist:' + name, 'playlist:' + nn);
+  PlCovers.rekey('playlist:' + name, 'playlist:' + nn);
   pushLibrary();
   UI.dirty(['playlist', 'library', 'home', 'profile'], true);
   return '';
@@ -2030,9 +2032,46 @@ function plRename(name, nn) {
 function plDelete(name) {
   delete U.playlists[name];
   PlFolders.forget('playlist:' + name);
+  PlCovers.forget('playlist:' + name);
   pushLibrary();
   UI.dirty(['library', 'home', 'profile', 'playlist'], true);
 }
+/* Playlist covers: a picture the listener chose for one of their playlists or smart playlists, shown instead of the
+   album mosaic here, in the Android app and in Subsonic apps. The server keeps the pictures; the account's settings
+   (preferences.pl_covers) say which playlist has which, with the keys folders use. Signed in only. */
+const PlCovers = {
+  URL: /^\/api\/playlist-cover\/[0-9a-f]{20}\.jpg$/,
+  map() { const m = U.token && U.prefs && U.prefs.pl_covers; return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; },
+  url(ck) { const u = ck ? this.map()[ck] : ''; return typeof u === 'string' && this.URL.test(u) ? u : ''; },
+  can(ck) { return !!U.token && /^(playlist|spl):/.test(ck || ''); },
+  _apply(m) {
+    U.prefs = Object.assign({}, U.prefs, { pl_covers: m && typeof m === 'object' ? m : {} });
+    cacheUser();
+    UI.dirty(['library', 'home', 'playlist', 'spl', 'profile', 'plf'], true);
+  },
+  async set(ck, blob) {
+    const headers = { 'Content-Type': blob.type || 'image/jpeg', 'X-Auth-Token': U.token };
+    if (Profiles.activeId) headers['X-Axdio-Profile'] = Profiles.activeId;
+    if (DEVICE_ID) headers['X-Axdio-Device'] = DEVICE_ID;
+    const res = await fetch('/api/user/playlist-cover?key=' + encodeURIComponent(ck), { method: 'POST', headers, body: blob, cache: 'no-store' });
+    let d = {};
+    try { d = await res.json(); } catch (e) { /* non-JSON body */ }
+    if (!res.ok) throw new Error(d.error || `Upload failed (${res.status})`);
+    this._apply(d.pl_covers);
+  },
+  async remove(ck) { const d = await api('/api/user/playlist-cover?key=' + encodeURIComponent(ck), undefined, 'DELETE'); this._apply(d.pl_covers); },
+  // Asks for a picture and makes it the playlist's cover.
+  async choose(ck) {
+    const file = await pickImage(); if (!file) return;
+    try { await this.set(ck, await squarePhoto(file, 1024, true)); UI.toast('Cover changed'); }
+    catch (e) { UI.toast(e.message || "Couldn't change the cover"); }
+  },
+  async reset(ck) {
+    try { await this.remove(ck); UI.toast('Cover removed'); } catch (e) { UI.toast(e.message || "Couldn't remove the cover"); }
+  },
+  rekey(a, b) { const m = this.map(); if (!m[a]) return; m[b] = m[a]; delete m[a]; pushPrefs(); },
+  forget(ck) { const m = this.map(); if (!m[ck]) return; delete m[ck]; pushPrefs(); },
+};
 /* Playlist folders: groups of playlists in Your Library. They're kept with the account's settings
    (preferences.pl_folders) so every device shows the same folders; signed out, they stay on this device. A folder
    holds keys like 'playlist:<name>', 'cpl:<id>' and 'spl:<id>'; a playlist is in one folder at most, and one that's
@@ -2403,7 +2442,7 @@ const Smart = {
     return uniq(this.rels(id).map(r => L.byRel.get(r) || (items[r] ? Src.track(items[r]) : null)).filter(Boolean).map(t => t.id));
   },
   // Its cover: the first albums' artwork, External songs' included.
-  cover(p) { this.ids(p.id); return plCover(p.rels); },
+  cover(p, full) { this.ids(p.id); return plCover(p.rels, 'spl:' + p.id, full); },
   async save(def, id) {
     const p = id ? await api(`/api/smart-playlists/${encodeURIComponent(id)}`, def) : await api('/api/smart-playlists', def);
     this.set(id ? this.list.map(x => x.id === id ? p : x) : [...this.list, p]);
@@ -2413,6 +2452,7 @@ const Smart = {
     await api(`/api/smart-playlists/${encodeURIComponent(id)}`, undefined, 'DELETE');
     RECENTS.splice(0, RECENTS.length, ...RECENTS.filter(r => r.k !== 'spl:' + id)); LS.set(K.recents, RECENTS);
     this.set(this.list.filter(x => x.id !== id));
+    PlCovers.forget('spl:' + id);
   },
   preview: def => api('/api/smart-playlists/preview', def),
 };
@@ -4817,7 +4857,7 @@ function itAlbum(al) { return { ext: al.ext, k: 'album', id: al.id, title: al.ti
 function itArtist(ar) { return { ext: ar.ext, k: 'artist', id: ar.id, title: ar.name, sub: 'Artist', cover: img(coverUrl(ar.cover, 384)), circle: true, ck: 'artist:' + ar.key, ts: ar.mtime }; }
 function itPlaylist(name) {
   const rels = U.playlists[name] || [];
-  return { k: 'playlist', id: name, title: name, sub: `Playlist • ${U.name || 'You'} • ${count(rels.length, 'song')}`, cover: plCover(rels), ck: 'playlist:' + name, ts: 0 };
+  return { k: 'playlist', id: name, title: name, sub: `Playlist • ${U.name || 'You'} • ${count(rels.length, 'song')}`, cover: plCover(rels, 'playlist:' + name), ck: 'playlist:' + name, ts: 0 };
 }
 function itCollab(p) {
   const rels = p.tracks.map(t => t.r), others = [p.owner, ...p.collaborators].filter(n => n !== U.username).length;
@@ -4913,7 +4953,11 @@ function itemCtx(k, id) {
   if (k === 'pod') { const al = L.albumByKey.get('@pod-album:' + id); return makeCtx('album', al.key, al.title, ids, 'pod:' + id); }
   return null;
 }
-function plCover(rels) {
+// A playlist's cover: the picture its listener chose (`ck` is its key, "playlist:<name>" or "spl:<id>"), else the
+// covers of its first four albums. `full` asks for the whole picture (big places) rather than a small copy.
+function plCover(rels, ck, full) {
+  const own = PlCovers.url(ck);
+  if (own) return img(full ? own : own + '?s=384');
   const covers = [], seen = new Set();
   for (const r of rels) {
     const t = L.byRel.get(r); if (!t) continue;
@@ -5597,7 +5641,7 @@ window.AX = {
   setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
-  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, itPodcasts, itPodcast, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, itPodcasts, itPodcast, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, PlCovers, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   boot,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release

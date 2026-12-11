@@ -173,7 +173,7 @@ private fun PlaylistPickerSheet(rels: List<String>) {
                     val n = user.playlists[name]?.size ?: 0
                     Row(Modifier.fillMaxWidth().clickable { app.repo.addToPlaylist(name, rels); close() }.padding(horizontal = 20.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Cover(user.playlists[name]?.firstOrNull(), Modifier.size(44.dp), RoundedCornerShape(4.dp), Icons.AutoMirrored.Rounded.QueueMusic)
+                        PlaylistCover(name, user.playlists[name].orEmpty(), Modifier.size(44.dp), RoundedCornerShape(4.dp))
                         Spacer(Modifier.width(14.dp))
                         Column {
                             Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

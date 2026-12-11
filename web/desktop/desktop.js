@@ -23,7 +23,7 @@ const {
   audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, stageTrack,
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
-  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
+  avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, PlCovers, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
   Src, isLiked, relYear, relDate, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen,
   REDUCED, smooth, holdFocus,
 } = window.AX;
@@ -481,8 +481,9 @@ function srcArtistView(el, p) {
   });
 }
 
-function heroHtml({ kind, cover, circle, title, desc, line, editable }) {
-  return `<div class="hero"><div class="hero-cover${circle ? ' circle' : ''}">${cover}</div><div class="hero-meta"><div class="hero-kind">${esc(kind)}</div><h1 class="hero-title ${titleSize(title)}${editable ? ' editable' : ''}" style="--w:${Math.max(4, ...String(title).split(/\s+/).map(w => w.length))}"${editable ? ` data-act="${editable}" data-tip="Rename"` : ''}>${esc(title)}</h1>${desc ? `<div class="hero-desc">${esc(desc)}</div>` : ''}<div class="hero-line">${line || ''}</div></div></div>`;
+function heroHtml({ kind, cover, circle, title, desc, line, editable, coverAct }) {
+  const pic = coverAct ? `<button type="button" class="hero-cover hero-pick" data-act="${coverAct}" aria-label="Choose cover">${cover}<span class="ph-over">${ic('edit')}<span>Choose cover</span></span></button>` : `<div class="hero-cover${circle ? ' circle' : ''}">${cover}</div>`;
+  return `<div class="hero">${pic}<div class="hero-meta"><div class="hero-kind">${esc(kind)}</div><h1 class="hero-title ${titleSize(title)}${editable ? ' editable' : ''}" style="--w:${Math.max(4, ...String(title).split(/\s+/).map(w => w.length))}"${editable ? ` data-act="${editable}" data-tip="Rename"` : ''}>${esc(title)}</h1>${desc ? `<div class="hero-desc">${esc(desc)}</div>` : ''}<div class="hero-line">${line || ''}</div></div></div>`;
 }
 VIEWS.album = (el, p) => {
   if (!L.ready) { el.innerHTML = loading(); return; }
@@ -578,13 +579,13 @@ VIEWS.playlist = (el, p) => {
   const ctx = vctx('playlist', name, name, ids, 'playlist:' + name);
   ctx.plName = name;
   const line = `${avatarHtml()}<b>${esc(U.name || 'You')}</b><span class="dot"></span><span class="muted">${count(ids.length, 'song')}</span>`;
-  let h = '<div class="vbg"></div>' + vhead(name, ctx) + heroHtml({ kind: 'Playlist', cover: plCover(rels), title: name, line, editable: 'pl-rename' })
+  let h = '<div class="vbg"></div>' + vhead(name, ctx) + heroHtml({ kind: 'Playlist', cover: plCover(rels, 'playlist:' + name, true), title: name, line, editable: 'pl-rename', coverAct: PlCovers.can('playlist:' + name) ? 'pl-rename' : '' })
     + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}${moreBtn('playlist', name)}<span class="flex1"></span>${ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in playlist" autocomplete="off"></label>` : ''}</div><div class="content">`;
   if (ids.length) h += tableShell(ctx, { pl: name });
   h += `<section class="sec"><div class="sec-h"><div><h2>${ids.length ? 'Recommended' : "Let's find something for your playlist"}</h2>${ids.length ? '<div class="kicker" style="margin-top:4px">Based on what\'s in this playlist</div>' : ''}</div></div><label class="filter-box" style="width:min(420px,100%);height:40px;margin-bottom:12px">${ic('search')}<input id="pl-find" placeholder="Search for songs to add" autocomplete="off" style="width:100%"></label><div id="pl-rec"></div></section>`;
   el.innerHTML = h + '</div>';
   fillTables(el);
-  if (ids.length) paint(L.tracks[ids[0]].rel);
+  paint(PlCovers.url('playlist:' + name) || (ids.length ? L.tracks[ids[0]].rel : ''));
   const recBox = el.querySelector('#pl-rec'), find = el.querySelector('#pl-find');
   const drawRec = () => {
     const q = find.value.trim();
@@ -643,17 +644,18 @@ VIEWS.spl = (el, p) => {
   const ids = Smart.ids(pl.id);
   const ctx = vctx('playlist', 'spl:' + pl.id, pl.name, ids, 'spl:' + pl.id);
   const line = `${avatarHtml()}<b>${esc(U.name || 'You')}</b><span class="dot"></span><span class="muted">${count(ids.length, 'song')}${pl.duration ? ', ' + fmtLong(pl.duration) : ''}</span>`;
-  let h = '<div class="vbg"></div>' + vhead(pl.name, ctx) + heroHtml({ kind: 'Smart playlist', cover: plCover(pl.rels), title: pl.name, desc: smartSummary(pl), line, editable: 'spl-edit' })
+  let h = '<div class="vbg"></div>' + vhead(pl.name, ctx) + heroHtml({ kind: 'Smart playlist', cover: Smart.cover(pl, true), coverAct: PlCovers.can('spl:' + pl.id) ? 'spl-cover' : '', title: pl.name, desc: smartSummary(pl), line, editable: 'spl-edit' })
     + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}<button class="act-btn" data-act="spl-edit" data-tip="Edit rules">${ic('tune')}</button>${moreBtn('spl', pl.id)}<span class="flex1"></span>${ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in playlist" autocomplete="off"></label>` : ''}</div><div class="content">`;
   h += ids.length ? tableShell(ctx, {}) : emptyHtml('tune', 'No songs match yet', 'Songs show up here by themselves once they match the rules. You can also change the rules.', '<button class="btn light" data-act="spl-edit">Edit rules</button>');
   el.innerHTML = h + '</div>';
   fillTables(el);
-  if (ids.length) paint(L.tracks[ids[0]].rel);
+  paint(PlCovers.url('spl:' + pl.id) || (ids.length ? L.tracks[ids[0]].rel : ''));
   const filter = el.querySelector('#pl-filter');
   if (filter) filter.addEventListener('input', debounce(() => filterTable(el.querySelector('.tt'), filter.value), 120));
 };
 function splMenu(pl, ids) {
   return [{ label: 'Edit rules', icon: 'tune', act: () => smartDialog(pl.id) },
+    PlCovers.can('spl:' + pl.id) ? { label: 'Change cover', icon: 'image', act: () => playlistCoverDlg('spl:' + pl.id, pl.rels) } : null,
     ids.length ? { label: 'Save a copy as a playlist', icon: 'add', act: () => createPlaylistDlg(ids.slice(), pl.name) } : null,
     { label: 'Delete', icon: 'trash', danger: true, act: () => deleteSmartDlg(pl) }];
 }
@@ -2120,11 +2122,61 @@ async function importPlaylistDlg() {
   go('playlist', { name });
 }
 async function renamePlaylistDlg(name) {
+  if (PlCovers.can('playlist:' + name)) { playlistCoverDlg('playlist:' + name, U.playlists[name] || [], name); return; }
   const nn = await promptDlg({ title: 'Edit details', value: name, ok: 'Save' });
   if (!nn || nn === name) return;
   const err = plRename(name, nn);
   if (err) { toast(err); return; }
   if (V.route.view === 'playlist' && V.route.params.name === name) go('playlist', { name: nn }, { replace: true });
+}
+// A playlist's details: its cover (a picture of your own, or its albums' covers) and, for your own playlists, its name.
+function playlistCoverDlg(ck, rels, name) {
+  let blob = null, removed = false, preview = '', busy = false, close = null;
+  const face = w => {
+    const box = w.querySelector('.ph-img');
+    box.innerHTML = preview ? `<img src="${preview}" alt="">` : removed ? plCover(rels) : plCover(rels, ck, true);
+    w.querySelector('[data-ep="remove"]').hidden = !(preview || (PlCovers.url(ck) && !removed));
+  };
+  const named = name != null;
+  modal({ title: named ? 'Edit details' : 'Change cover', ok: 'Save',
+    body: `<div class="ep"><button type="button" class="ph-pick pl-pick" data-ep="pick" aria-label="Choose cover"><span class="ph-img"></span><span class="ph-over">${ic('edit')}<span>Choose cover</span></span></button>`
+      + `<div class="ep-side">${named ? `<label class="lbl" for="ep-name">Name</label><input class="field" id="ep-name" maxlength="100" value="${esc(name)}" autocomplete="off">` : '<p class="ep-hint">Pick a picture of your own for this playlist. It shows on all your devices and in Subsonic apps.</p>'}`
+      + '<button type="button" class="ep-link" data-ep="remove">Use the album covers</button><div class="form-err" id="ep-err"></div></div></div>',
+    init: (w, done) => {
+      close = done; face(w);
+      if (named) w.querySelector('#ep-name').focus();
+      w.addEventListener('click', async e => {
+        const b = e.target.closest('[data-ep]'); if (!b || busy) return;
+        const err = w.querySelector('#ep-err'); err.textContent = '';
+        if (b.dataset.ep === 'remove') { if (preview) URL.revokeObjectURL(preview); blob = null; preview = ''; removed = true; face(w); return; }
+        const file = await pickImage(); if (!file) return;
+        try {
+          blob = await squarePhoto(file, 1024, true);
+          if (preview) URL.revokeObjectURL(preview);
+          preview = URL.createObjectURL(blob); removed = false; face(w);
+        } catch (ex) { err.textContent = ex.message; }
+      });
+    },
+    value: w => {
+      if (busy) return undefined;
+      const nn = named ? w.querySelector('#ep-name').value.trim() : name, err = w.querySelector('#ep-err'), ok = w.querySelector('[data-m="ok"]');
+      if (named && !nn) { err.textContent = 'Give your playlist a name'; return undefined; }
+      if (named && nn !== name && U.playlists[nn]) { err.textContent = 'A playlist with that name already exists'; return undefined; }
+      busy = true; ok.disabled = true; err.textContent = '';
+      (async () => {
+        try {
+          if (blob) await PlCovers.set(ck, blob);
+          else if (removed && PlCovers.url(ck)) await PlCovers.remove(ck);
+          if (named && nn !== name) {
+            const e2 = plRename(name, nn); if (e2) throw new Error(e2);
+            if (V.route.view === 'playlist' && V.route.params.name === name) go('playlist', { name: nn }, { replace: true });
+          }
+          if (preview) URL.revokeObjectURL(preview);
+          close(true);
+        } catch (ex) { err.textContent = ex.message; busy = false; ok.disabled = false; }
+      })();
+      return undefined;
+    } });
 }
 async function deletePlaylistDlg(name) {
   if (!(await confirmDlg({ title: 'Delete from Your Library?', text: `This will delete ${name} from Your Library on all your devices.`, ok: 'Delete', danger: true }))) return;
@@ -3102,6 +3154,7 @@ const ACT = {
   'spl-edit': () => smartDialog(V.route.params.id),
   'mix-save': b => { const m = getMix(b.dataset.id); if (m) createPlaylistDlg(m.ids.slice(), m.name); },
   'pl-rename': () => renamePlaylistDlg(V.route.params.name),
+  'spl-cover': () => { const pl = Smart.get(V.route.params.id); if (pl) playlistCoverDlg('spl:' + pl.id, pl.rels); },
   'pl-add-one': b => {
     const p = V.route.params;
     if (V.route.view === 'cpl') { if (Collab.add(p.id, [+b.dataset.t])) toast('Added'); return; }
