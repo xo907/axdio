@@ -91,11 +91,15 @@ private fun TrackMenuSheet() {
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            // A podcast episode: only what fits an episode (no likes, playlists, downloads or sharing).
+            // A podcast episode: only what fits an episode (no likes, playlists or sharing).
             if (com.xo.axdio.data.Podcasts.isPod(t.rel)) {
                 val places by app.repo.podcasts.places.collectAsState()
                 val played = places[t.rel]?.done == true
                 if (!app.repo.prefs.guest) MenuItem(Icons.Rounded.CheckCircle, if (played) "Mark as not played" else "Mark as played") { app.repo.podcasts.mark(t.rel, !played); close() }
+                if (dlState == null || dlState == com.xo.axdio.playback.DlState.Failed)
+                    MenuItem(Icons.Rounded.Download, if (dlState == null) "Download" else "Retry download") { app.repo.podcasts.download(listOf(t.rel)); app.repo.toast("Downloading"); close() }
+                else MenuItem(Icons.Rounded.DownloadForOffline, if (dlState == com.xo.axdio.playback.DlState.Done) "Remove download" else "Cancel download",
+                    tint = MaterialTheme.colorScheme.primary) { app.repo.podcasts.removeDownload(listOf(t.rel)); close() }
                 MenuItem(Icons.Rounded.SkipNext, "Play next") { app.player.playNext(listOf(t)); app.repo.toast("Playing next"); close() }
                 MenuItem(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") { app.player.addToQueue(listOf(t)); app.repo.toast("Added to queue"); close() }
                 MenuItem(Icons.Rounded.Podcasts, "Go to podcast") { close(); app.openTrackAlbum(t) }

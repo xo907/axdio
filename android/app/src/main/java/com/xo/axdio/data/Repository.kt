@@ -51,7 +51,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     /** Music from outside the library (plugin sources), as the website's player has it. */
     val sources = Sources(this)
     /** Followed podcasts and where the listener is in their episodes (see Podcasts.kt). */
-    val podcasts = Podcasts(api, prefs, scope)
+    val podcasts = Podcasts(api, prefs, scope, context.filesDir)
     var onSignOut: () -> Unit = {}
     private val lyricsCache = HashMap<String, Lyrics?>()
 
@@ -87,6 +87,8 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         if (force) { refreshing.withLock { refreshNow(true) }; return }
         if (!refreshing.tryLock()) return
         try { refreshNow(false) } finally { refreshing.unlock() }
+        // Podcasts set to download new episodes look for them whenever the app starts or comes to the front.
+        if (podcasts.autoIds.value.isNotEmpty() && !prefs.guest) scope.launch { podcasts.load() }
     }
 
     private suspend fun refreshNow(force: Boolean) {

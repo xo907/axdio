@@ -418,7 +418,8 @@ class PlaybackService : MediaLibraryService() {
 
     // A downloaded song plays from the phone; anything else streams (through the playback cache).
     private fun resolve(item: MediaItem): MediaItem {
-        // A podcast episode: its audio passed through by the server (never kept in the downloads).
+        // A podcast episode: from the phone when it's downloaded, else its audio passed through by the server.
+        if (com.xo.axdio.data.Podcasts.isPod(item.mediaId)) app.downloads.offlineSource(item.mediaId)?.let { (uri, key) -> return item.buildUpon().setUri(uri).setCustomCacheKey(key).build() }
         if (com.xo.axdio.data.Podcasts.isPod(item.mediaId))
             return item.buildUpon().setUri(app.api.url(com.xo.axdio.data.Podcasts.streamPath(item.mediaId))).setCustomCacheKey("pod|${item.mediaId}").build()
         app.downloads.offlineSource(item.mediaId)?.let { (uri, key) -> return item.buildUpon().setUri(uri).setCustomCacheKey(key).build() }

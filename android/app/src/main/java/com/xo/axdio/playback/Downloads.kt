@@ -134,8 +134,10 @@ class Downloads(private val context: Context, private val api: Api, private val 
     }
 
     fun download(rels: List<String>) {
-        rels.filter { !it.startsWith("@") && (_states.value[it] == null || _states.value[it] == DlState.Failed) }.forEach { rel ->
-            val req = DownloadRequest.Builder(rel, Uri.parse(api.streamUrl(rel, prefs.qualityDownload)))
+        // Library songs, and podcast episodes (as the server passes them through; see Podcasts.download for their details).
+        rels.filter { (!it.startsWith("@") || com.xo.axdio.data.Podcasts.isPod(it)) && (_states.value[it] == null || _states.value[it] == DlState.Failed) }.forEach { rel ->
+            val url = if (com.xo.axdio.data.Podcasts.isPod(rel)) api.url(com.xo.axdio.data.Podcasts.streamPath(rel)) else api.streamUrl(rel, prefs.qualityDownload)
+            val req = DownloadRequest.Builder(rel, Uri.parse(url))
                 .setCustomCacheKey("dl|$rel")
                 .build()
             set(rel, DlState.Queued)
@@ -204,11 +206,17 @@ class AxdioDownloadService : DownloadService(
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val left = downloads.count { it.state != Download.STATE_COMPLETED }
+        val left = downloads.filter { it.state != Download.STATE_COMPLETED }
+        val eps = left.count { com.xo.axdio.data.Podcasts.isPod(it.request.id) }
+        val what = when {
+            eps == 0 -> if (left.size == 1) "1 song" else "${left.size} songs"
+            eps == left.size -> if (eps == 1) "1 episode" else "$eps episodes"
+            else -> "${left.size}"
+        }
         val msg = when {
             notMetRequirements and Requirements.NETWORK_UNMETERED != 0 -> "Waiting for Wi-Fi"
             notMetRequirements != 0 -> "Waiting for a connection"
-            else -> if (left == 1) "Downloading 1 song" else "Downloading $left songs"
+            else -> "Downloading $what"
         }
         return helper.buildProgressNotification(this, R.drawable.ic_stat_axdio, open, msg, downloads, notMetRequirements)
     }

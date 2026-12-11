@@ -31,6 +31,9 @@ class AxdioApp : Application(), SingletonImageLoader.Factory {
         api = Api(prefs)
         repo = Repository(this, prefs, api)
         downloads = Downloads(this, api, prefs)
+        repo.podcasts.downloader = { downloads.download(it) }
+        repo.podcasts.remover = { downloads.remove(it) }
+        repo.podcasts.keepOnly(downloads.states.value.keys)   // episodes removed from the Downloads page since last time
         chat = com.xo.axdio.chat.ChatStore(this, prefs, api)
         updater = com.xo.axdio.update.Updater(this, api)
         repo.onSignOut = {                           // downloads, and what was playing, belong to the server they came from

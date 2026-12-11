@@ -31,7 +31,7 @@ data class PodPage(val show: PodShow, val episodes: List<PodEpisode>)
  * Episodes play like audiobooks: where you were is kept per account (the same place on every device), with their own
  * speed. An episode's id in the player is "@pod:<podcast>/<episode>", as on the web.
  */
-class Podcasts(private val api: Api, private val prefs: Prefs, private val scope: CoroutineScope) {
+class Podcasts(private val api: Api, private val prefs: Prefs, private val scope: CoroutineScope, private val dir: java.io.File) {
     private val _shows = MutableStateFlow<List<PodShow>?>(null)
     val shows: StateFlow<List<PodShow>?> = _shows.asStateFlow()
     private val _places = MutableStateFlow<Map<String, PodPlace>>(emptyMap())
@@ -61,6 +61,8 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
         _available.value = true
         _shows.value = o.optJSONArray("podcasts").objs().map(::show)
         o.optJSONObject("progress")?.let { setPlaces(it, replace = true) }
+        // Podcasts with "Download new episodes" that have something newer than last time: read them (which downloads it).
+        _shows.value.orEmpty().filter { s -> auto[s.id]?.let { s.latest > it } == true }.forEach { s -> scope.launch { runCatching { page(s.id) } } }
     }
 
     /** By name (the iTunes podcast directory) or by a feed's address. */
@@ -87,6 +89,7 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
     suspend fun unfollow(id: String) {
         api.rawJson("DELETE", "/api/podcasts/" + android.net.Uri.encode(id))
         pages.remove(id)
+        if (auto.remove(id) != null) { _autoIds.value = auto.keys.toSet(); writeSaved() }
         _shows.value = _shows.value?.filter { it.id != id }
         _places.value = _places.value.filterKeys { !it.startsWith("@pod:$id/") }
     }
@@ -117,8 +120,9 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
         // Shown at once; the server's answer replaces it.
         _places.value = if (o.optBoolean("clear")) _places.value - rel
             else _places.value + (rel to PodPlace(o.optDouble("pos", 0.0), o.optDouble("dur", place(rel)?.dur ?: 0.0), o.optBoolean("done")))
+        if (saved.containsKey(rel)) { lastAt[rel] = System.currentTimeMillis() / 1000; tidyPlayed(keep = rel); writeSaved() }
         scope.launch {
-            runCatching { api.postPath("/api/podcasts/progress", o) }.getOrNull()?.optJSONObject("progress")?.let { setPlaces(it, replace = false) }
+            runCatching { api.postPath("/api/podcasts/progress", o) }.getOrNull()?.optJSONObject("progress")?.let { setPlaces(it, replace = false, keep = rel) }
         }
     }
 
@@ -147,11 +151,14 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
 
     fun clear() {
         _shows.value = null; _places.value = emptyMap(); pages.clear(); _available.value = true
+        saved.clear(); auto.clear(); fromAuto.clear(); _autoIds.value = emptySet()
+        runCatching { savedFile.delete() }
     }
 
     // --- Reading the server's answers ---
 
-    private fun setPlaces(o: JSONObject, replace: Boolean) {
+    // `keep`: the episode the player is in (it's marked played in its last seconds, so it isn't taken away under it).
+    private fun setPlaces(o: JSONObject, replace: Boolean, keep: String? = null) {
         val m = if (replace) HashMap() else HashMap(_places.value)
         for (k in o.keys()) {
             val p = o.optJSONObject(k)
@@ -160,6 +167,7 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
             lastAt[k] = p.optLong("at")
         }
         _places.value = m
+        if (saved.isNotEmpty()) { tidyPlayed(keep); writeSaved() }
     }
 
     private fun show(o: JSONObject) = PodShow(
@@ -182,10 +190,135 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
             tracks[e.rel] = Track(rel = e.rel, title = e.title, artist = "Podcasts", displayArtist = s.title, album = s.title,
                 trackNo = 0, durationSec = e.durSec, added = e.date, cover = e.image ?: s.image)
         }
-        return PodPage(s, eps).also { pages[s.id] = it }
+        return PodPage(s, eps).also { pages[s.id] = it; autoFetch(it) }
     }
 
     private fun JSONArray?.objs(): List<JSONObject> = this?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+
+    // --- Episodes downloaded to the phone ---
+    // The audio sits in the app's downloads with the songs (see Downloads.kt); what's kept here is what's needed to show
+    // and resume those episodes with no connection: their details, where you were in them, and which podcasts
+    // download new episodes by themselves. All of it stays on this phone.
+
+    /** Set by the app: puts episodes in the downloads, and takes them out again. */
+    var downloader: ((List<String>) -> Unit)? = null
+    var remover: ((List<String>) -> Unit)? = null
+    private val savedFile get() = java.io.File(dir, "podcast_episodes.json")
+    private val saved = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+    /** Podcasts set to download new episodes: id -> date of the newest episode already looked at. */
+    private val auto = java.util.concurrent.ConcurrentHashMap<String, Double>()
+    /** Episodes that came down by themselves (removed again once played). */
+    private val fromAuto: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val _autoIds = MutableStateFlow<Set<String>>(emptySet())
+    val autoIds: StateFlow<Set<String>> = _autoIds.asStateFlow()
+
+    init { runCatching { readSaved() } }
+
+    /** Saves episodes on the phone (they must have been seen on their podcast's page). */
+    fun download(rels: List<String>, byItself: Boolean = false) {
+        val ok = rels.filter { isPod(it) && tracks.containsKey(it) }
+        if (ok.isEmpty()) return
+        ok.forEach { rel ->
+            val t = tracks[rel]!!
+            saved[rel] = JSONObject().put("title", t.title).put("show", t.album).put("cover", t.cover.orEmpty())
+                .put("date", t.added).put("dur", t.durationSec).put("notes", notes[rel].orEmpty())
+            if (byItself) fromAuto.add(rel) else fromAuto.remove(rel)
+        }
+        writeSaved()
+        downloader?.invoke(ok)
+    }
+
+    fun removeDownload(rels: List<String>) {
+        remover?.invoke(rels)
+        rels.forEach { saved.remove(it); fromAuto.remove(it) }
+        writeSaved()
+    }
+
+    /** Forgets episodes that are no longer in the downloads (removed from the Downloads page, or all at once). */
+    fun keepOnly(downloaded: Set<String>) {
+        val gone = saved.keys.filter { it !in downloaded }
+        if (gone.isEmpty()) return
+        gone.forEach { saved.remove(it); fromAuto.remove(it) }
+        writeSaved()
+    }
+
+    fun autoOn(id: String) = auto.containsKey(id)
+
+    /** "Download new episodes": from now on, new episodes come down by themselves; the newest one now, if it isn't played. */
+    fun setAuto(id: String, on: Boolean) {
+        if (on) {
+            val eps = pages[id]?.episodes.orEmpty()
+            auto[id] = eps.maxOfOrNull { it.date } ?: 0.0
+            eps.maxByOrNull { it.date }?.takeIf { place(it.rel)?.done != true }?.let { download(listOf(it.rel), byItself = true) }
+        } else auto.remove(id)
+        _autoIds.value = auto.keys.toSet()
+        writeSaved()
+    }
+
+    // Up to three episodes newer than last time, not yet played.
+    private fun autoFetch(p: PodPage) {
+        val since = auto[p.show.id] ?: return
+        val newest = p.episodes.maxOfOrNull { it.date } ?: return
+        if (newest <= since) return
+        auto[p.show.id] = newest
+        val fresh = p.episodes.filter { it.date > since && place(it.rel)?.done != true }.sortedByDescending { it.date }.take(3)
+        if (fresh.isNotEmpty()) download(fresh.map { it.rel }, byItself = true) else writeSaved()
+    }
+
+    // Episodes that came down by themselves go again once they're played.
+    private fun tidyPlayed(keep: String? = null) {
+        val done = fromAuto.filter { it != keep && _places.value[it]?.done == true }
+        if (done.isNotEmpty()) removeDownload(done)
+    }
+
+    private fun readSaved() {
+        val f = savedFile
+        if (!f.exists()) return
+        val o = JSONObject(f.readText())
+        o.optJSONObject("episodes")?.let { eps ->
+            for (rel in eps.keys()) {
+                val e = eps.optJSONObject(rel) ?: continue
+                if (!isPod(rel)) continue
+                saved[rel] = e
+                val cover = e.optString("cover").takeIf { it.isNotEmpty() }
+                cover?.let { api.extCovers[rel] = it }
+                notes[rel] = e.optString("notes")
+                val show = e.optString("show")
+                tracks[rel] = Track(rel = rel, title = e.optString("title").ifEmpty { "Untitled episode" }, artist = "Podcasts", displayArtist = show,
+                    album = show, trackNo = 0, durationSec = e.optDouble("dur", 0.0), added = e.optDouble("date", 0.0), cover = cover)
+            }
+        }
+        o.optJSONObject("auto")?.let { a -> for (k in a.keys()) auto[k] = a.optDouble(k, 0.0) }
+        o.optJSONArray("byItself")?.let { a -> for (i in 0 until a.length()) fromAuto.add(a.optString(i)) }
+        // Where you were in them, for listening with no connection (the server's places replace these once it answers).
+        o.optJSONObject("places")?.let { pl ->
+            val m = HashMap<String, PodPlace>()
+            for (k in pl.keys()) pl.optJSONObject(k)?.let { p ->
+                m[k] = PodPlace(p.optDouble("pos", 0.0), p.optDouble("dur", 0.0), p.optBoolean("done")); lastAt[k] = p.optLong("at")
+            }
+            _places.value = m
+        }
+        _autoIds.value = auto.keys.toSet()
+    }
+
+    private val writeLock = Any()
+    private fun writeSaved() {
+        val o = JSONObject()
+        val eps = JSONObject(); saved.forEach { (k, v) -> eps.put(k, v) }
+        val a = JSONObject(); auto.forEach { (k, v) -> a.put(k, v) }
+        val pl = JSONObject()
+        saved.keys.forEach { rel -> _places.value[rel]?.let { p -> pl.put(rel, JSONObject().put("pos", p.pos).put("dur", p.dur).put("done", p.done).put("at", lastAt[rel] ?: 0L)) } }
+        o.put("episodes", eps).put("auto", a).put("byItself", JSONArray(fromAuto.toList())).put("places", pl)
+        val text = o.toString()
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            synchronized(writeLock) {
+                runCatching {
+                    val tmp = java.io.File(dir, "podcast_episodes.json.tmp")
+                    tmp.writeText(text); tmp.renameTo(savedFile)
+                }
+            }
+        }
+    }
 
     companion object {
         fun isPod(rel: String?) = rel?.startsWith("@pod:") == true

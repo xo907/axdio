@@ -197,6 +197,11 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
     val tracks: List<Track> = remember(rels, lib, extLikes) {
         (if (kind == Collection.LIKED) app.repo.sources.likedTracks() else emptyList()) + rels.mapNotNull { lib.byRel[it] }
     }
+    // On Downloads, podcast episodes saved on the phone come after the songs.
+    val episodes = remember(dl, kind) {
+        if (kind != Collection.DOWNLOADS) emptyList()
+        else dl.keys.filter { com.xo.axdio.data.Podcasts.isPod(it) }.mapNotNull { app.repo.podcasts.track(it) }.sortedByDescending { it.added }
+    }
     val title = when (kind) { Collection.LIKED -> "Liked Songs"; Collection.HISTORY -> "Recently played"; Collection.PLAYLIST -> name!!; Collection.DOWNLOADS -> "Downloads" }
     var menu by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf(false) }
@@ -210,10 +215,10 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
         header = {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val used = if (kind == Collection.DOWNLOADS) remember(dl) { app.downloads.bytesUsed() } else 0L
-            Meta(listOfNotNull(if (kind == Collection.PLAYLIST) "Playlist" else null, plural(tracks.size, "song"),
+            Meta(listOfNotNull(if (kind == Collection.PLAYLIST) "Playlist" else null, plural(tracks.size, "song"), if (episodes.isNotEmpty()) plural(episodes.size, "episode") else null,
                 tracks.takeIf { it.isNotEmpty() }?.let { fmtTotal(it.sumOf { t -> t.durationSec }) },
                 if (used > 0) android.text.format.Formatter.formatShortFileSize(ctx, used) else null).joinToString(" · "))
-            if (kind == Collection.DOWNLOADS) DownloadStatus(rels, dl)
+            if (kind == Collection.DOWNLOADS) DownloadStatus(rels + episodes.map { it.rel }, dl)
             Spacer(Modifier.height(8.dp))
             if (tracks.isNotEmpty()) PlayButtons({ app.play(tracks) }, { app.shuffle(tracks) }) {
                 if (kind != Collection.HISTORY) DownloadAllButton(tracks)
@@ -230,7 +235,7 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
             }
         },
     ) {
-        if (tracks.isEmpty()) item {
+        if (tracks.isEmpty() && episodes.isEmpty()) item {
             EmptyState(
                 when (kind) { Collection.LIKED -> Icons.Rounded.Favorite; Collection.DOWNLOADS -> Icons.Rounded.DownloadForOffline; else -> Icons.AutoMirrored.Rounded.QueueMusic },
                 when (kind) { Collection.LIKED -> "Songs you like will appear here"; Collection.HISTORY -> "Nothing played yet"; Collection.DOWNLOADS -> "No downloads yet"; else -> "This playlist is empty" },
@@ -242,6 +247,10 @@ fun CollectionScreen(kind: Collection, nameArg: String? = null) {
             )
         }
         itemsIndexed(tracks, key = { i, t -> "$i/${t.rel}" }) { i, t -> TrackRow(t, { app.play(tracks, i) }, playlist = if (kind == Collection.PLAYLIST) name else null) }
+        if (episodes.isNotEmpty()) {
+            item { Text("Podcast episodes", style = com.xo.axdio.ui.theme.SectionTitle, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)) }
+            itemsIndexed(episodes, key = { _, t -> "ep/${t.rel}" }) { i, t -> TrackRow(t, { app.player.playEpisodes(episodes, i) }) }
+        }
     }
 
     if (rename && name != null) TextDialog("Rename playlist", name, "Save", { rename = false }) { v ->

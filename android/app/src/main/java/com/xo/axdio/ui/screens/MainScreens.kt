@@ -441,8 +441,9 @@ fun LibraryScreen() {
         when (tab) {
             LibTab.PLAYLISTS -> LazyColumn(state = playlists, contentPadding = PaddingValues(vertical = 8.dp)) {
                 item {
-                    val n = dl.values.count { it == com.xo.axdio.playback.DlState.Done }
-                    LibRow("Downloads", "${plural(n, "song")} on this phone", { GradientTile(Collection.DOWNLOADS, Modifier.size(56.dp)) }) { app.go("downloads") }
+                    val done = dl.filterValues { it == com.xo.axdio.playback.DlState.Done }.keys
+                    val eps = done.count { com.xo.axdio.data.Podcasts.isPod(it) }
+                    LibRow("Downloads", listOfNotNull(plural(done.size - eps, "song"), if (eps > 0) plural(eps, "episode") else null).joinToString(", ") + " on this phone", { GradientTile(Collection.DOWNLOADS, Modifier.size(56.dp)) }) { app.go("downloads") }
                 }
                 if (!guest) {
                     item { LibRow("Liked Songs", "Playlist · ${plural(user.liked.size + extLikes.size, "song")}", { GradientTile(Collection.LIKED, Modifier.size(56.dp)) }) { app.go("liked") } }
