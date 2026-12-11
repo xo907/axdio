@@ -797,7 +797,7 @@ class TestMessages(Social):
         key = {"v": 1, "conv": cid, "by": "solo", "ts": 1, "ev": 0, "members": ["solo"], "sig": b64(86),
                "wraps": {"solo": dict(sealed(), e=b64(87))}, "fps": {"solo": "a" * 64}}
         self.assertEqual(self.c.post(f"/api/chat/{cid}/keys", json={"key": key}, headers=h).status_code, 200)
-        msg = dict(sealed(), id="s" * 20, v=1, sig=b64(86))
+        msg = dict(sealed(), id="selfmsg1" + "0" * 12, v=1, sig=b64(86))
         sent = self.c.post(f"/api/chat/{cid}/messages", json=msg, headers=h).get_json()["message"]
         self.assertEqual(sent["sender"], "solo")
         self.assertEqual(self.c.get("/api/social/pulse", headers=h).get_json()["unread"], 0)
@@ -805,7 +805,7 @@ class TestMessages(Social):
         # Strictly private: another listener cannot view, message or attach files to it.
         self.assertEqual(self.c.get(f"/api/chat/{cid}", headers=other).status_code, 404)
         self.assertEqual(self.c.get(f"/api/chat/{cid}/messages", headers=other).status_code, 404)
-        self.assertEqual(self.c.post(f"/api/chat/{cid}/messages", json=dict(msg, id="t" * 20), headers=other).status_code, 404)
+        self.assertEqual(self.c.post(f"/api/chat/{cid}/messages", json=dict(msg, id="selfmsg2" + "0" * 12), headers=other).status_code, 404)
         self.assertEqual(self.c.post(f"/api/chat/{cid}/files", json={"kind": "file", "size": 64}, headers=other).status_code, 404)
         # Clearing hides it from the list until reopened or messaged again.
         self.assertEqual(self.c.post(f"/api/chat/{cid}/hide", json={}, headers=h).status_code, 200)
