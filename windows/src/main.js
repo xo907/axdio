@@ -125,7 +125,7 @@ function createWindow() {
   win.on('show', updateThumbar);
 
   const wc = win.webContents;
-  wc.on('did-finish-load', () => { decorate(); updateThumbar(); });
+  wc.on('did-finish-load', () => { decorate(); updateThumbar(); if (!isServer(wc.getURL())) setCaption('#000000'); });
   wc.on('did-navigate-in-page', decorate);
   wc.on('did-fail-load', (e, code, desc, url, mainFrame) => {
     if (!mainFrame || code === -3) return;            // -3: navigation replaced by another one
@@ -183,6 +183,17 @@ const PLAYER_CSS = `
 const PAGE_CSS = `
   html::before { content: ""; position: fixed; z-index: 2147483647; top: 0; left: 0; right: 138px; height: 10px; -webkit-app-region: drag; }
 `;
+// The caption buttons' backdrop follows the colour the page shows behind them (preload.js), so a theme's top bar
+// runs to the window's edge; their glyphs turn dark on light themes.
+let captionBg = '#000000';
+function setCaption(color) {
+  if (!win || win.isDestroyed() || !/^#[0-9a-f]{6}$/i.test(String(color)) || color === captionBg) return;
+  captionBg = color;
+  const n = parseInt(color.slice(1), 16), lum = (.299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255)) / 255;
+  try { win.setTitleBarOverlay({ color, symbolColor: lum > .55 ? '#000000' : '#ffffff', height: TOP }); } catch (e) { /* not supported here */ }
+}
+ipcMain.on('axdio:caption', (e, color) => { if (win && !win.isDestroyed() && e.sender === win.webContents) setCaption(String(color)); });
+
 function decorate() {
   if (!win || win.isDestroyed()) return;
   const wc = win.webContents, url = wc.getURL();

@@ -1,5 +1,9 @@
 # Changelog
 
+## Axdio for Windows 1.2.1
+
+- **The window's buttons match your theme.** The minimise, maximise and close buttons in the top-right corner always sat on black, so they stood out with any theme that isn't pure black. They now take the colour the player shows behind them, whatever theme plugin or custom CSS is on. With a light theme, the buttons turn dark so they're still easy to see. They follow along when you switch themes or open the full-screen player, and go back to black on the app's own pages (connecting to a server, "Can't reach your server"). Works with any Axdio server version.
+
 ## 2.55.0
 
 - **Sort a playlist's songs.** A playlist's page now has a sort button, like Liked Songs: keep the playlist's **Custom order**, or show it by **Title**, **Artist**, **Album** or **Highest rated**. Play and shuffle follow what you see, while the playlist itself keeps its order on your other devices and in other apps. The choice is remembered for each playlist on that device. On the computer the button sits next to the playlist's search box (dragging songs to move them works in Custom order); on the phone it's the arrows button under the cover, the page says how it's sorted, and **Edit** always shows the playlist's own order. Collaborative playlists have the same button; sorting only changes your own view, never the order your friends see.

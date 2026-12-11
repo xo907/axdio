@@ -60,5 +60,40 @@ if (location.protocol === 'file:') {
     document.addEventListener(ev, () => setTimeout(() => report(true), 50), true);
   }
   document.addEventListener('axdio:remote', () => setTimeout(() => report(true), 50));
-  setInterval(() => report(false), 1000);
+
+  // The window's caption buttons (minimise, maximise, close) are drawn by Windows over the top-right corner, on a
+  // colour of their own. Tell the app the colour the page shows there, so the buttons sit on the same background
+  // under any theme plugin, the admin's custom CSS, or the full-screen player.
+  const parse = s => {
+    let m = /^rgba?\(([^)]+)\)$/.exec(s || '');
+    if (m) { const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; }
+    m = /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)$/.exec(s || '');   // e.g. from color-mix()
+    return m ? [m[1] * 255, m[2] * 255, m[3] * 255, m[4] == null ? 1 : +m[4]] : null;
+  };
+  const captionColor = () => {
+    const layers = [];
+    for (let el = document.elementFromPoint(Math.max(0, innerWidth - 70), 16); el; el = el.parentElement) {
+      const c = parse(getComputedStyle(el).backgroundColor);
+      if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+    }
+    let out = [0, 0, 0];   // translucent layers composite over the first opaque one (or black)
+    for (let i = layers.length - 1; i >= 0; i--) { const [r, g, b, a] = layers[i]; out = [r * a + out[0] * (1 - a), g * a + out[1] * (1 - a), b * a + out[2] * (1 - a)]; }
+    return '#' + out.map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('');
+  };
+  let lastCaption = '', captionTimer = 0;
+  const caption = () => {
+    if (!document.body) return;
+    const c = captionColor();
+    if (c !== lastCaption) { lastCaption = c; ipcRenderer.send('axdio:caption', c); }
+  };
+  // Themes swap stylesheets and classes; colours may also transition, so look again once that has settled.
+  const captionSoon = () => { clearTimeout(captionTimer); setTimeout(caption, 60); captionTimer = setTimeout(caption, 600); };
+  window.addEventListener('DOMContentLoaded', () => {
+    caption();
+    new MutationObserver(captionSoon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    new MutationObserver(captionSoon).observe(document.head, { childList: true, subtree: true, characterData: true });
+    new MutationObserver(captionSoon).observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true });
+  });
+  window.addEventListener('load', captionSoon);
+  setInterval(() => { report(false); caption(); }, 1000);
 }
