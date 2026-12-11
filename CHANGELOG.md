@@ -1,5 +1,9 @@
 # Changelog
 
+## Axdio for Android 1.18.0
+
+- **Note to Self (encrypted self-messages) in the Android app.** Open **Note to Self** from the bookmark button in Messages, from the empty state, or at the top of **New message** (works even before you add friends). Messages, photos, videos and voice notes are end-to-end encrypted with your own account keys and sync across your web and Android devices. You can also pick **Note to Self** in Android's **Share → Axdio → Send to…** sheet to privately save links, photos, videos or audio from other apps. Requires Axdio server 2.56.1 or newer.
+
 ## 2.56.1
 
 - **Fixed:** Note to Self no longer fails with "That conversation isn't available" when loading or sending messages (`me_…` conversation IDs were rejected by the server's conversation ID validator).

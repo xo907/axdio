@@ -605,8 +605,11 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
     /** Disappearing messages: new messages vanish for everyone once they're [ttl] seconds old (0 = off). Anyone in the chat may change it. */
     suspend fun setTtl(cid: String, ttl: Long) { merge(withContext(Dispatchers.IO) { post("/api/chat/$cid/ttl", mapOf("ttl" to ttl)) }) }
 
-    /** Opens (or makes) the conversation with a friend. */
-    suspend fun dm(username: String): Conv = merge(withContext(Dispatchers.IO) { post("/api/chat/dm", mapOf("username" to username)) })
+    /** Opens (or makes) the listener's own encrypted Note to Self conversation. */
+    suspend fun self(): Conv = merge(withContext(Dispatchers.IO) { post("/api/chat/self", emptyMap()) })
+
+    /** Opens (or makes) the conversation with a friend (or Note to Self when [username] is you). */
+    suspend fun dm(username: String): Conv = if (username == user) self() else merge(withContext(Dispatchers.IO) { post("/api/chat/dm", mapOf("username" to username)) })
 
     /* ---- Secret chats: one device on each side, and on this side it's this phone ---- */
 
@@ -706,8 +709,8 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         fun previewText(c: Conv, me: String): String {
             val m = c.preview
             if (c.secret && c.st.invite) return "Started a secret chat with you"
-            if (m == null) return if (c.secret) "Secret chat" else if (c.kind == "dm") "Say hello" else "New group"
-            val who = if (m.mine) "You: " else if (c.kind == "group") c.person(m.from).name.substringBefore(' ') + ": " else ""
+            if (m == null) return if (c.secret) "Secret chat" else if (c.kind == "self") "Write a note to yourself" else if (c.kind == "dm") "Say hello" else "New group"
+            val who = if (c.kind == "self") "" else if (m.mine) "You: " else if (c.kind == "group") c.person(m.from).name.substringBefore(' ') + ": " else ""
             if (m.deleted) return who + "Unsent a message"
             if (m.err == "locked") return "Encrypted message"
             if (m.err.isNotEmpty()) return "Can't decrypt this message"

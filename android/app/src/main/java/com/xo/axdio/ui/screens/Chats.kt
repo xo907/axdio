@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
@@ -133,9 +134,19 @@ fun ChatsScreen() {
     LaunchedEffect(Unit) { chat.init() }
     LaunchedEffect(state) { while (state == E2State.READY) { chat.pulse(); delay(5_000) } }
     var picking by remember { mutableStateOf(false) }
+    fun openSelf() {
+        app.scope.launch {
+            runCatching { chat.self() }
+                .onSuccess { app.go("chat/" + it.id) }
+                .onFailure { app.repo.toast(it.message ?: "Couldn't open Note to Self") }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         ChatTop("Messages", action = if (state != E2State.READY) null else { {
-            IconButton(onClick = { picking = true }, modifier = Modifier.padding(end = 4.dp)) { Icon(Icons.Rounded.Edit, "New message") }
+            Row(Modifier.padding(end = 4.dp)) {
+                IconButton(onClick = { openSelf() }) { Icon(Icons.Rounded.Bookmark, "Note to Self") }
+                IconButton(onClick = { picking = true }) { Icon(Icons.Rounded.Edit, "New message") }
+            }
         } }) { app.nav.popBackStack() }
         when (state) {
             E2State.OFF -> EmptyState(Icons.Rounded.Lock, "Messages", if (app.repo.prefs.guest) "Sign in to message your friends." else "Messages are turned off on this server.")
@@ -144,8 +155,11 @@ fun ChatsScreen() {
             E2State.LOCKED -> UnlockGate()
             E2State.READY -> when {
                 !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                convs.isEmpty() -> EmptyState(Icons.Rounded.Lock, "No messages yet", "Messages here are end-to-end encrypted. Start a chat with a friend, or make a group.") {
-                    Button(onClick = { picking = true }) { Text("New message") }
+                convs.isEmpty() -> EmptyState(Icons.Rounded.Lock, "No messages yet", "Messages here are end-to-end encrypted. Chat with a friend, make a group, or keep notes to yourself.") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { picking = true }) { Text("New message") }
+                        OutlinedButton(onClick = { openSelf() }) { Text("Note to Self") }
+                    }
                 }
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(convs, key = { it.id }) { c -> ConvRow(c) { app.go("chat/" + c.id) } }
@@ -178,13 +192,24 @@ internal fun Avatar(p: Person?, size: Int = 48) {
 }
 
 @Composable
+internal fun SelfAvatar(size: Int = 48) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(Modifier.size(size.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Bookmark, "Note to Self", Modifier.size((size * 0.52f).dp), tint = onAccent(accent))
+    }
+}
+
+@Composable
 internal fun ConvAvatar(c: Conv, size: Int = 48) {
     val me = chat.user
-    if (c.kind == "dm") Avatar(c.person(c.peer(me)), size)
-    else Box(Modifier.size(size.dp)) {
-        val o = c.others(me)
-        Box(Modifier.align(Alignment.TopEnd)) { Avatar(o.getOrNull(0)?.let { c.person(it) }, (size * 0.7).toInt()) }
-        Box(Modifier.align(Alignment.BottomStart)) { Avatar(o.getOrNull(1)?.let { c.person(it) }, (size * 0.7).toInt()) }
+    when (c.kind) {
+        "self" -> SelfAvatar(size)
+        "dm" -> Avatar(c.person(c.peer(me)), size)
+        else -> Box(Modifier.size(size.dp)) {
+            val o = c.others(me)
+            Box(Modifier.align(Alignment.TopEnd)) { Avatar(o.getOrNull(0)?.let { c.person(it) }, (size * 0.7).toInt()) }
+            Box(Modifier.align(Alignment.BottomStart)) { Avatar(o.getOrNull(1)?.let { c.person(it) }, (size * 0.7).toInt()) }
+        }
     }
 }
 
@@ -231,7 +256,13 @@ private fun NewChat(onClose: () -> Unit) {
     val app = LocalApp.current
     // The picker closes as soon as Chat is tapped, taking this composable with it: run in the app's scope, or the
     // request is cancelled ("The coroutine scope left the composition").
-    FriendPicker("New message", "Chat", withName = true, onClose = onClose) { users, name ->
+    FriendPicker("New message", "Chat", withName = true, onSelf = {
+        app.scope.launch {
+            runCatching { chat.self() }
+                .onSuccess { app.go("chat/" + it.id) }
+                .onFailure { app.repo.toast(it.message ?: "Couldn't open Note to Self") }
+        }
+    }, onClose = onClose) { users, name ->
         app.scope.launch {
             runCatching { if (users.size == 1) chat.dm(users[0]) else chat.group(users, name) }
                 .onSuccess { app.go("chat/" + it.id) }
@@ -243,7 +274,7 @@ private fun NewChat(onClose: () -> Unit) {
 /** Pick friends (web: friendPickerSheet). [withName] asks for a group name once two or more are picked. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FriendPicker(title: String, ok: String, exclude: List<String> = emptyList(), withName: Boolean = false, onClose: () -> Unit, onPick: (List<String>, String) -> Unit) {
+private fun FriendPicker(title: String, ok: String, exclude: List<String> = emptyList(), withName: Boolean = false, onSelf: (() -> Unit)? = null, onClose: () -> Unit, onPick: (List<String>, String) -> Unit) {
     val all by chat.friends.collectAsState()
     var loaded by remember { mutableStateOf(all.isNotEmpty()) }
     LaunchedEffect(Unit) { chat.loadFriends(); loaded = true }
@@ -255,6 +286,16 @@ private fun FriendPicker(title: String, ok: String, exclude: List<String> = empt
         Column(Modifier.fillMaxWidth()) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
             Spacer(Modifier.height(10.dp))
+            if (onSelf != null) {
+                Row(Modifier.fillMaxWidth().clickable { onClose(); onSelf() }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SelfAvatar(40)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Note to Self", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        Text("Encrypted notes & media just for you", style = MaterialTheme.typography.bodySmall, color = TextMid, maxLines = 1)
+                    }
+                }
+            }
             when {
                 !loaded -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 friends.isEmpty() -> Text(if (exclude.isNotEmpty() && all.isNotEmpty()) "All your friends are already here." else "Add friends first: find them under Friends in the web player. You can message them here once they've accepted.",
@@ -470,7 +511,7 @@ fun ThreadScreen(cid: String) {
 
     Column(Modifier.fillMaxSize().imePadding()) {
         val peer = if (c != null && c.kind == "dm") c.peer(me) else ""
-        ChatTop(c?.title(me) ?: "Messages", if (c == null) "" else if (c.secret) "Secret chat" else if (c.kind == "group") "${c.st.members.size} people" else "",
+        ChatTop(c?.title(me) ?: "Messages", when { c == null -> ""; c.secret -> "Secret chat"; c.kind == "self" -> "Private • encrypted"; c.kind == "group" -> "${c.st.members.size} people"; else -> "" },
             action = if (c == null || state != E2State.READY) null else { {
                 Row(Modifier.padding(end = 4.dp)) {
                     IconButton(onClick = { ttlOpen = true }) { Icon(Icons.Rounded.Timer, "Disappearing messages", tint = if (c.ttl > 0) MaterialTheme.colorScheme.primary else TextMid) }
@@ -511,7 +552,7 @@ fun ThreadScreen(cid: String) {
                         Spacer(Modifier.height(10.dp))
                         Text(c.title(me), style = MaterialTheme.typography.titleLarge)
                         Spacer(Modifier.height(6.dp))
-                        Text("End-to-end encrypted. Only ${if (c.kind == "dm") "the two of you" else "people in this group"} can read these messages.",
+                        Text(if (c.kind == "self") "End-to-end encrypted. Only your devices can read these notes." else "End-to-end encrypted. Only ${if (c.kind == "dm") "the two of you" else "people in this group"} can read these messages.",
                             style = MaterialTheme.typography.bodySmall, color = TextMid, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
                     }
                 }
@@ -548,7 +589,7 @@ fun ThreadScreen(cid: String) {
                 }) { Icon(Icons.Rounded.Image, "Send a photo or video", tint = TextMid) }
                 Spacer(Modifier.width(2.dp))
             }
-            TextField(text, { if (it.length <= 4000) text = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 5, shape = RoundedCornerShape(22.dp),
+            TextField(text, { if (it.length <= 4000) text = it }, Modifier.weight(1f), placeholder = { Text(if (c.kind == "self") "Write a note to yourself…" else "Message") }, maxLines = 5, shape = RoundedCornerShape(22.dp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 colors = TextFieldDefaults.colors(focusedContainerColor = Surface2, unfocusedContainerColor = Surface2, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
             Spacer(Modifier.width(8.dp))
@@ -615,7 +656,7 @@ private fun ChatInfo(c: Conv, scope: kotlinx.coroutines.CoroutineScope, onVerify
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(c.title(me), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (group) "${c.st.members.size} ${if (c.st.members.size == 1) "member" else "members"}" else if (c.secret) "Secret chat" else "@" + c.peer(me),
+                    Text(when { group -> "${c.st.members.size} ${if (c.st.members.size == 1) "member" else "members"}"; c.secret -> "Secret chat"; c.kind == "self" -> "Private • encrypted"; else -> "@" + c.peer(me) },
                         style = MaterialTheme.typography.bodySmall, color = TextMid)
                 }
             }
@@ -646,7 +687,8 @@ private fun ChatInfo(c: Conv, scope: kotlinx.coroutines.CoroutineScope, onVerify
             }
             SheetItem(Icons.Rounded.Delete, "Clear chat") {
                 sheet = false
-                confirm = Confirm("Clear this chat?", "Messages disappear from your devices. Everyone else keeps theirs.", "Clear", false) { act { chat.hide(c.id); onGone() } }
+                confirm = if (c.kind == "self") Confirm("Clear Note to Self?", "Your notes disappear from all your devices.", "Clear", false) { act { chat.hide(c.id); onGone() } }
+                          else Confirm("Clear this chat?", "Messages disappear from your devices. Everyone else keeps theirs.", "Clear", false) { act { chat.hide(c.id); onGone() } }
             }
             if (group) SheetItem(Icons.AutoMirrored.Rounded.Logout, "Leave group", MaterialTheme.colorScheme.error) {
                 sheet = false
@@ -710,7 +752,8 @@ private fun TtlSheet(c: Conv, scope: kotlinx.coroutines.CoroutineScope, onClose:
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
             Text("Disappearing messages", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
-            Text("New messages in this chat disappear for everyone once they're this old, photos and videos included. Anyone in the chat can change this.",
+            Text(if (c.kind == "self") "New notes here disappear from all your devices once they're this old, photos and videos included."
+                 else "New messages in this chat disappear for everyone once they're this old, photos and videos included. Anyone in the chat can change this.",
                 style = MaterialTheme.typography.bodyMedium, color = TextMid)
             Spacer(Modifier.height(8.dp))
             ChatStore.TTLS.forEach { (s, name) ->

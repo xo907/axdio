@@ -88,6 +88,7 @@ import com.xo.axdio.chat.ShareRules
 import com.xo.axdio.data.ApiException
 import com.xo.axdio.ui.screens.Avatar
 import com.xo.axdio.ui.screens.ConvAvatar
+import com.xo.axdio.ui.screens.SelfAvatar
 import com.xo.axdio.ui.screens.SetupGate
 import com.xo.axdio.ui.screens.SetupScreen
 import com.xo.axdio.ui.screens.UnlockGate
@@ -269,7 +270,9 @@ private fun ColumnScope.Picker(shared: Shared, online: Boolean, close: (String) 
 
     val sendable = items.orEmpty().filter { it.out != null }
     val dmWith = remember(convs, me) { convs.filter { it.kind == "dm" && !it.secret }.map { it.peer(me) }.toSet() }
+    val hasSelf = remember(convs) { convs.any { it.kind == "self" } }
     val needle = q.trim().lowercase()
+    val showSelf = !hasSelf && (needle.isEmpty() || needle in "note to self")
     val targets = remember(convs, friends, dmWith, needle, me) {
         val cs = convs.filter { it.id.isNotEmpty() && (needle.isEmpty() || needle in it.title(me).lowercase()) }.map { Target(it.id, it, null) }
         val fs = friends.filter { it.username !in dmWith && (needle.isEmpty() || needle in it.name.lowercase() || needle in it.username.lowercase()) }.map { Target("@" + it.username, null, it) }
@@ -289,13 +292,20 @@ private fun ColumnScope.Picker(shared: Shared, online: Boolean, close: (String) 
     Box(Modifier.weight(1f)) {
         when {
             !listReady -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            targets.first.isEmpty() && targets.second.isEmpty() -> Message(if (needle.isNotEmpty()) "No chats or friends match \"$q\"." else "No chats yet. Add friends under Friends in the web player, then you can send them things from here.")
+            !showSelf && targets.first.isEmpty() && targets.second.isEmpty() -> Message(if (needle.isNotEmpty()) "No chats or friends match \"$q\"." else "No chats yet. Add friends under Friends in the web player, then you can send them things from here.")
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+                if (showSelf) {
+                    item(key = SELF_KEY) {
+                        TargetRow(SELF_KEY in picked, true, { SelfAvatar(44) }, "Note to Self", "Private encrypted notes", false) {
+                            picked = if (SELF_KEY in picked) picked - SELF_KEY else picked + SELF_KEY
+                        }
+                    }
+                }
                 if (targets.first.isNotEmpty()) item { Label("Recent chats") }
                 items(targets.first, key = { it.key }) { t ->
                     val c = t.conv!!
                     val problem = remember(c) { chat.sendProblem(c) }
-                    val sub = problem.ifEmpty { if (c.secret) "Secret chat" else if (c.kind == "group") "${c.st.members.size} people" else "" }
+                    val sub = problem.ifEmpty { if (c.secret) "Secret chat" else if (c.kind == "self") "Private notes" else if (c.kind == "group") "${c.st.members.size} people" else "" }
                     TargetRow(t.key in picked, problem.isEmpty(), { ConvAvatar(c, 44) }, c.title(me), sub, c.secret) {
                         picked = if (t.key in picked) picked - t.key else picked + t.key
                     }
@@ -395,6 +405,8 @@ private fun dataImage(url: String): ImageBitmap? = if (url.isEmpty()) null else 
 
 /* ---------- Sending ---------- */
 
+private const val SELF_KEY = "\$self"
+
 /** One Send: which uploads and messages it started, and what went wrong. Runs in [Sender]'s scope. */
 private class Sending(val chats: Int) {
     val lids = MutableStateFlow<List<String>>(emptyList())
@@ -409,10 +421,13 @@ private class Sending(val chats: Int) {
             problems.value = problems.value + ((e as? ApiException)?.message ?: "Couldn't read the shared file"); files.forEach { it.out?.cleanup?.invoke() }; started.value = true; return@launch
         }
         for ((ti, key) in picked.withIndex()) {
-            var name = key.removePrefix("@")
+            var name = if (key == SELF_KEY) "Note to Self" else key.removePrefix("@")
             val problem = runCatching {
-                val c = if (key.startsWith("@")) app.chat.dm(key.removePrefix("@")).also { name = it.title(me) }
-                        else (app.chat.conv(key) ?: convs.firstOrNull { it.id == key } ?: throw ApiException("That conversation is gone.")).also { name = it.title(me) }
+                val c = when {
+                    key == SELF_KEY -> app.chat.self().also { name = it.title(me) }
+                    key.startsWith("@") -> app.chat.dm(key.removePrefix("@")).also { name = it.title(me) }
+                    else -> (app.chat.conv(key) ?: convs.firstOrNull { it.id == key } ?: throw ApiException("That conversation is gone.")).also { name = it.title(me) }
+                }
                 friends.firstOrNull { "@" + it.username == key }?.let { name = it.name }
                 app.chat.sendProblem(c).takeIf { it.isNotEmpty() }?.let { throw ApiException(it) }
                 if (outs.isEmpty()) { app.chat.send(c.id, text); texts.value = texts.value + c.id }
