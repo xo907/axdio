@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.55.1
+
+- **Cleaner Music Notes bubbles.** Note bubbles in Messages and Friend Activity now float cleanly above each avatar with a subtle two-dot thought trail instead of overlapping the top of the avatar. Long notes and attached song titles no longer clip at the left edge or collide with neighbours, and the empty **+ Note** bubble sits neatly on the same baseline as active notes.
+
 ## Axdio for Windows 1.2.1
 
 - **The window's buttons match your theme.** The minimise, maximise and close buttons in the top-right corner always sat on black, so they stood out with any theme that isn't pure black. They now take the colour the player shows behind them, whatever theme plugin or custom CSS is on. With a light theme, the buttons turn dark so they're still easy to see. They follow along when you switch themes or open the full-screen player, and go back to black on the app's own pages (connecting to a server, "Can't reach your server"). Works with any Axdio server version.
