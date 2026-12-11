@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -104,6 +105,12 @@ private fun TrackMenuSheet() {
                 tint = if (liked) MaterialTheme.colorScheme.primary else null) {
                 val on = app.repo.toggleLike(t.rel); close()
                 if (!app.repo.prefs.guest) app.repo.toast(if (on) "Added to Liked Songs" else "Removed from Liked Songs")
+            }
+            if (app.repo.canRate(t.rel)) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.StarOutline, null, tint = TextMid)
+                Spacer(Modifier.width(18.dp))
+                Text("Rating", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                RatingStars(t.rel)
             }
             // A song from a source: bring it into the library (it can't be downloaded or put in playlists until then).
             if (t.isExt) {

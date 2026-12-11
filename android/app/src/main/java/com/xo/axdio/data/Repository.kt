@@ -303,6 +303,25 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         scope.launch { runCatching { api.postPath("/api/user/profile", JSONObject().put("preferences", JSONObject().put("hidden", org.json.JSONArray(list)))) } }
     }
 
+    /** Whether a song can have a rating: library songs only (not External songs or podcast episodes), signed in. */
+    fun canRate(rel: String) = !prefs.guest && !rel.startsWith("@") && !Podcasts.isPod(rel)
+
+    fun rating(rel: String) = _user.value.ratings[rel] ?: 0
+
+    /** Rates a song 1 to 5 stars (0 takes the rating off). Kept in the account's preferences.ratings like the web
+     *  player, so every device, smart playlists and Subsonic apps have it; the newest 20000 are kept. */
+    fun setRating(rel: String, n: Int) {
+        if (!canRate(rel) || n !in 0..5 || rating(rel) == n) return
+        _user.update { u ->
+            val m = LinkedHashMap(u.ratings); m.remove(rel)
+            if (n > 0) m[rel] = n
+            u.copy(ratings = m)
+        }
+        val o = JSONObject()
+        _user.value.ratings.entries.toList().takeLast(20000).forEach { (k, v) -> o.put(k, v) }
+        scope.launch { runCatching { api.postPath("/api/user/profile", JSONObject().put("preferences", JSONObject().put("ratings", o))) } }
+    }
+
     fun createPlaylist(name: String, rels: List<String> = emptyList()): String? {
         val n = name.trim()
         if (n.isEmpty()) return "Give your playlist a name"

@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -389,5 +391,26 @@ fun CoverUrl(url: String?, modifier: Modifier = Modifier, shape: Shape = Rounded
         if (url != null) SubcomposeAsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             loading = { Placeholder(icon) }, error = { Placeholder(icon) })
         else Placeholder(icon)
+    }
+}
+
+/** A song's rating as five stars: tap one to rate the song that many stars, tap the star it's on again to take the
+ *  rating off. Synced with the account like the web player's stars. */
+@Composable
+fun RatingStars(rel: String, modifier: Modifier = Modifier, size: Dp = 22.dp, box: Dp = 40.dp, off: Color = TextMid) {
+    val app = LocalApp.current
+    val user by app.repo.user.collectAsState()
+    val n = user.ratings[rel] ?: 0
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        for (i in 1..5) {
+            IconButton(onClick = {
+                val to = if (n == i) 0 else i
+                app.repo.setRating(rel, to)
+                if (to == 0) app.repo.toast("Rating removed")
+            }, modifier = Modifier.size(box)) {
+                Icon(if (i <= n) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (i == 1) "1 star" else "$i stars",
+                    tint = if (i <= n) MaterialTheme.colorScheme.primary else off, modifier = Modifier.size(size))
+            }
+        }
     }
 }

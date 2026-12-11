@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Rate songs in the Android app.** A song's menu in the app has a **Rating** row with five stars, and Now Playing shows the stars under the song's name. Tap a star to rate the song that many stars, or tap the star it's already on to take the rating off. They're the same ratings as in the web player and Subsonic apps: a song rated on your phone shows its stars on the computer straight away, and the other way round, and smart playlists that use ratings pick up the change.
+
 ## 2.54.0
 
 - **Podcasts.** The web player has a new **Podcasts** page (in your library, on Home, in the account menu on the computer and under Search on the phone). Find a podcast by its name, or paste the address of its feed (RSS) from the podcast's website, open it to see its episodes, newest first, and press **Follow** to keep it. Episodes play like audiobooks: they pick up where you stopped (also on your other devices and in Subsonic apps), at your audiobook speed, with back 15 and forward 30 seconds and the sleep timer. Tick an episode to mark it played, or use the podcast's menu to mark them all; **Continue listening** shows the episodes you're partway through. Your server reads the feeds and passes the episodes and pictures through, so the podcast sites never see your listeners' addresses, and a podcast's episodes aren't added to your history, Liked Songs or playlists. Apps that use Axdio's Subsonic connection (DSub, Symfonium and others) show the podcasts you follow in their podcast section, can follow new ones and play episodes the same way. Admins can turn podcasts off under **Features → Podcasts**.

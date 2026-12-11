@@ -155,6 +155,8 @@ data class UserData(
     val history: List<HistoryItem> = emptyList(),
     /** Songs hidden with "Hide song" (preferences.hidden): left out when a list starts playing. */
     val hidden: Set<String> = emptySet(),
+    /** Song ratings (preferences.ratings): song path → 1 to 5 stars, newest last; songs without one aren't in it. */
+    val ratings: Map<String, Int> = emptyMap(),
 ) {
     val likedSet: Set<String> by lazy { liked.toSet() }
 
@@ -171,7 +173,11 @@ data class UserData(
                 }
             }.orEmpty().sortedByDescending { it.lastPlayed }
             val hidden = o.optJSONObject("preferences")?.optJSONArray("hidden")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } }.orEmpty().toSet()
-            return UserData(o.optString("username"), o.optString("display_name").ifEmpty { o.optString("username") }, liked, pl, hist, hidden)
+            val ratings = LinkedHashMap<String, Int>()
+            o.optJSONObject("preferences")?.optJSONObject("ratings")?.let { r ->
+                r.keys().forEach { k -> val n = r.optInt(k, 0); if (n in 1..5) ratings[k] = n }
+            }
+            return UserData(o.optString("username"), o.optString("display_name").ifEmpty { o.optString("username") }, liked, pl, hist, hidden, ratings)
         }
     }
 }

@@ -101,6 +101,7 @@ import com.xo.axdio.ui.components.MenuItem
 import com.xo.axdio.ui.components.PlayingBars
 import com.xo.axdio.ui.components.fmtTime
 import com.xo.axdio.ui.components.rememberLiked
+import com.xo.axdio.ui.components.RatingStars
 import com.xo.axdio.ui.components.rememberCoverColor
 import com.xo.axdio.ui.theme.Bg
 import com.xo.axdio.ui.theme.Surface1
@@ -252,6 +253,7 @@ fun NowPlaying() {
                     Text(t.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(t.displayArtist, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable { app.openTrackArtist(t) })
+                    if (app.repo.canRate(t.rel)) RatingStars(t.rel, Modifier.offset(x = (-7).dp), size = 18.dp, box = 30.dp, off = Color.White.copy(alpha = 0.5f))
                 }
                 if (!app.repo.prefs.guest && !isPod) {
                     val liked = rememberLiked(t)
