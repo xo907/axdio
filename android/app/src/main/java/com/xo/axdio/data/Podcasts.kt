@@ -61,6 +61,7 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
         _available.value = true
         _shows.value = o.optJSONArray("podcasts").objs().map(::show)
         o.optJSONObject("progress")?.let { setPlaces(it, replace = true) }
+        sendUnsent()
         // Podcasts with "Download new episodes" that have something newer than last time: read them (which downloads it).
         _shows.value.orEmpty().filter { s -> auto[s.id]?.let { s.latest > it } == true }.forEach { s -> scope.launch { runCatching { page(s.id) } } }
     }
@@ -120,10 +121,41 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
         // Shown at once; the server's answer replaces it.
         _places.value = if (o.optBoolean("clear")) _places.value - rel
             else _places.value + (rel to PodPlace(o.optDouble("pos", 0.0), o.optDouble("dur", place(rel)?.dur ?: 0.0), o.optBoolean("done")))
-        if (saved.containsKey(rel)) { lastAt[rel] = System.currentTimeMillis() / 1000; tidyPlayed(keep = rel); writeSaved() }
+        val at = System.currentTimeMillis() / 1000
+        if (saved.containsKey(rel)) { lastAt[rel] = at; tidyPlayed(keep = rel); writeSaved() }
         scope.launch {
-            runCatching { api.postPath("/api/podcasts/progress", o) }.getOrNull()?.optJSONObject("progress")?.let { setPlaces(it, replace = false, keep = rel) }
+            try {
+                api.postPath("/api/podcasts/progress", o).optJSONObject("progress")?.let { setPlaces(it, replace = false, keep = rel) }
+                if (unsent.remove(rel) != null) writeSaved()
+                sendUnsent()                                   // the connection is back: what waited goes now
+            } catch (e: Exception) {
+                if (refused(e)) { if (unsent.remove(rel) != null) writeSaved(); return@launch }   // signed out, not an episode: not kept
+                // No connection: kept on the phone with when it happened, and sent once the server can be reached.
+                unsent[rel] = JSONObject(o.toString()).put("at", at)
+                while (unsent.size > 50) unsent.keys.minByOrNull { unsent[it]?.optLong("at") ?: 0L }?.let { unsent.remove(it) }
+                writeSaved()
+            }
         }
+    }
+
+    // Places saved with no connection (listening to downloaded episodes offline): rel -> what to send, with "at".
+    private val unsent = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+    private val sending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    // The server answered no (4xx); anything else (no connection, the server down or restarting) is tried again later.
+    private fun refused(e: Exception) = e is ApiException && e.status in 400..499
+
+    /** Sends the places kept while offline, all at once; the server keeps a newer place from another device over them. */
+    private suspend fun sendUnsent() {
+        if (unsent.isEmpty() || prefs.guest || prefs.token.isEmpty() || !sending.compareAndSet(false, true)) return
+        try {
+            val batch = unsent.toMap()
+            val ans = try { api.postPath("/api/podcasts/progress", JSONObject().put("items", JSONArray(batch.values.toList()))) }
+                catch (e: Exception) { if (refused(e)) null else return }   // refused: dropped below; offline: try again later
+            batch.forEach { (rel, item) -> if (unsent[rel] === item) unsent.remove(rel) }
+            ans?.optJSONObject("progress")?.let { setPlaces(it, replace = false) }
+            writeSaved()
+        } finally { sending.set(false) }
     }
 
     /** Where to start an episode: a few seconds before where the listener stopped; from the top once it was finished. */
@@ -151,7 +183,7 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
 
     fun clear() {
         _shows.value = null; _places.value = emptyMap(); pages.clear(); _available.value = true
-        saved.clear(); auto.clear(); fromAuto.clear(); _autoIds.value = emptySet()
+        saved.clear(); auto.clear(); fromAuto.clear(); unsent.clear(); _autoIds.value = emptySet()
         runCatching { savedFile.delete() }
     }
 
@@ -165,6 +197,10 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
             if (p == null) { m.remove(k); continue }
             m[k] = PodPlace(p.optDouble("pos", 0.0), p.optDouble("dur", 0.0).takeIf { !it.isNaN() } ?: 0.0, p.optBoolean("done"))
             lastAt[k] = p.optLong("at")
+        }
+        // Places still waiting to be sent are newer than what the server had: they stay until the server has them.
+        if (replace) unsent.forEach { (k, u) ->
+            if (u.optBoolean("clear")) m.remove(k) else m[k] = PodPlace(u.optDouble("pos", 0.0), u.optDouble("dur", m[k]?.dur ?: 0.0), u.optBoolean("done"))
         }
         _places.value = m
         if (saved.isNotEmpty()) { tidyPlayed(keep); writeSaved() }
@@ -298,6 +334,7 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
             }
             _places.value = m
         }
+        o.optJSONObject("unsent")?.let { u -> for (k in u.keys()) if (isPod(k)) u.optJSONObject(k)?.let { unsent[k] = it } }
         _autoIds.value = auto.keys.toSet()
     }
 
@@ -308,7 +345,8 @@ class Podcasts(private val api: Api, private val prefs: Prefs, private val scope
         val a = JSONObject(); auto.forEach { (k, v) -> a.put(k, v) }
         val pl = JSONObject()
         saved.keys.forEach { rel -> _places.value[rel]?.let { p -> pl.put(rel, JSONObject().put("pos", p.pos).put("dur", p.dur).put("done", p.done).put("at", lastAt[rel] ?: 0L)) } }
-        o.put("episodes", eps).put("auto", a).put("byItself", JSONArray(fromAuto.toList())).put("places", pl)
+        val un = JSONObject(); unsent.forEach { (k, v) -> un.put(k, v) }
+        o.put("episodes", eps).put("auto", a).put("byItself", JSONArray(fromAuto.toList())).put("places", pl).put("unsent", un)
         val text = o.toString()
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             synchronized(writeLock) {

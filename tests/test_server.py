@@ -7480,6 +7480,33 @@ class TestPodcasts(Social):
         self.assertEqual(server.app.test_client().post("/api/podcasts/progress", json={"rel": rel, "pos": 1}).status_code, 401)
         self.c.delete(f"/api/podcasts/{p['id']}", headers=self.ha)
 
+    def test_offline_places_sent_later(self):
+        # A phone sends places it kept while offline, with when they were saved: an older one than the server's is left out.
+        p = self.c.post("/api/podcasts", json={"feed": self.host.url("/feed")}, headers=self.ha).get_json()
+        new, old = p["episodes"][0]["rel"], p["episodes"][1]["rel"]
+        now = int(time.time())
+        self.c.post("/api/podcasts/progress", json={"rel": new, "pos": 60, "dur": 95}, headers=self.ha)   # another device, now
+        r = self.c.post("/api/podcasts/progress", json={"items": [
+            {"rel": new, "pos": 20, "dur": 95, "at": now - 3600},          # from an hour ago: the newer place stays
+            {"rel": old, "pos": 300, "dur": 3723, "at": now - 600}]}, headers=self.ha).get_json()
+        self.assertEqual(r["progress"][new]["pos"], 60)
+        self.assertEqual((r["progress"][old]["pos"], r["progress"][old]["at"]), (300, now - 600))
+        prog = self.c.get("/api/podcasts", headers=self.ha).get_json()["progress"]
+        self.assertEqual((prog[new]["pos"], prog[old]["pos"]), (60, 300))
+        # A newer offline place wins; a time in the future counts as now; nonsense times are ignored.
+        r = self.c.post("/api/podcasts/progress", json={"rel": old, "pos": 310, "at": now + 999999}, headers=self.ha).get_json()
+        self.assertEqual(r["progress"][old]["pos"], 310)
+        self.assertLessEqual(r["progress"][old]["at"], int(time.time()))
+        for bad in ("soon", True, -5, float("inf")):
+            r = self.c.post("/api/podcasts/progress", data=json.dumps({"rel": new, "pos": 70, "at": bad}).replace("Infinity", "1e400"),
+                            content_type="application/json", headers=self.ha)
+            self.assertEqual(r.status_code, 200, bad)
+        self.assertEqual(self.c.get("/api/podcasts", headers=self.ha).get_json()["progress"][new]["pos"], 70)
+        # A late "not played" from the phone doesn't take away a newer place either.
+        self.c.post("/api/podcasts/progress", json={"rel": new, "clear": True, "at": now - 60}, headers=self.ha)
+        self.assertIn(new, self.c.get("/api/podcasts", headers=self.ha).get_json()["progress"])
+        self.c.delete(f"/api/podcasts/{p['id']}", headers=self.ha)
+
     def test_turned_off(self):
         self.settings(feature_podcasts=False)
         try:

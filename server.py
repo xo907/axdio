@@ -20583,8 +20583,10 @@ def podcasts_progress_api():
             dur = None if it.get("dur") is None else float(it["dur"])
         except (TypeError, ValueError): return _pod_err("That position doesn't look right.")
         if (pos is not None and pos != pos) or (dur is not None and dur != dur): return _pod_err("That position doesn't look right.")
+        at = it.get("at")                                  # saved earlier on a phone with no connection
+        at = int(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and at == at and 0 < at < 1e11 else None
         out[rel] = book_set(u, rel, pos, dur, it.get("done") if isinstance(it.get("done"), bool) else None,
-                            clear=bool(it.get("clear")), field="podcast_progress")
+                            clear=bool(it.get("clear")), field="podcast_progress", at=at)
     if not out and items: return _pod_err("That isn't a podcast episode.")
     return jsonify({"ok": True, "progress": out})
 
@@ -20846,17 +20848,21 @@ def book_chapters(rel):
 def book_progress(u):
     with users_lock: return dict((users_data.get(u) or {}).get("book_progress") or {})
 
-def book_set(u, rel, pos=None, dur=None, done=None, clear=False, field="book_progress"):
+def book_set(u, rel, pos=None, dur=None, done=None, clear=False, field="book_progress", at=None):
     """Where a listener is in a book's file (pos in seconds); done when they reached its end. Returns the entry.
-    Podcast episodes keep theirs the same way, in field "podcast_progress"."""
+    Podcast episodes keep theirs the same way, in field "podcast_progress". `at`: when the player saved this place
+    (one kept on a phone while offline and sent later); an older place than the one the server has is left out."""
+    now = int(time.time())
+    when = now if at is None else max(now - 90 * 86400, min(int(at), now))
     with users_lock:
         rec = users_data.get(u)
         if rec is None: return None
         prog = rec.setdefault(field, {})
+        old = prog.get(rel) or {}
+        if at is not None and old and old.get("at", 0) > when: return old     # another device was here since
         if clear:
             prog.pop(rel, None); save_users(u); return None
-        old = prog.get(rel) or {}
-        e = {"pos": round(max(0.0, min(float(pos if pos is not None else old.get("pos", 0)), 172800.0)), 1), "at": int(time.time())}
+        e = {"pos": round(max(0.0, min(float(pos if pos is not None else old.get("pos", 0)), 172800.0)), 1), "at": when}
         d = float(dur) if dur else old.get("dur")
         if d and 0 < d <= 172800: e["dur"] = round(d, 1)
         if done is None: done = bool(e.get("dur") and e["pos"] >= e["dur"] - min(15, e["dur"] * .05))   # the last 15 s (or 5%)
