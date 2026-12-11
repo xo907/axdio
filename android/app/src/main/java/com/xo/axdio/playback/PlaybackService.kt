@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
@@ -106,12 +107,20 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) saveQueue()
+                // Shuffle turned on, or a new list started while it's on: the smarter order, the song playing first.
+                val newList = events.contains(Player.EVENT_TIMELINE_CHANGED) && freshList && p.mediaItemCount > 0
+                if (newList) freshList = false
+                if (newList || (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED) && p.shuffleModeEnabled)) applyShuffle()
             }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) podSave() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (isPlaying) playingSince = now else if (playingSince > 0) { listenedMs += now - playingSince; playingSince = 0 }
+                if (!isPlaying) podSave()
+            }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) podSave(ended = true) }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 podLeft(reason)
-                if (item != null && player.playWhenReady) app.repo.recordPlay(item.mediaId)   // counts in History, Rewind and charts
+                countNext(item, reason)
                 showLike()
                 matchVolume()
                 // The next songs up, when they're from a source: the next one saved by the server ahead of time (it then
@@ -156,6 +165,7 @@ class PlaybackService : MediaLibraryService() {
                     later { items.map { resolve(Browse.plain(it)) }.toMutableList() }
                 // A song picked in the car plays its list (album, playlist, Liked…) from that song.
                 override fun onSetMediaItems(s: MediaSession, c: MediaSession.ControllerInfo, items: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    freshList = true
                     if (items.size != 1) return super.onSetMediaItems(s, c, items, startIndex, startPositionMs)
                     return later {
                         val (list, at) = Browse.expand(items, startIndex) ?: (items to startIndex)
@@ -191,6 +201,7 @@ class PlaybackService : MediaLibraryService() {
         }
         main.postDelayed(keepPosition, 15_000)
         main.postDelayed(podTick, 5_000)
+        main.postDelayed(countTick, 1_000)
         podRel = player.currentMediaItem?.mediaId?.takeIf { com.xo.axdio.data.Podcasts.isPod(it) }
         scope.launch { app.repo.podcasts.speed.collect { applySpeed() } }
         scope.launch { app.sound.settings.collect { matchVolume() } }   // turning it on or off applies at once
@@ -307,6 +318,61 @@ class PlaybackService : MediaLibraryService() {
         /** The alarm's gentle start (0..1), set while it fades the music in; see alarm/WakeUp.kt. */
         var alarmGain = 1f
             set(v) { field = v.coerceIn(0f, 1f); instance?.applyVolume() }
+        /** A new list is about to be set on the player directly (not through the session): shuffle it the smarter way. */
+        fun newList() { instance?.freshList = true }
+    }
+
+    // --- Smarter shuffle (see SmartShuffle.kt) ---
+    private var freshList = false
+
+    private fun applyShuffle() {
+        if (!player.shuffleModeEnabled) return
+        val n = player.mediaItemCount
+        if (n < 2) return
+        val u = app.repo.user.value
+        val plays = HashMap<String, Int>(u.history.size * 2).apply { u.history.forEach { put(it.rel, it.count) } }
+        val songs = (0 until n).map { i ->
+            val m = player.getMediaItemAt(i); val md = m.mediaMetadata
+            val artist = md.albumArtist?.toString().orEmpty().ifEmpty { md.artist?.toString().orEmpty() }
+            val album = md.albumTitle?.toString().orEmpty()
+            SmartShuffle.Song(artist, if (album.isEmpty()) "" else "$artist\u0000$album",
+                SmartShuffle.skipRate(u.skips[m.mediaId] ?: 0, plays[m.mediaId] ?: 0))
+        }
+        val order = SmartShuffle.order(songs, player.currentMediaItemIndex, app.prefs.smartShuffle)
+        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
+    }
+
+    // --- Plays and skips ---
+    // A song counts as played (History, Rewind, charts) after 30 seconds of listening, or half of a shorter song, like
+    // the web player. Moving on to the next song before that (after at least a second) counts as a skip, which
+    // smarter shuffle uses; podcast episodes and External songs are never counted as skips.
+    private var countItem: String? = null
+    private var countIndex = -1
+    private var counted = false
+    private var listenedMs = 0L
+    private var playingSince = 0L
+
+    private fun listened(): Long = listenedMs + if (playingSince > 0) android.os.SystemClock.elapsedRealtime() - playingSince else 0
+
+    private val countTick = object : Runnable {
+        override fun run() {
+            val rel = countItem
+            if (rel != null && !counted) {
+                val dur = player.duration
+                if (listened() >= if (dur > 0) minOf(30_000L, dur / 2) else 30_000L) { counted = true; app.repo.recordPlay(rel) }
+            }
+            main.postDelayed(this, 1_000)
+        }
+    }
+
+    private fun countNext(item: MediaItem?, reason: Int) {
+        val prev = countItem; val prevIndex = countIndex
+        if (prev != null && !counted && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && listened() >= 1_000
+            && !com.xo.axdio.data.Podcasts.isPod(prev) && prevIndex in 0 until player.mediaItemCount
+            && player.currentTimeline.getNextWindowIndex(prevIndex, Player.REPEAT_MODE_ALL, player.shuffleModeEnabled) == player.currentMediaItemIndex
+            && player.getMediaItemAt(prevIndex).mediaId == prev) app.repo.recordSkip(prev)
+        countItem = item?.mediaId; countIndex = player.currentMediaItemIndex; counted = false; listenedMs = 0
+        playingSince = if (player.isPlaying) android.os.SystemClock.elapsedRealtime() else 0
     }
 
     // --- The queue, kept for next time ---
@@ -392,6 +458,7 @@ class PlaybackService : MediaLibraryService() {
         com.xo.axdio.widget.Widget.detach()
         main.removeCallbacks(keepPosition)
         main.removeCallbacks(podTick)
+        main.removeCallbacks(countTick)
         podSave()
         if (player.mediaItemCount > 0) saveQueue()
         session?.run { player.release(); release() }

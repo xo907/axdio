@@ -546,6 +546,7 @@ fun SettingsScreen() {
     var showUpdate by remember { mutableStateOf(false) }
     var autoUpd by remember { mutableStateOf(app.updater.autoCheck) }
     var shareChats by remember { mutableStateOf(com.xo.axdio.share.ShareShortcuts.enabled(ctx)) }
+    var smartShuffle by remember { mutableStateOf(prefs.smartShuffle) }
     if (showUpdate) UpdateDialog { showUpdate = false }
     SubPage("Settings") {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -565,6 +566,17 @@ fun SettingsScreen() {
             item { SettingRow("Streaming on Wi-Fi", qWifi.label) { pick = true } }
             item { SettingRow("Streaming on mobile data", qCell.label) { pick = false } }
             item { Text("Lower qualities are converted to MP3 by your server and use less data. Changes apply from the next song.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+            item { Header("Playback") }
+            item {
+                Row(Modifier.fillMaxWidth().clickable { smartShuffle = !smartShuffle; prefs.smartShuffle = smartShuffle }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Smarter shuffle", style = MaterialTheme.typography.bodyLarge)
+                        Text("Spread out songs by the same artist and play songs you often skip less", style = MaterialTheme.typography.bodySmall, color = TextMid)
+                    }
+                    androidx.compose.material3.Switch(smartShuffle, { smartShuffle = it; prefs.smartShuffle = it })
+                }
+            }
             item { Header("Sound") }
             item {
                 val fx by com.xo.axdio.AxdioApp.instance.sound.settings.collectAsState()

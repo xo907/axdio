@@ -374,9 +374,19 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
         _user.update { u ->
             val now = java.time.LocalDateTime.now().toString()
             val prev = u.history.firstOrNull { it.rel == rel }
-            u.copy(history = listOf(HistoryItem(rel, (prev?.count ?: 0) + 1, now)) + u.history.filter { it.rel != rel })
+            val sk = u.skips[rel] ?: 0
+            u.copy(history = listOf(HistoryItem(rel, (prev?.count ?: 0) + 1, now)) + u.history.filter { it.rel != rel },
+                skips = if (sk == 0) u.skips else LinkedHashMap(u.skips).apply { if (sk > 1) put(rel, sk - 1) else remove(rel) })
         }
         scope.launch { runCatching { api.recordPlay(rel) } }
+    }
+
+    /** A library song skipped early (the listener moved on in its first seconds, before it counted as played): counted
+     *  with the account (Axdio 2.48), so smarter shuffle plays it later. Not for External songs or podcast episodes. */
+    fun recordSkip(rel: String) {
+        if (prefs.guest || prefs.token.isEmpty() || rel.startsWith("@")) return
+        _user.update { u -> u.copy(skips = LinkedHashMap(u.skips).apply { val n = minOf((remove(rel) ?: 0) + 1, 99); put(rel, n) }) }
+        scope.launch { runCatching { api.postPath("/api/user/record_skip", JSONObject().put("rel_path", rel)) } }
     }
 
     /** Tells the server an External song, album or artist was shared, so its link opens (Axdio 2.19). */

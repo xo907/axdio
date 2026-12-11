@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Rate songs in the Android app.** A song's menu in the app has a **Rating** row with five stars, and Now Playing shows the stars under the song's name. Tap a star to rate the song that many stars, or tap the star it's already on to take the rating off. They're the same ratings as in the web player and Subsonic apps: a song rated on your phone shows its stars on the computer straight away, and the other way round, and smart playlists that use ratings pick up the change.
+- **Smarter shuffle in the Android app.** Shuffle in the app now works like the web player's: songs by the same artist and from the same album are spread out over the whole list, and songs you usually skip come later. The song you start on (or the one playing when you turn shuffle on) stays first, with the rest of the shuffled list after it in the queue. Skipping a song in its first seconds counts toward its skips in the app too, shared with the web player, and a song now counts as played after 30 seconds (or half of a shorter song), as in the web player, instead of as soon as it starts. Turn it off under **Settings → Playback → Smarter shuffle** for a plain random order.
 
 ## 2.54.0
 

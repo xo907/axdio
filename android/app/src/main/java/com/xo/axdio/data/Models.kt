@@ -157,6 +157,9 @@ data class UserData(
     val hidden: Set<String> = emptySet(),
     /** Song ratings (preferences.ratings): song path → 1 to 5 stars, newest last; songs without one aren't in it. */
     val ratings: Map<String, Int> = emptyMap(),
+    /** How often each song was skipped early (song path → 1 to 99, newest last), kept with the account like the web
+     *  player's; smarter shuffle plays those later. A full play takes one off. */
+    val skips: Map<String, Int> = emptyMap(),
 ) {
     val likedSet: Set<String> by lazy { liked.toSet() }
 
@@ -177,7 +180,9 @@ data class UserData(
             o.optJSONObject("preferences")?.optJSONObject("ratings")?.let { r ->
                 r.keys().forEach { k -> val n = r.optInt(k, 0); if (n in 1..5) ratings[k] = n }
             }
-            return UserData(o.optString("username"), o.optString("display_name").ifEmpty { o.optString("username") }, liked, pl, hist, hidden, ratings)
+            val skips = LinkedHashMap<String, Int>()
+            o.optJSONObject("skips")?.let { r -> r.keys().forEach { k -> val n = r.optInt(k, 0); if (n > 0) skips[k] = minOf(n, 99) } }
+            return UserData(o.optString("username"), o.optString("display_name").ifEmpty { o.optString("username") }, liked, pl, hist, hidden, ratings, skips)
         }
     }
 }

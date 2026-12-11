@@ -276,6 +276,7 @@ object Connect {
     private fun playList(tracks: List<Track>, start: Int, posMs: Long, shuffle: Boolean, play: Boolean = true) {
         val p = player ?: return
         p.shuffleModeEnabled = shuffle
+        PlaybackService.newList()
         p.setMediaItems(tracks.map { resolve(it.toMediaItem(app.api)) }, start, posMs)
         p.prepare()
         p.playWhenReady = play

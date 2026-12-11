@@ -59,6 +59,11 @@ class Prefs(context: Context) {
         get() = sp.getFloat("pod_speed", 1f)
         set(v) = sp.edit().putFloat("pod_speed", v).apply()
 
+    /** Smarter shuffle (Settings → Playback): artists and albums spread out, often-skipped songs later. */
+    var smartShuffle: Boolean
+        get() = sp.getBoolean("smart_shuffle", true)
+        set(v) = sp.edit().putBoolean("smart_shuffle", v).apply()
+
     val signedIn get() = server.isNotEmpty() && (token.isNotEmpty() || guest)
 
     fun clearSession() = sp.edit().remove("token").remove("username").remove("guest").apply()
