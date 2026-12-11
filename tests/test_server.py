@@ -4,7 +4,7 @@ Run inside the app image (it has Flask, mutagen and ffmpeg):
     docker build -t axdio .
     docker run --rm -v "$PWD":/src -w /src --entrypoint python axdio -m unittest discover -s tests -v
 """
-import array, calendar, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
+import array, calendar, gzip, zipfile, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -4551,6 +4551,128 @@ class TestPlaylistImport(Social):
         d = r.get_json()
         self.assertEqual(r.status_code, 200, d)
         self.assertEqual((d["name"], d["found"]), ("Weekend", 2))
+
+
+class TestHistoryImport(Social):
+    """Your stats → Bring your listening history: plays from Spotify, Last.fm and ListenBrainz files."""
+    def setUp(self):
+        super().setUp()
+        TestHistoryImport.n = getattr(TestHistoryImport, "n", 0) + 1
+        self.name = f"hist{TestHistoryImport.n}"
+        self.h = self.user(self.name)
+        self.one, self.two, self.three = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+
+    def send(self, *files, commit=False, status=200):
+        data = {"file": [(io.BytesIO(raw if isinstance(raw, bytes) else raw.encode()), name) for name, raw in files]}
+        r = self.c.post("/api/stats/import" + ("?commit=1" if commit else ""), headers=self.h, content_type="multipart/form-data", data=data)
+        self.assertEqual(r.status_code, status, r.get_json())
+        return r.get_json()
+
+    def rows(self):
+        with server._db_lock:
+            return server.db().execute("SELECT ts, rel, secs, imp FROM plays WHERE user = ? ORDER BY ts", (self.name,)).fetchall()
+
+    def spotify_extended(self):
+        e = lambda ts, track, artist, album, ms: {"ts": ts, "ms_played": ms, "master_metadata_track_name": track,
+                                                  "master_metadata_album_artist_name": artist, "master_metadata_album_album_name": album,
+                                                  "spotify_track_uri": "spotify:track:x", "reason_end": "trackdone"}
+        return json.dumps([e("2019-03-01T12:00:12Z", "Opening", "Test Artist", "First Album", 12000),
+                           e("2019-03-01T12:01:00Z", "Second Song", "Test Artist", "First Album", 2000),         # skipped after 2 s
+                           e("2020-07-04T22:30:07Z", "Something Else - 2009 Remaster", "Other Artist", "Other Album", 7250),
+                           e("2020-07-05T10:00:00Z", "Not In The Library", "Nobody", "Nothing", 200000),
+                           {"ts": "2020-07-05T11:00:00Z", "ms_played": 900000, "master_metadata_track_name": None, "episode_name": "A podcast"}])
+
+    def test_spotify_preview_then_add(self):
+        d = self.send(("Streaming_History_Audio_2019-2020_0.json", self.spotify_extended()))
+        self.assertEqual((d["source"], d["name"], d["read"], d["plays"], d["songs"], d["short"], d["missing_plays"], d["added"]),
+                         ("spotify", "Spotify", 4, 2, 2, 1, 1, False))
+        self.assertEqual(d["missing_top"], [{"artist": "Nobody", "title": "Not In The Library", "plays": 1}])
+        self.assertEqual((d["first"], d["last"]), ("2019-03-01", "2020-07-04"))
+        self.assertEqual(self.rows(), [])                                    # a preview adds nothing
+        d = self.send(("Streaming_History_Audio_2019-2020_0.json", self.spotify_extended()), commit=True)
+        self.assertTrue(d["added"])
+        rows = self.rows()
+        self.assertEqual([(r[1], r[3]) for r in rows], [(self.one, "spotify"), (self.three, "spotify")])
+        self.assertEqual(rows[0][0], calendar.timegm((2019, 3, 1, 12, 0, 0)))  # the start of the play, not its end
+        self.assertEqual(d["imported"][0]["plays"], 2)
+        again = self.send(("Streaming_History_Audio_2019-2020_0.json", self.spotify_extended()), commit=True)
+        self.assertEqual((again["plays"], again["already"]), (0, 2))        # bringing it in twice adds nothing
+        st = self.c.get("/api/stats?range=year&y=2019&tz=0", headers=self.h).get_json()
+        self.assertEqual((st["plays"], st["top_songs"][0]["rel"]), (1, self.one))
+        self.assertEqual(st["heat"][4][12], 1)                               # 1 March 2019 was a Friday, noon
+
+    def test_spotify_account_data_zip_and_the_same_plays_twice(self):
+        account = json.dumps([{"endTime": "2021-01-02 08:01", "artistName": "Test Artist", "trackName": "Opening", "msPlayed": 12000},
+                              {"endTime": "2021-01-02 08:10", "artistName": "Test Artist", "trackName": "Second Song", "msPlayed": 9500}])
+        podcast = json.dumps([{"endTime": "2021-01-02 09:00", "podcastName": "Show", "episodeName": "One", "msPlayed": 600000}])
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("MyData/StreamingHistory_music_0.json", account)
+            z.writestr("MyData/StreamingHistory_podcast_0.json", podcast)
+            z.writestr("MyData/Userdata.json", json.dumps({"username": "x"}))
+            z.writestr("MyData/ReadMeFirst.pdf", b"%PDF")
+        d = self.send(("my_spotify_data.zip", buf.getvalue()), commit=True)
+        self.assertEqual((d["source"], d["plays"]), ("spotify", 2))
+        # The same plays from the extended history (exact times) are the plays already brought in.
+        ext = json.dumps([{"ts": "2021-01-02T08:01:30Z", "ms_played": 12000, "master_metadata_track_name": "Opening",
+                           "master_metadata_album_artist_name": "Test Artist", "master_metadata_album_album_name": "First Album"}])
+        self.assertEqual(self.send(("Streaming_History_Audio_2021.json", ext), commit=True)["already"], 1)
+
+    def test_lastfm_csv_and_listenbrainz(self):
+        csv_text = ("uts,utc_time,artist,artist_mbid,album,album_mbid,track,track_mbid\n"
+                    "1600000000,13 Sep 2020 12:26,Test Artist,,First Album,,Opening,\n"
+                    "1600000600,13 Sep 2020 12:36,Other Artist,,Other Album,,Something Else,\n")
+        d = self.send(("lastfm.csv", csv_text))
+        self.assertEqual((d["source"], d["plays"]), ("lastfm", 2))
+        no_header = '"Test Artist","First Album","Second Song","14 Sep 2020 09:00"\n'
+        self.assertEqual(self.send(("scrobbles.csv", no_header))["plays"], 1)
+        lb = "\n".join(json.dumps({"listened_at": 1610000000 + i * 60, "track_metadata": {"artist_name": "Test Artist", "track_name": t, "release_name": "First Album"}})
+                       for i, t in enumerate(["Opening", "Second Song"]))
+        d = self.send(("listens.jsonl", lb), commit=True)
+        self.assertEqual((d["source"], d["plays"]), ("listenbrainz", 2))
+        self.assertEqual(self.send(("export.json", json.dumps({"payload": {"listens": [json.loads(l) for l in lb.splitlines()]}})))["already"], 2)
+
+    def test_axdio_plays_scrobbled_elsewhere_are_not_counted_twice(self):
+        self.c.post("/api/user/record_play", json={"rel_path": self.one}, headers=self.h)
+        lb = json.dumps([{"listened_at": int(time.time()) - 20, "track_metadata": {"artist_name": "Test Artist", "track_name": "Opening"}}])
+        d = self.send(("listens.json", lb), commit=True)
+        self.assertEqual((d["plays"], d["already"]), (0, 1))
+
+    def test_remove_and_no_xp(self):
+        self.send(("Streaming_History_Audio_2019-2020_0.json", self.spotify_extended()), commit=True)
+        self.c.post("/api/user/record_play", json={"rel_path": self.two}, headers=self.h)
+        listed = self.c.get("/api/stats/import", headers=self.h).get_json()["imported"]
+        self.assertEqual([(x["source"], x["plays"]) for x in listed], [("spotify", 2)])
+        server._ach_cache.clear()
+        a = server.achievements(self.name)
+        self.assertEqual((a["minutes"], next(b["value"] for b in a["badges"] if b["id"] == "explorer")), (0, 1))   # only Axdio's own play
+        r = self.c.delete("/api/stats/import", headers=self.h).get_json()
+        self.assertEqual((r["removed"], r["imported"]), (2, []))
+        self.assertEqual([x[1] for x in self.rows()], [self.two])            # Axdio's own play stays
+
+    def test_errors_and_privacy(self):
+        self.assertEqual(server.app.test_client().post("/api/stats/import").status_code, 401)
+        self.assertIn("Choose", self.c.post("/api/stats/import", headers=self.h).get_json()["error"])
+        self.assertIn("No plays", self.send(("notes.txt", "hello there"), status=400)["error"])
+        self.assertIn("damaged", self.send(("x.zip", b"PK\x03\x04broken"), status=400)["error"])
+        try:
+            self.settings(feature_stats=False)
+            self.assertEqual(self.c.get("/api/stats/import", headers=self.h).status_code, 403)
+        finally:
+            self.settings(feature_stats=True)
+        other = self.user("histother")
+        self.send(("lastfm.csv", "uts,artist,track\n1600000000,Test Artist,Opening\n"), commit=True)
+        self.assertEqual(self.c.get("/api/stats/import", headers=other).get_json()["imported"], [])
+        self.assertEqual(self.c.delete("/api/stats/import", headers=other).get_json()["removed"], 0)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_dates(self):
+        self.assertEqual(server._hist_time("2021-03-01T12:34:56Z"), calendar.timegm((2021, 3, 1, 12, 34, 56)))
+        self.assertEqual(server._hist_time("2021-03-01 12:34"), calendar.timegm((2021, 3, 1, 12, 34, 0)))
+        self.assertEqual(server._hist_time("01 Mar 2021 12:34"), calendar.timegm((2021, 3, 1, 12, 34, 0)))
+        self.assertEqual(server._hist_time(1614602096000), 1614602096)
+        self.assertEqual(server._hist_time("1614602096"), 1614602096)
+        self.assertEqual(server._hist_time("yesterday"), 0)
 
 
 class TestSmartPlaylists(Social):

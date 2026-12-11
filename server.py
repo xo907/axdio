@@ -6266,6 +6266,9 @@ def db():
         _db_conn.execute("CREATE TABLE IF NOT EXISTS plays (user TEXT NOT NULL, ts REAL NOT NULL, rel TEXT NOT NULL, secs REAL NOT NULL, "
                          "n INTEGER NOT NULL DEFAULT 1, b INTEGER NOT NULL DEFAULT 0)")
         _db_conn.execute("CREATE INDEX IF NOT EXISTS plays_user_ts ON plays (user, ts)")
+        # Plays brought in from another service's history (Your stats → Bring your listening history) carry its name.
+        if "imp" not in {r[1] for r in _db_conn.execute("PRAGMA table_info(plays)")}:
+            _db_conn.execute("ALTER TABLE plays ADD COLUMN imp TEXT NOT NULL DEFAULT ''")
         _db_conn.execute("CREATE TABLE IF NOT EXISTS analysis (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
         # The waveform seek bar's outline of each song.
         _db_conn.execute("CREATE TABLE IF NOT EXISTS waveform (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
@@ -6523,8 +6526,9 @@ def user_export():
     rec["collaborative_playlists"] = [{"name": pl["name"], "owner": pl["owner"], "collaborators": pl["collaborators"],
                                        "songs": [t["r"] for t in pl["tracks"]]} for pl in playlists_of(u)]
     with _db_lock:
-        rec["listening_log"] = [{"time": datetime.fromtimestamp(ts).isoformat(timespec="seconds"), "song": rel, "plays": n, "from_history": bool(b)}
-                                for ts, rel, n, b in db().execute("SELECT ts, rel, n, b FROM plays WHERE user = ? ORDER BY ts", (u,))]
+        rec["listening_log"] = [dict({"time": datetime.fromtimestamp(ts).isoformat(timespec="seconds"), "song": rel, "plays": n, "from_history": bool(b)},
+                                     **({"imported_from": HIST_SOURCES.get(imp, imp)} if imp else {}))
+                                for ts, rel, n, b, imp in db().execute("SELECT ts, rel, n, b, imp FROM plays WHERE user = ? ORDER BY ts", (u,))]
         saved = {}
         for plugin, key, value in db().execute("SELECT plugin, key, value FROM plugin_store WHERE user = ? ORDER BY plugin, key", (u,)):
             saved.setdefault(plugin, {})[key] = json.loads(value)
@@ -16349,7 +16353,205 @@ def api_stats():
     if rng not in STATS_RANGES: rng = "all"
     year = request.args.get("y", datetime.utcfromtimestamp(time.time() - tz * 60).year, type=int)
     if not 2000 <= year <= 2100: return jsonify({"error": "Pick a year between 2000 and 2100."}), 400
-    return jsonify(listening_stats(u, rng, year, tz))
+    out = listening_stats(u, rng, year, tz)
+    out["imported"] = history_imported(u)
+    return jsonify(out)
+
+# ============================================================
+# BRING YOUR LISTENING HISTORY: plays from Spotify, Last.fm and ListenBrainz
+# ============================================================
+# A listener uploads the history another service gave them: Spotify's "Extended streaming history" or "Account data"
+# download (the zip or its JSON files), a Last.fm CSV export or a ListenBrainz export. Each play of a library song goes
+# into the plays table with its real time, marked with the service (imp), so stats, Rewind, Time capsule and play counts
+# include it at once. The files are read twice, once for the preview and once to add them; nothing is kept in between.
+# Plays that are already there (an earlier import, or Axdio's own plays scrobbled to that service) are skipped, and
+# Remove takes the imported plays out again. Imported plays don't earn XP or badges: those are for listening on Axdio.
+import bisect
+HIST_MAX_PLAYS = 500000
+HIST_MAX_UNZIPPED = 400 * 1024 * 1024
+HIST_SOURCES = {"spotify": "Spotify", "lastfm": "Last.fm", "listenbrainz": "ListenBrainz"}
+HIST_EARLIEST = 946684800          # 2000-01-01: anything before that is a broken date
+
+def _hist_time(v):
+    """A Unix time from a number (seconds or milliseconds) or a date as the services write it, read as UTC."""
+    from datetime import timezone
+    if v is None or isinstance(v, bool): return 0
+    if isinstance(v, (int, float)) or re.fullmatch(r"\s*\d{9,13}(?:\.\d+)?\s*", str(v)):
+        t = float(v)
+        return t / 1000 if t > 1e11 else t
+    s = str(v).strip()
+    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%d %b %Y %H:%M", "%d %b %Y, %H:%M", "%d/%m/%Y %H:%M"):
+        try: return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc).timestamp()
+        except ValueError: pass
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+    except ValueError: return 0
+
+def _hist_json_rows(items):
+    """(source, plays) from a list of history entries; a play is (start time, artist, title, album, ms played or None)."""
+    src, out = None, []
+    for x in items:
+        if not isinstance(x, dict): continue
+        if "master_metadata_track_name" in x or "spotify_track_uri" in x:          # Spotify: Extended streaming history
+            src = "spotify"
+            title, end = x.get("master_metadata_track_name"), _hist_time(x.get("ts"))
+            if not title or not end: continue                                       # podcast episodes, audiobooks
+            ms = x.get("ms_played") if isinstance(x.get("ms_played"), (int, float)) else 0
+            out.append((end - ms / 1000, str(x.get("master_metadata_album_artist_name") or ""), str(title),
+                        str(x.get("master_metadata_album_album_name") or ""), int(ms)))
+        elif "trackName" in x and "endTime" in x:                                    # Spotify: Account data
+            src = "spotify"
+            end = _hist_time(x.get("endTime"))
+            ms = x.get("msPlayed") if isinstance(x.get("msPlayed"), (int, float)) else 0
+            if end and x.get("trackName"): out.append((end - ms / 1000, str(x.get("artistName") or ""), str(x["trackName"]), "", int(ms)))
+        elif isinstance(x.get("track_metadata"), dict):                              # ListenBrainz
+            src = "listenbrainz"
+            m, ts = x["track_metadata"], _hist_time(x.get("listened_at"))
+            if ts and m.get("track_name"):
+                out.append((ts, str(m.get("artist_name") or ""), str(m["track_name"]), str(m.get("release_name") or ""), None))
+    return src, out
+
+def _hist_csv_rows(text):
+    """Plays from a CSV export: Last.fm's (with a header such as uts,utc_time,artist,album,track or the
+    artist,album,track,date lines without one) or any list with artist, track and time columns."""
+    import csv
+    first = next((l for l in text.splitlines() if l.strip()), "")
+    delim = max((",", ";", "\t"), key=first.count)
+    rows = csv.reader(io.StringIO(text), delimiter=delim)
+    head = next(rows, None) or []
+    h = [c.strip().lower() for c in head]
+    col = lambda *names: next((h.index(n) for n in names if n in h), None)
+    ci = {"artist": col("artist", "artist name", "artist_name", "artistname", "artist name(s)"),
+          "title": col("track", "title", "track name", "track_name", "trackname", "song", "name"),
+          "album": col("album", "album name", "album_name", "release", "release_name"),
+          "time": col("uts", "timestamp", "listened_at", "played_at", "date", "utc_time", "datetime", "time", "end time", "endtime")}
+    if None in (ci["artist"], ci["title"], ci["time"]):
+        if len(head) >= 4 and _hist_time(head[3]):                                 # no header: artist, album, title, date
+            ci, rows = {"artist": 0, "album": 1, "title": 2, "time": 3}, itertools.chain([head], rows)
+        else: return []
+    out = []
+    for r in rows:
+        g = lambda k: r[ci[k]].strip() if ci[k] is not None and ci[k] < len(r) else ""
+        ts = _hist_time(g("time"))
+        if ts and g("title"): out.append((ts, g("artist"), g("title"), g("album"), None))
+        if len(out) >= HIST_MAX_PLAYS: break
+    return out
+
+def history_read(files):
+    """(source, plays) from uploaded (name, bytes) files. A zip (Spotify's download, a ListenBrainz export) is opened
+    and every history file in it read; other files in it are passed over."""
+    plays, srcs, budget = [], Counter(), [HIST_MAX_UNZIPPED]
+    def text_of(raw): return next((raw.decode(enc) for enc in ("utf-8-sig", "cp1252", "latin-1") if _decodes(raw, enc)), "")
+    def take(name, raw, inside=False):
+        name = name.lower()
+        if len(plays) >= HIST_MAX_PLAYS: return
+        if raw[:4] == b"PK\x03\x04":
+            if inside: return
+            try: z = zipfile.ZipFile(io.BytesIO(raw))
+            except zipfile.BadZipFile: raise ValueError("That zip file is damaged. Try downloading it again.")
+            with z:
+                for info in z.infolist()[:20000]:
+                    n = info.filename.lower()
+                    if info.is_dir() or not n.endswith((".json", ".jsonl", ".csv")) or "podcast" in n or "video" in n: continue
+                    with z.open(info) as fh: data = fh.read(budget[0] + 1)
+                    budget[0] -= len(data)
+                    if budget[0] < 0: raise ValueError("That file holds more than Axdio reads at once (400 MB unpacked). Upload its history files a few at a time.")
+                    take(n, data, True)
+            return
+        text = text_of(raw).strip()
+        if not text: return
+        if text[0] in "[{":
+            try: obj = json.loads(text); items = obj if isinstance(obj, list) else (obj.get("listens") or (obj.get("payload") or {}).get("listens") or [])
+            except ValueError: items = None
+            if items is None:                                                        # JSON Lines: one listen per line
+                items = []
+                for line in text.splitlines():
+                    try: items.append(json.loads(line))
+                    except ValueError: pass
+            src, rows = _hist_json_rows(items if isinstance(items, list) else [])
+        elif inside and not name.endswith(".csv"): return
+        else: src, rows = ("lastfm", _hist_csv_rows(text))
+        if rows:
+            srcs[src] += len(rows)
+            plays.extend(rows[:HIST_MAX_PLAYS - len(plays)])
+    for name, raw in files: take(name or "", raw)
+    return (srcs.most_common(1)[0][0] if srcs else None), plays
+
+def history_import(u, plays, src, commit=False):
+    """Match the plays to the library and (with commit) add the new ones. Returns what was found."""
+    now = time.time()
+    plays = [p for p in plays if HIST_EARLIEST <= p[0] <= now + 86400]
+    uniq = {}
+    for _, artist, title, album, _ms in plays:
+        uniq.setdefault((artist.strip().lower(), title.strip().lower(), album.strip().lower()), (artist, title, album))
+    keys = list(uniq)
+    rels = dict(zip(keys, playlist_import_match([{"title": t, "artist": a, "album": al, "duration": 0} for a, t, al in uniq.values()])))
+    with _db_lock:
+        have = collections.defaultdict(list)
+        for rel, ts in db().execute("SELECT rel, ts FROM plays WHERE user = ? AND b = 0", (u,)): have[rel].append(ts)
+    for v in have.values(): v.sort()
+    durs, add, missing, short, dup = {}, [], Counter(), 0, 0
+    for ts, artist, title, album, ms in sorted(plays):
+        k = (artist.strip().lower(), title.strip().lower(), album.strip().lower())
+        rel = rels.get(k)
+        if not rel:
+            missing[(artist.strip(), title.strip())] += 1
+            continue
+        if rel not in durs: durs[rel] = float((library_entry(rel) or {}).get("duration") or 0) or 200.0
+        dur = durs[rel]
+        if ms is not None and ms < min(30000, dur * 500):                           # a skip: Axdio counts 30 s or half a song
+            short += 1; continue
+        # The same song within a short while of a play already there is that play: an earlier import, the same play in
+        # two files, or a play on Axdio that was scrobbled to the service (scrobbles carry their start, Axdio its count).
+        near, lst = max(45.0, min(240.0, dur * 0.6)), have[rel]
+        i = bisect.bisect_left(lst, ts - near)
+        if i < len(lst) and lst[i] <= ts + near:
+            dup += 1; continue
+        bisect.insort(lst, ts)
+        add.append((u, ts, rel, min(ms / 1000 if ms else dur, dur, 3600.0), 1, 0, src))
+    if commit and add:
+        with _db_lock:
+            conn = db()
+            conn.execute("BEGIN")
+            conn.executemany("INSERT INTO plays (user, ts, rel, secs, n, b, imp) VALUES (?, ?, ?, ?, ?, ?, ?)", add)
+            conn.execute("COMMIT")
+        _ach_cache.clear()
+        print(f"[INFO] Listening history: {len(add)} plays from {HIST_SOURCES.get(src, src)} added for one listener")
+    day = lambda ts: datetime.utcfromtimestamp(ts).date().isoformat()
+    return {"source": src, "name": HIST_SOURCES.get(src, "another app"), "read": len(plays), "plays": len(add),
+            "songs": len({a[2] for a in add}), "already": dup, "short": short,
+            "missing_plays": sum(missing.values()), "missing_songs": len(missing),
+            "missing_top": [{"artist": a, "title": t, "plays": n} for (a, t), n in missing.most_common(8)],
+            "first": day(add[0][1]) if add else None, "last": day(add[-1][1]) if add else None, "added": bool(commit and add)}
+
+def history_imported(u):
+    with _db_lock:
+        rows = db().execute("SELECT imp, SUM(n), MIN(ts), MAX(ts) FROM plays WHERE user = ? AND imp != '' GROUP BY imp ORDER BY 2 DESC", (u,)).fetchall()
+    day = lambda ts: datetime.utcfromtimestamp(ts).date().isoformat()
+    return [{"source": s, "name": HIST_SOURCES.get(s, "another app"), "plays": int(n or 0), "first": day(a), "last": day(b)} for s, n, a, b in rows]
+
+@app.route("/api/stats/import", methods=["GET", "POST", "DELETE"])
+def api_stats_import():
+    u = _me()
+    if request.method == "GET": return jsonify({"imported": history_imported(u)})
+    if request.method == "DELETE":
+        src = request.args.get("source", "")
+        with _db_lock:
+            q, args = ("DELETE FROM plays WHERE user = ? AND imp = ?", (u, src)) if src else ("DELETE FROM plays WHERE user = ? AND imp != ''", (u,))
+            n = db().execute(q, args).rowcount
+        _ach_cache.clear()
+        return jsonify({"removed": n, "imported": history_imported(u)})
+    files = [(f.filename or "", f.read()) for f in request.files.getlist("file")[:50]]
+    if not files: return jsonify({"error": "Choose the history file (or files) to bring in."}), 400
+    try: src, plays = history_read(files)
+    except ValueError as ex: return jsonify({"error": str(ex)}), 400
+    if not plays:
+        return jsonify({"error": "No plays found in that file. Axdio reads Spotify's streaming history (the zip or its "
+                                 "StreamingHistory JSON files), Last.fm CSV exports and ListenBrainz exports."}), 400
+    out = history_import(u, plays, src, commit=request.args.get("commit") == "1")
+    out["imported"] = history_imported(u)
+    return jsonify(out)
 
 # ============================================================
 # SMART PLAYLISTS: playlists that fill themselves from rules
@@ -19289,7 +19491,7 @@ def achievements(u, tz=0):
     local = lambda ts: datetime.utcfromtimestamp(ts - tz * 60)
     with _db_lock:
         conn = db()
-        plays = conn.execute("SELECT ts, rel, secs, n, b FROM plays WHERE user = ?", (u,)).fetchall()
+        plays = conn.execute("SELECT ts, rel, secs, n, b FROM plays WHERE user = ? AND imp = ''", (u,)).fetchall()
         daily_rows = conn.execute("SELECT day, solved, n FROM daily WHERE user = ? AND done = 1 ORDER BY day", (u,)).fetchall()
         ev = dict(conn.execute("SELECT kind, COUNT(*) FROM events WHERE user = ? GROUP BY kind", (u,)).fetchall())
     with users_lock:

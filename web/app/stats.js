@@ -6,7 +6,7 @@
 const AX = window.AX;
 if (!AX || AX.Stats) return;
 const { UI, U, esc, ic, api, coverUrl, L, feat } = AX;
-const S = { d: null, el: null, range: '30d', y: 0, busy: 0 };
+const S = { d: null, el: null, range: '30d', y: 0, busy: 0, view: 'stats', imp: null };
 const nf = n => Number(n || 0).toLocaleString();
 const on = () => !!(U.token && feat('stats'));
 const DAYS = [1, 2, 3, 4, 5, 6, 7].map(i => new Date(2024, 0, i).toLocaleDateString([], { weekday: 'short' }));     // 1 Jan 2024 was a Monday
@@ -159,20 +159,117 @@ function shares(title, items, kind) {
   }).join('')}</ul>`);
 }
 
+/* ---- Bring your listening history (POST /api/stats/import: a preview first, then ?commit=1 adds the plays) ---- */
+const HOW = [
+  ['Spotify', 'On Spotify\'s Privacy page (spotify.com/account/privacy), ask for <b>Extended streaming history</b> (every year you\'ve used Spotify) or <b>Account data</b> (the last year). Spotify emails you when it\'s ready, which can take a few days. Upload the zip as it is.'],
+  ['Last.fm', 'Export your scrobbles as a CSV file with a Last.fm export tool, then upload the file.'],
+  ['ListenBrainz', 'On listenbrainz.org, go to Settings, then Export, download your listens and upload the zip.'],
+];
+function focusTop() { const box = S.el && S.el.querySelector('.st-body'); if (box) box.scrollTop = 0; const f = S.el && S.el.querySelector('.st-body button'); if (f) f.focus(); }
+async function loadImported() {
+  try { const d = await api('/api/stats/import'); if (S.imp) { S.imp.list = d.imported || []; if (S.view === 'import') paint(); } } catch (e) { /* the list stays as it was */ }
+}
+function pickFiles() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.multiple = true; inp.accept = '.zip,.json,.jsonl,.csv,application/zip,application/json,text/csv'; inp.style.display = 'none';
+  inp.addEventListener('change', () => { const f = [...inp.files]; inp.remove(); if (f.length && S.imp) { S.imp.files = f; S.imp.prev = null; readFiles(false); } });
+  inp.addEventListener('cancel', () => inp.remove());
+  document.body.appendChild(inp); inp.click();
+}
+async function readFiles(commit) {
+  const st = S.imp; if (!st || !st.files || st.busy) return;
+  const size = st.files.reduce((a, f) => a + f.size, 0);
+  if (size > 64 * 1024 * 1024) { st.err = 'Those files are bigger than 64 MB together. Upload them a few at a time.'; st.files = null; paint(); return; }
+  st.busy = commit ? 'add' : 'read'; st.err = ''; paint();
+  const fd = new FormData(); st.files.forEach(f => fd.append('file', f, f.name));
+  const headers = {}; if (U.token) headers['X-Auth-Token'] = U.token;
+  let d = null, ok = false;
+  try {
+    const res = await fetch('/api/stats/import' + (commit ? '?commit=1' : ''), { method: 'POST', headers, body: fd, cache: 'no-store' });
+    try { d = await res.json(); } catch (e) { /* not JSON */ }
+    ok = res.ok;
+    if (!ok && !(d && d.error)) d = { error: res.status === 413 ? 'Those files are too big to upload at once. Upload them a few at a time.' : 'Couldn\'t read those files.' };
+  } catch (e) { d = { error: 'Couldn\'t reach the server. Check your connection and try again.' }; }
+  if (S.imp !== st) return;
+  st.busy = '';
+  if (!ok) { st.err = d.error; st.files = null; st.prev = null; paint(); return; }
+  st.list = d.imported || st.list;
+  if (commit) {
+    if (UI.toast) UI.toast(d.plays ? `Added ${plural(d.plays, 'play')} from ${d.name}` : 'Nothing new to add');
+    S.view = 'stats'; S.imp = null; S.range = 'all'; S.d = null; paint(); focusTop(); load();
+    return;
+  }
+  st.prev = d; paint();
+}
+async function removeImported(src, name) {
+  const st = S.imp; if (!st || st.busy) return;
+  if (st.confirm !== src) { st.confirm = src; paint(); const k = S.el.querySelector('[data-st="remove"][data-sure]'); if (k) k.focus(); return; }   // asked in the row: dialogs open under this overlay on the phone
+  st.confirm = null; st.busy = 'remove'; paint();
+  try {
+    const d = await api('/api/stats/import?source=' + encodeURIComponent(src), undefined, 'DELETE');
+    st.list = d.imported || []; st.prev = null; st.files = null;          // what the preview said is out of date now
+    if (UI.toast) UI.toast(`Removed ${plural(d.removed, 'play')} from ${name}`);
+    if (S.d) S.d.imported = st.list;
+  } catch (e) { st.err = (e && e.message) || 'Couldn\'t remove them.'; }
+  st.busy = '';
+  if (S.imp === st) paint();
+}
+function preview(p) {
+  const range = p.first ? (p.first === p.last ? fmtDay(p.first, { month: 'long', day: 'numeric', year: 'numeric' })
+    : `${fmtDay(p.first, { month: 'long', year: 'numeric' })} to ${fmtDay(p.last, { month: 'long', year: 'numeric' })}`) : '';
+  const li = [];
+  if (p.plays) li.push(`<li><b>${nf(p.songs)}</b> ${p.songs === 1 ? 'song' : 'songs'} from your library${range ? `, ${esc(range)}` : ''}</li>`);
+  if (p.already) li.push(`<li><b>${nf(p.already)}</b> ${p.already === 1 ? 'play is' : 'plays are'} already here and left out</li>`);
+  if (p.short) li.push(`<li><b>${nf(p.short)}</b> ${p.short === 1 ? 'play was' : 'plays were'} skipped early and ${p.short === 1 ? 'doesn\'t' : 'don\'t'} count</li>`);
+  if (p.missing_plays) li.push(`<li><b>${plural(p.missing_plays, 'play')}</b> of ${plural(p.missing_songs, 'song')} that ${p.missing_songs === 1 ? 'isn\'t' : 'aren\'t'} in your library</li>`);
+  let h = p.plays ? `<div class="st-new"><div><b>${nf(p.plays)}</b><span>${p.plays === 1 ? 'play' : 'plays'} to add from ${esc(p.name)}</span></div><ul>${li.join('')}</ul></div>`
+    : `<div class="st-new st-new1"><ul>${li.join('')}</ul></div>`;
+  if (p.missing_top && p.missing_top.length) h += `<p class="st-note">Most played of the ones not in your library: ${p.missing_top.map(m => esc(m.artist ? `${m.artist} – ${m.title}` : m.title) + ` (${nf(m.plays)})`).join(', ')}.</p>`;
+  h += `<div class="st-acts">${p.plays ? `<button class="st-play" data-st="add" ${S.imp.busy ? 'disabled' : ''}>${S.imp.busy === 'add' ? 'Adding…' : `Add ${plural(p.plays, 'play')}`}</button>` : ''}`
+    + `<button class="st-chip" data-st="cancel" ${S.imp.busy ? 'disabled' : ''}>${p.plays ? 'Cancel' : 'Choose other files'}</button></div>`;
+  if (!p.plays) h = `<p class="st-lead">${p.already ? 'Nothing new to add: the plays of songs in your library are already here.' : p.short && !p.missing_plays ? 'Nothing to add: every play was skipped early.' : 'Nothing to add: none of these plays are of songs in your library.'}</p>` + h;
+  return h;
+}
+function paintImport(box) {
+  const st = S.imp || {};
+  const names = st.files ? (st.files.length === 1 ? st.files[0].name : `${st.files.length} files`) : '';
+  let h = `<button class="st-back" data-st="back">${ic('back', 'sm')} Your stats</button>`
+    + `<h3 class="st-h">Bring your listening history</h3>`
+    + `<p class="st-lead">Add the plays from another music service, with the day and time of each, so your stats, Rewind, Time capsule and play counts include them. Only songs that are in this library are added, and only you can see them.</p>`
+    + `<ol class="st-how">${HOW.map(([n, t]) => `<li><b>${esc(n)}</b><span>${t}</span></li>`).join('')}</ol>`;
+  if (st.busy === 'read') h += `<p class="st-lead st-busy" aria-live="polite">Reading ${esc(names)}…</p>`;
+  else if (st.prev) h += `<section class="st-sec"><div class="st-sh"><h3>${st.files && st.files.length > 1 ? `What's in these ${st.files.length} files` : 'What\'s in this file'}</h3><span>${esc(names)}</span></div>${preview(Object.assign({ files: st.files ? st.files.length : 1 }, st.prev))}</section>`;
+  else h += `<div class="st-acts"><button class="st-play" data-st="pick">Choose files</button><span class="st-hint">A zip, JSON or CSV file. Pick several at once if the service gave you more than one.</span></div>`;
+  if (st.err) h += `<p class="st-err" role="alert">${esc(st.err)}</p>`;
+  const list = st.list || [];
+  if (list.length) h += `<section class="st-sec"><div class="st-sh"><h3>Already brought in</h3></div><ul class="st-imp">${list.map(x => {
+    const when = `${esc(fmtDay(x.first, { month: 'short', year: 'numeric' }))} to ${esc(fmtDay(x.last, { month: 'short', year: 'numeric' }))}`, a = `data-src="${esc(x.source)}" data-name="${esc(x.name)}"`;
+    if (st.confirm === x.source) return `<li class="sure"><span class="st-t"><b>Remove ${plural(x.plays, 'play')} from ${esc(x.name)}?</b><small>They come out of your stats, Rewind and play counts. Plays on Axdio stay.</small></span>`
+      + `<span class="st-row"><button class="st-chip" data-st="keep">Keep</button><button class="st-chip st-danger" data-st="remove" data-sure ${a}>Remove</button></span></li>`;
+    return `<li><span class="st-t"><b>${esc(x.name)}</b><small>${plural(x.plays, 'play')}, ${when}</small></span><button class="st-chip" data-st="remove" ${a} ${st.busy ? 'disabled' : ''}>${st.busy === 'remove' ? 'Removing…' : 'Remove'}</button></li>`;
+  }).join('')}</ul></section>`;
+  box.innerHTML = h;
+}
+
 /* ---- The overlay ---- */
 function paint() {
   const box = S.el && S.el.querySelector('.st-body'), d = S.d;
   if (!box) return;
+  if (S.view === 'import') { paintImport(box); return; }
   const sc = box.scrollTop;
   if (!d) { box.innerHTML = chips(null) + '<div class="st-load" aria-busy="true"></div>'; return; }
   if (d.error) { box.innerHTML = chips(null) + `<p class="st-empty">${esc(d.error)}</p>`; return; }
   let h = chips(d);
-  if (!d.plays) h += `<p class="st-empty">${S.range === 'all' ? 'No plays yet. Play some music and your stats fill up as you listen.' : `Nothing played in ${esc(rangeName())}.`}</p>`;
+  if (!d.plays) h += `<p class="st-empty">${S.range === 'all' ? 'No plays yet. Play some music and your stats fill up as you listen.' : `Nothing played in ${esc(rangeName())}.`}</p>`
+    + (!d.since || S.range === 'all' ? `<p class="st-empty st-empty2">Listened somewhere else before? <button class="st-link" data-st="import">Bring your listening history</button> from Spotify, Last.fm or ListenBrainz.</p>` : '');
   else {
     h += tiles(d) + timeline(d, Math.max(260, Math.round(box.clientWidth - (innerWidth < 560 ? 28 : 40)))) + clock(d)
       + `<div class="st-cols">${topArtists(d)}${topAlbums(d)}</div>` + topSongs(d)
       + `<div class="st-cols">${shares('Top genres', d.genres, 'genre')}${shares('Decades', d.decades, 'decade')}</div>` + discovery(d);
     if (d.since) h += `<p class="st-foot">Counting since ${esc(fmtDay(d.since, { month: 'long', day: 'numeric', year: 'numeric' }))}. Only you can see these numbers.</p>`;
+    const im = d.imported || [];
+    h += `<p class="st-foot st-foot2">${im.length ? `Includes ${esc(im.map(x => `${plural(x.plays, 'play')} from ${x.name}`).join(' and '))}. ` : ''}`
+      + `<button class="st-link" data-st="import">${im.length ? 'Manage or add more' : 'Bring your listening history from Spotify, Last.fm or ListenBrainz'}</button></p>`;
   }
   box.innerHTML = h;
   box.scrollTop = sc;
@@ -180,7 +277,7 @@ function paint() {
 function open() {
   if (!on()) { if (UI.toast) UI.toast('Listening stats are turned off on this server.'); return; }
   close(true);
-  S.range = S.range || '30d'; S.y = S.y || new Date().getFullYear(); S.d = null;
+  S.range = S.range || '30d'; S.y = S.y || new Date().getFullYear(); S.d = null; S.view = 'stats'; S.imp = null;
   const el = S.el = document.createElement('div');
   el.className = 'st'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Your stats');
   el.innerHTML = `<div class="st-card"><header><b>${ic('stats', 'sm')} Your stats</b><button class="st-x" data-st="close" aria-label="Close">${ic('close')}</button></header><div class="st-body"></div></div>`;
@@ -219,6 +316,13 @@ function onClick(e) {
   const b = e.target.closest('[data-st]'); if (!b) return;
   const a = b.dataset.st;
   if (a === 'close') close();
+  else if (a === 'import') { S.view = 'import'; S.imp = { files: null, prev: null, busy: '', err: '', list: (S.d && S.d.imported) || null }; paint(); focusTop(); loadImported(); }
+  else if (a === 'back') { S.view = 'stats'; S.imp = null; paint(); focusTop(); }
+  else if (a === 'pick') pickFiles();
+  else if (a === 'add') readFiles(true);
+  else if (a === 'cancel') { S.imp.files = null; S.imp.prev = null; S.imp.err = ''; paint(); }
+  else if (a === 'remove') removeImported(b.dataset.src, b.dataset.name);
+  else if (a === 'keep') { S.imp.confirm = null; paint(); }
   else if (a === 'range') { S.range = b.dataset.r; if (b.dataset.y) S.y = +b.dataset.y; S.d = null; paint(); load(); }
   else if (a === 'play') {
     const songs = (S.d && S.d.top_songs || []).map(s => L.byRel.get(s.rel)).filter(Boolean), at = (S.d.top_songs[+b.dataset.at] || {}).rel;
@@ -310,6 +414,36 @@ document.head.appendChild(Object.assign(document.createElement('style'), { textC
 .st-new > div span { font-size: 13px; opacity: .7; }
 .st-new ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 14px; opacity: .85; }
 .st-new ul b { font-variant-numeric: tabular-nums; }
+.st-link { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.st-link:hover { opacity: .85; }
+.st-empty2 { padding-top: 0; }
+.st-foot2 { margin-top: 6px; }
+.st-back { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px 0 6px; border-radius: 99px; border: 0; background: rgba(255,255,255,.08); color: #fff; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; margin: 6px 0 14px; }
+.st-back:hover { background: rgba(255,255,255,.14); }
+.st-back .i { width: 18px; height: 18px; }
+.st-h { margin: 0 0 8px; font-size: 22px; font-weight: 900; }
+.st-how { list-style: none; margin: 16px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.st-how li { background: rgba(255,255,255,.05); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.45; }
+.st-how li span { opacity: .75; }
+.st-how li b { font-size: 15px; }
+.st-how li span b { font-size: inherit; font-weight: 700; opacity: 1; }
+.st-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-top: 14px; }
+.st-acts .st-play { margin: 0; }
+.st-play[disabled], .st-chip[disabled] { opacity: .5; cursor: default; }
+.st-hint { font-size: 12.5px; opacity: .6; }
+.st-busy { opacity: .75; }
+.st-err { margin: 12px 0 0; font-size: 14px; color: #fca5a5; }
+.st-imp { list-style: none; margin: 0; padding: 0; }
+.st-imp li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.st-imp li + li { margin-top: 6px; }
+.st-imp li.sure { flex-wrap: wrap; }
+.st-imp li.sure .st-t { flex-basis: 260px; }
+.st-imp li.sure .st-t b, .st-imp li.sure .st-t small { white-space: normal; }
+.st-new1 { grid-template-columns: 1fr; }
+.st-row { display: flex; gap: 8px; margin-left: auto; }
+.st-danger { background: #ef4444; color: #fff; }
+.st-danger:hover { background: #dc2626; }
+.st-sh span { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .st-tiles { grid-template-columns: 1fr 1fr; }
   .st-tiles .st-tile:first-child { grid-column: 1 / -1; }
@@ -318,6 +452,7 @@ document.head.appendChild(Object.assign(document.createElement('style'), { textC
   .st-sh { flex-wrap: wrap; }
   .st-sh span { text-align: left; }
   .st-new { grid-template-columns: 1fr; gap: 12px; }
+  .st-how { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
   .st-card { width: 100vw; height: 100dvh; border-radius: 0; }
