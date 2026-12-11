@@ -2318,7 +2318,9 @@ const Collab = {
   async op(id, body) {
     try {
       const p = await api(`/api/social/playlists/${encodeURIComponent(id)}`, body);
-      this.set(p.deleted || body.op === 'leave' ? this.list.filter(x => x.id !== id) : this.list.map(x => x.id === id ? p : x));
+      const gone = p.deleted || body.op === 'leave';
+      this.set(gone ? this.list.filter(x => x.id !== id) : this.list.map(x => x.id === id ? p : x));
+      if (gone) PlSort.set('cpl:' + id, '');
       return p;
     } catch (e) { UI.toast(e.message); this.refresh(); throw e; }
   },

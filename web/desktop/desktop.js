@@ -3056,14 +3056,14 @@ VIEWS.cpl = (el, p) => {
   if (!L.ready) { el.innerHTML = loading(); return; }
   const pl = Collab.get(p.id);
   if (!pl) { el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('people', "This playlist isn't available", 'It may have been deleted, or you were taken off it.')}</div>`; if (collabOn()) Collab.refresh(); return; }
-  const ids = Collab.ids(pl.id), rels = pl.tracks.map(t => t.r), owner = Collab.owns(pl);
-  const ctx = vctx('playlist', 'cpl:' + pl.id, pl.name, ids, 'cpl:' + pl.id);
+  const ids = Collab.ids(pl.id), rels = pl.tracks.map(t => t.r), owner = Collab.owns(pl), srt = PlSort.get('cpl:' + pl.id);
+  const ctx = vctx('playlist', 'cpl:' + pl.id, pl.name, PlSort.apply(ids, srt), 'cpl:' + pl.id);
   ctx.cplId = pl.id;
   const byRel = new Map(pl.tracks.map(t => [t.r, t]));
   const line = `${peopleLine(pl)}<span class="dot"></span><span class="muted">${count(ids.length, 'song')}</span>`;
   let h = '<div class="vbg"></div>' + vhead(pl.name, ctx) + heroHtml({ kind: 'Collaborative playlist', cover: plCover(rels), title: pl.name, line, editable: owner ? 'cpl-rename' : '' })
-    + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}${owner ? `<button class="act-btn" data-act="cpl-invite" data-tip="Invite friends">${ic('person-add')}</button>` : ''}${moreBtn('cpl', pl.id)}<span class="flex1"></span>${ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in playlist" autocomplete="off"></label>` : ''}</div><div class="content">`;
-  if (ids.length) h += tableShell(ctx, { cpl: pl.id, by: t => { const it = byRel.get(t.rel); const c = it && Collab.person(pl, it.by); return c ? `<span class="added-by" data-tip="Added by ${esc(it.by === U.username ? 'you' : c.display_name)}">${personAvatar(c)}</span>` : ''; } });
+    + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${dlBtn(ctx)}${owner ? `<button class="act-btn" data-act="cpl-invite" data-tip="Invite friends">${ic('person-add')}</button>` : ''}${moreBtn('cpl', pl.id)}<span class="flex1"></span>${ids.length > 8 ? `<label class="filter-box">${ic('search')}<input id="pl-filter" placeholder="Search in playlist" autocomplete="off"></label>` : ''}${ids.length > 1 ? `<button class="sort-btn" data-act="pl-sort" data-tip="Sort the songs on this page">${PlSort.label(srt)}${ic('down', 'sm')}</button>` : ''}</div><div class="content">`;
+  if (ids.length) h += tableShell(ctx, { cpl: pl.id, sorted: !!srt, by: t => { const it = byRel.get(t.rel); const c = it && Collab.person(pl, it.by); return c ? `<span class="added-by" data-tip="Added by ${esc(it.by === U.username ? 'you' : c.display_name)}">${personAvatar(c)}</span>` : ''; } });
   h += `<section class="sec"><div class="sec-h"><div><h2>${ids.length ? 'Recommended' : 'Add the first songs'}</h2>${ids.length ? '<div class="kicker" style="margin-top:4px">Based on what\'s in this playlist</div>' : ''}</div></div><label class="filter-box" style="width:min(420px,100%);height:40px;margin-bottom:12px">${ic('search')}<input id="pl-find" placeholder="Search for songs to add" autocomplete="off" style="width:100%"></label><div id="pl-rec"></div></section>`;
   el.innerHTML = h + '</div>';
   fillTables(el);
@@ -3161,7 +3161,7 @@ const ACT = {
     if (addToPlaylist(p.name, [+b.dataset.t])) toast(`Added to ${p.name}`);
   },
   'new-playlist': () => createPlaylistDlg(),
-  'pl-sort': b => { const name = V.route.params.name, cur = PlSort.get(name); menuAt(b, PlSort.OPTS.map(([k, l]) => ({ label: l, icon: cur === k ? 'check' : 'blank', on: cur === k, act: () => { PlSort.set(name, k); render(view.scrollTop); } }))); },
+  'pl-sort': b => { const name = V.route.view === 'cpl' ? 'cpl:' + V.route.params.id : V.route.params.name, cur = PlSort.get(name); menuAt(b, PlSort.OPTS.map(([k, l]) => ({ label: l, icon: cur === k ? 'check' : 'blank', on: cur === k, act: () => { PlSort.set(name, k); render(view.scrollTop); } }))); },
   'liked-sort': b => menuAt(b, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['rating', 'Highest rated']].map(([k, l]) => ({ label: l, icon: LIKED.sort === k ? 'check' : 'blank', on: LIKED.sort === k, act: () => { LIKED.sort = k; render(view.scrollTop); } }))),
   'artist-more': () => { V.artist.more = !V.artist.more; render(view.scrollTop); },
   'disc-chip': b => { V.artist.disc = b.dataset.f; render(view.scrollTop); },

@@ -1898,15 +1898,17 @@ VIEWS.cpl = pg => {
   if (!pl) { pg.el.innerHTML = topbar('Playlist') + `<div style="padding-top:calc(var(--sat) + 70px)">${emptyHtml('people', "This playlist isn't available", 'It may have been deleted, or you were taken off it.')}</div>`; return; }
   const st = pg.state || (pg.state = { edit: false });
   const ids = Collab.ids(pl.id), rels = pl.tracks.map(t => t.r), owner = Collab.owns(pl), byRel = new Map(pl.tracks.map(t => [t.r, t]));
-  const ctx = pageCtx(pg, 'playlist', 'cpl:' + pl.id, pl.name, ids, 'cpl:' + pl.id);
+  // Editing always shows the playlist's own order, so dragging moves songs where you see them.
+  const srt = st.edit || ids.length < 2 ? '' : PlSort.get('cpl:' + pl.id), shown = PlSort.apply(ids, srt);
+  const ctx = pageCtx(pg, 'playlist', 'cpl:' + pl.id, pl.name, shown, 'cpl:' + pl.id);
   ctx.cplId = pl.id;
   const by = `<div class="hero-by"><span class="stack">${[pl.owner, ...pl.collaborators].slice(0, 4).map(n => personAvatar(Collab.person(pl, n))).join('')}</span>${esc(peopleText(pl))}</div>`;
-  let h = topbar(pl.name, ctx) + '<div class="wash"></div>' + heroHtml({ cover: plCover(rels), title: pl.name, by, sub: `Collaborative • ${count(ids.length, 'song')}` });
-  h += `<div class="actions">${dlBtn(ctx)}<button class="ib" data-act="cpl-add" aria-label="Add songs">${ic('pl-add')}</button>${owner ? `<button class="ib" data-act="cpl-invite" aria-label="Invite friends">${ic('person-add')}</button>` : ''}<button class="ib${st.edit ? ' lit' : ''}" data-act="pl-edit" aria-label="Edit playlist">${ic('edit')}</button><button class="ib" data-act="more-ctx" data-k="cpl" data-id="${esc(pl.id)}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${ids.length ? shuffleBtn() + playBtn(ctx) : ''}</div>`;
+  let h = topbar(pl.name, ctx) + '<div class="wash"></div>' + heroHtml({ cover: plCover(rels), title: pl.name, by, sub: `Collaborative • ${count(ids.length, 'song')}` + (srt ? ' • Sorted by ' + PlSort.label(srt).toLowerCase() : '') });
+  h += `<div class="actions">${dlBtn(ctx)}<button class="ib" data-act="cpl-add" aria-label="Add songs">${ic('pl-add')}</button>${owner ? `<button class="ib" data-act="cpl-invite" aria-label="Invite friends">${ic('person-add')}</button>` : ''}${ids.length > 1 && !st.edit ? `<button class="ib" data-act="pl-sort" aria-label="Sort">${ic('sort')}</button>` : ''}<button class="ib${st.edit ? ' lit' : ''}" data-act="pl-edit" aria-label="Edit playlist">${ic('edit')}</button><button class="ib" data-act="more-ctx" data-k="cpl" data-id="${esc(pl.id)}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${ids.length ? shuffleBtn() + playBtn(ctx) : ''}</div>`;
   const who = t => { const it = byRel.get(t.rel), c = it && Collab.person(pl, it.by); return c ? `${it.by === U.username ? 'You' : firstName(c.display_name)} • ${t.artist}` : t.artist; };
   if (!ids.length) h += emptyHtml('people', 'Add the first songs', 'Everyone on this playlist can add, remove and reorder songs.', '<button class="btn light" data-act="cpl-add">Add songs</button>');
   else if (st.edit) h += `<div class="rows" data-ctx="${ctx.rid}" data-sortable>${ids.map((id, i) => trackRow(L.tracks[id], i, { drag: true, sub: who(L.tracks[id]), tail: `<button class="row-act" data-act="cpl-remove" data-t="${id}" aria-label="Remove">${ic('minus-c', 'md')}</button>` })).join('')}</div>`;
-  else h += `<div class="rows" data-ctx="${ctx.rid}">${ids.map((id, i) => trackRow(L.tracks[id], i, { sub: who(L.tracks[id]) })).join('')}</div>`;
+  else h += `<div class="rows" data-ctx="${ctx.rid}">${shown.map((id, i) => trackRow(L.tracks[id], i, { sub: who(L.tracks[id]) })).join('')}</div>`;
   pg.el.innerHTML = h;
   afterRender(pg);
   if (ids.length) paint(pg, L.tracks[ids[0]].rel);
@@ -2917,7 +2919,7 @@ const ACT = {
   'lib-sort': () => sortSheet(S.libSort, Object.entries(SORTS), k => { S.libSort = k; saveS(); markDirty(['library'], true); }),
   'lib-view': () => { S.libView = S.libView === 'grid' ? 'list' : 'grid'; saveS(); markDirty(['library'], true); },
   'lib-search': () => { const pg = curPage(); pg.state.searching = !pg.state.searching; pg.state.q = ''; pg.state.focus = pg.state.searching; renderPage(pg); },
-  'pl-sort': () => { const pg = curPage(), name = pg.params.name; sortSheet(PlSort.get(name), PlSort.OPTS, k => { PlSort.set(name, k); renderPage(pg); }); },
+  'pl-sort': () => { const pg = curPage(), name = pg.view === 'cpl' ? 'cpl:' + pg.params.id : pg.params.name; sortSheet(PlSort.get(name), PlSort.OPTS, k => { PlSort.set(name, k); renderPage(pg); }); },
   'liked-sort': () => { const pg = curPage(); sortSheet(pg.state.sort, [['recent', 'Recently liked'], ['title', 'Title'], ['artist', 'Artist'], ['album', 'Album'], ['rating', 'Highest rated']], k => { pg.state.sort = k; renderPage(pg); }); },
   'pl-add': () => addSongsSheet(curPage().params.name),
   'pl-add-one': b => { const n = curPage().params.name; addToPlaylist(n, [+b.dataset.t]); toast(`Added to ${n}`); haptic(10); },
