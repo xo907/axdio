@@ -352,9 +352,11 @@ const Chat = {
     const p = c && c.people && c.people[name];
     return p || Social.cards.get(name) || { username: name, display_name: name ? 'Deleted account' : 'Someone', avatar: '', gone: true };
   },
+  isSelf(c) { return !!(c && c.kind === 'self'); },
   others(c) { return (c.st ? c.st.members : c.members).filter(m => m !== U.username); },
   peer(c) { return c.kind === 'dm' || c.kind === 'secret' ? c.members.find(m => m !== U.username) : ''; },
   title(c) {
+    if (c.kind === 'self') return 'Note to Self';
     if (c.kind === 'dm') return this.card(c, this.peer(c)).display_name;
     if (c.st && c.st.name) return c.st.name;
     const names = this.others(c).map(m => this.card(c, m).display_name);
@@ -387,7 +389,10 @@ const Chat = {
       if (p.keys && E2EE.state === 'ready') await E2EE.pin(name, p.keys);
     }
     if (c.kind === 'secret') { c.secret = true; c.kind = 'dm'; }
-    c.st = c.secret ? await this.secretState(c) : c.kind === 'group' ? await this.groupState(c) : { members: c.members.slice(), ok: c.members.length === 2 && c.members.includes(U.username), problem: '' };
+    c.st = c.secret ? await this.secretState(c)
+      : c.kind === 'group' ? await this.groupState(c)
+      : c.kind === 'self' ? { members: c.members.slice(), ok: c.members.length === 1 && c.members[0] === U.username, problem: '' }
+      : { members: c.members.slice(), ok: c.members.length === 2 && c.members.includes(U.username), problem: '' };
     if (c.gone && c.gone.length) c.st.problem = 'This account no longer exists.';
     if (c.kind === 'group' && c.st.title && E2EE.state === 'ready') {
       try { c.st.name = td.decode(await unseal(await this.key(c, c.st.title.v), c.st.title.title, `axdio-title-v1|${c.id}|${c.st.title.n}`)).slice(0, 100); } catch (e) { /* not ours to read */ }
@@ -656,7 +661,12 @@ const Chat = {
     this.list = this.list.filter(c => c.id !== cid); this.byId.delete(cid);
     hook('chats');
   },
+  async self() {
+    const c = await this.merge(await api('/api/chat/self', {}));
+    return c;
+  },
   async dm(username) {
+    if (username === U.username) return this.self();
     const c = await this.merge(await api('/api/chat/dm', { username }));
     return c;
   },
@@ -798,8 +808,8 @@ function ago(ms) {
 function previewText(c) {
   const m = c.preview;
   if (c.secret && c.st && c.st.invite) return 'Started a secret chat with you';
-  if (!m) return c.secret ? 'Secret chat' : c.kind === 'dm' ? 'Say hello' : 'New group';
-  const who = m.mine ? 'You: ' : c.kind === 'group' ? Chat.card(c, m.from).display_name.split(' ')[0] + ': ' : '';
+  if (!m) return c.secret ? 'Secret chat' : c.kind === 'self' ? 'Write a note to yourself' : c.kind === 'dm' ? 'Say hello' : 'New group';
+  const who = c.kind === 'self' ? '' : m.mine ? 'You: ' : c.kind === 'group' ? Chat.card(c, m.from).display_name.split(' ')[0] + ': ' : '';
   if (m.deleted) return who + 'Unsent a message';
   if (m.err === 'locked') return 'Encrypted message';
   if (m.err) return "Can't decrypt this message";

@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.55.1"
+AXDIO_VERSION = "2.56.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -10426,7 +10426,7 @@ def conv_views(u, cids=None):
         for cid, c in convs.items():
             read_seq, hidden = mine[cid]
             lm = last.get(cid)
-            if cids is None and c["kind"] == "dm" and hidden and (not lm or lm["seq"] <= hidden): continue
+            if cids is None and c["kind"] in ("dm", "self") and hidden and (not lm or lm["seq"] <= hidden): continue
             people = set(c["members"]) | {e.get("by") for e in c.get("events", [])} | {e.get("user") for e in c.get("events", [])}
             out.append(dict(c, reads=reads[cid], last=lm if lm and lm["seq"] > hidden else None, unread=unread.get(cid, 0), hidden=hidden, unsent=unsent[cid],
                             people={p: dict(user_card(p), keys=e2ee_public(users_data[p])) for p in people if p in users_data}))
@@ -10448,12 +10448,36 @@ def chat_conversation(cid):
     _conv_or_404(cid, u)
     return jsonify(conv_views(u, {cid})[0])
 
+def _self_conv(u):
+    cid = "me_" + hashlib.sha256(f"self\0{u}".encode()).hexdigest()[:24]
+    with SOCIAL_LOCK:
+        c = conv_load(cid)
+        if not c:
+            c = {"id": cid, "kind": "self", "members": [u], "created_by": u, "created": time.time(), "events": [], "keys": []}
+            conv_save(c)
+            bump([u], "c")
+        elif u in (c.get("gone") or []):
+            c["gone"] = [m for m in c["gone"] if m != u]
+            conv_save(c)
+    return conv_views(u, {cid})[0]
+
+@app.route("/api/chat/self", methods=["POST"])
+def chat_self():
+    u = _me()
+    with users_lock:
+        if u not in users_data: return jsonify({"error": "There's no one with that username."}), 404
+    return jsonify(_self_conv(u))
+
 @app.route("/api/chat/dm", methods=["POST"])
 def chat_dm():
     u = _me()
     other = str(_json().get("username") or "").lower()
+    if other == u:
+        with users_lock:
+            if u not in users_data: return jsonify({"error": "There's no one with that username."}), 404
+        return jsonify(_self_conv(u))
     with users_lock:
-        if other not in users_data or other == u: return jsonify({"error": "There's no one with that username."}), 404
+        if other not in users_data: return jsonify({"error": "There's no one with that username."}), 404
         if blocked_either(u, other): return jsonify({"error": "You can't message this person."}), 403
         known = relation(u, other) == "friend"
     a, b = sorted([u, other])

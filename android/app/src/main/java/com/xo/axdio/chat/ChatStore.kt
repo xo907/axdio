@@ -70,6 +70,7 @@ class Conv(val raw: Map<String, Any?>, val st: ConvState, val people: Map<String
     fun peer(me: String): String = if (kind == "dm") members.firstOrNull { it != me }.orEmpty() else ""
     fun others(me: String): List<String> = st.members.filter { it != me }
     fun title(me: String): String = when {
+        kind == "self" -> "Note to Self"
         kind == "dm" -> person(peer(me)).name
         st.name.isNotEmpty() -> st.name
         else -> others(me).map { person(it).name }.let { n -> if (n.isEmpty()) "Group" else n.take(3).joinToString(", ") + if (n.size > 3) " +${n.size - 3}" else "" }
@@ -310,6 +311,7 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         var st = when (raw.str("kind")) {
             "secret" -> secretState(raw, members, people)
             "group" -> E2ee.groupState(cid, events, members, if (ready) ::check else null).let { ConvState(it.members, it.ok, it.problem, it.admin, title = it.title) }
+            "self" -> ConvState(members, members.size == 1 && members[0] == user, "")
             else -> ConvState(members, members.size == 2 && user in members, "")
         }
         if (!raw.list("gone").isNullOrEmpty()) st = st.copy(problem = "This account no longer exists.")

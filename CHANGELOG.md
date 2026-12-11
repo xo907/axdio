@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.56.0
+
+- **Note to Self (encrypted self-messages).** Keep private, end-to-end encrypted notes, links, songs, albums, playlists and files just for yourself. Open **Note to Self** from the bookmark button in Messages, from **New message** (works even before you add friends), or from **Send to…** on any song, album or playlist. Keys are sealed solely to your own account so only your linked devices can read them, and disappearing messages and clearing work just like regular chats.
+- **Fixed:** The Vibe Radio mood chips on Home now wrap neatly across lines instead of running off the right edge with no scrollbar.
+
 ## 2.55.1
 
 - **Cleaner Music Notes bubbles.** Note bubbles in Messages and Friend Activity now float cleanly above each avatar with a subtle two-dot thought trail instead of overlapping the top of the avatar. Long notes and attached song titles no longer clip at the left edge or collide with neighbours, and the empty **+ Note** bubble sits neatly on the same baseline as active notes.

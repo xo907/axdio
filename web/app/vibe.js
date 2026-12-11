@@ -116,10 +116,10 @@ document.addEventListener('click', e => {
 });
 
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: `
-.vb-bar { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0 4px; scrollbar-width: none; }
-.vb-bar::-webkit-scrollbar { display: none; }
-.vb-chip { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; background: rgba(255,255,255,.08); color: #fff; font: 600 12.5px/1 var(--font, system-ui, sans-serif); border: 1px solid rgba(255,255,255,.08); cursor: pointer; transition: background .15s, border-color .15s, transform .1s; }
-.vb-chip:hover { background: rgba(255,255,255,.15); }
+.vb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0 6px; }
+.vb-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 7px 13px; border-radius: 999px; background: var(--hover, rgba(255,255,255,.08)); color: var(--text, #fff); font: 600 12.5px/1.1 var(--font, system-ui, sans-serif); border: 1px solid var(--line, rgba(255,255,255,.08)); cursor: pointer; transition: background .15s, border-color .15s, transform .1s; }
+.vb-chip .i { width: 15px; height: 15px; flex-shrink: 0; }
+.vb-chip:hover { background: var(--hover-2, rgba(255,255,255,.15)); }
 .vb-chip:active { transform: scale(.96); }
 .vb-chip.on { background: var(--accent, #1ed760); color: var(--on-accent, #000); border-color: transparent; }
 .vb-chip.vb-custom { background: linear-gradient(135deg, rgba(30,215,96,.22), rgba(168,85,247,.22)); border-color: rgba(255,255,255,.18); }

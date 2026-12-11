@@ -1575,10 +1575,15 @@ function friendSheet(u) {
 async function openDM(u) {
   try { const c = await Chat.dm(u); afterLayers(() => openPage('thread', { c: c.id })); } catch (e) { toast(e.message); }
 }
+async function openSelfChat() {
+  if (E2EE.state !== 'ready') { openPage('messages'); return; }
+  try { const c = await Chat.self(); afterLayers(() => openPage('thread', { c: c.id })); } catch (e) { toast(e.message); }
+}
 
 /* --- Private messages --- */
+const selfAvatar = (cls = '') => `<span class="avatar self-av ${cls}">${ic('bookmark')}</span>`;
 const groupAvatar = c => `<span class="gav">${Chat.others(c).slice(0, 2).map(m => personAvatar(Chat.card(c, m))).join('')}</span>`;
-const convAvatar = c => c.kind === 'dm' ? personAvatar(Chat.card(c, Chat.peer(c))) : groupAvatar(c);
+const convAvatar = c => c.kind === 'self' ? selfAvatar() : c.kind === 'dm' ? personAvatar(Chat.card(c, Chat.peer(c))) : groupAvatar(c);
 function e2eeGate(st) {
   const site = esc(SITE.site_title || 'Axdio');
   if (st === 'unsupported') return `<div class="gate">${ic('lock')}<h1>Private messages need HTTPS</h1><p>Encryption only works on a secure connection. Open ${site} at its https:// address.</p></div>`;
@@ -1591,13 +1596,13 @@ function e2eeGate(st) {
 }
 VIEWS.messages = pg => {
   if (!chatOn()) { pg.el.innerHTML = topbar('Messages') + `<div style="padding-top:calc(var(--sat) + 70px)">${emptyHtml('chat', 'Messages', U.token ? 'Messages are turned off on this server.' : 'Log in to message your friends.')}</div>`; return; }
-  let h = `<div class="topbar"><button class="tb-btn" data-act="back" aria-label="Back">${ic('back')}</button><div class="tb-title">Messages</div><span class="flex1"></span>${E2EE.state === 'ready' ? `<button class="tb-btn" data-act="new-chat" aria-label="New message">${ic('edit')}</button>` : ''}</div>`;
+  let h = `<div class="topbar"><button class="tb-btn" data-act="back" aria-label="Back">${ic('back')}</button><div class="tb-title">Messages</div><span class="flex1"></span>${E2EE.state === 'ready' ? `<button class="tb-btn" data-act="self-chat" aria-label="Note to Self">${ic('bookmark')}</button><button class="tb-btn" data-act="new-chat" aria-label="New message">${ic('edit')}</button>` : ''}</div>`;
   if (E2EE.state !== 'ready') { pg.el.innerHTML = h + e2eeGate(E2EE.state); if (E2EE.state === 'off') E2EE.init(); return; }
   if (!Chat.ready) Chat.refresh();
   h += `<div class="hero" style="padding-bottom:8px"><h1 class="hero-title">Messages</h1></div>${window.AX.Notes ? window.AX.Notes.strip() : ''}<div class="rows ml">`;
   h += !Chat.ready ? '<div class="row"><div class="row-art sk" style="border-radius:50%"></div><div class="meta"><div class="sk" style="height:14px;width:60%"></div></div></div>'.repeat(4)
     : Chat.list.length ? Chat.list.map(c => `<div class="row ml-row${c.unread ? ' unread' : ''}" data-act="open-chat" data-c="${c.id}"><div class="ml-av">${convAvatar(c)}</div><div class="meta"><div class="t">${c.secret ? `<span class="ml-lock">${ic('lock', 'sm')}</span>` : ''}${esc(Chat.title(c))}</div><div class="s"><span>${esc(previewText(c))}</span></div></div><div class="ml-end"><span class="ml-t">${c.preview ? ago(c.preview.ts) : ''}</span>${c.unread ? `<span class="ml-badge">${c.unread > 99 ? '99+' : c.unread}</span>` : ''}</div></div>`).join('')
-    : emptyHtml('chat', 'No messages yet', 'Messages here are end-to-end encrypted. Start a chat with a friend, or make a group.', '<button class="btn light" data-act="new-chat">New message</button>');
+    : emptyHtml('chat', 'No messages yet', 'Messages here are end-to-end encrypted. Chat with a friend, make a group, or keep notes to yourself.', '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn light" data-act="new-chat">New message</button><button class="btn ghost" data-act="self-chat">Note to Self</button></div>');
   pg.el.innerHTML = h + '</div>';
 };
 const dayLabel = ms => { const d = new Date(ms), t = new Date(), y = new Date(); y.setDate(t.getDate() - 1); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); };
@@ -1625,7 +1630,7 @@ function msgHtml(c, th, m, grouped) {
 function msgsHtml(c, th) {
   if (!th.loaded) return '<div class="mt-loading"><span class="spin-sm"></span></div>';
   let h = th.more ? '<div class="mt-older"><button class="btn ghost sm" data-act="chat-older">Load earlier messages</button></div>'
-    : `<div class="mt-start">${convAvatar(c)}<h2>${esc(Chat.title(c))}</h2><p>${ic('lock', 'sm')} End-to-end encrypted. Only ${c.kind === 'dm' ? 'the two of you' : 'people in this group'} can read these messages.</p></div>`;
+    : `<div class="mt-start">${convAvatar(c)}<h2>${esc(Chat.title(c))}</h2><p>${ic('lock', 'sm')} ${c.kind === 'self' ? 'End-to-end encrypted. Only your devices can read these notes.' : `End-to-end encrypted. Only ${c.kind === 'dm' ? 'the two of you' : 'people in this group'} can read these messages.`}</p></div>`;
   let prevFrom = '', prevTs = 0, prevDay = '', lost = 0;
   const flush = () => { if (lost) { h += `<div class="mt-note">${ic('lock', 'sm')} ${count(lost, 'earlier message')} can't be read on this device</div>`; lost = 0; } };
   for (const m of th.msgs) {
@@ -1650,9 +1655,9 @@ VIEWS.thread = pg => {
   if (E2EE.state !== 'ready' || !chatOn()) { pg.el.innerHTML = topbar('Messages') + e2eeGate(E2EE.state); return; }
   if (!c) { pg.el.innerHTML = topbar('Messages') + (Chat.ready ? `<div style="padding-top:calc(var(--sat) + 70px)">${emptyHtml('chat', "This conversation isn't available", '')}</div>` : '<div class="mt-loading" style="padding-top:120px"><span class="spin-sm"></span></div>'); if (!Chat.ready) Chat.refresh(); return; }
   pg.el.classList.add('chat');
-  const who = c.kind === 'dm' ? `data-act="open-user" data-u="${esc(Chat.peer(c))}"` : 'data-act="group-info"';
+  const who = c.kind === 'self' ? '' : c.kind === 'dm' ? `data-act="open-user" data-u="${esc(Chat.peer(c))}"` : 'data-act="group-info"';
   pg.el.innerHTML = `<div class="topbar chat-top"><button class="tb-btn" data-act="back" aria-label="Back">${ic('back')}</button><div class="ct-who" ${who}><span class="ct-av">${convAvatar(c)}</span><div class="ct-t"><b class="ell" data-ct="title"></b><span class="ell" data-ct="sub"></span></div></div>`
-    + `${c.kind === 'dm' ? `<button class="tb-btn" data-act="safety" data-u="${esc(Chat.peer(c))}" aria-label="Verify security code">${ic('shield')}</button>` : `<button class="tb-btn" data-act="group-info" aria-label="Group info">${ic('group')}</button>`}<button class="tb-btn" data-act="chat-more" aria-label="More">${ic('more-v')}</button></div>`
+    + `${c.kind === 'self' ? '' : c.kind === 'dm' ? `<button class="tb-btn" data-act="safety" data-u="${esc(Chat.peer(c))}" aria-label="Verify security code">${ic('shield')}</button>` : `<button class="tb-btn" data-act="group-info" aria-label="Group info">${ic('group')}</button>`}<button class="tb-btn" data-act="chat-more" aria-label="More">${ic('more-v')}</button></div>`
     + `<div class="mt-banner"></div><div class="mt-body"></div><form class="composer"><button type="button" class="tb-btn" data-act="chat-attach" aria-label="Share what's playing">${ic('note')}</button>${window.AX.ChatMedia ? window.AX.ChatMedia.buttons('tb-btn') : ''}<textarea rows="1" maxlength="4000" placeholder="Message" enterkeyhint="send"></textarea><button class="send" type="submit" aria-label="Send">${ic('send')}</button></form>`;
   const body = pg.el.querySelector('.mt-body'), input = pg.el.querySelector('textarea'), form = pg.el.querySelector('.composer');
   if (window.AX.ChatMedia) window.AX.ChatMedia.mount(form, cid, pg.el);
@@ -1688,8 +1693,8 @@ async function updateThread(pg) {
   Chat.open = cid;
   const th = Chat.thread(cid);
   pg.el.querySelector('[data-ct="title"]').textContent = Chat.title(c);
-  pg.el.querySelector('[data-ct="sub"]').textContent = c.kind === 'dm' ? '@' + Chat.peer(c) : count(c.st.members.length, 'member');
-  pg.el.querySelector('textarea').placeholder = `Message ${c.kind === 'dm' ? firstName(Chat.title(c)) : Chat.title(c)}`;
+  pg.el.querySelector('[data-ct="sub"]').textContent = c.kind === 'self' ? 'Private • encrypted' : c.kind === 'dm' ? '@' + Chat.peer(c) : count(c.st.members.length, 'member');
+  pg.el.querySelector('textarea').placeholder = c.kind === 'self' ? 'Write a note to yourself…' : `Message ${c.kind === 'dm' ? firstName(Chat.title(c)) : Chat.title(c)}`;
   body.innerHTML = msgsHtml(c, th);
   if (window.AX.ChatMedia) window.AX.ChatMedia.hydrate(body);
   if (pg.stick) body.scrollTop = body.scrollHeight;
@@ -1718,6 +1723,15 @@ function msgSheet(cid, mid) {
   return sh;
 }
 function chatSheet(c) {
+  if (c.kind === 'self') {
+    openSheet(sheetHead(convAvatar(c), Chat.title(c), 'Private • encrypted') + '<div class="sheet-body">'
+      + (window.AX.ChatMedia ? si('ttl', 'timer', c.ttl ? `Disappearing messages: ${window.AX.ChatMedia.ttlName(c.ttl)}` : 'Disappearing messages') : '')
+      + si('clear', 'trash', 'Clear chat') + '</div>', {
+      ttl: (b, close) => close().then(() => window.AX.ChatMedia.ttlDialog(c.id)),
+      clear: async (b, close) => { await close(); if (await confirmDlg({ title: 'Clear Note to Self?', text: 'Your notes disappear from all your devices.', ok: 'Clear' })) { await Chat.hide(c.id); goBack(); } },
+    });
+    return;
+  }
   const dm = c.kind === 'dm', peer = Chat.peer(c), admin = !dm && c.st.admin === U.username;
   openSheet(sheetHead(convAvatar(c), Chat.title(c), dm ? '@' + peer : count(c.st.members.length, 'member')) + '<div class="sheet-body">'
     + (dm ? si('profile', 'person', 'View profile') : si('info', 'group', 'Group info') + si('rename', 'edit', 'Rename group') + si('add', 'person-add', 'Add people'))
@@ -1738,13 +1752,15 @@ function chatSheet(c) {
     leave: async (b, close) => { await close(); if (await confirmDlg({ title: 'Leave this group?', text: admin ? "You're the admin; whoever joined next becomes admin." : "You won't get its messages anymore.", ok: 'Leave', danger: true })) { await Chat.leave(c.id).catch(e => toast(e.message)); goBack(); } },
   });
 }
-function friendPickerSheet({ title, ok, exclude = [], withName = false }) {
+function friendPickerSheet({ title, ok, exclude = [], withName = false, allowSelf = false }) {
   const friends = Social.friends().filter(f => !exclude.includes(f.username));
-  if (!friends.length) { toast(exclude.length ? 'All your friends are already here' : 'Add friends first'); if (!exclude.length) openPage('friends', { tab: 'find' }); return Promise.resolve(null); }
+  if (!friends.length && !allowSelf) { toast(exclude.length ? 'All your friends are already here' : 'Add friends first'); if (!exclude.length) openPage('friends', { tab: 'find' }); return Promise.resolve(null); }
+  const selfRow = allowSelf ? `<div class="pick" data-sa="self">${selfAvatar('pr-av')}<div class="meta"><div class="t">Note to Self</div><div class="s"><span>Encrypted messages &amp; files just for you</span></div></div></div>` : '';
   return new Promise(resolve => {
     let result = null;
-    const sh = openSheet(`<div class="sheet-title">${esc(title)}</div><div class="filter-in" style="margin:0 16px 8px">${ic('search')}<input type="search" placeholder="Search friends" autocomplete="off"></div><div class="sheet-body">${friends.map(f => `<div class="pick" data-sa="pick" data-u="${esc(f.username)}" data-n="${esc(norm(f.display_name + ' ' + f.username))}">${personAvatar(f, 'pr-av')}<div class="meta"><div class="t">${esc(f.display_name)}</div><div class="s"><span>@${esc(f.username)}</span></div></div><span class="tick">${ic('check')}</span></div>`).join('')}</div>`
-      + `<div class="sheet-foot" style="flex-direction:column;gap:10px">${withName ? '<input class="input" id="gp-name" maxlength="100" placeholder="Group name (optional)" hidden>' : ''}<button class="btn primary block" data-sa="ok" disabled>${esc(ok)}</button></div>`, {
+    const sh = openSheet(`<div class="sheet-title">${esc(title)}</div>${friends.length ? `<div class="filter-in" style="margin:0 16px 8px">${ic('search')}<input type="search" placeholder="Search friends" autocomplete="off"></div>` : ''}<div class="sheet-body">${selfRow}${friends.map(f => `<div class="pick" data-sa="pick" data-u="${esc(f.username)}" data-n="${esc(norm(f.display_name + ' ' + f.username))}">${personAvatar(f, 'pr-av')}<div class="meta"><div class="t">${esc(f.display_name)}</div><div class="s"><span>@${esc(f.username)}</span></div></div><span class="tick">${ic('check')}</span></div>`).join('')}${!friends.length ? '<p class="list-foot" style="padding:12px 16px">Add friends to start a direct chat or group.</p>' : ''}</div>`
+      + (friends.length ? `<div class="sheet-foot" style="flex-direction:column;gap:10px">${withName ? '<input class="input" id="gp-name" maxlength="100" placeholder="Group name (optional)" hidden>' : ''}<button class="btn primary block" data-sa="ok" disabled>${esc(ok)}</button></div>` : ''), {
+      self: (b, close) => { result = { self: true }; close(); },
       pick: b => {
         b.classList.toggle('on'); haptic(5);
         const n = sh.el.querySelectorAll('.pick.on').length;
@@ -1755,13 +1771,14 @@ function friendPickerSheet({ title, ok, exclude = [], withName = false }) {
       onClose: () => resolve(result),
     }, { tall: true });
     const q = sh.el.querySelector('input[type=search]');
-    q.addEventListener('input', () => { const n = norm(q.value); sh.el.querySelectorAll('.pick').forEach(p => { p.hidden = !!n && !p.dataset.n.includes(n); }); });
+    if (q) q.addEventListener('input', () => { const n = norm(q.value); sh.el.querySelectorAll('.pick[data-n]').forEach(p => { p.hidden = !!n && !p.dataset.n.includes(n); }); });
   });
 }
 async function newChat() {
   if (E2EE.state !== 'ready') { openPage('messages'); return; }
-  const r = await friendPickerSheet({ title: 'New message', ok: 'Chat', withName: true });
+  const r = await friendPickerSheet({ title: 'New message', ok: 'Chat', withName: true, allowSelf: true });
   if (!r) return;
+  if (r.self) { await openSelfChat(); return; }
   try {
     if (r.users.length === 1) { await openDM(r.users[0]); return; }
     const c = await Chat.group(r.users, r.name.trim());
@@ -1772,10 +1789,11 @@ async function sendTo(att) {
   if (!chatOn()) return;
   if (E2EE.state !== 'ready') { toast('Turn on private messages first'); afterLayers(() => openPage('messages')); return; }
   const convs = Chat.list.slice(0, 8);
+  const hasSelf = convs.some(c => c.kind === 'self');
   const friends = Social.friends().filter(f => !convs.some(c => c.kind === 'dm' && Chat.peer(c) === f.username));
   const row = (key, avatar, name, sub) => `<div class="pick" data-sa="pick" data-k="${esc(key)}">${avatar}<div class="meta"><div class="t">${esc(name)}</div><div class="s"><span>${esc(sub)}</span></div></div><span class="tick">${ic('check')}</span></div>`;
   const a = attachment(att);
-  const sh = openSheet(`<div class="sheet-title">Send to…</div><div class="sheet-body">${a ? `<div style="padding:0 16px 8px">${attCard(a)}</div>` : ''}${convs.map(c => row('c:' + c.id, `<span class="pr-av">${convAvatar(c)}</span>`, Chat.title(c), c.kind === 'dm' ? 'Chat' : 'Group')).join('')}${friends.map(f => row('u:' + f.username, personAvatar(f, 'pr-av'), f.display_name, '@' + f.username)).join('')}</div>`
+  const sh = openSheet(`<div class="sheet-title">Send to…</div><div class="sheet-body">${a ? `<div style="padding:0 16px 8px">${attCard(a)}</div>` : ''}${hasSelf ? '' : row('self', selfAvatar('pr-av'), 'Note to Self', 'Private encrypted notes')}${convs.map(c => row('c:' + c.id, `<span class="pr-av">${convAvatar(c)}</span>`, Chat.title(c), c.kind === 'self' ? 'Private notes' : c.kind === 'dm' ? 'Chat' : 'Group')).join('')}${friends.map(f => row('u:' + f.username, personAvatar(f, 'pr-av'), f.display_name, '@' + f.username)).join('')}</div>`
     + `<div class="sheet-foot" style="flex-direction:column;gap:10px"><input class="input" id="st-msg" maxlength="1000" placeholder="Add a message (optional)"><button class="btn primary block" data-sa="send" disabled>Send</button></div>`, {
     pick: b => { b.classList.toggle('on'); sh.el.querySelector('[data-sa="send"]').disabled = !sh.el.querySelector('.pick.on'); haptic(5); },
     send: async (b, close) => {
@@ -1783,7 +1801,7 @@ async function sendTo(att) {
       close();
       let sent = 0;
       for (const k of keys) {
-        try { const cid = k.startsWith('c:') ? k.slice(2) : (await Chat.dm(k.slice(2))).id; await Chat.send(cid, text, { a: att }); sent++; } catch (e) { toast(e.message); }
+        try { const cid = k === 'self' ? (await Chat.self()).id : k.startsWith('c:') ? k.slice(2) : (await Chat.dm(k.slice(2))).id; await Chat.send(cid, text, { a: att }); sent++; } catch (e) { toast(e.message); }
       }
       if (sent) toast(sent === 1 ? 'Sent' : `Sent to ${sent} chats`);
     },
@@ -2966,6 +2984,7 @@ const ACT = {
   'set-discoverable': () => Social.setting('discoverable', !(Social.me.settings || {}).discoverable).then(() => markDirty(['settings'], true)).catch(e => toast(e.message)),
   'open-chat': b => openPage('thread', { c: b.dataset.c }),
   'new-chat': () => newChat(),
+  'self-chat': () => openSelfChat(),
   'chat-older': () => Chat.older(curPage().params.c),
   'chat-more': () => { const c = Chat.byId.get(curPage().params.c); if (c) chatSheet(c); },
   'chat-attach': () => { const t = curTrack(); if (!t) { toast('Play something first, then share it here'); return; } Chat.send(curPage().params.c, '', { a: attachTrack(t) }).catch(e => toast(e.message)); },

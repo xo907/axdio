@@ -786,6 +786,32 @@ class TestMessages(Social):
         self.c.post("/api/social/friends/block", json={"username": "bea"}, headers=hb)
         self.assertEqual(self.c.post(f"/api/chat/{cid}/messages", json=dict(msg, id="n" * 20), headers=ha).status_code, 403)
 
+    def test_self_messages(self):
+        h = self.user("solo")
+        other = self.user("nosey")
+        self.assertEqual(self.c.post("/api/chat/keys", json=fake_keys("S"), headers=h).status_code, 200)
+        conv = self.c.post("/api/chat/self", json={}, headers=h).get_json()
+        self.assertEqual((conv["kind"], conv["members"]), ("self", ["solo"]))
+        self.assertEqual(self.c.post("/api/chat/dm", json={"username": "solo"}, headers=h).get_json()["id"], conv["id"])
+        cid = conv["id"]
+        key = {"v": 1, "conv": cid, "by": "solo", "ts": 1, "ev": 0, "members": ["solo"], "sig": b64(86),
+               "wraps": {"solo": dict(sealed(), e=b64(87))}, "fps": {"solo": "a" * 64}}
+        self.assertEqual(self.c.post(f"/api/chat/{cid}/keys", json={"key": key}, headers=h).status_code, 200)
+        msg = dict(sealed(), id="s" * 20, v=1, sig=b64(86))
+        sent = self.c.post(f"/api/chat/{cid}/messages", json=msg, headers=h).get_json()["message"]
+        self.assertEqual(sent["sender"], "solo")
+        self.assertEqual(self.c.get("/api/social/pulse", headers=h).get_json()["unread"], 0)
+        self.assertEqual(self.c.post(f"/api/chat/{cid}/files", json={"kind": "file", "size": 64}, headers=h).status_code, 200)
+        # Strictly private: another listener cannot view, message or attach files to it.
+        self.assertEqual(self.c.get(f"/api/chat/{cid}", headers=other).status_code, 404)
+        self.assertEqual(self.c.get(f"/api/chat/{cid}/messages", headers=other).status_code, 404)
+        self.assertEqual(self.c.post(f"/api/chat/{cid}/messages", json=dict(msg, id="t" * 20), headers=other).status_code, 404)
+        self.assertEqual(self.c.post(f"/api/chat/{cid}/files", json={"kind": "file", "size": 64}, headers=other).status_code, 404)
+        # Clearing hides it from the list until reopened or messaged again.
+        self.assertEqual(self.c.post(f"/api/chat/{cid}/hide", json={}, headers=h).status_code, 200)
+        self.assertEqual(self.c.get("/api/chat/conversations", headers=h).get_json()["conversations"], [])
+        self.assertEqual(self.c.post("/api/chat/self", json={}, headers=h).get_json()["id"], cid)
+
     def test_groups_and_account_removal(self):
         ha, hb = self.friends("eve", "fay")
         _, hc = self.friends("eve", "gus")

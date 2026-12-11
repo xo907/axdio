@@ -2706,10 +2706,15 @@ async function friendAct(a, u) {
 async function openDM(u) {
   try { const c = await Chat.dm(u); go('messages', { c: c.id }); } catch (e) { toast(e.message); }
 }
+async function openSelfChat() {
+  if (E2EE.state !== 'ready') { go('messages'); return; }
+  try { const c = await Chat.self(); go('messages', { c: c.id }); } catch (e) { toast(e.message); }
+}
 
 /* --- Private messages --- */
+const selfAvatar = (cls = '') => `<span class="avatar self-av ${cls}">${ic('bookmark')}</span>`;
 const groupAvatar = c => { const o = Chat.others(c).slice(0, 2); return `<span class="gav">${o.map(m => personAvatar(Chat.card(c, m))).join('') || personAvatar({ display_name: '?' })}</span>`; };
-const convAvatar = (c, cls = '') => c.kind === 'dm' ? personAvatar(Chat.card(c, Chat.peer(c)), cls) : `<span class="${cls}">${groupAvatar(c)}</span>`;
+const convAvatar = (c, cls = '') => c.kind === 'self' ? selfAvatar(cls) : c.kind === 'dm' ? personAvatar(Chat.card(c, Chat.peer(c)), cls) : `<span class="${cls}">${groupAvatar(c)}</span>`;
 function e2eeGate(st) {
   const site = esc(SITE.site_title || 'Axdio');
   if (st === 'unsupported') return `<div class="gate">${ic('lock')}<h1>Private messages need HTTPS</h1><p>Encryption only works on a secure connection. Open ${site} at its https:// address, or ask the server admin to set up HTTPS.</p></div>`;
@@ -2727,7 +2732,7 @@ VIEWS.messages = (el, p) => {
   view.classList.add('fixed');
   V.cleanup.push(() => { view.classList.remove('fixed'); Chat.open = ''; THREAD.cid = ''; });
   if (E2EE.state !== 'ready') { el.innerHTML = e2eeGate(E2EE.state); if (E2EE.state === 'off') E2EE.init(); return; }
-  el.innerHTML = `<div class="msg-view"><aside class="msg-list"><div class="ml-h"><h1>Messages</h1><button class="icon-btn" data-act="new-chat" data-tip="New message" aria-label="New message">${ic('edit', 'md')}</button></div><div class="ml-body" id="ml-body"></div></aside><section class="msg-thread" id="msg-thread"></section></div>`;
+  el.innerHTML = `<div class="msg-view"><aside class="msg-list"><div class="ml-h"><h1>Messages</h1><div class="ml-acts"><button class="icon-btn" data-act="self-chat" data-tip="Note to Self" aria-label="Note to Self">${ic('bookmark', 'md')}</button><button class="icon-btn" data-act="new-chat" data-tip="New message" aria-label="New message">${ic('edit', 'md')}</button></div></div><div class="ml-body" id="ml-body"></div></aside><section class="msg-thread" id="msg-thread"></section></div>`;
   if (!Chat.ready) Chat.refresh();
   drawChatList();
   THREAD.cid = null;
@@ -2739,7 +2744,7 @@ function drawChatList() {
   const cur = V.route.params.c;
   if (!Chat.ready) { box.innerHTML = '<div class="ml-row"><div class="sk" style="width:48px;height:48px;border-radius:50%"></div><div class="flex1"><div class="sk" style="height:14px;width:60%"></div></div></div>'.repeat(4); return; }
   box.innerHTML = (window.AX.Notes ? window.AX.Notes.strip() : '') + (Chat.list.length ? Chat.list.map(c => `<div class="ml-row${c.id === cur ? ' on' : ''}${c.unread ? ' unread' : ''}" data-act="open-chat" data-c="${c.id}">${convAvatar(c, 'ml-av')}<div class="flex1"><div class="ml-top">${c.secret ? `<span class="ml-lock">${ic('lock', 'sm')}</span>` : ''}<b class="ell">${esc(Chat.title(c))}</b><span class="ml-t">${c.preview ? ago(c.preview.ts) : ''}</span></div><div class="ml-sub"><span class="ell">${esc(previewText(c))}</span>${c.unread ? `<span class="ml-badge">${c.unread > 99 ? '99+' : c.unread}</span>` : ''}</div></div></div>`).join('')
-    : `<div class="fa-empty">${ic('chat')}<b>No messages yet</b><p>Start a conversation with a friend, or make a group.</p><button class="btn light sm" data-act="new-chat">New message</button></div>`);
+    : `<div class="fa-empty">${ic('chat')}<b>No messages yet</b><p>Chat with a friend, make a group, or keep encrypted notes to yourself.</p><div class="btns"><button class="btn light sm" data-act="new-chat">New message</button><button class="btn ghost sm" data-act="self-chat">Note to Self</button></div></div>`);
 }
 const THREAD = { cid: null, stick: true };
 const dayLabel = ms => { const d = new Date(ms), t = new Date(); const y = new Date(); y.setDate(t.getDate() - 1); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric' }); };
@@ -2771,7 +2776,7 @@ function msgHtml(c, th, m, grouped) {
 }
 function msgsHtml(c, th) {
   if (!th.loaded) return '<div class="mt-loading"><span class="spin-sm"></span></div>';
-  let h = th.more ? `<div class="mt-older"><button class="btn ghost sm" data-act="chat-older">Load earlier messages</button></div>` : `<div class="mt-start">${convAvatar(c, 'mt-start-av')}<h2>${esc(Chat.title(c))}</h2><p>${ic('lock', 'sm')} Messages here are end-to-end encrypted. Only ${c.kind === 'dm' ? 'the two of you' : 'the people in this group'} can read them.</p></div>`;
+  let h = th.more ? `<div class="mt-older"><button class="btn ghost sm" data-act="chat-older">Load earlier messages</button></div>` : `<div class="mt-start">${convAvatar(c, 'mt-start-av')}<h2>${esc(Chat.title(c))}</h2><p>${ic('lock', 'sm')} ${c.kind === 'self' ? 'End-to-end encrypted. Only your devices can read these notes.' : `Messages here are end-to-end encrypted. Only ${c.kind === 'dm' ? 'the two of you' : 'the people in this group'} can read them.`}</p></div>`;
   let prevFrom = '', prevTs = 0, prevDay = '', lostRun = 0;
   const flush = () => { if (lostRun) { h += `<div class="mt-note">${ic('lock', 'sm')} ${count(lostRun, 'earlier message')} can't be read on this device</div>`; lostRun = 0; } };
   for (const m of th.msgs) {
@@ -2806,7 +2811,7 @@ async function updateThread() {
   Chat.open = cid;
   if (!cid) {
     THREAD.cid = '';
-    box.innerHTML = `<div class="mt-empty">${ic('lock')}<h2>Your messages</h2><p>End-to-end encrypted chats with your friends. Only the people in a conversation can read it — not the server, and not its admins.</p><button class="btn light" data-act="new-chat">New message</button></div>`;
+    box.innerHTML = `<div class="mt-empty">${ic('lock')}<h2>Your messages</h2><p>End-to-end encrypted chats with friends, or private notes to yourself. Only the people in a conversation can read it — not the server, and not its admins.</p><div class="btns"><button class="btn light" data-act="new-chat">New message</button><button class="btn ghost" data-act="self-chat">${ic('bookmark', 'sm')} Note to Self</button></div></div>`;
     return;
   }
   const c = Chat.byId.get(cid);
@@ -2814,9 +2819,11 @@ async function updateThread() {
   const th = Chat.thread(cid);
   if (THREAD.cid !== cid) {
     THREAD.cid = cid; THREAD.stick = true;
-    const head = c.kind === 'dm'
-      ? `<div class="mt-who" data-act="open-user" data-u="${esc(Chat.peer(c))}">${convAvatar(c, 'mt-hav')}<div><b id="mt-title"></b><span>@${esc(Chat.peer(c))}</span></div></div><span class="flex1"></span>${E2EE.state === 'ready' ? `<button class="icon-btn" data-act="safety" data-u="${esc(Chat.peer(c))}" data-tip="Verify security code">${ic('shield', 'md')}</button>` : ''}`
-      : `<div class="mt-who" data-act="group-info">${convAvatar(c, 'mt-hav')}<div><b id="mt-title"></b><span id="mt-sub"></span></div></div><span class="flex1"></span><button class="icon-btn" data-act="group-info" data-tip="Group info">${ic('group', 'md')}</button>`;
+    const head = c.kind === 'self'
+      ? `<div class="mt-who static">${convAvatar(c, 'mt-hav')}<div><b id="mt-title"></b><span>Private • encrypted on your devices</span></div></div><span class="flex1"></span>`
+      : c.kind === 'dm'
+        ? `<div class="mt-who" data-act="open-user" data-u="${esc(Chat.peer(c))}">${convAvatar(c, 'mt-hav')}<div><b id="mt-title"></b><span>@${esc(Chat.peer(c))}</span></div></div><span class="flex1"></span>${E2EE.state === 'ready' ? `<button class="icon-btn" data-act="safety" data-u="${esc(Chat.peer(c))}" data-tip="Verify security code">${ic('shield', 'md')}</button>` : ''}`
+        : `<div class="mt-who" data-act="group-info">${convAvatar(c, 'mt-hav')}<div><b id="mt-title"></b><span id="mt-sub"></span></div></div><span class="flex1"></span><button class="icon-btn" data-act="group-info" data-tip="Group info">${ic('group', 'md')}</button>`;
     box.innerHTML = `<div class="mt-h">${head}<button class="icon-btn" data-act="chat-more" data-tip="More">${ic('more-h', 'md')}</button></div><div class="mt-banner" id="mt-banner"></div><div class="mt-body" id="mt-body"></div>`
       + `<form class="composer" id="composer"><button type="button" class="icon-btn" data-act="chat-attach" data-tip="Share what's playing" aria-label="Share what's playing">${ic('note')}</button>${window.AX.ChatMedia ? window.AX.ChatMedia.buttons('icon-btn') : ''}<textarea id="mt-input" rows="1" maxlength="4000" placeholder="Message"></textarea><button class="send" type="submit" aria-label="Send">${ic('send')}</button></form>`;
     const body = byId('mt-body'), input = byId('mt-input'), form = byId('composer');
@@ -2844,7 +2851,7 @@ async function updateThread() {
   }
   byId('mt-title').textContent = Chat.title(c);
   const sub = byId('mt-sub'); if (sub) sub.textContent = count(c.st.members.length, 'member');
-  byId('mt-input').placeholder = `Message ${c.kind === 'dm' ? firstName(Chat.title(c)) : Chat.title(c)}`;
+  byId('mt-input').placeholder = c.kind === 'self' ? 'Write a note to yourself…' : `Message ${c.kind === 'dm' ? firstName(Chat.title(c)) : Chat.title(c)}`;
   const body = byId('mt-body');
   body.innerHTML = msgsHtml(c, th);
   if (window.AX.ChatMedia) window.AX.ChatMedia.hydrate(body);
@@ -2863,6 +2870,12 @@ function chatExtras(c) {
     feat('party') && window.AX.Party ? { label: 'Start a listening party here', icon: 'party', act: () => CM.partyInvite(c.id) } : null] : []);
 }
 function chatMenu(c) {
+  if (c.kind === 'self') {
+    const CM = window.AX.ChatMedia;
+    return [CM ? { label: c.ttl ? `Disappearing messages: ${CM.ttlName(c.ttl)}` : 'Disappearing messages', icon: 'timer', act: () => CM.ttlDialog(c.id) } : null,
+      { sep: true },
+      { label: 'Clear chat', icon: 'trash', act: async () => { if (await confirmDlg({ title: 'Clear Note to Self?', text: 'Your notes disappear from all your devices.', ok: 'Clear' })) { await Chat.hide(c.id); go('messages'); } } }];
+  }
   if (c.kind === 'dm') {
     const peer = Chat.peer(c);
     return [{ label: 'View profile', icon: 'person', act: () => go('user', { u: peer }) }, E2EE.state === 'ready' ? { label: 'Verify security code', icon: 'shield', act: () => safetyDialog(peer) } : null, ...chatExtras(c), { sep: true },
@@ -2874,16 +2887,21 @@ function chatMenu(c) {
     { label: 'Clear chat', icon: 'trash', act: async () => { if (await confirmDlg({ title: 'Clear this chat?', text: 'The messages disappear from your devices. Everyone else keeps theirs.', ok: 'Clear' })) { await Chat.hide(c.id); go('messages'); } } },
     { label: 'Leave group', icon: 'logout', danger: true, act: async () => { if (await confirmDlg({ title: 'Leave this group?', text: admin ? "You're the admin; the next person who joined becomes admin." : "You won't get its messages anymore.", ok: 'Leave', danger: true })) { await Chat.leave(c.id); go('messages'); } } }];
 }
-function friendPicker({ title, ok, exclude = [], multi = true, withName = false }) {
+function friendPicker({ title, ok, exclude = [], multi = true, withName = false, allowSelf = false }) {
   const friends = Social.friends().filter(f => !exclude.includes(f.username));
-  if (!friends.length) { toast(exclude.length ? 'All your friends are already here' : 'Add friends first'); if (!exclude.length) go('friends', { tab: 'find' }); return Promise.resolve(null); }
-  return modal({ title, ok,
-    body: `<label class="filter-box" style="width:100%;height:40px;margin-bottom:12px">${ic('search')}<input id="fp-q" placeholder="Search friends" autocomplete="off" style="width:100%"></label><div class="pick-list">${friends.map(f => `<label class="pick" data-n="${esc(norm(f.display_name + ' ' + f.username))}"><input type="${multi ? 'checkbox' : 'radio'}" name="pick" value="${esc(f.username)}">${personAvatar(f, 'pr-av')}<span class="flex1"><b>${esc(f.display_name)}</b><small>@${esc(f.username)}</small></span><span class="pick-box">${ic('check', 'sm')}</span></label>`).join('')}</div>${withName ? '<div id="fp-name-wrap" hidden><label class="lbl" for="fp-name">Group name (optional)</label><input class="field" id="fp-name" maxlength="100" placeholder="Name this group"></div>' : ''}<div class="form-err" id="fp-err"></div>`,
-    init: w => {
+  if (!friends.length && !allowSelf) { toast(exclude.length ? 'All your friends are already here' : 'Add friends first'); if (!exclude.length) go('friends', { tab: 'find' }); return Promise.resolve(null); }
+  const selfBtn = allowSelf ? `<button type="button" class="pick pick-self" data-pick-self>${selfAvatar('pr-av')}<span class="flex1"><b>Note to Self</b><small>Encrypted messages &amp; files just for you</small></span></button>` : '';
+  return modal({ title, ok: friends.length ? ok : null,
+    body: `${selfBtn}${friends.length ? `<label class="filter-box" style="width:100%;height:40px;margin-bottom:12px">${ic('search')}<input id="fp-q" placeholder="Search friends" autocomplete="off" style="width:100%"></label><div class="pick-list">${friends.map(f => `<label class="pick" data-n="${esc(norm(f.display_name + ' ' + f.username))}"><input type="${multi ? 'checkbox' : 'radio'}" name="pick" value="${esc(f.username)}">${personAvatar(f, 'pr-av')}<span class="flex1"><b>${esc(f.display_name)}</b><small>@${esc(f.username)}</small></span><span class="pick-box">${ic('check', 'sm')}</span></label>`).join('')}</div>${withName ? '<div id="fp-name-wrap" hidden><label class="lbl" for="fp-name">Group name (optional)</label><input class="field" id="fp-name" maxlength="100" placeholder="Name this group"></div>' : ''}<div class="form-err" id="fp-err"></div>` : '<p class="muted" style="font-size:13px;margin-top:4px">Add friends to start a direct chat or group.</p>'}`,
+    init: (w, done) => {
+      const sb = w.querySelector('[data-pick-self]');
+      if (sb) sb.addEventListener('click', () => done({ self: true }));
       const q = w.querySelector('#fp-q');
-      q.addEventListener('input', () => { const n = norm(q.value); w.querySelectorAll('.pick').forEach(p => { p.hidden = !!n && !p.dataset.n.includes(n); }); });
-      w.addEventListener('change', () => { const wrap = w.querySelector('#fp-name-wrap'); if (wrap) wrap.hidden = w.querySelectorAll('.pick input:checked').length < 2; });
-      q.focus();
+      if (q) {
+        q.addEventListener('input', () => { const n = norm(q.value); w.querySelectorAll('.pick[data-n]').forEach(p => { p.hidden = !!n && !p.dataset.n.includes(n); }); });
+        w.addEventListener('change', () => { const wrap = w.querySelector('#fp-name-wrap'); if (wrap) wrap.hidden = w.querySelectorAll('.pick input:checked').length < 2; });
+        q.focus();
+      }
     },
     value: w => {
       const picked = [...w.querySelectorAll('.pick input:checked')].map(i => i.value);
@@ -2893,8 +2911,9 @@ function friendPicker({ title, ok, exclude = [], multi = true, withName = false 
 }
 async function newChatDialog() {
   if (E2EE.state !== 'ready') { go('messages'); return; }
-  const r = await friendPicker({ title: 'New message', ok: 'Chat', withName: true });
+  const r = await friendPicker({ title: 'New message', ok: 'Chat', withName: true, allowSelf: true });
   if (!r) return;
+  if (r.self) { await openSelfChat(); return; }
   try {
     if (r.users.length === 1) { await openDM(r.users[0]); return; }
     const c = await Chat.group(r.users, r.name.trim());
@@ -2905,11 +2924,12 @@ async function sendToDialog(att) {
   if (!chatOn()) return;
   if (E2EE.state !== 'ready') { toast('Turn on private messages first'); go('messages'); return; }
   const convs = Chat.list.slice(0, 8);
+  const hasSelf = convs.some(c => c.kind === 'self');
   const friends = Social.friends().filter(f => !convs.some(c => c.kind === 'dm' && Chat.peer(c) === f.username));
   const row = (key, avatar, name, sub) => `<label class="pick"><input type="checkbox" value="${esc(key)}">${avatar}<span class="flex1"><b>${esc(name)}</b><small>${esc(sub)}</small></span><span class="pick-box">${ic('check', 'sm')}</span></label>`;
   const a = attachment(att);
   const picked = await modal({ title: 'Send to…', ok: 'Send',
-    body: `${a ? attCard(a) : ''}<div class="pick-list" style="margin-top:12px">${convs.map(c => row('c:' + c.id, convAvatar(c, 'pr-av'), Chat.title(c), c.kind === 'dm' ? 'Chat' : 'Group')).join('')}${friends.map(f => row('u:' + f.username, personAvatar(f, 'pr-av'), f.display_name, '@' + f.username)).join('')}</div><label class="lbl" for="st-msg">Add a message (optional)</label><input class="field" id="st-msg" maxlength="1000" placeholder="Say something about it"><div class="form-err" id="st-err"></div>`,
+    body: `${a ? attCard(a) : ''}<div class="pick-list" style="margin-top:12px">${hasSelf ? '' : row('self', selfAvatar('pr-av'), 'Note to Self', 'Private encrypted notes')}${convs.map(c => row('c:' + c.id, convAvatar(c, 'pr-av'), Chat.title(c), c.kind === 'self' ? 'Private notes' : c.kind === 'dm' ? 'Chat' : 'Group')).join('')}${friends.map(f => row('u:' + f.username, personAvatar(f, 'pr-av'), f.display_name, '@' + f.username)).join('')}</div><label class="lbl" for="st-msg">Add a message (optional)</label><input class="field" id="st-msg" maxlength="1000" placeholder="Say something about it"><div class="form-err" id="st-err"></div>`,
     value: w => {
       const keys = [...w.querySelectorAll('.pick input:checked')].map(i => i.value);
       if (!keys.length) { w.querySelector('#st-err').textContent = 'Choose who to send it to.'; return undefined; }
@@ -2919,7 +2939,7 @@ async function sendToDialog(att) {
   let sent = 0;
   for (const k of picked.keys) {
     try {
-      const cid = k.startsWith('c:') ? k.slice(2) : (await Chat.dm(k.slice(2))).id;
+      const cid = k === 'self' ? (await Chat.self()).id : k.startsWith('c:') ? k.slice(2) : (await Chat.dm(k.slice(2))).id;
       await Chat.send(cid, picked.text, { a: att });
       sent++;
     } catch (e) { toast(e.message); }
@@ -3224,6 +3244,7 @@ const ACT = {
   'set-discoverable': () => Social.setting('discoverable', !(Social.me.settings || {}).discoverable).then(() => render(view.scrollTop)).catch(e => toast(e.message)),
   'open-chat': b => go('messages', { c: b.dataset.c }, { replace: V.route.view === 'messages' }),
   'new-chat': () => newChatDialog(),
+  'self-chat': () => openSelfChat(),
   'chat-older': () => Chat.older(V.route.params.c),
   'chat-more': b => { const c = Chat.byId.get(V.route.params.c); if (c) menuAt(b, chatMenu(c)); },
   'chat-attach': () => { const t = curTrack(); if (!t) { toast('Play something first, then share it here'); return; } Chat.send(V.route.params.c, '', { a: attachTrack(t) }).catch(e => toast(e.message)); },

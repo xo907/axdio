@@ -893,6 +893,11 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .msg-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .ml-h { display: flex; align-items: center; justify-content: space-between; padding: 20px 16px 12px 20px; }
 .ml-h h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+.ml-acts { display: flex; align-items: center; gap: 4px; }
+.avatar.self-av { background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 68%, #0ea5e9)); color: var(--on-accent); }
+.avatar.self-av .i { width: 52%; height: 52%; }
+.mt-empty .btns, .fa-empty .btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pick-self { width: 100%; margin-bottom: 10px; border: 1px solid var(--line); }
 .ml-body { flex: 1; overflow-y: auto; padding: 0 8px 16px; }
 .ml-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; cursor: pointer; }
 .ml-row:hover { background: var(--hover); }
@@ -907,6 +912,7 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .msg-thread { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .mt-h { display: flex; align-items: center; gap: 8px; padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line); min-height: 69px; }
 .mt-who { display: flex; align-items: center; gap: 12px; cursor: pointer; min-width: 0; }
+.mt-who.static { cursor: default; }
 .mt-who b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mt-who span { font-size: 12px; color: var(--text-2); }
 .mt-banner:empty { display: none; }
