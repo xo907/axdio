@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.56.1
+
+- **Fixed:** Note to Self no longer fails with "That conversation isn't available" when loading or sending messages (`me_…` conversation IDs were rejected by the server's conversation ID validator).
+
 ## 2.56.0
 
 - **Note to Self (encrypted self-messages).** Keep private, end-to-end encrypted notes, links, songs, albums, playlists and files just for yourself. Open **Note to Self** from the bookmark button in Messages, from **New message** (works even before you add friends), or from **Send to…** on any song, album or playlist. Keys are sealed solely to your own account so only your linked devices can read them, and disappearing messages and clearing work just like regular chats.

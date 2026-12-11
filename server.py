@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.56.0"
+AXDIO_VERSION = "2.56.1"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -10255,10 +10255,10 @@ def collab_unlink(a, b):
                 bump([a, b] + pl_members(pl), "p")
 
 # --- Private messages ---
-# Conversation ids: "dm_" + a hash of the two usernames (so a pair has one chat), or "gr_" + a random id the
-# creating app picks (it signs the group's first event with it). Everything else a client sends is opaque:
+# Conversation ids: "dm_" + a hash of the two usernames (so a pair has one chat), "me_" + a hash for Note to Self,
+# or "gr_" / "sc_" + a random id. Everything else a client sends is opaque:
 # base64url public keys, wrapped keys, IVs, ciphertext and signatures, which are size-checked and stored as is.
-CONV_ID_RE = re.compile(r"^(dm_[0-9a-f]{24}|gr_[0-9A-Za-z_-]{22}|sc_[0-9A-Za-z_-]{22})$")
+CONV_ID_RE = re.compile(r"^(dm_[0-9a-f]{24}|me_[0-9a-f]{24}|gr_[0-9A-Za-z_-]{22}|sc_[0-9A-Za-z_-]{22})$")
 MSG_ID_RE = re.compile(r"^[0-9A-Za-z_-]{16,32}$")
 _B64 = re.compile(r"^[0-9A-Za-z_-]*$")
 PUBKEY_LEN = 87          # a P-256 public key (65 bytes) in base64url
