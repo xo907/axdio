@@ -629,7 +629,7 @@ VIEWS.mix = (el, p) => {
   const m = getMix(p.id);
   if (!m) { VIEWS.missing(el); return; }
   const ctx = vctx('mix', m.id, m.name, Src.mixIds(m, () => { if (V.route.view === 'mix' && V.route.params.id === p.id) render(view.scrollTop); }), 'mix:' + m.id);
-  let h = '<div class="vbg"></div>' + vhead(m.name, ctx) + heroHtml({ kind: 'Mix', cover: mixCover(m), title: m.name, desc: m.desc, line: `<span class="brand-mark" style="width:24px;height:24px">${ic('note', 'sm')}</span><b>Made for ${esc(U.name || 'you')}</b><span class="dot"></span><span class="muted">${count(ctx.ids.length, 'song')}</span>` })
+  let h = '<div class="vbg"></div>' + vhead(m.name, ctx) + heroHtml({ kind: 'Mix', cover: mixCover(m), title: m.name, desc: m.desc, line: `<span class="brand-mark" style="width:24px;height:24px">${ic('logo', 'sm')}</span><b>Made for ${esc(U.name || 'you')}</b><span class="dot"></span><span class="muted">${count(ctx.ids.length, 'song')}</span>` })
     + `<div class="actions">${playBtn(ctx)}${shufBtn()}<button class="act-btn" data-act="mix-save" data-id="${esc(m.id)}" data-tip="Save as playlist">${ic('add')}</button>${dlBtn(ctx)}${moreBtn('mix', m.id)}</div><div class="content">${tableShell(ctx, {})}`;
   el.innerHTML = h + '</div>';
   fillTables(el);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.57.2
+
+- **New Axdio AX logo.** Replaced the default music-note icon across the web player, admin panel, share pages, default `/favicon.ico`, PWA/Home Screen icons, Windows app & tray icons, and Android adaptive launcher icons with the new geometric **AX** monogram.
+
 ## 2.57.1
 
 - **Built-in Privacy Policy (`/privacy`) and Terms of Service (`/terms`).** Every Axdio server now serves clean, branded Privacy Policy and Terms of Service pages (with `/privacy-policy`, `/terms-of-service` and `/tos` redirects) that stay publicly accessible even on private servers or during maintenance, ready for Google and Spotify OAuth branding. Includes Google API Services User Data Policy (Limited Use) disclosures, an optional **Administrator contact email** field under **Admin → General**, copyable `/privacy` and `/terms` links under **Admin → Features → Connected music accounts**, and links under **Settings → About** on desktop and mobile.

@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.57.1"
+AXDIO_VERSION = "2.57.2"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -695,6 +695,9 @@ def manifest_json():
 def custom_favicon():
     if FAVICON_FILE.exists():
         return send_file(FAVICON_FILE, mimetype=_sniff_image(FAVICON_FILE.read_bytes()[:64])[1] or "image/png", max_age=3600)
+    default_icon = SCRIPT_DIR / "web" / "icons" / "icon-192.png"
+    if default_icon.exists():
+        return send_file(default_icon, mimetype="image/png", max_age=86400)
     return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml")
 
 @app.route("/api/app-icon")

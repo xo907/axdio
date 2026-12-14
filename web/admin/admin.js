@@ -2184,7 +2184,7 @@ async function loadPluginPages() {
 
 async function loadNavMark() {
   const b = await api('/api/admin/v2/branding').catch(() => ({}));
-  $('#nav-mark').innerHTML = b.logo ? `<img src="${esc(b.logo)}" alt="">` : ic('note');
+  $('#nav-mark').innerHTML = b.logo ? `<img src="${esc(b.logo)}" alt="">` : ic('logo');
 }
 (async () => {
   try {

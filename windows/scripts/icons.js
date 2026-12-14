@@ -5,8 +5,8 @@ const path = require('path');
 const { Resvg } = require('@resvg/resvg-js');
 
 const root = path.join(__dirname, '..');
-const NOTE = 'M12 4.6v8.3c-.46-.27-1-.43-1.57-.43-1.74 0-3.15 1.41-3.15 3.15s1.41 3.15 3.15 3.15 3.15-1.41 3.15-3.15V7.75h3.15V4.6h-4.73z';
-const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#1ED760"/><path fill="#0B0B0C" d="${NOTE}"/></svg>`;
+const LOGO = 'M5 18h1.5c.38 0 .72-.2.9-.53l4.56-8.83 1.39 2.58 1.12-2.04-1.42-2.62C12.68 5.88 11.24 5.88 10.88 6.56L4.72 17.52c-.16.28.04.48.28.48zm12.38-12c-.38 0-.72.2-.9.53L10.55 17.52c-.16.28.04.48.28.48h1.5c.38 0 .72-.2.9-.53l1.65-3.44 1.88 3.44c.18.33.52.53.9.53h1.34c.24 0 .44-.2.28-.48L16.01 12l3.14-5.52c.16-.28-.04-.48-.28-.48h-1.49z';
+const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><radialGradient id="g" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#22F06B"/><stop offset="100%" stop-color="#05B543"/></radialGradient></defs><circle cx="12" cy="12" r="11.5" fill="url(#g)"/><path fill="#0B0B0C" d="${LOGO}"/></svg>`;
 const glyph = d => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="${d}"/></svg>`;
 const GLYPHS = {
   play: 'M7.05 3.606l13.49 7.788a.7.7 0 0 1 0 1.212L7.05 20.394A.7.7 0 0 1 6 19.788V4.212a.7.7 0 0 1 1.05-.606z',
