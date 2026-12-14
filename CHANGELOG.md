@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.57.0
+
+- **Connected music accounts (Spotify, YouTube Music, Last.fm & ListenBrainz).** Link your external music accounts under **Settings → Other apps → Connected music accounts** (or from **+ → Import from Spotify / YouTube Music**) to browse your public, unlisted and **private** playlists and **Liked Songs**, preview matched vs. missing tracks against your library, and batch-import selected playlists into Axdio (including optionally adding matched Liked Songs directly to Axdio's Liked Songs).
+  - **Spotify** and **YouTube Music (Google)** use OAuth 2.0 (admins add Client ID & Secret under **Admin → Features → Connected music accounts**, with copyable redirect URIs).
+  - **YouTube Music (Browser cookies)** works per listener with no Google Cloud setup — paste your `Cookie` header, DevTools Request Headers, cURL command or `cookies.txt` from `music.youtube.com` to unlock private playlists, Liked Songs and **live YouTube Music listening history**. Stored tokens and cookies are encrypted at rest and excluded from account data exports.
+  - **Live listening history & Google Takeout import.** Under **Your stats → Bring your listening history** (and directly inside Connected music accounts), pull recent plays from Spotify (last 50 via API), live YouTube Music history (via cookies), and up to 5,000 recent plays from connected **Last.fm** or **ListenBrainz** accounts (plus ListenBrainz playlists). **YouTube Music Google Takeout** (`watch-history.json` or `.zip`) is now supported in file upload imports as well.
+
 ## Axdio for Android 1.18.0
 
 - **Note to Self (encrypted self-messages) in the Android app.** Open **Note to Self** from the bookmark button in Messages, from the empty state, or at the top of **New message** (works even before you add friends). Messages, photos, videos and voice notes are end-to-end encrypted with your own account keys and sync across your web and Android devices. You can also pick **Note to Self** in Android's **Share → Axdio → Send to…** sheet to privately save links, photos, videos or audio from other apps. Requires Axdio server 2.56.1 or newer.
