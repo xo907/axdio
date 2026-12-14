@@ -1768,13 +1768,14 @@ async function finishSignIn(d, fallbackName) {
   return d.display_name || d.username || fallbackName;
 }
 /* Discord: signing in comes back as ?login=<one-time code> (traded for a token here) or ?discord=<outcome>. */
-let discordNote = '';
+let discordNote = '', linkedNote = '';
 async function takeLoginFromUrl() {
-  const u = new URL(location.href), code = u.searchParams.get('login'), note = u.searchParams.get('discord');
-  if (!code && !note) return;
-  u.searchParams.delete('login'); u.searchParams.delete('discord');
+  const u = new URL(location.href), code = u.searchParams.get('login'), note = u.searchParams.get('discord'), lnk = u.searchParams.get('linked');
+  if (!code && !note && !lnk) return;
+  u.searchParams.delete('login'); u.searchParams.delete('discord'); u.searchParams.delete('linked');
   history.replaceState(history.state, '', u.pathname + u.search + u.hash);
   discordNote = note || '';
+  linkedNote = lnk || '';
   if (!code) return;
   try {
     const res = await fetch('/api/auth/exchange', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
@@ -1796,6 +1797,16 @@ function takeDiscordNote() {
   if (n === 'invite') return { invite: true };
   if (n === 'welcome' || n === 'signed-in') return { text: n === 'welcome' ? `Welcome, ${U.name || U.username}!` : `Signed in as ${U.name || U.username}` };
   return DISCORD_NOTES[n] ? { text: DISCORD_NOTES[n] } : null;
+}
+function takeLinkedNote() {
+  const raw = linkedNote; linkedNote = '';
+  if (!raw) return null;
+  const [provider, status] = raw.split(':');
+  const label = Linked.LABELS[provider] || provider || 'Account';
+  if (status === 'connected') return { provider, connected: true, text: `${label} connected` };
+  if (status === 'cancelled') return { provider, text: `${label} connection cancelled` };
+  if (status === 'unavailable') return { provider, text: `${label} isn't set up on this server yet` };
+  return { provider, text: `Couldn't connect ${label}. Try again.` };
 }
 // The page's address goes along, so Discord sends people back to the address they're using.
 const discordUrl = link => '/auth/discord?' + (link ? 'link=1&' : '') + 'o=' + encodeURIComponent(location.origin);
@@ -1897,6 +1908,26 @@ const subsonicInfo = () => api('/api/user/subsonic');
 const scrobbleInfo = () => api('/api/user/scrobbling');
 const connectListenBrainz = token => api('/api/user/scrobbling', { service: 'listenbrainz', token });
 const disconnectScrobbler = service => api('/api/user/scrobbling', { service, disconnect: true });
+const Linked = {
+  LABELS: { spotify: 'Spotify', youtube: 'YouTube Music (Google)', ytmusic: 'YouTube Music', lastfm: 'Last.fm', listenbrainz: 'ListenBrainz' },
+  info: () => api('/api/user/linked'),
+  connectUrl: provider => `/api/user/linked/${encodeURIComponent(provider)}/connect?o=${encodeURIComponent(location.origin)}`,
+  connectYtm: cookie => api('/api/user/linked/ytmusic', { cookie }),
+  disconnect: provider => api(`/api/user/linked/${encodeURIComponent(provider)}/disconnect`, {}),
+  playlists: provider => api(`/api/user/linked/${encodeURIComponent(provider)}/playlists`),
+  preview: (provider, id) => api(`/api/user/linked/${encodeURIComponent(provider)}/playlists/${encodeURIComponent(id)}`).then(d => {
+    (d.songs || []).forEach(s => { const t = s.rel && L.byRel.get(s.rel); s.id = t ? t.id : null; });
+    d.ids = uniq((d.songs || []).map(s => s.id).filter(id => id != null));
+    d.missing = (d.songs || []).filter(s => s.id == null);
+    return d;
+  }),
+  async importPlaylists(provider, items) {
+    const d = await api(`/api/user/linked/${encodeURIComponent(provider)}/import-playlists`, { items });
+    await syncUser();
+    return d;
+  },
+  pullHistory: (provider, commit) => api(`/api/user/linked/${encodeURIComponent(provider)}/history` + (commit ? '?commit=1' : ''), {}),
+};
 const subsonicPassword = action => api('/api/user/subsonic', { action });
 async function deleteAccount(password) {
   await api('/api/user/delete_account', { password });
@@ -5654,7 +5685,7 @@ window.AX = {
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
   L, Src, isLiked, likedAll, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
-  U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
+  U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, takeLinkedNote, Linked, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, PlSort, Hidden, Ratings, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, Pod, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,

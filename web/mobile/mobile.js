@@ -18,7 +18,7 @@ const {
   SITE, feat, featOn, CREDIT, minPassword, pendingInvite, PH, coverUrl, img, tone, hexRgb, dominant, applyAccent,
   ACCENTS, setAccent, setThemeColor, L, sortName, fileExt, buildLibrary, albumArtist, albumSource,
   albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX,
-  PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, Profiles, Taste, api, signIn, signOut, QuickSignIn, takeDiscordNote, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
+  PALETTE, buildMixes, getMix, searchAll, LyrSearch, U, Profiles, Taste, api, signIn, signOut, QuickSignIn, takeDiscordNote, takeLinkedNote, Linked, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler,
   updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlFolders, Hidden, Ratings, PlSort, PlIO, pushLibrary, pushPrefs,
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, Radio, itStation, Book, BOOK_SPEEDS, itBook, Pod, itPodcast, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
@@ -1274,7 +1274,8 @@ VIEWS.settings = pg => {
       + (E2EE.state === 'ready' ? setRow({ act: 'rk-show', title: 'Recovery key', sub: 'Unlocks your messages on a new device', chev: true }) + setRow({ act: 'rk-new', title: 'Make a new recovery key', sub: 'The old one stops working', chev: true }) : '')
       + (E2EE.state === 'ready' || E2EE.state === 'locked' ? setRow({ act: 'e2ee-reset', title: 'Reset private messages', sub: "Earlier messages can't be read afterwards", danger: true }) : '');
   }
-  if (U.token && SITE.features && (SITE.features.subsonic || SITE.features.scrobbling)) h += `<div class="set-sec">Other apps</div>`
+  if (U.token && SITE.features && (SITE.features.linked_accounts || SITE.features.subsonic || SITE.features.scrobbling)) h += `<div class="set-sec">Other apps</div>`
+    + (SITE.features.linked_accounts ? setRow({ act: 'linked-accounts', title: 'Connected music accounts', sub: 'Spotify, YouTube Music, Last.fm or ListenBrainz', chev: true }) : '')
     + (SITE.features.scrobbling ? setRow({ act: 'scrobbling', title: 'Scrobbling', sub: 'ListenBrainz or Last.fm', chev: true }) : '')
     + (SITE.features.subsonic ? setRow({ act: 'subsonic', title: 'Subsonic-compatible apps', sub: 'Symfonium, Substreamer, play:Sub and more', chev: true }) : '');
   h += `<div class="set-sec">Playback</div>`
@@ -2524,6 +2525,214 @@ function scrobblingSheet() {
   }
   scrobbleInfo().then(draw).catch(e => { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
 }
+function linkedAccountsSheet(initialProvider) {
+  if (!U.token) { toast('Log in first to link music accounts'); return; }
+  const SERVICES = [
+    { id: 'spotify', name: 'Spotify', desc: 'Private & public playlists, Liked Songs, and 50 most recent plays.', auth: 'oauth', unavail: 'Admin needs to add Spotify OAuth keys.' },
+    { id: 'youtube', name: 'YouTube Music (Google)', desc: 'All public, unlisted and private playlists & Liked Music via Google sign-in.', auth: 'oauth', unavail: 'Admin needs to add Google OAuth keys, or use browser cookies below.' },
+    { id: 'ytmusic', name: 'YouTube Music (Cookies)', desc: 'Private playlists, Liked Songs & live listening history with no Google Cloud setup.', auth: 'cookie', unavail: '' },
+    { id: 'lastfm', name: 'Last.fm', desc: 'Pull up to 5,000 recent scrobbles into your listening history.', auth: 'lastfm', unavail: 'Admin needs to add a Last.fm API key.' },
+    { id: 'listenbrainz', name: 'ListenBrainz', desc: 'Import ListenBrainz playlists & up to 5,000 recent listens.', auth: 'lb', unavail: '' },
+  ];
+  const st = { view: 'accounts', info: null, ytmOpen: false, lbOpen: false, provider: '', playlists: [], q: '', sel: new Set(), preview: null, hist: null, histProvider: '', results: null, busy: '', err: '' };
+  const sh = openSheet('<div class="sheet-title" id="la-title">Connected music accounts</div><div class="sheet-body la-box" id="la-root"><p class="muted">Loading…</p></div><div class="sheet-foot smart-foot" id="la-foot" hidden></div>', {}, { tall: true });
+  const root = sh.el.querySelector('#la-root'), titleEl = sh.el.querySelector('#la-title'), foot = sh.el.querySelector('#la-foot');
+  const draw = () => {
+    foot.hidden = true; foot.innerHTML = '';
+    if (!st.info) { root.innerHTML = st.err ? `<p class="form-err">${esc(st.err)}</p>` : '<p class="muted">Loading…</p>'; return; }
+    if (st.view === 'accounts') {
+      titleEl.textContent = 'Connected music accounts';
+      root.innerHTML = (st.err ? `<div class="form-err">${esc(st.err)}</div>` : '')
+        + SERVICES.map(sv => {
+          const d = st.info[sv.id] || {};
+          const badge = d.connected ? `<span class="la-badge on">Connected${d.user ? ' · ' + esc(d.user) : ''}</span>`
+            : d.available ? '<span class="la-badge">Not connected</span>' : '<span class="la-badge">Not set up</span>';
+          let acts = '';
+          if (d.connected) {
+            if (d.supports_playlists) acts += `<button class="btn primary sm" data-la="browse" data-p="${sv.id}">Playlists</button>`;
+            if (d.supports_history) acts += `<button class="btn ghost sm" data-la="hist" data-p="${sv.id}">History</button>`;
+            acts += `<button class="btn ghost sm" data-la="disconnect" data-p="${sv.id}">Disconnect</button>`;
+          } else if (sv.auth === 'oauth') {
+            acts = d.available ? `<a class="btn light sm" href="${Linked.connectUrl(sv.id)}">Connect</a>` : `<span class="la-sub">${esc(sv.unavail)}</span>`;
+          } else if (sv.auth === 'cookie') {
+            acts = `<button class="btn light sm" data-la="ytm-toggle">${st.ytmOpen ? 'Hide setup' : 'Connect with cookies'}</button>`;
+          } else if (sv.auth === 'lastfm') {
+            acts = d.available ? '<a class="btn light sm" href="/api/user/scrobbling/lastfm/connect">Connect Last.fm</a>' : `<span class="la-sub">${esc(sv.unavail)}</span>`;
+          } else if (sv.auth === 'lb') {
+            acts = d.available ? `<button class="btn light sm" data-la="lb-toggle">${st.lbOpen ? 'Hide' : 'Connect'}</button>` : '';
+          }
+          let extra = '';
+          if (sv.id === 'ytmusic' && !d.connected && st.ytmOpen) {
+            extra = `<p class="la-sub">Paste your Cookie header, cURL, or cookies.txt from <b>music.youtube.com</b>:</p>`
+              + `<textarea class="la-cookie" id="la-ytm-c" placeholder="Paste Cookie header or cURL…"></textarea>`
+              + `<button class="btn primary block" data-la="ytm-save"${st.busy ? ' disabled' : ''}>${st.busy === 'ytm' ? 'Verifying…' : 'Verify &amp; connect'}</button>`;
+          }
+          if (sv.id === 'listenbrainz' && !d.connected && st.lbOpen) {
+            extra = `<input class="input" id="la-lb-tok" placeholder="ListenBrainz user token" autocomplete="off"><button class="btn primary block" data-la="lb-save"${st.busy ? ' disabled' : ''}>Connect</button>`;
+          }
+          return `<div class="la-card"><div class="la-head"><div class="la-title"><b>${esc(sv.name)}</b>${badge}</div></div><div class="la-sub">${esc(sv.desc)}</div><div class="la-acts">${acts}</div>${extra}</div>`;
+        }).join('');
+      return;
+    }
+    if (st.view === 'playlists') {
+      titleEl.textContent = `${Linked.LABELS[st.provider] || st.provider} playlists`;
+      const q = st.q.trim().toLowerCase();
+      const shown = st.playlists.filter(p => !q || (p.name || '').toLowerCase().includes(q));
+      root.innerHTML = `<div class="la-bar"><button class="btn ghost sm" data-la="back">${ic('back', 'sm')} Back</button>`
+        + `<input class="field" id="la-q" placeholder="Filter playlists…" value="${esc(st.q)}" autocomplete="off">`
+        + `<button class="btn ghost sm" data-la="sel-all">All</button><button class="btn ghost sm" data-la="sel-none">None</button></div>`
+        + (st.err ? `<div class="form-err">${esc(st.err)}</div>` : '')
+        + (st.busy === 'list' ? '<p class="muted">Loading playlists…</p>'
+          : st.busy === 'import' ? `<p class="muted">Importing ${count(st.sel.size, 'playlist')}…</p>`
+          : !shown.length ? '<p class="muted">No playlists found.</p>'
+          : `<div class="la-list">${shown.map(p => {
+              const chk = st.sel.has(p.id) ? ' checked' : '';
+              const badges = (p.is_liked ? '<span class="la-badge on">Liked Songs</span>' : p.private ? '<span class="la-badge priv">Private</span>' : '');
+              const cnt = p.count != null ? count(p.count, 'song') : '';
+              return `<div class="la-pl"><input type="checkbox" data-la-chk="${esc(p.id)}"${chk}><div class="la-pl-meta" data-la="toggle" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><span>${cnt}${cnt && badges ? ' · ' : ''}${badges}</span></div><button class="btn ghost sm" data-la="preview" data-id="${esc(p.id)}">Preview</button></div>`;
+            }).join('')}</div>`);
+      foot.hidden = false;
+      foot.innerHTML = `<button class="btn primary" data-la="import-sel"${!st.sel.size || st.busy ? ' disabled' : ''}>Import selected (${st.sel.size})</button>`;
+      const inp = root.querySelector('#la-q');
+      if (inp) inp.addEventListener('input', () => { st.q = inp.value; draw(); const i2 = root.querySelector('#la-q'); if (i2) { i2.focus(); i2.setSelectionRange(st.q.length, st.q.length); } });
+      return;
+    }
+    if (st.view === 'preview') {
+      const d = st.preview;
+      titleEl.textContent = d ? d.name : 'Loading preview…';
+      if (st.busy === 'preview' || !d) {
+        root.innerHTML = `<div class="la-bar"><button class="btn ghost sm" data-la="back-list">${ic('back', 'sm')} Playlists</button></div><p class="muted">Matching songs against your library…</p>`;
+        return;
+      }
+      const none = !d.ids.length;
+      const sum = none ? `None of the ${count(d.total, 'song')} are in your library.`
+        : d.ids.length === d.total ? `All ${count(d.total, 'song')} matched!` : `Matched ${d.ids.length} of ${count(d.total, 'song')} in your library.`;
+      const miss = d.missing.length ? `<div class="imp-mh"><span>Not in your library (${d.missing.length})</span><button class="btn ghost sm" data-la="copy-miss">Copy</button></div>`
+        + `<ol class="imp-list">${d.missing.slice(0, 200).map(s => `<li><span class="ell">${esc(s.title)}</span>${s.artist ? `<span class="ell muted">${esc(s.artist)}</span>` : ''}</li>`).join('')}</ol>` : '';
+      root.innerHTML = `<div class="la-bar"><button class="btn ghost sm" data-la="back-list">${ic('back', 'sm')} Playlists</button></div>`
+        + (st.err ? `<div class="form-err">${esc(st.err)}</div>` : '')
+        + `<p class="imp-sum">${sum}</p>`
+        + (none ? '' : `<label class="lbl" for="la-pname">Playlist name</label><input class="input" id="la-pname" maxlength="80" value="${esc(PlIO.freeName(d.name))}">`)
+        + (!none && d.is_liked ? `<label class="la-chk"><input type="checkbox" id="la-save-likes" checked> Also add to Axdio's Liked Songs</label>` : '') + miss;
+      if (!none) {
+        foot.hidden = false;
+        foot.innerHTML = `<button class="btn primary" data-la="import-one"${st.busy ? ' disabled' : ''}>${st.busy === 'import' ? 'Importing…' : `Import (${count(d.ids.length, 'song')})`}</button>`;
+      }
+      return;
+    }
+    if (st.view === 'results') {
+      titleEl.textContent = 'Import complete';
+      root.innerHTML = `<div class="la-bar"><button class="btn ghost sm" data-la="back-list">${ic('back', 'sm')} More playlists</button><button class="btn ghost sm" data-la="back">Accounts</button></div>`
+        + `<div class="la-res">${(st.results || []).map(r => r.error
+          ? `<div class="la-res-row"><b>${esc(r.name)}</b><span style="color:var(--danger)">${esc(r.error)}</span></div>`
+          : `<div class="la-res-row"><div style="min-width:0"><b class="ell" style="display:block">${esc(r.created_name || r.name)}</b><span class="la-sub">${r.found} of ${r.total} matched${r.liked_added ? ` · +${r.liked_added} likes` : ''}</span></div>${r.created_name ? `<button class="btn ghost sm" data-la="open-pl" data-name="${esc(r.created_name)}">Open</button>` : ''}</div>`).join('')}</div>`;
+      return;
+    }
+    if (st.view === 'history') {
+      const label = Linked.LABELS[st.histProvider] || st.histProvider;
+      titleEl.textContent = `${label} history`;
+      if (st.busy === 'hist') {
+        root.innerHTML = `<div class="la-bar"><button class="btn ghost sm" data-la="back">${ic('back', 'sm')} Back</button></div><p class="muted">Fetching listening history…</p>`;
+        return;
+      }
+      const h = st.hist;
+      root.innerHTML = `<div class="la-bar"><button class="btn ghost sm" data-la="back">${ic('back', 'sm')} Back</button></div>`
+        + (st.err ? `<div class="form-err">${esc(st.err)}</div>` : '')
+        + (h ? `<div class="la-card"><b>${h.plays ? `${nf(h.plays)} new plays ready` : 'Nothing new to add'}</b><div class="la-sub">Read ${nf(h.read)} · ${nf(h.songs)} matched songs${h.already ? ` · ${nf(h.already)} already here` : ''}${h.missing_plays ? ` · ${nf(h.missing_plays)} not in library` : ''}</div></div>` : '');
+      if (h && h.plays) {
+        foot.hidden = false;
+        foot.innerHTML = `<button class="btn primary" data-la="hist-commit"${st.busy ? ' disabled' : ''}>${st.busy === 'commit' ? 'Adding…' : `Add ${nf(h.plays)} plays`}</button>`;
+      }
+    }
+  };
+  const openPlaylists = async provider => {
+    st.provider = provider; st.view = 'playlists'; st.playlists = []; st.sel.clear(); st.q = ''; st.err = ''; st.busy = 'list'; draw();
+    try { st.playlists = (await Linked.playlists(provider)).playlists || []; } catch (e) { st.err = e.message; }
+    st.busy = ''; draw();
+  };
+  sh.el.addEventListener('change', e => {
+    const cb = e.target.closest('[data-la-chk]'); if (!cb) return;
+    if (cb.checked) st.sel.add(cb.dataset.laChk); else st.sel.delete(cb.dataset.laChk);
+    draw();
+  });
+  sh.el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-la]'); if (!b) return;
+    const a = b.dataset.la;
+    if (a === 'back') { st.view = 'accounts'; st.err = ''; draw(); }
+    else if (a === 'back-list') { st.view = 'playlists'; st.err = ''; draw(); }
+    else if (a === 'ytm-toggle') { st.ytmOpen = !st.ytmOpen; st.err = ''; draw(); }
+    else if (a === 'lb-toggle') { st.lbOpen = !st.lbOpen; st.err = ''; draw(); }
+    else if (a === 'ytm-save') {
+      const cookie = (root.querySelector('#la-ytm-c') || {}).value || '';
+      st.busy = 'ytm'; st.err = ''; draw();
+      try { st.info = await Linked.connectYtm(cookie); st.ytmOpen = false; toast('YouTube Music connected'); }
+      catch (ex) { st.err = ex.message; }
+      st.busy = ''; draw();
+    } else if (a === 'lb-save') {
+      const tok = ((root.querySelector('#la-lb-tok') || {}).value || '').trim();
+      st.busy = 'lb'; st.err = ''; draw();
+      try { await connectListenBrainz(tok); st.info = await Linked.info(); st.lbOpen = false; toast('ListenBrainz connected'); }
+      catch (ex) { st.err = ex.message; }
+      st.busy = ''; draw();
+    } else if (a === 'disconnect') {
+      try { st.info = await Linked.disconnect(b.dataset.p); toast('Disconnected'); }
+      catch (ex) { st.err = ex.message; }
+      draw();
+    } else if (a === 'browse') { await openPlaylists(b.dataset.p); }
+    else if (a === 'toggle') { const id = b.dataset.id; if (st.sel.has(id)) st.sel.delete(id); else st.sel.add(id); draw(); }
+    else if (a === 'sel-all') { const q = st.q.trim().toLowerCase(); st.playlists.filter(p => !q || (p.name || '').toLowerCase().includes(q)).forEach(p => st.sel.add(p.id)); draw(); }
+    else if (a === 'sel-none') { st.sel.clear(); draw(); }
+    else if (a === 'preview') {
+      st.view = 'preview'; st.preview = null; st.err = ''; st.busy = 'preview'; draw();
+      try { st.preview = await Linked.preview(st.provider, b.dataset.id); }
+      catch (ex) { st.err = ex.message; st.view = 'playlists'; }
+      st.busy = ''; draw();
+    } else if (a === 'copy-miss' && st.preview) {
+      navigator.clipboard.writeText(PlIO.missingText(st.preview)).then(() => toast('Copied the list'), () => toast("Couldn't copy"));
+    } else if (a === 'import-one' && st.preview) {
+      const pname = ((root.querySelector('#la-pname') || {}).value || '').trim() || st.preview.name;
+      const saveLikes = !!(root.querySelector('#la-save-likes') && root.querySelector('#la-save-likes').checked);
+      st.busy = 'import'; st.err = ''; draw();
+      try {
+        const res = await Linked.importPlaylists(st.provider, [{ id: st.preview.id, name: pname, save_as_likes: saveLikes }]);
+        st.results = res.results || []; st.view = 'results';
+        refreshAll(); toast('Playlist imported');
+      } catch (ex) { st.err = ex.message; }
+      st.busy = ''; draw();
+    } else if (a === 'import-sel') {
+      const items = st.playlists.filter(p => st.sel.has(p.id)).map(p => ({ id: p.id, name: p.name, save_as_likes: !!p.is_liked }));
+      st.busy = 'import'; st.err = ''; draw();
+      try {
+        const res = await Linked.importPlaylists(st.provider, items);
+        st.results = res.results || []; st.sel.clear(); st.view = 'results';
+        refreshAll(); toast('Import complete');
+      } catch (ex) { st.err = ex.message; }
+      st.busy = ''; draw();
+    } else if (a === 'open-pl') {
+      await sh.close(); afterLayers(() => openPage('playlist', { name: b.dataset.name }));
+    } else if (a === 'hist') {
+      st.histProvider = b.dataset.p; st.hist = null; st.err = ''; st.view = 'history'; st.busy = 'hist'; draw();
+      try { st.hist = await Linked.pullHistory(st.histProvider, false); } catch (ex) { st.err = ex.message; }
+      st.busy = ''; draw();
+    } else if (a === 'hist-commit') {
+      st.busy = 'commit'; st.err = ''; draw();
+      try {
+        const d = await Linked.pullHistory(st.histProvider, true);
+        toast(d.plays ? `Added ${count(d.plays, 'play')} from ${d.name}` : 'Nothing new to add');
+        st.view = 'accounts';
+      } catch (ex) { st.err = ex.message; }
+      st.busy = ''; draw();
+    }
+  });
+  Linked.info().then(async d => {
+    st.info = d;
+    if (initialProvider && d[initialProvider] && d[initialProvider].connected && d[initialProvider].supports_playlists) {
+      const p = initialProvider; initialProvider = '';
+      await openPlaylists(p); return;
+    }
+    draw();
+  }).catch(e => { st.err = e.message; draw(); });
+}
 function deleteAccountSheet() {
   const sh = openSheet(`<div class="sheet-title">Delete your account?</div><div class="sheet-body" style="padding:0 16px 16px"><p class="muted" style="margin-bottom:14px">Your likes, playlists and listening history are deleted from ${esc(SITE.site_title || 'this server')} for good.</p><label class="lbl" for="da-pw">Password</label><input class="input" id="da-pw" type="password" autocomplete="current-password"><div class="form-err" id="da-err" role="alert"></div><button class="btn danger block" data-sa="go" style="margin-top:14px">Delete account</button></div>`, {
     go: async (b, close) => {
@@ -2905,9 +3114,10 @@ const ACT = {
   'new-playlist': () => {
     const collab = collabOn() && Social.friends().length;
     const radio = Radio.on() && (Radio.canAdd || Radio.canShare);
-    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${Smart.on() ? si('spl', 'tune', 'Smart playlist', { note: 'Fills itself' }) : ''}${collab ? si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' }) : ''}${radio ? si('rs', 'radio', 'Radio station', { note: 'From the internet' }) : ''}${si('plf', 'folder', 'Playlist folder', { note: 'Group your playlists' })}${si('imp', 'arrow-dn', 'Import playlist', { note: 'From a file' })}</div>`, {
+    openSheet(`<div class="sheet-title">Create</div><div class="sheet-body">${si('pl', 'note', 'Playlist', { note: 'Just for you' })}${Smart.on() ? si('spl', 'tune', 'Smart playlist', { note: 'Fills itself' }) : ''}${collab ? si('cpl', 'people', 'Collaborative playlist', { note: 'With friends' }) : ''}${radio ? si('rs', 'radio', 'Radio station', { note: 'From the internet' }) : ''}${si('plf', 'folder', 'Playlist folder', { note: 'Group your playlists' })}${si('imp', 'arrow-dn', 'Import playlist', { note: 'From a file' })}${U.token && feat('linked_accounts') ? si('lnk', 'link', 'Import from Spotify / YouTube Music', { note: 'Private playlists & Liked Songs' }) : ''}</div>`, {
       plf: (b, close) => close().then(() => createFolder()),
       imp: (b, close) => { importPlaylist(); close(); },      // the file picker has to open from the tap itself (iPhone)
+      lnk: (b, close) => close().then(() => linkedAccountsSheet()),
       pl: (b, close) => close().then(() => createPlaylist([])), cpl: (b, close) => close().then(newCollab), spl: (b, close) => close().then(() => smartSheet()), rs: (b, close) => close().then(() => radioSheet()),
     });
   },
@@ -3011,6 +3221,7 @@ const ACT = {
   'qs-approve': () => approveSheet(),
   subsonic: subsonicSheet,
   scrobbling: scrobblingSheet,
+  'linked-accounts': () => linkedAccountsSheet(),
   'delete-account': deleteAccountSheet,
   'export-data': () => exportMyData().then(() => toast('Downloading your data'), e => toast(e.message)),
   'auth-mode': b => { const pg = curPage(); pg.state.mode = b.dataset.m; renderPage(pg); },
@@ -3272,6 +3483,8 @@ async function boot() {
     const code = await promptDlg({ title: 'Invite code for this server', value: '', ok: 'Sign up' });
     if (code) { try { await discordFinish(code.toUpperCase()); toast(`Welcome, ${U.name || U.username}!`); refreshAll(); Social.start(); } catch (e) { toast(e.message); } }
   } else if (note && note.text) setTimeout(() => toast(note.text), 600);
+  const lnote = takeLinkedNote();
+  if (lnote && lnote.text) setTimeout(() => { toast(lnote.text); if (lnote.connected && U.token) linkedAccountsSheet(lnote.provider); }, 650);
   attachPlugins();
   handleDeepLink();
   approvePending();

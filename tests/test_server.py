@@ -7539,3 +7539,289 @@ class TestPodcasts(Social):
             self.assertEqual(self.c.get("/api/podcasts", headers=self.hl).status_code, 403)
             self.assertFalse(self.c.get("/api/library/cache").get_json()["settings"]["features"]["podcasts"])
         finally: self.settings(feature_podcasts=True)
+
+
+class TestLinkedAccounts(Base):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        c = server.app.test_client()
+        c.post("/api/auth/register", json={"username": "linker", "password": "long-password-1"})
+        cls.tok = c.post("/api/auth/login", json={"username": "linker", "password": "long-password-1"}).get_json()["token"]
+        cls.h = {"X-Auth-Token": cls.tok}
+
+    def setUp(self):
+        super().setUp()
+        self.settings(feature_linked_accounts=True, spotify_client_id="", spotify_client_secret="",
+                      google_client_id="", google_client_secret="", lastfm_api_key="", lastfm_api_secret="")
+        with server.users_lock:
+            rec = server.users_data["linker"]
+            rec.pop("linked_accounts", None)
+            rec.pop("scrobbling", None)
+            rec["playlists"] = {}
+            rec["liked_songs"] = []
+            server.save_users("linker")
+        with server._db_lock:
+            server.db().execute("DELETE FROM plays WHERE user = ?", ("linker",))
+
+    def test_secret_seal_and_export_redaction(self):
+        sealed = server._secret_seal("super-secret-oauth-token")
+        self.assertTrue(sealed.startswith("s1:"))
+        self.assertNotIn("super-secret", sealed)
+        self.assertEqual(server._secret_open(sealed), "super-secret-oauth-token")
+        # Tampering invalidates the MAC
+        bad = "s1:" + sealed[3:-2] + ("AA" if not sealed.endswith("AA") else "BB")
+        self.assertEqual(server._secret_open(bad), "")
+        # Stored linked_accounts are stripped from user data export
+        server._linked_set("linker", "spotify", {"access_token": "tok123", "user": "SpUser"})
+        exp = self.c.get("/api/user/export", headers=self.h).get_json()
+        self.assertNotIn("linked_accounts", exp["account"])
+
+    def test_admin_redirect_uris_and_feature_flag(self):
+        a = self.admin()
+        r = a.get("/api/admin/v2/linked-accounts")
+        self.assertEqual(r.status_code, 200)
+        d = r.get_json()
+        self.assertEqual(d["spotify_redirect_path"], "/api/user/linked/spotify/callback")
+        self.assertEqual(d["youtube_redirect_path"], "/api/user/linked/youtube/callback")
+        self.settings(feature_linked_accounts=False)
+        self.assertEqual(self.c.get("/api/user/linked/spotify/playlists", headers=self.h).status_code, 403)
+        self.assertFalse(self.c.get("/api/branding").get_json()["settings"]["features"]["linked_accounts"])
+
+    def test_spotify_oauth_playlists_import_and_history(self):
+        self.settings(spotify_client_id="sp_cid", spotify_client_secret="sp_csec")
+        # Log in with cookie session so OAuth redirects see get_current_user()
+        self.c.post("/api/auth/login", json={"username": "linker", "password": "long-password-1"})
+        r = self.c.get("/api/user/linked/spotify/connect?o=https://music.example.com")
+        self.assertEqual(r.status_code, 302)
+        loc = r.headers["Location"]
+        self.assertIn("accounts.spotify.com/authorize", loc)
+        self.assertIn("playlist-read-private", loc)
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)
+        state = qs["state"][0]
+
+        def fake_http(url, data=None, headers=None, timeout=10):
+            if "accounts.spotify.com/api/token" in url:
+                return {"access_token": "sp-access-1", "refresh_token": "sp-refresh-1", "expires_in": 3600}
+            if url.endswith("/v1/me"):
+                return {"id": "sp42", "display_name": "Alex Spotify"}
+            if "/v1/me/tracks?limit=1" in url:
+                return {"total": 2}
+            if "/v1/me/tracks?limit=50" in url:
+                return {"items": [
+                    {"track": {"name": "Opening", "artists": [{"name": "Test Artist"}], "album": {"name": "First Album"}, "duration_ms": 12000}},
+                    {"track": {"name": "Missing Song", "artists": [{"name": "Ghost"}], "album": {"name": "None"}, "duration_ms": 180000}},
+                ], "next": None}
+            if "/v1/me/playlists" in url:
+                return {"items": [{"id": "plPrivate1", "name": "Secret Mix", "public": False, "collaborative": False,
+                                   "tracks": {"total": 2}, "images": []}], "next": None}
+            if "/v1/playlists/plPrivate1?fields=name" in url:
+                return {"name": "Secret Mix"}
+            if "/v1/playlists/plPrivate1/tracks" in url:
+                return {"items": [
+                    {"track": {"name": "Opening", "artists": [{"name": "Test Artist"}], "album": {"name": "First Album"}, "duration_ms": 12000}},
+                    {"track": {"name": "Second Song", "artists": [{"name": "Test Artist"}], "album": {"name": "First Album"}, "duration_ms": 9500}},
+                ], "next": None}
+            if "/v1/me/player/recently-played" in url:
+                return {"items": [
+                    {"played_at": "2026-04-10T18:00:00Z", "track": {"name": "Opening", "artists": [{"name": "Test Artist"}], "album": {"name": "First Album"}, "duration_ms": 12000}},
+                    {"played_at": "2026-04-10T18:10:00Z", "track": {"name": "Unowned", "artists": [{"name": "Nobody"}], "album": {"name": ""}, "duration_ms": 180000}},
+                ]}
+            return {}
+
+        with unittest.mock.patch.object(server, "_http_json", side_effect=fake_http):
+            cb = self.c.get(f"/api/user/linked/spotify/callback?code=abc&state={state}")
+            self.assertEqual(cb.status_code, 302)
+            self.assertIn("linked=spotify:connected", cb.headers["Location"])
+            st = self.c.get("/api/user/linked", headers=self.h).get_json()
+            self.assertTrue(st["spotify"]["connected"])
+            self.assertEqual(st["spotify"]["user"], "Alex Spotify")
+            # Tokens are stored encrypted on disk
+            with server.users_lock:
+                raw_tok = server.users_data["linker"]["linked_accounts"]["spotify"]["access_token"]
+            self.assertTrue(raw_tok.startswith("s1:"))
+
+            # Browse playlists (Liked Songs + Private playlist)
+            pls = self.c.get("/api/user/linked/spotify/playlists", headers=self.h).get_json()["playlists"]
+            self.assertEqual(len(pls), 2)
+            self.assertTrue(pls[0]["is_liked"])
+            self.assertTrue(pls[1]["private"])
+            self.assertEqual(pls[1]["name"], "Secret Mix")
+
+            # Preview private playlist
+            prev = self.c.get("/api/user/linked/spotify/playlists/plPrivate1", headers=self.h).get_json()
+            self.assertEqual((prev["total"], prev["found"]), (2, 2))
+
+            # Batch import private playlist + Liked Songs (also adding to Liked Songs)
+            imp = self.c.post("/api/user/linked/spotify/import-playlists", json={"items": [
+                {"id": "plPrivate1", "name": "Secret Mix"},
+                {"id": "__liked__", "name": "Spotify Likes", "save_as_likes": True},
+            ]}, headers=self.h).get_json()
+            self.assertEqual(imp["liked_added"], 1)
+            self.assertEqual(imp["results"][0]["created_name"], "Secret Mix")
+            self.assertEqual(imp["results"][1]["found"], 1)
+            with server.users_lock:
+                rec = server.users_data["linker"]
+                self.assertIn("Secret Mix", rec["playlists"])
+                self.assertEqual(len(rec["playlists"]["Secret Mix"]), 2)
+                self.assertIn(self.rel("Opening"), rec["liked_songs"])
+
+            # Live history preview & commit + deduplication
+            hp = self.c.post("/api/user/linked/spotify/history", headers=self.h).get_json()
+            self.assertEqual((hp["plays"], hp["missing_plays"], hp["added"]), (1, 1, False))
+            hc = self.c.post("/api/user/linked/spotify/history?commit=1", headers=self.h).get_json()
+            self.assertEqual((hc["plays"], hc["added"]), (1, True))
+            hc2 = self.c.post("/api/user/linked/spotify/history?commit=1", headers=self.h).get_json()
+            self.assertEqual((hc2["plays"], hc2["already"]), (0, 1))
+
+            # Disconnect
+            disc = self.c.post("/api/user/linked/spotify/disconnect", headers=self.h).get_json()
+            self.assertFalse(disc["spotify"]["connected"])
+
+    def test_youtube_oauth_private_playlists(self):
+        self.settings(google_client_id="g_cid", google_client_secret="g_csec")
+        self.c.post("/api/auth/login", json={"username": "linker", "password": "long-password-1"})
+        r = self.c.get("/api/user/linked/youtube/connect")
+        self.assertEqual(r.status_code, 302)
+        state = urllib.parse.parse_qs(urllib.parse.urlparse(r.headers["Location"]).query)["state"][0]
+
+        def fake_http(url, data=None, headers=None, timeout=10):
+            if "oauth2.googleapis.com/token" in url:
+                return {"access_token": "yt-access", "refresh_token": "yt-refresh", "expires_in": 3600}
+            if "/youtube/v3/channels" in url:
+                return {"items": [{"snippet": {"title": "Alex YT"}}]}
+            if "/youtube/v3/playlists?" in url and "mine=true" in url:
+                return {"items": [{"id": "PLpriv99", "snippet": {"title": "Late Night Private"},
+                                   "contentDetails": {"itemCount": 2}, "status": {"privacyStatus": "private"}}]}
+            if "/youtube/v3/playlists?" in url and "id=PLpriv99" in url:
+                return {"items": [{"snippet": {"title": "Late Night Private"}}]}
+            if "/youtube/v3/playlistItems" in url:
+                return {"items": [
+                    {"snippet": {"title": "Test Artist - Opening (Official Music Video)", "videoOwnerChannelTitle": "Test ArtistVEVO"}},
+                    {"snippet": {"title": "Something Else", "videoOwnerChannelTitle": "Other Artist - Topic"}},
+                    {"snippet": {"title": "Deleted video", "videoOwnerChannelTitle": ""}},
+                ]}
+            return {}
+
+        with unittest.mock.patch.object(server, "_http_json", side_effect=fake_http):
+            cb = self.c.get(f"/api/user/linked/youtube/callback?code=gcode&state={state}")
+            self.assertIn("linked=youtube:connected", cb.headers["Location"])
+            pls = self.c.get("/api/user/linked/youtube/playlists", headers=self.h).get_json()["playlists"]
+            self.assertEqual(len(pls), 2)
+            self.assertTrue(pls[1]["private"])
+            prev = self.c.get("/api/user/linked/youtube/playlists/PLpriv99", headers=self.h).get_json()
+            self.assertEqual((prev["total"], prev["found"]), (2, 2))
+
+    def test_ytmusic_cookie_parser_playlists_and_live_history(self):
+        # Cookie parser supports raw Cookie header, cURL, Request Headers, and Netscape cookies.txt
+        _, s1 = server._parse_ytm_cookie("Cookie: SID=abc; SAPISID=xyz123; HSID=def")
+        self.assertEqual(s1, "xyz123")
+        _, s2 = server._parse_ytm_cookie("curl 'https://music.youtube.com/browse' -H 'cookie: __Secure-3PAPISID=sec999; SID=1'")
+        self.assertEqual(s2, "sec999")
+        _, s3 = server._parse_ytm_cookie(".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tnet777\n")
+        self.assertEqual(s3, "net777")
+        with self.assertRaises(ValueError):
+            server._parse_ytm_cookie("SID=only_no_sapisid")
+
+        def fake_ytm(url, data=None, headers=None, timeout=10):
+            self.assertIn("SAPISIDHASH ", headers.get("Authorization", ""))
+            if "account/account_menu" in url:
+                return {"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": {
+                    "header": {"activeAccountHeaderRenderer": {"accountName": {"runs": [{"text": "Alex YTM"}]}}}
+                }}}}]}
+            bid = (data or {}).get("browseId", "")
+            if bid == "FEmusic_liked_playlists":
+                return {"contents": {"grid": {"items": [{"musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Private YTM Gems"}]},
+                    "subtitle": {"runs": [{"text": "Private · 2 songs"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLytm123"}},
+                }}]}}}
+            if bid == "VLPLytm123":
+                return {"header": {"musicDetailHeaderRenderer": {"title": {"runs": [{"text": "Private YTM Gems"}]}}},
+                        "contents": {"list": [{"musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Opening"}]}}},
+                                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Test Artist"}, {"text": " • "}, {"text": "First Album"}]}}},
+                            ],
+                        }}]}}
+            if bid == "FEmusic_history":
+                return {"contents": {"shelves": [{"musicShelfRenderer": {
+                    "title": {"runs": [{"text": "Yesterday"}]},
+                    "contents": [{"musicResponsiveListItemRenderer": {
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Second Song"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Test Artist"}]}}},
+                        ],
+                    }}],
+                }}]}}
+            return {}
+
+        with unittest.mock.patch.object(server, "_http_json", side_effect=fake_ytm):
+            r = self.c.post("/api/user/linked/ytmusic", json={"cookie": "SAPISID=xyz123; SID=abc"}, headers=self.h)
+            self.assertEqual(r.status_code, 200, r.get_json())
+            self.assertEqual(r.get_json()["ytmusic"]["user"], "Alex YTM")
+            pls = self.c.get("/api/user/linked/ytmusic/playlists", headers=self.h).get_json()["playlists"]
+            self.assertTrue(any(p["id"] == "PLytm123" and p["private"] for p in pls))
+            prev = self.c.get("/api/user/linked/ytmusic/playlists/PLytm123", headers=self.h).get_json()
+            self.assertEqual((prev["total"], prev["found"]), (1, 1))
+            hist = self.c.post("/api/user/linked/ytmusic/history?commit=1", headers=self.h).get_json()
+            self.assertEqual((hist["source"], hist["plays"], hist["added"]), ("ytmusic", 1, True))
+
+    def test_ytmusic_google_takeout_history_import(self):
+        takeout = [
+            {"header": "YouTube Music", "title": "Watched Opening", "titleUrl": "https://music.youtube.com/watch?v=1",
+             "subtitles": [{"name": "Test Artist - Topic"}], "time": "2025-11-05T14:30:00.000Z"},
+            {"header": "YouTube", "title": "Watched Something Else (Official Audio)", "titleUrl": "https://www.youtube.com/watch?v=2",
+             "subtitles": [{"name": "Other Artist - Topic"}], "time": "2025-11-05T15:00:00.000Z"},
+            {"header": "YouTube", "title": "Watched Random Cat Vlog", "titleUrl": "https://www.youtube.com/watch?v=3",
+             "subtitles": [{"name": "VlogChannel"}], "time": "2025-11-05T16:00:00.000Z"},
+        ]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("Takeout/YouTube and YouTube Music/history/watch-history.json", json.dumps(takeout))
+        buf.seek(0)
+        r = self.c.post("/api/stats/import?commit=1", data={"file": (buf, "takeout.zip")},
+                        content_type="multipart/form-data", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        d = r.get_json()
+        self.assertEqual((d["source"], d["name"], d["plays"], d["added"]), ("ytmusic", "YouTube Music", 2, True))
+        # Remove imported plays cleanly
+        rm = self.c.delete("/api/stats/import?source=ytmusic", headers=self.h).get_json()
+        self.assertEqual(rm["removed"], 2)
+
+    def test_lastfm_and_listenbrainz_live_pull(self):
+        self.settings(lastfm_api_key="lfkey", lastfm_api_secret="lfsec")
+        with server.users_lock:
+            server.users_data["linker"]["scrobbling"] = {
+                "lastfm_session": "lf_sess", "lastfm_user": "alex_lf",
+                "listenbrainz_token": "12345678-1234-1234-1234-123456789012", "listenbrainz_user": "alex_lb",
+            }
+            server.save_users("linker")
+
+        def fake_http(url, data=None, headers=None, timeout=10):
+            if "audioscrobbler.com" in url:
+                return {"recenttracks": {"@attr": {"totalPages": "1"}, "track": [
+                    {"name": "Opening", "artist": {"#text": "Test Artist"}, "album": {"#text": "First Album"}, "date": {"uts": "1740000000"}},
+                    {"name": "Now Playing", "artist": {"#text": "Test Artist"}, "@attr": {"nowplaying": "true"}},
+                ]}}
+            if "/user/alex_lb/listens" in url:
+                return {"payload": {"listens": [
+                    {"listened_at": 1740050000, "track_metadata": {"artist_name": "Other Artist", "track_name": "Something Else", "release_name": "Other Album"}},
+                ]}}
+            if "/user/alex_lb/playlists" in url:
+                return {"playlists": [{"playlist": {"identifier": "https://listenbrainz.org/playlist/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                                                    "title": "LB Faves", "extension": {"https://musicbrainz.org/doc/jspf#playlist": {"public": False}}}}]}
+            if "/playlist/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" in url:
+                return {"playlist": {"title": "LB Faves", "track": [{"title": "Opening", "creator": "Test Artist", "album": "First Album"}]}}
+            return {}
+
+        with unittest.mock.patch.object(server, "_http_json", side_effect=fake_http):
+            lf = self.c.post("/api/user/linked/lastfm/history?commit=1", headers=self.h).get_json()
+            self.assertEqual((lf["source"], lf["plays"], lf["added"]), ("lastfm", 1, True))
+            lb = self.c.post("/api/user/linked/listenbrainz/history?commit=1", headers=self.h).get_json()
+            self.assertEqual((lb["source"], lb["plays"], lb["added"]), ("listenbrainz", 1, True))
+            pls = self.c.get("/api/user/linked/listenbrainz/playlists", headers=self.h).get_json()["playlists"]
+            self.assertEqual(len(pls), 1)
+            self.assertTrue(pls[0]["private"])
+            prev = self.c.get("/api/user/linked/listenbrainz/playlists/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", headers=self.h).get_json()
+            self.assertEqual((prev["total"], prev["found"]), (1, 1))

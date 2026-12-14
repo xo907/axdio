@@ -310,7 +310,12 @@ const PAGES = [
   { group: 'Server' },
   { id: 'general', title: 'General', icon: 'general', render: el => simpleSettings(el, 'general', 'Name, links and how your server shows up in search engines and link previews.') },
   { id: 'appearance', title: 'Appearance', icon: 'appearance', render: pageAppearance },
-  { id: 'features', title: 'Features', icon: 'features', render: el => { simpleSettings(el, 'features', 'Turn features on or off for everyone, and choose the playback settings new listeners start with.'); el.insertAdjacentHTML('beforeend', settingsCard('scrobbling', { title: 'Last.fm scrobbling' })); } },
+  { id: 'features', title: 'Features', icon: 'features', render: el => {
+    simpleSettings(el, 'features', 'Turn features on or off for everyone, and choose the playback settings new listeners start with.');
+    el.insertAdjacentHTML('beforeend', settingsCard('scrobbling', { title: 'Last.fm scrobbling' })
+      + settingsCard('linked_accounts', { title: 'Connected music accounts' }).replace('</section>', '<div class="desc" id="la-redirects" style="padding-bottom:18px"></div></section>'));
+    api('/api/admin/v2/linked-accounts').then(drawLinkedRedirects, () => {});
+  } },
   { id: 'access', title: 'Accounts & access', icon: 'access', render: pageAccess },
   { id: 'security', title: 'Security', icon: 'security', render: pageSecurity },
   { id: 'notifications', title: 'Notifications', icon: 'notifications', render: pageNotifications },
@@ -480,6 +485,16 @@ async function pageAccess(el) {
   $('#users-q').addEventListener('input', drawUsers);
   api('/api/admin/v2/discord').then(drawDiscordRedirect, () => {});
   await Promise.all([loadUsers(), loadInvites()]);
+}
+function drawLinkedRedirects(d) {
+  const el = $('#la-redirects'); if (!el) return;
+  const bases = [location.origin];
+  if (d.public_url && d.public_url !== location.origin) bases.push(d.public_url);
+  const row = u => `<div class="row" style="margin-top:6px"><span class="mono grow" style="user-select:all;word-break:break-all;color:var(--text)">${esc(u)}</span><button type="button" class="btn ghost sm" data-act="copy-text" data-v="${esc(u)}">${ic('copy', 'sm')}Copy</button></div>`;
+  el.innerHTML = '<b>OAuth Redirect URIs:</b> add the matching redirect URL in your Spotify Developer Dashboard and/or Google Cloud Console OAuth client.'
+    + '<div style="margin-top:10px"><b>Spotify</b></div>' + bases.map(b => row(b + d.spotify_redirect_path)).join('')
+    + '<div style="margin-top:10px"><b>YouTube Music (Google OAuth)</b></div>' + bases.map(b => row(b + d.youtube_redirect_path)).join('')
+    + '<div style="margin-top:10px">Note: YouTube Music browser-cookie linking and ListenBrainz work with no API keys required.</div>';
 }
 /* The redirect Discord must have on file: the address people sign in at, exactly. */
 function drawDiscordRedirect(d) {

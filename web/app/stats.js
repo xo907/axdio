@@ -161,13 +161,42 @@ function shares(title, items, kind) {
 
 /* ---- Bring your listening history (POST /api/stats/import: a preview first, then ?commit=1 adds the plays) ---- */
 const HOW = [
-  ['Spotify', 'On Spotify\'s Privacy page (spotify.com/account/privacy), ask for <b>Extended streaming history</b> (every year you\'ve used Spotify) or <b>Account data</b> (the last year). Spotify emails you when it\'s ready, which can take a few days. Upload the zip as it is.'],
-  ['Last.fm', 'Export your scrobbles as a CSV file with a Last.fm export tool, then upload the file.'],
-  ['ListenBrainz', 'On listenbrainz.org, go to Settings, then Export, download your listens and upload the zip.'],
+  ['Spotify', 'On Spotify\'s Privacy page (spotify.com/account/privacy), ask for <b>Extended streaming history</b> (every year you\'ve used Spotify) or <b>Account data</b> (the last year). Upload the zip as it is — or connect Spotify below to pull your 50 most recent plays.'],
+  ['YouTube Music', 'Export your YouTube &amp; YouTube Music history as JSON from <b>Google Takeout</b> (takeout.google.com) and upload the zip or <code>watch-history.json</code> — or connect YouTube Music cookies to pull recent plays directly.'],
+  ['Last.fm', 'Pull your recent scrobbles straight from your connected Last.fm account below, or upload a Last.fm CSV export.'],
+  ['ListenBrainz', 'Pull your recent listens straight from your connected ListenBrainz account below, or upload an export zip from listenbrainz.org.'],
+];
+const LIVE_HIST = [
+  ['spotify', 'Spotify', 'Last 50 plays'],
+  ['ytmusic', 'YouTube Music', 'Recent plays'],
+  ['lastfm', 'Last.fm', 'Up to 5,000 scrobbles'],
+  ['listenbrainz', 'ListenBrainz', 'Up to 5,000 listens'],
 ];
 function focusTop() { const box = S.el && S.el.querySelector('.st-body'); if (box) box.scrollTop = 0; const f = S.el && S.el.querySelector('.st-body button'); if (f) f.focus(); }
 async function loadImported() {
-  try { const d = await api('/api/stats/import'); if (S.imp) { S.imp.list = d.imported || []; if (S.view === 'import') paint(); } } catch (e) { /* the list stays as it was */ }
+  try {
+    const [d, lnk] = await Promise.all([api('/api/stats/import'), api('/api/user/linked').catch(() => null)]);
+    if (S.imp) { S.imp.list = d.imported || []; S.imp.linked = lnk; if (S.view === 'import') paint(); }
+  } catch (e) { /* the list stays as it was */ }
+}
+async function pullLinkedHistory(provider, commit) {
+  const st = S.imp; if (!st || st.busy) return;
+  st.busy = commit ? 'add' : 'pull'; st.pullSrc = provider; st.err = ''; paint();
+  try {
+    const d = await api('/api/user/linked/' + encodeURIComponent(provider) + '/history' + (commit ? '?commit=1' : ''), {});
+    if (S.imp !== st) return;
+    st.busy = '';
+    st.list = d.imported || st.list;
+    if (commit) {
+      if (UI.toast) UI.toast(d.plays ? `Added ${plural(d.plays, 'play')} from ${d.name}` : 'Nothing new to add');
+      S.view = 'stats'; S.imp = null; S.range = 'all'; S.d = null; paint(); focusTop(); load();
+      return;
+    }
+    st.files = null; st.prev = d; st.prevProvider = provider; paint();
+  } catch (e) {
+    if (S.imp !== st) return;
+    st.busy = ''; st.err = (e && e.message) || 'Couldn\'t fetch history from that account.'; st.prev = null; st.prevProvider = ''; paint();
+  }
 }
 function pickFiles() {
   const inp = document.createElement('input');
@@ -237,9 +266,25 @@ function paintImport(box) {
     + `<h3 class="st-h">Bring your listening history</h3>`
     + `<p class="st-lead">Add the plays from another music service, with the day and time of each, so your stats, Rewind, Time capsule and play counts include them. Only songs that are in this library are added, and only you can see them.</p>`
     + `<ol class="st-how">${HOW.map(([n, t]) => `<li><b>${esc(n)}</b><span>${t}</span></li>`).join('')}</ol>`;
+  const linked = st.linked || {};
+  const liveReady = LIVE_HIST.filter(([k]) => linked[k] && linked[k].connected);
   if (st.busy === 'read') h += `<p class="st-lead st-busy" aria-live="polite">Reading ${esc(names)}…</p>`;
-  else if (st.prev) h += `<section class="st-sec"><div class="st-sh"><h3>${st.files && st.files.length > 1 ? `What's in these ${st.files.length} files` : 'What\'s in this file'}</h3><span>${esc(names)}</span></div>${preview(Object.assign({ files: st.files ? st.files.length : 1 }, st.prev))}</section>`;
-  else h += `<div class="st-acts"><button class="st-play" data-st="pick">Choose files</button><span class="st-hint">A zip, JSON or CSV file. Pick several at once if the service gave you more than one.</span></div>`;
+  else if (st.busy === 'pull') {
+    const lbl = (LIVE_HIST.find(([k]) => k === st.pullSrc) || ['', st.pullSrc])[1];
+    h += `<p class="st-lead st-busy" aria-live="polite">Fetching listening history from ${esc(lbl)}…</p>`;
+  } else if (st.prev) {
+    const srcLabel = st.prevProvider ? ((LIVE_HIST.find(([k]) => k === st.prevProvider) || ['', st.prev.name])[1]) : names;
+    const heading = st.prevProvider ? `What was found on ${srcLabel}` : (st.files && st.files.length > 1 ? `What's in these ${st.files.length} files` : 'What\'s in this file');
+    h += `<section class="st-sec"><div class="st-sh"><h3>${esc(heading)}</h3><span>${esc(srcLabel)}</span></div>${preview(Object.assign({ files: st.files ? st.files.length : 1 }, st.prev))}</section>`;
+  } else {
+    if (liveReady.length) {
+      h += `<section class="st-sec" style="margin-top:16px"><div class="st-sh"><h3>Pull from connected accounts</h3><span>One-click live import</span></div><div class="st-acts" style="flex-wrap:wrap">${liveReady.map(([k, lbl, note]) => {
+        const who = linked[k].user ? ` (${linked[k].user})` : '';
+        return `<button class="st-chip" data-st="pull" data-p="${esc(k)}">${esc(lbl)}${esc(who)} · ${esc(note)}</button>`;
+      }).join('')}</div></section>`;
+    }
+    h += `<div class="st-acts" style="margin-top:16px"><button class="st-play" data-st="pick">Choose files</button><span class="st-hint">A zip, JSON or CSV file. Pick several at once if the service gave you more than one.</span></div>`;
+  }
   if (st.err) h += `<p class="st-err" role="alert">${esc(st.err)}</p>`;
   const list = st.list || [];
   if (list.length) h += `<section class="st-sec"><div class="st-sh"><h3>Already brought in</h3></div><ul class="st-imp">${list.map(x => {
@@ -261,7 +306,7 @@ function paint() {
   if (d.error) { box.innerHTML = chips(null) + `<p class="st-empty">${esc(d.error)}</p>`; return; }
   let h = chips(d);
   if (!d.plays) h += `<p class="st-empty">${S.range === 'all' ? 'No plays yet. Play some music and your stats fill up as you listen.' : `Nothing played in ${esc(rangeName())}.`}</p>`
-    + (!d.since || S.range === 'all' ? `<p class="st-empty st-empty2">Listened somewhere else before? <button class="st-link" data-st="import">Bring your listening history</button> from Spotify, Last.fm or ListenBrainz.</p>` : '');
+    + (!d.since || S.range === 'all' ? `<p class="st-empty st-empty2">Listened somewhere else before? <button class="st-link" data-st="import">Bring your listening history</button> from Spotify, YouTube Music, Last.fm or ListenBrainz.</p>` : '');
   else {
     h += tiles(d) + timeline(d, Math.max(260, Math.round(box.clientWidth - (innerWidth < 560 ? 28 : 40)))) + clock(d)
       + `<div class="st-cols">${topArtists(d)}${topAlbums(d)}</div>` + topSongs(d)
@@ -269,7 +314,7 @@ function paint() {
     if (d.since) h += `<p class="st-foot">Counting since ${esc(fmtDay(d.since, { month: 'long', day: 'numeric', year: 'numeric' }))}. Only you can see these numbers.</p>`;
     const im = d.imported || [];
     h += `<p class="st-foot st-foot2">${im.length ? `Includes ${esc(im.map(x => `${plural(x.plays, 'play')} from ${x.name}`).join(' and '))}. ` : ''}`
-      + `<button class="st-link" data-st="import">${im.length ? 'Manage or add more' : 'Bring your listening history from Spotify, Last.fm or ListenBrainz'}</button></p>`;
+      + `<button class="st-link" data-st="import">${im.length ? 'Manage or add more' : 'Bring your listening history from Spotify, YouTube Music, Last.fm or ListenBrainz'}</button></p>`;
   }
   box.innerHTML = h;
   box.scrollTop = sc;
@@ -316,11 +361,12 @@ function onClick(e) {
   const b = e.target.closest('[data-st]'); if (!b) return;
   const a = b.dataset.st;
   if (a === 'close') close();
-  else if (a === 'import') { S.view = 'import'; S.imp = { files: null, prev: null, busy: '', err: '', list: (S.d && S.d.imported) || null }; paint(); focusTop(); loadImported(); }
+  else if (a === 'import') { S.view = 'import'; S.imp = { files: null, prev: null, prevProvider: '', linked: null, busy: '', err: '', list: (S.d && S.d.imported) || null }; paint(); focusTop(); loadImported(); }
   else if (a === 'back') { S.view = 'stats'; S.imp = null; paint(); focusTop(); }
   else if (a === 'pick') pickFiles();
-  else if (a === 'add') readFiles(true);
-  else if (a === 'cancel') { S.imp.files = null; S.imp.prev = null; S.imp.err = ''; paint(); }
+  else if (a === 'pull') pullLinkedHistory(b.dataset.p, false);
+  else if (a === 'add') { if (S.imp && S.imp.prevProvider) pullLinkedHistory(S.imp.prevProvider, true); else readFiles(true); }
+  else if (a === 'cancel') { S.imp.files = null; S.imp.prev = null; S.imp.prevProvider = ''; S.imp.err = ''; paint(); }
   else if (a === 'remove') removeImported(b.dataset.src, b.dataset.name);
   else if (a === 'keep') { S.imp.confirm = null; paint(); }
   else if (a === 'range') { S.range = b.dataset.r; if (b.dataset.y) S.y = +b.dataset.y; S.d = null; paint(); load(); }

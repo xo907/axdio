@@ -6059,6 +6059,8 @@ ADMIN_SCHEMA = [
          "help": "Lets listeners use Subsonic-compatible apps (Symfonium, Feishin, DSub, Substreamer…) with an app password from their Settings. The API lives at /rest."},
         {"key": "feature_scrobbling", "type": "bool", "label": "Scrobbling", "default": True,
          "help": "Listeners can send what they play to ListenBrainz or Last.fm (Last.fm also needs an API key below)."},
+        {"key": "feature_linked_accounts", "type": "bool", "label": "Connected music accounts", "default": True,
+         "help": "Listeners can link Spotify, YouTube Music, Last.fm or ListenBrainz to browse and import playlists (including private playlists and Liked Songs) and pull listening history."},
         {"key": "feature_transcoding", "type": "bool", "label": "Data saver streaming", "default": True,
          "help": "Listeners can choose smaller MP3 streams (320, 192 or 128 kbps) instead of lossless files. Encoding uses the server's CPU; finished songs are cached."},
         {"key": "transcode_cache_mb", "type": "number", "label": "Space for data saver copies (MB)", "default": 2048, "min": 100, "max": 200000},
@@ -6141,6 +6143,14 @@ ADMIN_SCHEMA = [
         {"key": "lastfm_api_key", "type": "text", "label": "Last.fm API key", "default": "", "max": 64,
          "help": "Create an API account at last.fm/api/account/create (the callback URL is your server address + /api/user/scrobbling/lastfm/callback). ListenBrainz needs nothing here."},
         {"key": "lastfm_api_secret", "type": "secret-text", "label": "Last.fm shared secret", "default": "", "max": 64},
+    ]},
+    {"id": "linked_accounts", "title": "Connected music accounts", "fields": [
+        {"key": "spotify_client_id", "type": "text", "label": "Spotify Client ID", "default": "", "max": 80,
+         "help": "Create an app at developer.spotify.com/dashboard and add the Spotify redirect URL shown below. Listeners can then link Spotify to import private playlists, Liked Songs and recent plays."},
+        {"key": "spotify_client_secret", "type": "secret-text", "label": "Spotify Client secret", "default": "", "max": 120},
+        {"key": "google_client_id", "type": "text", "label": "Google OAuth Client ID (YouTube Music)", "default": "", "max": 120,
+         "help": "Optional: create a Web OAuth client in Google Cloud Console with the YouTube Data API v3 enabled and add the YouTube redirect URL shown below. Listeners can also link YouTube Music using browser cookies without Google Cloud setup."},
+        {"key": "google_client_secret", "type": "secret-text", "label": "Google OAuth Client secret", "default": "", "max": 120},
     ]},
     {"id": "library", "title": "Library", "fields": [
         {"key": "scan_interval", "type": "select", "label": "Look for new and changed files", "default": "60",
@@ -6661,7 +6671,7 @@ def user_export():
     u = _me()
     with users_lock:
         rec = json.loads(json.dumps(users_data[u]))
-    for k in ("password", "tokens", "sessions", "session_epoch", "subsonic", "scrobbling", "e2ee", "presence"): rec.pop(k, None)
+    for k in ("password", "tokens", "sessions", "session_epoch", "subsonic", "scrobbling", "linked_accounts", "e2ee", "presence"): rec.pop(k, None)
     rec["collaborative_playlists"] = [{"name": pl["name"], "owner": pl["owner"], "collaborators": pl["collaborators"],
                                        "songs": [t["r"] for t in pl["tracks"]]} for pl in playlists_of(u)]
     with _db_lock:
@@ -6755,7 +6765,7 @@ def get_public_settings():
     out = {k: c.get(k) for k in ("site_title", "accent_color", "custom_css", "allow_indexing", "custom_favicon_url",
                                   "custom_logo_url", "app_version", "site_tagline", "meta_description", "public_url",
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
-    out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "avatars", "social", "folders")}
+    out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "linked_accounts", "avatars", "social", "folders")}
     out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
                            rewind=rewind_on(), stats=stats_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
                            ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on(), radar=bool(c.get("feature_radar", True)),
@@ -8043,6 +8053,29 @@ def app_password_get(rec):
         return bytes(a ^ b for a, b in zip(enc, _ss_keystream(salt, len(enc)))).decode()
     except Exception: return None
 
+def _secret_seal(plain):
+    """Encrypt a small user secret (OAuth token, cookie) at rest using app.secret_key."""
+    if not plain: return ""
+    raw = str(plain).encode("utf-8")
+    salt = secrets.token_bytes(16)
+    enc = bytes(a ^ b for a, b in zip(raw, _ss_keystream(salt, len(raw))))
+    mac = hmac.new(str(app.secret_key).encode(), b"seal:" + salt + enc, hashlib.sha256).digest()[:16]
+    return "s1:" + base64.b64encode(salt + mac + enc).decode("ascii")
+
+def _secret_open(blob):
+    """Decrypt a value produced by _secret_seal, returning '' if missing or tampered."""
+    if not blob or not isinstance(blob, str): return ""
+    if not blob.startswith("s1:"): return blob
+    try:
+        buf = base64.b64decode(blob[3:])
+        if len(buf) < 32: return ""
+        salt, mac, enc = buf[:16], buf[16:32], buf[32:]
+        want = hmac.new(str(app.secret_key).encode(), b"seal:" + salt + enc, hashlib.sha256).digest()[:16]
+        if not hmac.compare_digest(mac, want): return ""
+        return bytes(a ^ b for a, b in zip(enc, _ss_keystream(salt, len(enc)))).decode("utf-8")
+    except Exception:
+        return ""
+
 def ss_auth():
     c = cfg()
     if not c.get("feature_subsonic", True): raise SSError(50, "The Subsonic API is turned off on this server.")
@@ -9071,6 +9104,936 @@ def lastfm_callback():
         save_users(u)
     activity("account", "Connected Last.fm", u)
     return redirect("/settings?lastfm=connected")
+
+# ============================================================
+# CONNECTED MUSIC ACCOUNTS (Spotify, YouTube Music, Last.fm, ListenBrainz)
+# ============================================================
+# Listeners connect their external music accounts to browse & import playlists (including private
+# playlists and Liked Songs) and pull listening history directly into Axdio.
+# - Spotify: OAuth 2.0 (admin sets Client ID & Secret). Private playlists, Liked Songs, recent 50 plays.
+# - YouTube Music (Google OAuth): YouTube Data API v3 (admin sets Google Client ID & Secret). All
+#   public, unlisted and private playlists + Liked Music. (Google does not expose watch history via API.)
+# - YouTube Music (Browser cookies): per-user cookie paste from music.youtube.com, no Google Cloud setup.
+#   Unlocks private playlists, Liked Songs, AND live YouTube Music listening history via InnerTube.
+# - Last.fm & ListenBrainz: reuse Scrobbling connections to pull full listening history (and ListenBrainz playlists).
+SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
+SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
+SPOTIFY_API = "https://api.spotify.com/v1"
+SPOTIFY_SCOPES = "playlist-read-private playlist-read-collaborative user-library-read user-read-recently-played"
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+YOUTUBE_API = "https://www.googleapis.com/youtube/v3"
+YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+
+YTM_ORIGIN = "https://music.youtube.com"
+YTM_API = "https://music.youtube.com/youtubei/v1"
+YTM_CLIENT = {"clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00", "hl": "en", "gl": "US"}
+
+def linked_accounts_on():
+    return bool(cfg().get("feature_linked_accounts", True))
+
+def spotify_oauth_ready():
+    c = cfg()
+    return bool(linked_accounts_on() and str(c.get("spotify_client_id") or "").strip() and str(c.get("spotify_client_secret") or "").strip())
+
+def google_oauth_ready():
+    c = cfg()
+    return bool(linked_accounts_on() and str(c.get("google_client_id") or "").strip() and str(c.get("google_client_secret") or "").strip())
+
+def _linked_redirect(provider, origin=""):
+    return (page_origin(origin) or (cfg().get("public_url") or "").rstrip("/") or base_url()) + f"/api/user/linked/{provider}/callback"
+
+def _linked_get(u, provider):
+    with users_lock:
+        raw = dict(((users_data.get(u) or {}).get("linked_accounts") or {}).get(provider) or {})
+    if not raw: return {}
+    for k in ("access_token", "refresh_token", "cookie"):
+        if raw.get(k): raw[k] = _secret_open(raw[k])
+    return raw
+
+def _linked_set(u, provider, data):
+    stored = dict(data)
+    for k in ("access_token", "refresh_token", "cookie"):
+        if stored.get(k): stored[k] = _secret_seal(stored[k])
+    with users_lock:
+        rec = users_data[u]
+        la = rec.setdefault("linked_accounts", {})
+        la[provider] = stored
+        save_users(u)
+
+def _linked_del(u, provider):
+    with users_lock:
+        rec = users_data[u]
+        la = rec.get("linked_accounts")
+        if isinstance(la, dict): la.pop(provider, None)
+        save_users(u)
+
+_YT_NOISE_RE = re.compile(
+    r"\s*[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|visualizer|mv)|"
+    r"lyrics?|audio|hq|hd|4k|remastered(?:\s*\d{4})?|explicit|clean|music\s*video|feat\.?[^\)\]]*)[\)\]]",
+    re.I,
+)
+_YT_GENERIC_CH_RE = re.compile(r"(?:vevo|records|music|entertainment|official|lyrics|tv|channel|media|studio)$", re.I)
+
+def _clean_yt_track(raw_title, raw_artist=""):
+    """Normalize a YouTube / YouTube Music title and artist into a clean track dict for library matching."""
+    title = str(raw_title or "").strip()
+    artist = re.sub(r"\s*-\s*Topic$", "", str(raw_artist or "").strip(), flags=re.I).strip()
+    cleaned = _YT_NOISE_RE.sub("", title).strip(" -–—|")
+    alts = []
+    if cleaned and cleaned != title: alts.append((artist, cleaned))
+    # Many YouTube uploads put "Artist - Song Title" in the title itself
+    m = re.match(r"^(.{1,80}?)\s+[-–—]\s+(.{1,160})$", cleaned or title)
+    if m:
+        p1, p2 = m.group(1).strip(), m.group(2).strip()
+        if not artist or _YT_GENERIC_CH_RE.search(artist) or artist.lower() in p1.lower():
+            alts.insert(0, (artist, cleaned or title))
+            artist, cleaned = p1, p2
+            alts.append((p2, p1))
+        else:
+            alts.append((p1, p2))
+            alts.append((p2, p1))
+    return {"title": cleaned or title, "artist": artist, "album": "", "duration": 0, "path": "", "alts": alts}
+
+def _parse_dur_secs(text):
+    parts = [p.strip() for p in str(text or "").split(":")]
+    if len(parts) not in (2, 3) or not all(p.isdigit() for p in parts): return 0
+    vals = [int(p) for p in parts]
+    return vals[0] * 3600 + vals[1] * 60 + vals[2] if len(vals) == 3 else vals[0] * 60 + vals[1]
+
+# --- Spotify OAuth & API ---
+def _spotify_basic_auth():
+    c = cfg()
+    pair = f"{str(c.get('spotify_client_id') or '').strip()}:{str(c.get('spotify_client_secret') or '').strip()}".encode("utf-8")
+    return "Basic " + base64.b64encode(pair).decode("ascii")
+
+def _spotify_refresh(u, st):
+    rt = st.get("refresh_token")
+    if not rt or not spotify_oauth_ready(): raise ValueError("Your Spotify connection expired. Please reconnect Spotify.")
+    tok = _http_json(SPOTIFY_TOKEN_URL, {"grant_type": "refresh_token", "refresh_token": rt},
+                     {"Authorization": _spotify_basic_auth(), "Content-Type": "application/x-www-form-urlencoded"})
+    if not tok.get("access_token"):
+        raise ValueError("Spotify turned down the refresh token. Please reconnect Spotify.")
+    st["access_token"] = tok["access_token"]
+    if tok.get("refresh_token"): st["refresh_token"] = tok["refresh_token"]
+    st["expires_at"] = time.time() + int(tok.get("expires_in") or 3600)
+    _linked_set(u, "spotify", st)
+    return st["access_token"]
+
+def _spotify_get(u, url):
+    st = _linked_get(u, "spotify")
+    if not st.get("access_token"): raise ValueError("Spotify is not connected.")
+    token = st["access_token"]
+    if time.time() >= float(st.get("expires_at") or 0) - 60 and st.get("refresh_token"):
+        token = _spotify_refresh(u, st)
+    r = _http_json(url, headers={"Authorization": "Bearer " + token}, timeout=15)
+    if r.get("_status") == 401 and st.get("refresh_token"):
+        token = _spotify_refresh(u, st)
+        r = _http_json(url, headers={"Authorization": "Bearer " + token}, timeout=15)
+    if r.get("_status") and int(r["_status"]) >= 400:
+        msg = ((r.get("error") or {}).get("message") if isinstance(r.get("error"), dict) else r.get("error_description")) or f"HTTP {r['_status']}"
+        raise ValueError(f"Spotify error: {msg}")
+    return r
+
+def _spotify_playlists(u):
+    out = []
+    try:
+        lk = _spotify_get(u, f"{SPOTIFY_API}/me/tracks?limit=1")
+        out.append({"id": "__liked__", "name": "Liked Songs", "count": int(lk.get("total") or 0),
+                    "private": True, "is_liked": True, "cover": ""})
+    except Exception:
+        out.append({"id": "__liked__", "name": "Liked Songs", "count": None,
+                    "private": True, "is_liked": True, "cover": ""})
+    url = f"{SPOTIFY_API}/me/playlists?limit=50"
+    for _ in range(5):
+        if not url: break
+        d = _spotify_get(u, url)
+        for p in d.get("items") or []:
+            if not isinstance(p, dict) or not p.get("id"): continue
+            tr_info = p.get("tracks") or p.get("items") or {}
+            imgs = p.get("images") or []
+            out.append({
+                "id": str(p["id"]),
+                "name": str(p.get("name") or "Untitled playlist")[:200],
+                "count": int(tr_info.get("total")) if isinstance(tr_info, dict) and tr_info.get("total") is not None else None,
+                "private": p.get("public") is False,
+                "collaborative": bool(p.get("collaborative")),
+                "is_liked": False,
+                "cover": str(imgs[0].get("url") or "") if imgs and isinstance(imgs[0], dict) else "",
+            })
+        url = d.get("next") or ""
+        if len(out) >= 200: break
+    return out
+
+def _spotify_track_dict(tr):
+    if not isinstance(tr, dict) or tr.get("type") == "episode" or not tr.get("name"): return None
+    artists = [str(a.get("name") or "").strip() for a in (tr.get("artists") or []) if isinstance(a, dict) and a.get("name")]
+    artist_full = ", ".join(artists)
+    album = str((tr.get("album") or {}).get("name") or "") if isinstance(tr.get("album"), dict) else ""
+    dur = int((tr.get("duration_ms") or 0) / 1000)
+    alts = [(artists[0], str(tr["name"]).strip())] if len(artists) > 1 else []
+    return {"title": str(tr["name"]).strip(), "artist": artist_full, "album": album, "duration": dur, "path": "", "alts": alts}
+
+def _spotify_playlist_tracks(u, pl_id):
+    songs, pname = [], "Spotify playlist"
+    if pl_id == "__liked__":
+        pname = "Liked Songs"
+        url = f"{SPOTIFY_API}/me/tracks?limit=50"
+        for _ in range(20):
+            if not url: break
+            d = _spotify_get(u, url)
+            for it in d.get("items") or []:
+                s = _spotify_track_dict((it or {}).get("track") or (it or {}).get("item"))
+                if s: songs.append(s)
+            url = d.get("next") or ""
+            if len(songs) >= IMPORT_MAX_SONGS: break
+        return pname, songs[:IMPORT_MAX_SONGS]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", pl_id): raise ValueError("Invalid Spotify playlist ID.")
+    meta = _spotify_get(u, f"{SPOTIFY_API}/playlists/{pl_id}?fields=name")
+    pname = str(meta.get("name") or "Spotify playlist")[:200]
+    url = f"{SPOTIFY_API}/playlists/{pl_id}/tracks?limit=100"
+    for page in range(15):
+        if not url: break
+        try:
+            d = _spotify_get(u, url)
+        except ValueError:
+            if page == 0:
+                url = f"{SPOTIFY_API}/playlists/{pl_id}/items?limit=100"
+                d = _spotify_get(u, url)
+            else:
+                raise
+        for it in d.get("items") or []:
+            s = _spotify_track_dict((it or {}).get("track") or (it or {}).get("item"))
+            if s: songs.append(s)
+        url = d.get("next") or ""
+        if len(songs) >= IMPORT_MAX_SONGS: break
+    return pname, songs[:IMPORT_MAX_SONGS]
+
+def _spotify_history(u):
+    d = _spotify_get(u, f"{SPOTIFY_API}/me/player/recently-played?limit=50")
+    plays = []
+    for it in d.get("items") or []:
+        if not isinstance(it, dict): continue
+        tr = it.get("track") or {}
+        if not isinstance(tr, dict) or not tr.get("name"): continue
+        ts = _hist_time(it.get("played_at"))
+        if not ts: continue
+        artists = [str(a.get("name") or "").strip() for a in (tr.get("artists") or []) if isinstance(a, dict) and a.get("name")]
+        album = str((tr.get("album") or {}).get("name") or "") if isinstance(tr.get("album"), dict) else ""
+        ms = int(tr.get("duration_ms") or 0) or None
+        plays.append((ts, ", ".join(artists), str(tr["name"]).strip(), album, ms))
+    return plays
+
+# --- Google / YouTube Data API v3 OAuth ---
+def _google_refresh(u, st):
+    rt = st.get("refresh_token")
+    c = cfg()
+    if not rt or not google_oauth_ready(): raise ValueError("Your Google/YouTube connection expired. Please reconnect YouTube.")
+    tok = _http_json(GOOGLE_TOKEN_URL, {
+        "client_id": str(c.get("google_client_id") or "").strip(),
+        "client_secret": str(c.get("google_client_secret") or "").strip(),
+        "grant_type": "refresh_token", "refresh_token": rt,
+    }, {"Content-Type": "application/x-www-form-urlencoded"})
+    if not tok.get("access_token"):
+        raise ValueError("Google turned down the refresh token. Please reconnect YouTube.")
+    st["access_token"] = tok["access_token"]
+    st["expires_at"] = time.time() + int(tok.get("expires_in") or 3600)
+    _linked_set(u, "youtube", st)
+    return st["access_token"]
+
+def _google_get(u, url):
+    st = _linked_get(u, "youtube")
+    if not st.get("access_token"): raise ValueError("YouTube (Google OAuth) is not connected.")
+    token = st["access_token"]
+    if time.time() >= float(st.get("expires_at") or 0) - 60 and st.get("refresh_token"):
+        token = _google_refresh(u, st)
+    r = _http_json(url, headers={"Authorization": "Bearer " + token}, timeout=15)
+    if r.get("_status") == 401 and st.get("refresh_token"):
+        token = _google_refresh(u, st)
+        r = _http_json(url, headers={"Authorization": "Bearer " + token}, timeout=15)
+    if r.get("_status") and int(r["_status"]) >= 400:
+        msg = ((r.get("error") or {}).get("message") if isinstance(r.get("error"), dict) else r.get("error_description")) or f"HTTP {r['_status']}"
+        raise ValueError(f"YouTube API error: {msg}")
+    return r
+
+def _youtube_playlists(u):
+    out = [{"id": "__liked__", "name": "Liked Music", "count": None, "private": True, "is_liked": True, "cover": ""}]
+    page_tok = ""
+    for _ in range(5):
+        qs = {"part": "snippet,contentDetails,status", "mine": "true", "maxResults": "50"}
+        if page_tok: qs["pageToken"] = page_tok
+        d = _google_get(u, f"{YOUTUBE_API}/playlists?" + urllib.parse.urlencode(qs))
+        for p in d.get("items") or []:
+            if not isinstance(p, dict) or not p.get("id"): continue
+            sn = p.get("snippet") or {}
+            cd = p.get("contentDetails") or {}
+            st = p.get("status") or {}
+            thumbs = sn.get("thumbnails") or {}
+            cov = ((thumbs.get("medium") or thumbs.get("default") or {}).get("url") or "") if isinstance(thumbs, dict) else ""
+            out.append({
+                "id": str(p["id"]),
+                "name": str(sn.get("title") or "Untitled playlist")[:200],
+                "count": int(cd["itemCount"]) if cd.get("itemCount") is not None else None,
+                "private": (st.get("privacyStatus") or "public") != "public",
+                "privacy": str(st.get("privacyStatus") or "public"),
+                "is_liked": False,
+                "cover": str(cov),
+            })
+        page_tok = d.get("nextPageToken") or ""
+        if not page_tok or len(out) >= 200: break
+    return out
+
+def _youtube_playlist_tracks(u, pl_id):
+    songs, pname = [], "YouTube playlist"
+    if pl_id == "__liked__":
+        pname = "Liked Music"
+        # Try LM (YouTube Music Likes) first; fall back to videos?myRating=like
+        try:
+            _, lm_songs = _youtube_playlist_tracks(u, "LM")
+            if lm_songs: return pname, lm_songs
+        except Exception:
+            pass
+        page_tok = ""
+        for _ in range(10):
+            qs = {"part": "snippet", "myRating": "like", "maxResults": "50"}
+            if page_tok: qs["pageToken"] = page_tok
+            d = _google_get(u, f"{YOUTUBE_API}/videos?" + urllib.parse.urlencode(qs))
+            for it in d.get("items") or []:
+                sn = (it or {}).get("snippet") or {}
+                t = str(sn.get("title") or "").strip()
+                if not t or t in ("Deleted video", "Private video"): continue
+                songs.append(_clean_yt_track(t, sn.get("channelTitle") or ""))
+            page_tok = d.get("nextPageToken") or ""
+            if not page_tok or len(songs) >= 500: break
+        return pname, songs[:500]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", pl_id): raise ValueError("Invalid YouTube playlist ID.")
+    if pl_id != "LM":
+        try:
+            md = _google_get(u, f"{YOUTUBE_API}/playlists?" + urllib.parse.urlencode({"part": "snippet", "id": pl_id}))
+            its = md.get("items") or []
+            if its: pname = str(((its[0].get("snippet") or {}).get("title")) or pname)[:200]
+        except Exception:
+            pass
+    page_tok = ""
+    for _ in range(10):
+        qs = {"part": "snippet,contentDetails", "playlistId": pl_id, "maxResults": "50"}
+        if page_tok: qs["pageToken"] = page_tok
+        d = _google_get(u, f"{YOUTUBE_API}/playlistItems?" + urllib.parse.urlencode(qs))
+        for it in d.get("items") or []:
+            sn = (it or {}).get("snippet") or {}
+            t = str(sn.get("title") or "").strip()
+            if not t or t in ("Deleted video", "Private video"): continue
+            ch = sn.get("videoOwnerChannelTitle") or sn.get("channelTitle") or ""
+            songs.append(_clean_yt_track(t, ch))
+        page_tok = d.get("nextPageToken") or ""
+        if not page_tok or len(songs) >= 500: break
+    return pname, songs[:500]
+
+# --- YouTube Music Browser Cookie Linking (InnerTube WEB_REMIX) ---
+def _parse_ytm_cookie(raw):
+    """Accept a raw Cookie header, copied DevTools request headers, a cURL command, or Netscape cookies.txt.
+    Returns (normalized_cookie_header, sapisid_value) or raises ValueError."""
+    text = str(raw or "").strip()
+    if not text or len(text) > 128000:
+        raise ValueError("Paste your Cookie header, Request Headers, cURL command, or cookies.txt from music.youtube.com.")
+    jar = {}
+    # 1. Netscape cookies.txt format (tab-separated lines)
+    netscape_lines = [ln for ln in text.splitlines() if ln and not ln.startswith("#") and ln.count("\t") >= 6]
+    if netscape_lines:
+        for ln in netscape_lines:
+            p = ln.split("\t")
+            dom = p[0].lower().lstrip(".")
+            if dom.endswith("youtube.com") or dom.endswith("google.com"):
+                jar[p[5].strip()] = p[6].strip()
+    else:
+        # 2. Extract Cookie header from cURL (-H 'cookie: ...' or -b '...') or multi-line Request Headers
+        cookie_str = ""
+        m_curl = re.search(r"""(?:-H|--header)\s+['"]\s*cookie\s*:\s*([^'"]+)['"]""", text, re.I)
+        if not m_curl:
+            m_curl = re.search(r"""(?:-b|--cookie)\s+['"]([^'"]+)['"]""", text, re.I)
+        if m_curl:
+            cookie_str = m_curl.group(1)
+        else:
+            for ln in text.splitlines():
+                m_hdr = re.match(r"^\s*cookie\s*:\s*(.+)$", ln, re.I)
+                if m_hdr:
+                    cookie_str = m_hdr.group(1).strip()
+                    break
+        if not cookie_str:
+            cookie_str = re.sub(r"^cookie\s*:\s*", "", text.replace("\r", " ").replace("\n", "; "), flags=re.I)
+        for part in cookie_str.split(";"):
+            part = part.strip()
+            if "=" not in part: continue
+            k, v = part.split("=", 1)
+            k, v = k.strip(), v.strip()
+            if k and re.fullmatch(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", k):
+                jar[k] = v
+    sapisid = jar.get("SAPISID") or jar.get("__Secure-3PAPISID") or jar.get("__Secure-1PAPISID") or ""
+    if not sapisid:
+        raise ValueError("Couldn't find SAPISID in those cookies. Make sure you're signed in to music.youtube.com and copy the Cookie header from a request to music.youtube.com.")
+    norm = "; ".join(f"{k}={v}" for k, v in jar.items())
+    return norm, sapisid
+
+def _ytm_headers(cookie_str):
+    norm, sapisid = _parse_ytm_cookie(cookie_str)
+    ts = int(time.time())
+    sig = hashlib.sha1(f"{ts} {sapisid} {YTM_ORIGIN}".encode("utf-8")).hexdigest()
+    return {
+        "Content-Type": "application/json",
+        "Origin": YTM_ORIGIN,
+        "Referer": YTM_ORIGIN + "/",
+        "X-Origin": YTM_ORIGIN,
+        "X-Goog-AuthUser": "0",
+        "Authorization": f"SAPISIDHASH {ts}_{sig}",
+        "Cookie": norm,
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    }
+
+def _ytm_post(cookie_str, endpoint, body, params=None):
+    qs = {"prettyPrint": "false"}
+    if params: qs.update(params)
+    url = f"{YTM_API}/{endpoint}?" + urllib.parse.urlencode(qs)
+    payload = {"context": {"client": dict(YTM_CLIENT)}, **(body or {})}
+    r = _http_json(url, payload, _ytm_headers(cookie_str), timeout=15)
+    if r.get("_status") in (401, 403):
+        raise ValueError("YouTube Music didn't accept those cookies (they may have expired). Paste fresh cookies from music.youtube.com.")
+    if r.get("_status") and int(r["_status"]) >= 400:
+        raise ValueError(f"YouTube Music returned HTTP {r['_status']}.")
+    return r
+
+def _ytm_runs_text(obj):
+    if not isinstance(obj, dict): return ""
+    if "simpleText" in obj: return str(obj["simpleText"])
+    return "".join(str(x.get("text") or "") for x in (obj.get("runs") or []) if isinstance(x, dict)).strip()
+
+def _ytm_walk(obj, key):
+    """Yield every dict value stored under `key` anywhere inside a nested InnerTube JSON response."""
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            if key in cur: yield cur[key]
+            for v in cur.values():
+                if isinstance(v, (dict, list)): stack.append(v)
+        elif isinstance(cur, list):
+            stack.extend(reversed(cur))
+
+def _ytm_validate(cookie_str):
+    r = _ytm_post(cookie_str, "account/account_menu", {})
+    for hdr in _ytm_walk(r, "activeAccountHeaderRenderer"):
+        name = _ytm_runs_text(hdr.get("accountName")) or _ytm_runs_text(hdr.get("channelHandle"))
+        if name: return name[:80]
+    # Fallback check: browse liked playlists; signed-out responses contain signInEndpoint
+    r2 = _ytm_post(cookie_str, "browse", {"browseId": "FEmusic_liked_playlists"})
+    if any(True for _ in _ytm_walk(r2, "signInEndpoint")):
+        raise ValueError("Those YouTube Music cookies appear to be signed out. Sign in to music.youtube.com and copy fresh cookies.")
+    if not any(True for _ in _ytm_walk(r2, "musicTwoRowItemRenderer")) and not any(True for _ in _ytm_walk(r2, "sectionListRenderer")):
+        raise ValueError("Couldn't verify a signed-in YouTube Music session with those cookies.")
+    return "YouTube Music account"
+
+def _ytm_playlists(cookie_str):
+    r = _ytm_post(cookie_str, "browse", {"browseId": "FEmusic_liked_playlists"})
+    out = [{"id": "__liked__", "name": "Liked Songs", "count": None, "private": True, "is_liked": True, "cover": ""}]
+    seen = {"__liked__", "LM"}
+    for card in _ytm_walk(r, "musicTwoRowItemRenderer"):
+        bid = str((((card.get("navigationEndpoint") or {}).get("browseEndpoint") or {}).get("browseId")) or "")
+        if not bid or bid == "FEmusic_liked_videos": continue
+        pl_id = bid[2:] if bid.startswith("VL") else bid
+        if not pl_id or pl_id in seen or pl_id.startswith("FE"): continue
+        title = _ytm_runs_text(card.get("title"))
+        if not title: continue
+        seen.add(pl_id)
+        sub = _ytm_runs_text(card.get("subtitle"))
+        m_cnt = re.search(r"(\d[\d,]*)\s*(?:song|track|video)", sub, re.I)
+        cnt = int(m_cnt.group(1).replace(",", "")) if m_cnt else None
+        thumbs = (((card.get("thumbnailRenderer") or {}).get("musicThumbnailRenderer") or {}).get("thumbnail") or {}).get("thumbnails") or []
+        cov = str(thumbs[-1].get("url") or "") if thumbs and isinstance(thumbs[-1], dict) else ""
+        out.append({"id": pl_id, "name": title[:200], "count": cnt, "private": "private" in sub.lower(),
+                    "is_liked": False, "cover": cov})
+    return out
+
+def _ytm_item_to_song(item):
+    if not isinstance(item, dict): return None
+    cols = item.get("flexColumns") or []
+    if not cols: return None
+    c0 = _ytm_runs_text(((cols[0].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text")))
+    if not c0: return None
+    artist, album, dur = "", "", 0
+    if len(cols) >= 2:
+        runs = (((cols[1].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text") or {}).get("runs") or [])
+        parts = [str(x.get("text") or "").strip() for x in runs if isinstance(x, dict) and str(x.get("text") or "").strip() not in ("", "•", "·", ",", "&")]
+        # Filter out metadata labels like "Song", "Video", "123K plays", "3:45"
+        clean_parts = []
+        for p in parts:
+            if re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", p): dur = _parse_dur_secs(p); continue
+            if re.fullmatch(r"(?:song|video|episode|\d[\d.,]*[kmb]?\s+plays?)", p, re.I): continue
+            clean_parts.append(p)
+        if clean_parts: artist = clean_parts[0]
+        if len(clean_parts) >= 2 and len(cols) < 3: album = clean_parts[-1]
+    if len(cols) >= 3:
+        c2 = _ytm_runs_text(((cols[2].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text")))
+        if c2 and not re.search(r"\bplays?\b", c2, re.I): album = c2
+    for fc in item.get("fixedColumns") or []:
+        t = _ytm_runs_text(((fc.get("musicResponsiveListItemFixedColumnRenderer") or {}).get("text")))
+        if re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", t): dur = _parse_dur_secs(t)
+    s = _clean_yt_track(c0, artist)
+    s["album"] = album
+    s["duration"] = dur
+    return s
+
+def _ytm_next_continuation(r):
+    for c in _ytm_walk(r, "nextContinuationData"):
+        if isinstance(c, dict) and c.get("continuation"): return str(c["continuation"])
+    return ""
+
+def _ytm_playlist_tracks(cookie_str, pl_id):
+    if pl_id == "__liked__":
+        bid, pname = "FEmusic_liked_videos", "Liked Songs"
+    else:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", pl_id): raise ValueError("Invalid YouTube Music playlist ID.")
+        bid = pl_id if pl_id.startswith("VL") else "VL" + pl_id
+        pname = "YouTube Music playlist"
+    r = _ytm_post(cookie_str, "browse", {"browseId": bid})
+    if pl_id != "__liked__":
+        for hk in ("musicDetailHeaderRenderer", "musicResponsiveHeaderRenderer", "musicEditablePlaylistDetailHeaderRenderer"):
+            for h in _ytm_walk(r, hk):
+                t = _ytm_runs_text(h.get("title"))
+                if t: pname = t[:200]; break
+            if pname != "YouTube Music playlist": break
+    songs = []
+    for _ in range(10):
+        for it in _ytm_walk(r, "musicResponsiveListItemRenderer"):
+            s = _ytm_item_to_song(it)
+            if s: songs.append(s)
+        cont = _ytm_next_continuation(r)
+        if not cont or len(songs) >= 500: break
+        r = _ytm_post(cookie_str, "browse", {}, {"continuation": cont, "ctoken": cont, "type": "next"})
+    return pname, songs[:500]
+
+def _ytm_shelf_anchor(label, now_ts):
+    """Map a YouTube Music history shelf header ('Today', 'Yesterday', 'March 2026', …) to an approximate UTC timestamp."""
+    s = str(label or "").strip().lower()
+    if not s or "today" in s: return now_ts - 300
+    if "yesterday" in s: return now_ts - 86400
+    if "this week" in s: return now_ts - 3 * 86400
+    if "last week" in s: return now_ts - 10 * 86400
+    if "this month" in s: return now_ts - 16 * 86400
+    if "last month" in s: return now_ts - 40 * 86400
+    for fmt in ("%B %Y", "%b %Y", "%Y"):
+        try:
+            from datetime import timezone
+            dt = datetime.strptime(label.strip(), fmt).replace(day=15, tzinfo=timezone.utc)
+            return min(dt.timestamp(), now_ts - 86400)
+        except ValueError:
+            pass
+    return now_ts - 60 * 86400
+
+def _ytm_history(cookie_str):
+    now_ts = time.time()
+    r = _ytm_post(cookie_str, "browse", {"browseId": "FEmusic_history"})
+    plays = []
+    for _ in range(5):
+        for shelf in _ytm_walk(r, "musicShelfRenderer"):
+            header = _ytm_runs_text(shelf.get("title"))
+            anchor = _ytm_shelf_anchor(header, now_ts)
+            idx = 0
+            for entry in shelf.get("contents") or []:
+                it = (entry or {}).get("musicResponsiveListItemRenderer")
+                s = _ytm_item_to_song(it)
+                if not s: continue
+                ts = anchor - idx * 210
+                idx += 1
+                plays.append((ts, s["artist"], s["title"], s["album"], None))
+        cont = _ytm_next_continuation(r)
+        if not cont or len(plays) >= 500: break
+        r = _ytm_post(cookie_str, "browse", {}, {"continuation": cont, "ctoken": cont, "type": "next"})
+    return plays
+
+# --- ListenBrainz & Last.fm live pull ---
+def _lb_creds(u):
+    with users_lock: sc = dict((users_data.get(u) or {}).get("scrobbling") or {})
+    if not sc.get("listenbrainz_token") or not sc.get("listenbrainz_user"):
+        raise ValueError("ListenBrainz is not connected.")
+    return sc["listenbrainz_token"], sc["listenbrainz_user"]
+
+def _lb_playlists(u):
+    token, user = _lb_creds(u)
+    r = _http_json(f"{LB_API}/user/{urllib.parse.quote(user)}/playlists?count=100",
+                   headers={"Authorization": f"Token {token}"}, timeout=15)
+    out = []
+    for wrap in r.get("playlists") or []:
+        pl = (wrap or {}).get("playlist") or {}
+        ident = str(pl.get("identifier") or "")
+        mbid = ident.rstrip("/").rsplit("/", 1)[-1] if ident else ""
+        if not mbid: continue
+        ext = (pl.get("extension") or {}).get("https://musicbrainz.org/doc/jspf#playlist") or {}
+        out.append({"id": mbid, "name": str(pl.get("title") or "ListenBrainz playlist")[:200],
+                    "count": None, "private": ext.get("public") is False, "is_liked": False, "cover": ""})
+    return out
+
+def _lb_playlist_tracks(u, pl_id):
+    token, _ = _lb_creds(u)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", pl_id): raise ValueError("Invalid ListenBrainz playlist ID.")
+    r = _http_json(f"{LB_API}/playlist/{pl_id}", headers={"Authorization": f"Token {token}"}, timeout=15)
+    pl = (r or {}).get("playlist") or {}
+    pname = str(pl.get("title") or "ListenBrainz playlist")[:200]
+    songs = []
+    for tr in pl.get("track") or []:
+        if not isinstance(tr, dict) or not tr.get("title"): continue
+        songs.append({"title": str(tr["title"]).strip(), "artist": str(tr.get("creator") or "").strip(),
+                      "album": str(tr.get("album") or "").strip(), "duration": int((tr.get("duration") or 0) / 1000), "path": ""})
+    return pname, songs[:IMPORT_MAX_SONGS]
+
+def _lb_history(u, max_plays=5000):
+    token, user = _lb_creds(u)
+    plays, max_ts = [], None
+    for _ in range(50):
+        qs = {"count": "100"}
+        if max_ts is not None: qs["max_ts"] = str(int(max_ts))
+        r = _http_json(f"{LB_API}/user/{urllib.parse.quote(user)}/listens?" + urllib.parse.urlencode(qs),
+                       headers={"Authorization": f"Token {token}"}, timeout=15)
+        listens = ((r.get("payload") or {}).get("listens") or [])
+        if not listens: break
+        oldest = None
+        for x in listens:
+            ts = _hist_time(x.get("listened_at"))
+            m = x.get("track_metadata") or {}
+            if ts and m.get("track_name"):
+                plays.append((ts, str(m.get("artist_name") or ""), str(m["track_name"]), str(m.get("release_name") or ""), None))
+                oldest = ts if oldest is None else min(oldest, ts)
+        if oldest is None or len(listens) < 100 or len(plays) >= max_plays: break
+        max_ts = int(oldest) - 1
+    return plays[:max_plays]
+
+def _lastfm_history(u, max_plays=5000):
+    with users_lock: sc = dict((users_data.get(u) or {}).get("scrobbling") or {})
+    lf_user = sc.get("lastfm_user") or ""
+    if not lf_user or not lastfm_available(): raise ValueError("Last.fm is not connected.")
+    plays = []
+    for page in range(1, 26):
+        r = _lastfm("user.getRecentTracks", {"user": lf_user, "limit": 200, "page": page}, signed=False)
+        if r.get("error"): raise ValueError(f"Last.fm error: {r.get('message') or r['error']}")
+        rt = r.get("recenttracks") or {}
+        tracks = rt.get("track") or []
+        if isinstance(tracks, dict): tracks = [tracks]
+        if not tracks: break
+        for tr in tracks:
+            if not isinstance(tr, dict): continue
+            if (tr.get("@attr") or {}).get("nowplaying") == "true": continue
+            ts = _hist_time((tr.get("date") or {}).get("uts"))
+            title = str(tr.get("name") or "").strip()
+            artist = str((tr.get("artist") or {}).get("#text") if isinstance(tr.get("artist"), dict) else (tr.get("artist") or "")).strip()
+            album = str((tr.get("album") or {}).get("#text") if isinstance(tr.get("album"), dict) else (tr.get("album") or "")).strip()
+            if ts and title: plays.append((ts, artist, title, album, None))
+        total_pages = int(((rt.get("@attr") or {}).get("totalPages")) or 1)
+        if page >= total_pages or len(plays) >= max_plays: break
+    return plays[:max_plays]
+
+def _linked_state(u):
+    with users_lock:
+        rec = users_data.get(u) or {}
+        la = dict(rec.get("linked_accounts") or {})
+        sc = dict(rec.get("scrobbling") or {})
+    sp, yt, ytm = la.get("spotify") or {}, la.get("youtube") or {}, la.get("ytmusic") or {}
+    return {
+        "enabled": linked_accounts_on(),
+        "spotify": {
+            "available": spotify_oauth_ready(),
+            "connected": bool(sp.get("access_token") or sp.get("refresh_token")),
+            "user": sp.get("user", ""),
+            "supports_playlists": True,
+            "supports_history": True,
+            "history_note": "Imports your 50 most recent Spotify plays via API. For multi-year history, upload your Spotify export zip in Your stats.",
+        },
+        "youtube": {
+            "available": google_oauth_ready(),
+            "connected": bool(yt.get("access_token") or yt.get("refresh_token")),
+            "user": yt.get("user", ""),
+            "supports_playlists": True,
+            "supports_history": False,
+            "history_note": "Google's YouTube API doesn't expose watch history. Use YouTube Music browser cookies or upload a Google Takeout zip in Your stats.",
+        },
+        "ytmusic": {
+            "available": linked_accounts_on(),
+            "connected": bool(ytm.get("cookie")),
+            "user": ytm.get("user", ""),
+            "supports_playlists": True,
+            "supports_history": True,
+            "history_note": "Pulls your live YouTube Music listening history (plus private playlists & Liked Songs) using your browser cookies — no Google Cloud setup needed.",
+        },
+        "lastfm": {
+            "available": lastfm_available(),
+            "connected": bool(sc.get("lastfm_session") and sc.get("lastfm_user")),
+            "user": sc.get("lastfm_user", ""),
+            "supports_playlists": False,
+            "supports_history": True,
+            "history_note": "Pulls up to 5,000 recent scrobbles straight from your connected Last.fm account.",
+        },
+        "listenbrainz": {
+            "available": bool(cfg().get("feature_scrobbling", True)),
+            "connected": bool(sc.get("listenbrainz_token") and sc.get("listenbrainz_user")),
+            "user": sc.get("listenbrainz_user", ""),
+            "supports_playlists": True,
+            "supports_history": True,
+            "history_note": "Pulls up to 5,000 recent listens straight from your connected ListenBrainz account.",
+        },
+    }
+
+@app.route("/api/admin/v2/linked-accounts")
+def av2_linked_accounts():
+    return jsonify({
+        "public_url": (cfg().get("public_url") or "").rstrip("/"),
+        "server_sees": base_url(),
+        "spotify_redirect_path": "/api/user/linked/spotify/callback",
+        "youtube_redirect_path": "/api/user/linked/youtube/callback",
+    })
+
+@app.route("/api/user/linked")
+def api_user_linked():
+    u = _me()
+    return jsonify(_linked_state(u))
+
+@app.route("/api/user/linked/<provider>/connect")
+def api_linked_connect(provider):
+    if provider not in ("spotify", "youtube"): abort(404)
+    u = get_current_user()
+    if not u: return redirect(f"/settings?linked={provider}:error")
+    if not linked_accounts_on(): return redirect(f"/settings?linked={provider}:unavailable")
+    if provider == "spotify" and not spotify_oauth_ready(): return redirect("/settings?linked=spotify:unavailable")
+    if provider == "youtube" and not google_oauth_ready(): return redirect("/settings?linked=youtube:unavailable")
+    state = secrets.token_urlsafe(24)
+    redir = _linked_redirect(provider, request.args.get("o"))
+    session[f"linked_oauth_{provider}"] = {"state": state, "user": u, "t": time.time(), "redirect": redir}
+    c = cfg()
+    if provider == "spotify":
+        return redirect(SPOTIFY_AUTH_URL + "?" + urllib.parse.urlencode({
+            "client_id": str(c.get("spotify_client_id") or "").strip(),
+            "response_type": "code", "redirect_uri": redir, "scope": SPOTIFY_SCOPES,
+            "state": state, "show_dialog": "true",
+        }))
+    return redirect(GOOGLE_AUTH_URL + "?" + urllib.parse.urlencode({
+        "client_id": str(c.get("google_client_id") or "").strip(),
+        "response_type": "code", "redirect_uri": redir, "scope": YOUTUBE_SCOPE,
+        "access_type": "offline", "prompt": "consent", "state": state,
+    }))
+
+@app.route("/api/user/linked/<provider>/callback")
+def api_linked_callback(provider):
+    if provider not in ("spotify", "youtube"): abort(404)
+    st = session.pop(f"linked_oauth_{provider}", None) or {}
+    u = get_current_user()
+    if not st or not u or st.get("user") != u or request.args.get("state") != st.get("state") or time.time() - st.get("t", 0) > 600:
+        return redirect(f"/settings?linked={provider}:error")
+    if request.args.get("error"):
+        return redirect(f"/settings?linked={provider}:cancelled")
+    code = request.args.get("code") or ""
+    if not code: return redirect(f"/settings?linked={provider}:error")
+    c = cfg()
+    if provider == "spotify":
+        if not spotify_oauth_ready(): return redirect("/settings?linked=spotify:unavailable")
+        tok = _http_json(SPOTIFY_TOKEN_URL, {
+            "grant_type": "authorization_code", "code": code, "redirect_uri": st.get("redirect") or _linked_redirect("spotify"),
+        }, {"Authorization": _spotify_basic_auth(), "Content-Type": "application/x-www-form-urlencoded"})
+        if not tok.get("access_token"): return redirect("/settings?linked=spotify:error")
+        me = _http_json(f"{SPOTIFY_API}/me", headers={"Authorization": "Bearer " + tok["access_token"]})
+        uname = str(me.get("display_name") or me.get("id") or "Spotify user")[:80]
+        _linked_set(u, "spotify", {
+            "access_token": tok["access_token"], "refresh_token": tok.get("refresh_token") or "",
+            "expires_at": time.time() + int(tok.get("expires_in") or 3600),
+            "user": uname, "connected_at": time.time(),
+        })
+        activity("account", f"Connected Spotify ({uname})", u)
+        return redirect("/settings?linked=spotify:connected")
+    if not google_oauth_ready(): return redirect("/settings?linked=youtube:unavailable")
+    tok = _http_json(GOOGLE_TOKEN_URL, {
+        "client_id": str(c.get("google_client_id") or "").strip(),
+        "client_secret": str(c.get("google_client_secret") or "").strip(),
+        "grant_type": "authorization_code", "code": code, "redirect_uri": st.get("redirect") or _linked_redirect("youtube"),
+    }, {"Content-Type": "application/x-www-form-urlencoded"})
+    if not tok.get("access_token"): return redirect("/settings?linked=youtube:error")
+    ch = _http_json(f"{YOUTUBE_API}/channels?part=snippet&mine=true", headers={"Authorization": "Bearer " + tok["access_token"]})
+    items = ch.get("items") or []
+    uname = str(((items[0].get("snippet") or {}).get("title")) if items else "")[:80] or "YouTube account"
+    old = _linked_get(u, "youtube")
+    _linked_set(u, "youtube", {
+        "access_token": tok["access_token"], "refresh_token": tok.get("refresh_token") or old.get("refresh_token") or "",
+        "expires_at": time.time() + int(tok.get("expires_in") or 3600),
+        "user": uname, "connected_at": time.time(),
+    })
+    activity("account", f"Connected YouTube ({uname})", u)
+    return redirect("/settings?linked=youtube:connected")
+
+@app.route("/api/user/linked/ytmusic", methods=["POST"])
+def api_linked_ytmusic_connect():
+    u = _me()
+    if not linked_accounts_on(): return jsonify({"error": "Connected music accounts are turned off on this server."}), 403
+    raw = (request.get_json(silent=True) or {}).get("cookie") or ""
+    try:
+        norm, _ = _parse_ytm_cookie(raw)
+        uname = _ytm_validate(norm)
+    except ValueError as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception:
+        return jsonify({"error": "Couldn't reach YouTube Music to verify those cookies. Try again."}), 400
+    _linked_set(u, "ytmusic", {"cookie": norm, "user": uname, "connected_at": time.time()})
+    activity("account", f"Connected YouTube Music cookies ({uname})", u)
+    return jsonify(_linked_state(u))
+
+@app.route("/api/user/linked/<provider>/disconnect", methods=["POST"])
+def api_linked_disconnect(provider):
+    u = _me()
+    if provider in ("spotify", "youtube", "ytmusic"):
+        _linked_del(u, provider)
+        activity("account", f"Disconnected {provider}", u)
+    elif provider in ("lastfm", "listenbrainz"):
+        with users_lock:
+            sc = users_data[u].setdefault("scrobbling", {})
+            if provider == "listenbrainz": sc.pop("listenbrainz_token", None); sc.pop("listenbrainz_user", None)
+            else: sc.pop("lastfm_session", None); sc.pop("lastfm_user", None)
+            save_users(u)
+        activity("account", f"Disconnected {provider}", u)
+    else:
+        return jsonify({"error": "Unknown service."}), 400
+    return jsonify(_linked_state(u))
+
+@app.route("/api/user/linked/<provider>/playlists")
+def api_linked_playlists(provider):
+    u = _me()
+    if not linked_accounts_on(): return jsonify({"error": "Connected music accounts are turned off on this server."}), 403
+    try:
+        if provider == "spotify": pls = _spotify_playlists(u)
+        elif provider == "youtube": pls = _youtube_playlists(u)
+        elif provider == "ytmusic":
+            st = _linked_get(u, "ytmusic")
+            if not st.get("cookie"): raise ValueError("YouTube Music (browser cookies) is not connected.")
+            pls = _ytm_playlists(st["cookie"])
+        elif provider == "listenbrainz": pls = _lb_playlists(u)
+        else: return jsonify({"error": "This service doesn't support playlist browsing."}), 400
+    except ValueError as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception as ex:
+        return jsonify({"error": f"Couldn't load playlists ({type(ex).__name__})."}), 502
+    return jsonify({"provider": provider, "playlists": pls})
+
+def _fetch_linked_tracks(u, provider, pl_id):
+    if provider == "spotify": return _spotify_playlist_tracks(u, pl_id)
+    if provider == "youtube": return _youtube_playlist_tracks(u, pl_id)
+    if provider == "ytmusic":
+        st = _linked_get(u, "ytmusic")
+        if not st.get("cookie"): raise ValueError("YouTube Music (browser cookies) is not connected.")
+        return _ytm_playlist_tracks(st["cookie"], pl_id)
+    if provider == "listenbrainz": return _lb_playlist_tracks(u, pl_id)
+    raise ValueError("This service doesn't support playlist import.")
+
+@app.route("/api/user/linked/<provider>/playlists/<pl_id>")
+def api_linked_playlist_preview(provider, pl_id):
+    u = _me()
+    if not linked_accounts_on(): return jsonify({"error": "Connected music accounts are turned off on this server."}), 403
+    try:
+        name, songs = _fetch_linked_tracks(u, provider, pl_id)
+    except ValueError as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception as ex:
+        return jsonify({"error": f"Couldn't read that playlist ({type(ex).__name__})."}), 502
+    rels = playlist_import_match(songs)
+    return jsonify({
+        "provider": provider, "id": pl_id, "name": name, "is_liked": pl_id == "__liked__",
+        "total": len(songs), "found": sum(1 for r in rels if r),
+        "songs": [{"title": s.get("title") or "", "artist": s.get("artist") or "", "album": s.get("album") or "", "rel": r}
+                  for s, r in zip(songs, rels)],
+    })
+
+@app.route("/api/user/linked/<provider>/import-playlists", methods=["POST"])
+def api_linked_import_playlists(provider):
+    u = _me()
+    if not linked_accounts_on(): return jsonify({"error": "Connected music accounts are turned off on this server."}), 403
+    body = request.get_json(silent=True) or {}
+    items = body.get("items") or []
+    if not isinstance(items, list) or not items:
+        return jsonify({"error": "Choose at least one playlist to import."}), 400
+    items = items[:25]
+    results = []
+    to_save, likes_add = [], []
+    for item in items:
+        if not isinstance(item, dict) or not item.get("id"): continue
+        pl_id = str(item["id"]).strip()
+        custom_name = re.sub(r"\s+", " ", str(item.get("name") or "").strip())[:80]
+        save_as_likes = bool(item.get("save_as_likes"))
+        skip_playlist = bool(item.get("likes_only"))
+        try:
+            src_name, songs = _fetch_linked_tracks(u, provider, pl_id)
+        except ValueError as ex:
+            results.append({"id": pl_id, "name": custom_name or pl_id, "error": str(ex)})
+            continue
+        except Exception:
+            results.append({"id": pl_id, "name": custom_name or pl_id, "error": "Couldn't read playlist."})
+            continue
+        rels = playlist_import_match(songs)
+        found_rels = list(dict.fromkeys(r for r in rels if r))
+        base_name = custom_name or src_name or "Imported playlist"
+        if save_as_likes and found_rels:
+            likes_add.extend(found_rels)
+        entry = {"id": pl_id, "name": base_name, "created_name": None,
+                 "total": len(songs), "found": len(found_rels), "missing": len(songs) - len(found_rels), "liked_added": 0}
+        if found_rels and not skip_playlist:
+            to_save.append((entry, found_rels))
+        results.append(entry)
+    with users_lock:
+        rec = users_data[u]
+        bucket, _ = _profile_bucket(rec)
+        pls = bucket.setdefault("playlists", {})
+        for entry, found_rels in to_save:
+            name = entry["name"]
+            if name in pls:
+                i = 2
+                while f"{name} ({i})" in pls: i += 1
+                name = f"{name} ({i})"
+            pls[name] = found_rels
+            entry["created_name"] = name
+        liked_added = 0
+        if likes_add:
+            liked = bucket.setdefault("liked_songs", [])
+            liked_at = bucket.setdefault("liked_at", {})
+            have = set(liked)
+            now_t = time.time()
+            for r in likes_add:
+                if r not in have:
+                    liked.append(r); have.add(r); liked_at.setdefault(r, now_t); liked_added += 1
+            for entry in results:
+                if entry.get("id") == "__liked__": entry["liked_added"] = liked_added
+        if to_save or liked_added:
+            save_users(u)
+    return jsonify({"provider": provider, "results": results, "liked_added": liked_added})
+
+@app.route("/api/user/linked/<provider>/history", methods=["POST"])
+def api_linked_history(provider):
+    u = _me()
+    if not linked_accounts_on(): return jsonify({"error": "Connected music accounts are turned off on this server."}), 403
+    if not stats_on(): return jsonify({"error": "Listening stats are turned off on this server."}), 403
+    commit = request.args.get("commit") == "1"
+    try:
+        if provider == "spotify":
+            src, plays = "spotify", _spotify_history(u)
+        elif provider == "ytmusic":
+            st = _linked_get(u, "ytmusic")
+            if not st.get("cookie"): raise ValueError("YouTube Music (browser cookies) is not connected.")
+            src, plays = "ytmusic", _ytm_history(st["cookie"])
+        elif provider == "lastfm":
+            src, plays = "lastfm", _lastfm_history(u)
+        elif provider == "listenbrainz":
+            src, plays = "listenbrainz", _lb_history(u)
+        else:
+            return jsonify({"error": "This service doesn't support live history import."}), 400
+    except ValueError as ex:
+        return jsonify({"error": str(ex)}), 400
+    except Exception as ex:
+        return jsonify({"error": f"Couldn't fetch listening history ({type(ex).__name__})."}), 502
+    if not plays:
+        return jsonify({"error": f"No recent listening history found on {HIST_SOURCES.get(src, provider)}."}), 400
+    out = history_import(u, plays, src, commit=commit)
+    out["imported"] = history_imported(u)
+    return jsonify(out)
 
 # --- Share links ---
 # /track/<id>, /album/<id> and /artist/<id> are small pages with link-preview tags (title, artist, a 1200x630
@@ -16552,7 +17515,7 @@ def api_stats():
 import bisect
 HIST_MAX_PLAYS = 500000
 HIST_MAX_UNZIPPED = 400 * 1024 * 1024
-HIST_SOURCES = {"spotify": "Spotify", "lastfm": "Last.fm", "listenbrainz": "ListenBrainz"}
+HIST_SOURCES = {"spotify": "Spotify", "ytmusic": "YouTube Music", "lastfm": "Last.fm", "listenbrainz": "ListenBrainz"}
 HIST_EARLIEST = 946684800          # 2000-01-01: anything before that is a broken date
 
 def _hist_time(v):
@@ -16593,6 +17556,19 @@ def _hist_json_rows(items):
             m, ts = x["track_metadata"], _hist_time(x.get("listened_at"))
             if ts and m.get("track_name"):
                 out.append((ts, str(m.get("artist_name") or ""), str(m["track_name"]), str(m.get("release_name") or ""), None))
+        elif "header" in x and "title" in x and "time" in x:                         # Google Takeout: YouTube / YouTube Music
+            hdr = str(x.get("header") or "").strip()
+            subs = x.get("subtitles") or []
+            ch = str((subs[0] or {}).get("name") or "").strip() if subs and isinstance(subs[0], dict) else ""
+            turl = str(x.get("titleUrl") or "")
+            is_ytm = hdr.lower() == "youtube music" or "music.youtube.com" in turl.lower() or ch.lower().endswith(" - topic")
+            if is_ytm and hdr.lower() in ("youtube music", "youtube"):
+                src = "ytmusic"
+                ts = _hist_time(x.get("time"))
+                raw_t = re.sub(r"^(?:Watched|Listened to)\s+", "", str(x.get("title") or "").strip(), flags=re.I)
+                if ts and raw_t and not raw_t.startswith("http") and "video that has been removed" not in raw_t.lower():
+                    tr = _clean_yt_track(raw_t, ch)
+                    out.append((ts, tr["artist"], tr["title"], "", None))
     return src, out
 
 def _hist_csv_rows(text):
@@ -16731,7 +17707,8 @@ def api_stats_import():
     except ValueError as ex: return jsonify({"error": str(ex)}), 400
     if not plays:
         return jsonify({"error": "No plays found in that file. Axdio reads Spotify's streaming history (the zip or its "
-                                 "StreamingHistory JSON files), Last.fm CSV exports and ListenBrainz exports."}), 400
+                                 "StreamingHistory JSON files), YouTube Music Google Takeout (watch-history.json / zip), "
+                                 "Last.fm CSV exports and ListenBrainz exports."}), 400
     out = history_import(u, plays, src, commit=request.args.get("commit") == "1")
     out["imported"] = history_imported(u)
     return jsonify(out)
