@@ -1308,7 +1308,8 @@ VIEWS.settings = pg => {
     + setRow({ act: 'rename-device', title: 'Device name', sub: 'How this phone appears in Connect', val: Connect.name })
     + setRow({ title: 'Library', val: `${nf(L.tracks.length)} songs` })
     + setRow({ act: 'screen-info', title: 'Version', val: `Axdio ${SITE.app_version || '—'}` })
-    + setRow({ act: 'desktop-site', title: 'Switch to desktop site', chev: true });
+    + setRow({ act: 'desktop-site', title: 'Switch to desktop site', chev: true })
+    + `<div style="display:flex;justify-content:center;gap:16px;padding:14px 16px 0;font-size:13px"><a class="muted" href="/privacy" target="_blank" rel="noopener">Privacy Policy</a><a class="muted" href="/terms" target="_blank" rel="noopener">Terms of Service</a></div>`;
   if (U.token) h += `<div class="sheet-foot" style="padding-top:28px"><button class="btn light" data-act="logout">Log out</button></div>`;
   h += `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`;
   pg.el.innerHTML = h;

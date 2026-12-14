@@ -1156,6 +1156,7 @@ VIEWS.settings = el => {
     + setRow({ title: 'Library', ctl: `<span class="val">${nf(L.tracks.length)} songs • ${nf(L.albums.length)} releases</span>` })
     + setRow({ title: 'Version', ctl: `<span class="val">Axdio ${esc(SITE.app_version || '—')} • ${D.els.length === 2 ? 'gapless engine' : 'single deck'}</span>` })
     + setRow({ title: 'Mobile site', sub: 'The touch-friendly player for phones and tablets', ctl: '<a class="btn ghost sm" href="/mobile">Open</a>' })
+    + setRow({ title: 'Privacy &amp; terms', ctl: '<div style="display:flex;gap:8px"><a class="btn ghost sm" href="/privacy" target="_blank" rel="noopener">Privacy Policy</a><a class="btn ghost sm" href="/terms" target="_blank" rel="noopener">Terms of Service</a></div>' })
     + `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`;
   el.innerHTML = h + '</div>';
   const xf = el.querySelector('#set-xf');

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.57.1
+
+- **Built-in Privacy Policy (`/privacy`) and Terms of Service (`/terms`).** Every Axdio server now serves clean, branded Privacy Policy and Terms of Service pages (with `/privacy-policy`, `/terms-of-service` and `/tos` redirects) that stay publicly accessible even on private servers or during maintenance, ready for Google and Spotify OAuth branding. Includes Google API Services User Data Policy (Limited Use) disclosures, an optional **Administrator contact email** field under **Admin → General**, copyable `/privacy` and `/terms` links under **Admin → Features → Connected music accounts**, and links under **Settings → About** on desktop and mobile.
+
 ## 2.57.0
 
 - **Connected music accounts (Spotify, YouTube Music, Last.fm & ListenBrainz).** Link your external music accounts under **Settings → Other apps → Connected music accounts** (or from **+ → Import from Spotify / YouTube Music**) to browse your public, unlisted and **private** playlists and **Liked Songs**, preview matched vs. missing tracks against your library, and batch-import selected playlists into Axdio (including optionally adding matched Liked Songs directly to Axdio's Liked Songs).

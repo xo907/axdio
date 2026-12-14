@@ -7825,3 +7825,29 @@ class TestLinkedAccounts(Base):
             self.assertTrue(pls[0]["private"])
             prev = self.c.get("/api/user/linked/listenbrainz/playlists/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", headers=self.h).get_json()
             self.assertEqual((prev["total"], prev["found"]), (1, 1))
+
+    def test_privacy_and_terms_pages(self):
+        self.settings(site_title="My Axdio", contact_email="ops@example.com", require_login=True, maintenance_mode=True)
+        try:
+            anon = server.app.test_client()
+            rp = anon.get("/privacy")
+            self.assertEqual((rp.status_code, rp.mimetype), (200, "text/html"))
+            html_p = rp.get_data(as_text=True)
+            self.assertIn("Privacy Policy", html_p)
+            self.assertIn("My Axdio", html_p)
+            self.assertIn("ops@example.com", html_p)
+            self.assertIn("Google API Services User Data Policy", html_p)
+            self.assertIn("youtube.readonly", html_p)
+
+            rt = anon.get("/terms")
+            self.assertEqual((rt.status_code, rt.mimetype), (200, "text/html"))
+            html_t = rt.get_data(as_text=True)
+            self.assertIn("Terms of Service", html_t)
+            self.assertIn("My Axdio", html_t)
+            self.assertIn("ops@example.com", html_t)
+
+            self.assertEqual(anon.get("/privacy-policy").headers["Location"], "/privacy")
+            self.assertEqual(anon.get("/terms-of-service").headers["Location"], "/terms")
+            self.assertEqual(anon.get("/tos").headers["Location"], "/terms")
+        finally:
+            self.settings(site_title="Axdio", contact_email="", require_login=False, maintenance_mode=False)

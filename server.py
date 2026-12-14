@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.57.0"
+AXDIO_VERSION = "2.57.1"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -5958,6 +5958,9 @@ ADMIN_SCHEMA = [
         {"key": "public_url", "type": "url", "label": "Public URL", "default": "",
          "placeholder": "https://music.example.com",
          "help": "Used for share and invite links. Leave empty to use whatever address people open the server on."},
+        {"key": "contact_email", "type": "text", "label": "Administrator contact email", "default": "", "max": 120,
+         "placeholder": "admin@example.com",
+         "help": "Shown on this server's /privacy and /terms pages so listeners and OAuth providers (such as Google) know how to reach you."},
         {"key": "meta_description", "type": "textarea", "label": "Description for link previews", "default": "Self-hosted personal music library streaming platform.", "max": 300},
         {"key": "allow_indexing", "type": "bool", "label": "Let search engines index this server", "default": False,
          "help": "Off keeps the server out of Google and friends (noindex + robots.txt)."},
@@ -6840,7 +6843,8 @@ def download_app(kind):
 
 # --- Request gates: maintenance, private server, feature switches ---
 _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
-                  "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/", "/api/jukebox/", "/jukebox/")
+                  "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/", "/api/jukebox/", "/jukebox/",
+                  "/privacy", "/terms", "/tos")
 _PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books", "/podcasts",
                "/link", "/mobile", "/mobile.html", "/tv"}
 
@@ -6856,6 +6860,141 @@ def _maintenance_page(c):
 h1{{font-size:22px;margin:0 0 8px}}p{{color:#a3a3a3;margin:0}}a{{color:#737373;font-size:12px;text-decoration:none;display:inline-block;margin-top:32px}}</style></head>
 <body><div class="c"><div class="d"></div><h1>{e(title)} is under maintenance</h1><p>{e(msg)}</p><a href="/admin">Admin sign-in</a></div></body></html>"""
     return Response(html, status=503, mimetype="text/html", headers={"Retry-After": "600", "Cache-Control": "no-store"})
+
+def _legal_page(kind):
+    c = cfg()
+    accent = c.get("accent_color") or "#22c55e"
+    title = str(c.get("site_title") or "Axdio")
+    contact = str(c.get("contact_email") or "").strip()
+    e = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    contact_html = (f'If you have questions about this policy or your data, contact the server administrator at '
+                    f'<a href="mailto:{e(contact)}">{e(contact)}</a>.') if contact else (
+                    f'This is a self-hosted {e(title)} server. If you have questions about your account or data, please contact the server administrator who invited you or operates this instance.')
+    if kind == "privacy":
+        heading = "Privacy Policy"
+        other = '<a href="/terms">Terms of Service</a>'
+        body = f"""
+<p class="lead">This Privacy Policy explains how this self-hosted <b>{e(title)}</b> music server (powered by Axdio) collects, uses, and protects your information.</p>
+
+<h2>1. Self-Hosted &amp; Zero Telemetry</h2>
+<p>This server is independently operated by its administrator. Axdio sends <b>no telemetry, analytics, or advertising trackers</b> to Axdio's developers or third-party ad networks. All library data, accounts, playlists, and listening history stay on this server.</p>
+
+<h2>2. Information Stored on This Server</h2>
+<ul>
+  <li><b>Account details:</b> Your username, display name, hashed password (never stored in plain text), optional profile photo, and active sign-in sessions.</li>
+  <li><b>Listening &amp; library activity:</b> Your liked songs, playlists, playlist covers, song ratings, hidden tracks, listening history, playback preferences, and podcast/audiobook progress.</li>
+  <li><b>Private messages (when enabled):</b> Direct and group messages, photos, videos, and voice notes are <b>end-to-end encrypted</b> on your device before upload. This server stores encrypted ciphertext and delivery metadata (participants and timestamps) and cannot read message contents.</li>
+  <li><b>Operational logs:</b> Basic security and activity logs (such as sign-in attempts and IP addresses for brute-force lockout protection).</li>
+</ul>
+
+<h2>3. Connected Third-Party Music Accounts &amp; OAuth</h2>
+<p>If you choose to link an external service (such as <b>Google / YouTube Music</b>, <b>Spotify</b>, <b>Last.fm</b>, <b>ListenBrainz</b>, or <b>Discord</b>), this server requests only the minimum permissions needed for the feature you enable:</p>
+<ul>
+  <li><b>Google / YouTube Music (OAuth 2.0):</b> Uses the read-only <code>youtube.readonly</code> scope solely to list your playlists (including private playlists) and liked music so you can preview and import them into {e(title)}.</li>
+  <li><b>Spotify (OAuth 2.0):</b> Uses read-only playlist, library, and recently-played scopes solely to browse and import your playlists, Liked Songs, and recent plays into {e(title)}.</li>
+  <li><b>YouTube Music browser cookies (optional):</b> If you voluntarily paste browser cookies from <code>music.youtube.com</code>, they are used solely to fetch your playlists, Liked Songs, and listening history on your behalf when you request an import.</li>
+  <li><b>Last.fm &amp; ListenBrainz:</b> Used solely to submit scrobbles when you play music (if enabled) and to import your playlists or listening history when requested.</li>
+  <li><b>Discord (when enabled):</b> Used solely for sign-in identity (<code>identify</code> scope) or displaying your current track via the optional local status helper.</li>
+</ul>
+<p><b>Google API Services User Data Policy:</b> This server's use and transfer of information received from Google APIs strictly adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. Data accessed via Google or Spotify APIs is never sold, never shared with third parties, never used for advertising, and never used to train machine-learning or AI models.</p>
+<p><b>Token security &amp; revocation:</b> OAuth tokens and pasted cookies are encrypted at rest using the server's secret key, excluded from data exports, and permanently deleted as soon as you click <b>Disconnect</b> or delete your account. You can also revoke access at any time from your Google, Spotify, or Discord account settings.</p>
+
+<h2>4. Optional Outside Connections</h2>
+<p>Depending on the features enabled by the server administrator, the server itself (not your browser) may look up non-personal track metadata such as synced lyrics (LRCLIB), album artwork or artist photos (Cover Art Archive, MusicBrainz, iTunes, Deezer), similar artists (ListenBrainz/MusicBrainz), or podcast feeds you subscribe to.</p>
+
+<h2>5. Your Controls, Data Export &amp; Deletion</h2>
+<ul>
+  <li><b>Download your data:</b> Export a copy of your profile, likes, playlists, and listening log anytime under <b>Settings → Download your data</b>.</li>
+  <li><b>Remove imported history:</b> Delete imported plays from any external service under <b>Your stats → Bring your listening history</b>.</li>
+  <li><b>Delete your account:</b> Permanently erase your account, playlists, likes, history, and connected tokens anytime under <b>Settings → Delete account</b>.</li>
+</ul>
+
+<h2>6. Contact</h2>
+<p>{contact_html}</p>
+"""
+    else:
+        heading = "Terms of Service"
+        other = '<a href="/privacy">Privacy Policy</a>'
+        body = f"""
+<p class="lead">These Terms of Service govern your use of this self-hosted <b>{e(title)}</b> music server (powered by Axdio). By creating an account or using this server, you agree to these terms.</p>
+
+<h2>1. The Service</h2>
+<p>{e(title)} is a self-hosted personal media streaming server operated by its administrator to stream audio files stored on this server to authorized listeners across web, desktop, mobile, and Subsonic-compatible apps.</p>
+
+<h2>2. Accounts &amp; Access</h2>
+<ul>
+  <li>You are responsible for keeping your password, app passwords, and end-to-end encryption recovery key confidential.</li>
+  <li>The server administrator controls registration (open, invite-only, or closed) and may disable or remove accounts that violate these terms or server rules.</li>
+  <li>You may delete your own account at any time from <b>Settings → Delete account</b>.</li>
+</ul>
+
+<h2>3. Acceptable Use</h2>
+<ul>
+  <li>Use this server only for lawful, personal listening in accordance with applicable copyright laws and any rules set by the server administrator.</li>
+  <li>Do not attempt to bypass access controls, disrupt the server, abuse rate limits, or access other listeners' private data or accounts.</li>
+  <li>When connecting external services (such as Google / YouTube Music, Spotify, Last.fm, ListenBrainz, or Discord), you agree to comply with those services' respective terms of service.</li>
+</ul>
+
+<h2>4. User Content &amp; Private Messages</h2>
+<p>You retain ownership of content you upload or create on this server (such as profile photos, playlist names/covers, collaborative playlists, and encrypted messages). Because private messages are end-to-end encrypted on your device, neither {e(title)} nor the server administrator can recover lost recovery keys or decrypt your messages if all of your devices are lost.</p>
+
+<h2>5. Third-Party Services &amp; Plugins</h2>
+<p>Optional integrations (such as Spotify, YouTube Music, Last.fm, ListenBrainz, Discord, podcast feeds, or third-party plugins installed by the server administrator) are provided by independent third parties. This server is not responsible for third-party availability, API changes, or policies.</p>
+
+<h2>6. Disclaimer &amp; Limitation of Liability</h2>
+<p>This self-hosted service is provided on an <b>"as is"</b> and <b>"as available"</b> basis without warranties of any kind, whether express or implied, including uninterrupted availability or data retention. To the maximum extent permitted by law, the server administrator and Axdio's authors are not liable for any indirect, incidental, or consequential damages arising from your use of the service.</p>
+
+<h2>7. Changes &amp; Contact</h2>
+<p>The server administrator may update these terms as server features change. Continued use of {e(title)} after changes take effect constitutes acceptance of the updated terms. See also our <a href="/privacy">Privacy Policy</a>.</p>
+<p>{contact_html}</p>
+"""
+    html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{e(heading)} · {e(title)}</title><link rel="icon" href="/favicon.ico">
+<style>
+:root{{--accent:{e(accent)}}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:#0a0a0a;color:#e5e5e5;font:15px/1.65 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased}}
+.wrap{{max-width:760px;margin:0 auto;padding:36px 20px 64px}}
+header{{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:20px;margin-bottom:28px;border-bottom:1px solid rgba(255,255,255,.1);flex-wrap:wrap}}
+.brand{{display:inline-flex;align-items:center;gap:10px;color:#fff;font-weight:800;font-size:18px;text-decoration:none}}
+.dot{{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 16px var(--accent)}}
+nav{{display:flex;gap:16px;font-size:13.5px}}
+nav a{{color:#a3a3a3;text-decoration:none}}
+nav a:hover{{color:#fff}}
+h1{{margin:0 0 12px;font-size:30px;font-weight:800;letter-spacing:-.02em;color:#fff}}
+.lead{{color:#b5b5b5;font-size:16px;margin:0 0 28px}}
+h2{{margin:28px 0 10px;font-size:18px;font-weight:700;color:#fff}}
+p{{margin:0 0 14px;color:#d4d4d4}}
+ul{{margin:0 0 16px;padding-left:20px;color:#d4d4d4}}
+li{{margin:0 0 8px}}
+a{{color:var(--accent)}}
+code{{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:5px;font-size:13px;color:#fff}}
+footer{{margin-top:42px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:#737373}}
+footer a{{color:#a3a3a3;text-decoration:none}}
+footer a:hover{{color:#fff}}
+</style></head><body><div class="wrap">
+<header><a class="brand" href="/"><span class="dot"></span>{e(title)}</a><nav>{other}<a href="/">Open {e(title)}</a></nav></header>
+<main><h1>{e(heading)}</h1>{body}</main>
+<footer><span>{e(title)} · Powered by Axdio {e(AXDIO_VERSION)}</span><span>{other} · <a href="/">Home</a></span></footer>
+</div></body></html>"""
+    return Response(html, status=200, mimetype="text/html", headers={"Cache-Control": "no-cache"})
+
+@app.route("/privacy")
+def page_privacy():
+    return _legal_page("privacy")
+
+@app.route("/privacy-policy")
+def page_privacy_redirect():
+    return redirect("/privacy", code=301)
+
+@app.route("/terms")
+def page_terms():
+    return _legal_page("terms")
+
+@app.route("/terms-of-service")
+@app.route("/tos")
+def page_terms_redirect():
+    return redirect("/terms", code=301)
 
 @app.before_request
 def admin_v2_gates():
