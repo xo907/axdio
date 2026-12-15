@@ -347,9 +347,11 @@ VIEWS.home = pg => {
     trec.libArtists.slice(0, 4).forEach(ar => addQ(itArtist(ar)));
     trec.extArtists.slice(0, 4).forEach(ar => addQ(itArtist(ar)));
   }
+  const ex = window.AX.Explore ? window.AX.Explore.get() : null;   // new and random music from outside, when there's little of your own
+  if (ex) ex.shelves.forEach(sh => sh.items.slice(0, 2).forEach(addQ));
   if (quick.length < 8) {
-    const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book);
-    shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
+    const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book && !a.ext);
+    shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length && !a.ext), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
   }
   h += appBanner();
   iosGuideOnce();
@@ -361,6 +363,13 @@ VIEWS.home = pg => {
   // On the phone the cards are a row that scrolls sideways, so it can be focused and scrolled from the keyboard.
   if (window.AX.homeCards) h += `<div class="hc-wrap">${window.AX.homeCards().replace('<div class="hcards">', '<div class="hcards" tabindex="0" role="region" aria-label="Highlights">')}</div>`;
   h += friendsShelf();
+  if (ex) {
+    if (ex.songIds.length) {
+      const ctx = pageCtx(pg, 'list', 'explore-songs', 'Songs to try', ex.songIds);
+      h += `<div class="sec-h"><div><div class="kicker">New and at random</div><h2>Songs to try</h2></div></div>${trackList(ctx, { limit: 6 })}`;
+    }
+    for (const sh of ex.shelves) h += shelf(sh.title, sh.items, { kicker: sh.kicker });
+  }
 
   const jump = RECENTS.map(r => itFromKey(r.k)).filter(it => it && !quick.slice(0, 8).some(q => q.ck === it.ck)).slice(0, 12);
   if (jump.length >= 3) h += shelf('Jump back in', jump);
@@ -413,7 +422,7 @@ VIEWS.home = pg => {
   const unplayed = L.albums.filter(a => a.trackIds.length >= 5 && !playedAlbums.has(a.id));
   h += shelf('Something different', Src.blend(shuffled(unplayed.length > 12 ? unplayed : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).map(itAlbum), Src.recFor(Src.seedDifferent())), { kicker: 'Picked for today' });
   h += shelf('Fresh singles', L.newestAlbums.map(id => L.albums[id]).filter(a => a.type === 'Single' || a.type === 'EP').slice(0, 14).map(itAlbum), { more: 'data-act="open" data-k="list" data-id="singles"' });
-  h += `<div class="stats-foot"><div class="flex1"><b>Your library</b><div class="muted">${count(L.tracks.length, 'song')} • ${count(L.azArtists.length, 'artist')} • ${count(L.albums.length, 'release')}</div></div><button class="btn primary" data-act="shuffle-all">${ic('shuffle', 'md')}Shuffle</button></div>`;
+  if (U.token) h += `<div class="stats-foot"><div class="flex1"><b>Your library</b><div class="muted">${count(L.tracks.length, 'song')} • ${count(L.azArtists.length, 'artist')} • ${count(L.albums.length, 'release')}</div></div><button class="btn primary" data-act="shuffle-all">${ic('shuffle', 'md')}Shuffle</button></div>`;
   pg.el.innerHTML = h;
 };
 

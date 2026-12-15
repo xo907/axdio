@@ -1,11 +1,13 @@
 """Each listener's own library: songs a listener brings in are theirs, not everyone's (see EACH LISTENER'S OWN LIBRARY
 in server.py). Uses test_server's throwaway music folder and config."""
 import shutil, unittest
+from datetime import date
 
 from test_server import Base, server, MUSIC
 
 
-class TestOwnLibraries(Base):
+class _Owners(Base):
+    """Two listeners, rapfan and countryfan, and helpers (no tests of its own)."""
     def setUp(self):
         super().setUp()
         self.settings(registration="open", require_login=False, min_password_length=8, maintenance_mode=False, library_per_listener=True,
@@ -47,6 +49,7 @@ class TestOwnLibraries(Base):
             server.refresh_library_entry(rel)
         self.addCleanup(lambda: ((MUSIC / rel).unlink(missing_ok=True), server.forget_library_paths([rel])))
 
+class TestOwnLibraries(_Owners):
     def test_downloads_stay_in_their_listeners_library(self):
         rel = "Rap Star/Big Album/01 - Loud.flac"
         self.download_as("rapfan", rel)
@@ -177,12 +180,90 @@ class TestOwnLibraries(Base):
         self.assertEqual(server.track_owners(other), {server.EVERYONE})
         a.post("/api/admin/library/owners", json={"action": "unshare", "artists": ["Other Artist"]})
         self.assertNotIn(other, self.library_rels(self.rap))
-        # Without a source that can Get songs, music nobody owns is everyone's again (else nobody could reach it).
+        # Once anyone owns something, music nobody owns stays nobody's, even with no source that can Get songs.
         server.LIBRARY_SOURCES.pop("ownmock", None)
-        self.assertTrue(server.unowned_shared())
+        self.assertFalse(server.unowned_shared())
         self.c.post("/api/user/sync", json={"liked_songs": []}, headers=self.country)
         self.settings(library_unowned_shared=True)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNothingSharedUnlessSearched(_Owners):
+    """2.58.2: a new account, or someone signed out, sees none of another listener's music anywhere."""
+    def setUp(self):
+        super().setUp()
+        self.settings(library_unowned_shared=False)
+        self.addCleanup(lambda: server.cfg_save({"library_unowned_shared": True}))
+        server._explore_cache.clear()
+
+    def test_once_anyone_owns_anything_the_rest_is_nobodys(self):
+        rel = "Rap Star/Big Album/01 - Loud.flac"
+        self.download_as("rapfan", rel)
+        self.assertNotIn("ownmock", server.LIBRARY_SOURCES)          # even with no source that can Get
+        self.assertFalse(server.unowned_shared())
+        for h in (self.country, None):                                # a new account, and signed out
+            have = self.library_rels(h)
+            self.assertNotIn(rel, have)
+            self.assertNotIn(self.rel("Opening"), have)
+        self.assertEqual(self.library_rels(self.rap), {rel})
+        # Taste genres come from the listener's own library.
+        server.write_track_tags(MUSIC / rel, {"title": "Loud", "artists": ["Rap Star"], "album": "Big Album", "genre": "Trap Metal"})
+        server.refresh_library_entry(rel)
+        names = lambda h: {g["name"] for g in self.c.get("/api/taste/genres", headers=h).get_json()["genres"]}
+        self.assertIn("Trap Metal", names(self.rap))
+        self.assertNotIn("Trap Metal", names(self.country))
+
+    def test_signing_out_ends_the_session(self):
+        rel = "Rap Star/Big Album/01 - Loud.flac"
+        self.download_as("rapfan", rel)
+        c = server.app.test_client()
+        tok = c.post("/api/auth/login", json={"username": "rapfan", "password": "long-password-1"}).get_json()["token"]
+        tree = lambda: c.get("/api/library/cache").get_json()["library"]
+        rels = lambda: {t["rel_path"] for a in tree() for al in a["albums"] for t in al["tracks"]}
+        self.assertIn(rel, rels())                                    # the session cookie alone is the account
+        self.assertTrue(c.post("/api/auth/logout", headers={"X-Auth-Token": tok}).get_json()["ok"])
+        self.assertNotIn(rel, rels())
+        self.assertFalse(c.get("/api/user/sync", headers={"X-Auth-Token": tok}).get_json().get("authenticated", True))   # the token is gone too
+
+    def test_the_daily_song_is_never_one_listeners_own(self):
+        rel = "Rap Star/Big Album/01 - Loud.flac"
+        self.download_as("rapfan", rel)
+        day = date(2031, 1, 1)
+        with server._db_lock: server.db().execute("DELETE FROM kv WHERE key = ?", ("daily:" + day.isoformat(),))
+        self.addCleanup(lambda: server.db().execute("DELETE FROM kv WHERE key = ?", ("daily:" + day.isoformat(),)))
+        self.assertIsNone(server.daily_pick(day))                     # nothing everyone has yet
+        server.library_claim([rel], "countryfan")
+        self.assertEqual(server.daily_pick(day)["rel"], rel)          # in two listeners' libraries
+
+    def test_subsonic_apps_see_their_own_library(self):
+        import hashlib
+        rel = "Rap Star/Big Album/01 - Loud.flac"
+        self.download_as("rapfan", rel)
+        pw = self.c.post("/api/user/subsonic", json={"action": "create"}, headers=self.country).get_json()["password"]
+        q = {"u": "countryfan", "t": hashlib.md5((pw + "s4").encode()).hexdigest(), "s": "s4", "v": "1.16.1", "c": "t", "f": "json"}
+        songs = lambda: self.c.get("/rest/search3", query_string={**q, "query": "", "songCount": 50}).get_json()["subsonic-response"]["searchResult3"].get("song") or []
+        self.assertEqual(songs(), [])
+        server.library_claim([rel], "countryfan")
+        self.assertEqual([s["path"] for s in songs()], [rel])
+
+    def test_home_explore_is_new_and_random_music_from_outside(self):
+        asked = []
+        def search(q):
+            asked.append(q)
+            n = len(asked)
+            return {"albums": [{"id": f"al{n}{i}", "title": f"Album {i}", "artist": "Someone", "rel": "Rap Star/secret.flac"} for i in range(4)],
+                    "songs": [{"id": f"s{n}{i}", "title": f"Song {i}", "artists": ["Someone"], "rel": "Rap Star/secret.flac"} for i in range(3)]}
+        server.LIBRARY_SOURCES["ownmock"] = {"pid": "test", "id": "ownmock", "name": "OwnMock", "search": search, "stream": lambda i: ("", {})}
+        server.cfg_save({server.source_setting("ownmock"): True})
+        d = self.c.get("/api/home/explore").get_json()               # signed out
+        self.assertEqual([s["title"] for s in d["shelves"]][0], "New releases")
+        self.assertEqual(len(d["shelves"]), 3)
+        self.assertTrue(d["songs"])
+        self.assertNotIn("secret.flac", str(d))                       # which songs the library has isn't shown
+        self.assertTrue(any("new music" in q for q in asked))
+        n = len(asked)
+        self.c.get("/api/home/explore", headers=self.country)
+        self.assertEqual(len(asked), n)                               # the same for everyone, for an hour

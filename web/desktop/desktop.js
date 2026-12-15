@@ -233,9 +233,11 @@ VIEWS.home = el => {
     trec.libArtists.slice(0, 4).forEach(ar => addQ(itArtist(ar)));
     trec.extArtists.slice(0, 4).forEach(ar => addQ(itArtist(ar)));
   }
+  const ex = window.AX.Explore ? window.AX.Explore.get() : null;   // new and random music from outside, when there's little of your own
+  if (ex) ex.shelves.forEach(sh => sh.items.slice(0, 2).forEach(addQ));
   if (quick.length < 8) {
-    const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book);
-    shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
+    const bigAlbums = L.albums.filter(a => a.type === 'Album' && !a.book && !a.ext);
+    shuffled(bigAlbums.length > 8 ? bigAlbums : L.albums.filter(a => a.trackIds.length && !a.ext), rand).slice(0, 12).forEach(a => addQ(itAlbum(a)));
   }
   const chips = [['all', 'All'], ['mixes', 'Made for you'], ['albums', 'Albums'], ['artists', 'Artists']]
     .map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" data-act="home-filter" data-f="${k}">${l}</button>`).join('');
@@ -245,6 +247,13 @@ VIEWS.home = el => {
     if (!Taste.has() && U.history.length < 3) {
       h += `<div class="taste-banner"><div class="flex1"><b>Personalize your music</b><small>Pick your favorite genres and artists so Axdio fills Home with music you love — from your library and external sources.</small></div><button class="btn primary sm" data-act="edit-taste">Pick your taste</button></div>`;
     }
+  }
+  if (ex && (f === 'all' || f === 'albums')) {
+    if (f === 'all' && ex.songIds.length) {
+      const ctx = vctx('list', 'explore-songs', 'Songs to try', ex.songIds.slice(0, 10));
+      h += `<section class="sec"><div class="sec-h"><div><div class="kicker">New and at random</div><h2>Songs to try</h2></div></div>${tableShell(ctx, { noHead: true })}</section>`;
+    }
+    for (const sh of ex.shelves) h += shelf(sh.title, sh.items, { kicker: sh.kicker });
   }
   const tops = topArtists(12);
   const jump = RECENTS.map(r => itFromKey(r.k)).filter(it => it && !quick.some(q => q.ck === it.ck)).slice(0, 12);
@@ -301,7 +310,7 @@ VIEWS.home = el => {
     h += shelf('Fresh singles', L.newestAlbums.map(id => L.albums[id]).filter(a => a.type === 'Single' || a.type === 'EP').slice(0, 14).map(itAlbum), { more: 'singles' });
   }
   if (f === 'artists') h += shelf('All artists', L.azArtists.slice(0, 14).map(id => itArtist(L.artists[id])), { more: 'artists' });
-  if (f === 'all') h += `<div class="stats-foot"><div class="flex1"><b>Your library</b><div class="muted" style="font-size:13px;margin-top:2px">${count(L.tracks.length, 'song')} • ${count(L.azArtists.length, 'artist')} • ${count(L.albums.length, 'release')}</div></div><button class="btn primary" data-act="shuffle-all">${ic('shuffle', 'md')}Shuffle everything</button></div>`;
+  if (f === 'all' && U.token) h += `<div class="stats-foot"><div class="flex1"><b>Your library</b><div class="muted" style="font-size:13px;margin-top:2px">${count(L.tracks.length, 'song')} • ${count(L.azArtists.length, 'artist')} • ${count(L.albums.length, 'release')}</div></div><button class="btn primary" data-act="shuffle-all">${ic('shuffle', 'md')}Shuffle everything</button></div>`;
   el.innerHTML = h + '</div>';
   fillTables(el);
   const first = quick.find(q => q.k === 'album' && !q.ext && L.albums[q.id]);

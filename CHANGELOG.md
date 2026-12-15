@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.58.2
+
+- **Signing out really signs out.** The player now tells the server, so the browser stops being your account there (before, the session cookie stayed yours, and a signed-out page or the next account signed in on the same browser could still be sent your library). The token that device signed in with stops working too.
+- **The player keeps a copy of the library per account.** Signing out or into another account loads that account's own library at once, instead of showing the last one's music until the next reload.
+- **Nothing is shared unless someone searches for it.** Once anyone owns a song, music nobody owns is nobody's, even while the Downloader is still starting up or its source is switched off (before, it fell back to everyone's). A new account starts with an empty library; someone signed out sees only what an admin shared with everyone.
+- **Home when signed out, or while your library is small:** new releases, two genres picked at random and a list of songs to try, from the external source (YouTube Music with the Downloader), new every hour. Never another listener's music.
+- Subsonic apps see only their listener's own library. The daily song game only picks songs everyone has (shared with everyone, or in two or more listeners' libraries). The genre list in **Pick your taste** comes from your own library.
+
 ## 2.58.1
 
 - **Start fresh: nothing is everyone's.** New setting **Music nobody owns is everyone's**, off by default: a song nobody has got, liked or played is in nobody's library. Listeners find it by searching (the Downloader marks songs that are on the server), and it's theirs once they get, like or play it. **Admin → Maintenance → Who has what → Start fresh** gives every song to whoever has played, liked or kept it (history and Rewind's log) and leaves the rest as nobody's. Without a library source that can Get songs, music nobody owns stays everyone's, so it can always be reached.

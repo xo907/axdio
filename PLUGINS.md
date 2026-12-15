@@ -324,6 +324,8 @@ api.visible_to(rel, user)               # whether a song is in that listener's l
   they're theirs once they get, like or play them (or everyone's, with the admin setting **Music nobody owns is
   everyone's**). When a listener asked for something with Get, songs by that artist that arrive in the next week are
   theirs even if the plugin doesn't say so.
+- Someone signed out (`user` is `None`) has only the songs an admin shared with everyone. Since 2.58.2, music
+  nobody owns is nobody's whether or not a source that can Get songs is loaded, once anyone owns a song.
 - `api.library()` still has every song. Pick songs for a listener (mixes, recommendations) with `visible_to`.
 
 ## In the admin panel

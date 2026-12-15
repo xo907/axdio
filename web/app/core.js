@@ -1236,6 +1236,34 @@ const srcPrime = e => {
 };
 document.addEventListener('mouseover', srcPrime, { passive: true });
 document.addEventListener('touchstart', srcPrime, { passive: true });
+/* Something to listen to on Home when there's little of your own: music that just came out and a few genres picked at
+   random, from outside the library (/api/home/explore; the same for everyone, new every hour). Signed out, it's all
+   Home has: other listeners' music is never shown. */
+const Explore = {
+  data: null, at: 0, busy: false,
+  // Shown to someone signed out, and to a listener whose own library is still small.
+  wanted() { return !U.token || L.tracks.filter(t => !t.ext && !t.book).length < 60; },
+  clear() { this.data = null; this.at = 0; },
+  async load() {
+    if (this.busy) return;
+    this.busy = true; this.at = Date.now();
+    try {
+      const d = await api('/api/home/explore');
+      this.data = { shelves: d.shelves || [], songs: d.songs || [] };
+      UI.dirty(['home'], true);
+    } catch (e) { this.at = Date.now() - 3540e3; /* offline, or no source to ask: again in a minute */ } finally { this.busy = false; }
+  },
+  // {shelves: [{title, kicker, items}], songIds} for Home, or null until it's in (and then Home is drawn again).
+  get() {
+    if (!this.wanted()) return null;
+    if (Date.now() - this.at > 3600e3 && Src.on()) this.load();
+    if (!this.data) return null;
+    return {
+      shelves: this.data.shelves.map(sh => ({ title: sh.title, kicker: sh.kicker, items: (sh.albums || []).map(a => itAlbum(Src.libAlbum(a) || Src.album(a))) })).filter(sh => sh.items.length),
+      songIds: uniq(this.data.songs.map(x => Src.track(x).id)),
+    };
+  },
+};
 // Read the library again from the server (what came in since the player started), keeping what's playing.
 async function refreshLibrary() {
   const data = await fetchLibrary();
@@ -1777,6 +1805,8 @@ async function finishSignIn(d, fallbackName) {
   Connect.beat();
   Live.start();
   Src.load();
+  Explore.clear();
+  refreshLibrary().catch(() => {});             // this account's own library, not what was on screen before
   return d.display_name || d.username || fallbackName;
 }
 /* Discord: signing in comes back as ?login=<one-time code> (traded for a token here) or ?discord=<outcome>. */
@@ -1848,6 +1878,9 @@ const SIGNOUT = [() => Live.stop()];
 function signOut(silent) {
   const was = U.username;
   SIGNOUT.forEach(f => { try { f(was); } catch (e) { /* keep signing out */ } });
+  // The server forgets this browser's session and token too, so nothing it sends afterwards is the account's.
+  const bye = U.token ? api('/api/auth/logout', {}).catch(() => {}) : Promise.resolve();
+  forgetCachedLibrary(was);
   U.token = ''; LS.del(K.token); LS.del(K.userCache);
   Profiles.activeId = ''; LS.setRaw(K.activeProfile, '');
   reloadProfileRecents();
@@ -1855,6 +1888,8 @@ function signOut(silent) {
   loadLocalUser();
   UI.refresh();
   Src.load();
+  Explore.clear();
+  bye.then(() => refreshLibrary()).catch(() => {});   // what someone signed out has (only music shared with everyone)
   if (!silent) UI.toast('Logged out');
 }
 async function updateProfile(displayName) {
@@ -5619,15 +5654,31 @@ function applySite(s) {
   if (SITE.allow_indexing) { const m = byId('meta-robots'); if (m) m.content = 'index, follow'; }
   if (SITE.custom_favicon_url) { const f = document.querySelector('link[rel="icon"]'); if (f) f.href = SITE.custom_favicon_url; }
 }
+// Each account's library is its own (and someone signed out has their own too), so this device keeps a copy per
+// account: signing out or in never shows the last account's music.
+const libKey = (who = U.token ? U.username : '') => LIB_URL + '?for=' + encodeURIComponent(who || '');
 async function readCachedLibrary() {
-  try { const r = await caches.match(LIB_URL, { cacheName: META_CACHE }); return r ? await r.json() : null; } catch (e) { return null; }
+  try {
+    const c = await caches.open(META_CACHE);
+    c.delete(LIB_URL);                                   // the one copy for everyone, from before 2.58.2
+    const r = await c.match(libKey());
+    return r ? await r.json() : null;
+  } catch (e) { return null; }
+}
+async function forgetCachedLibrary(who) {
+  try { await (await caches.open(META_CACHE)).delete(libKey(who)); } catch (e) { /* unavailable */ }
 }
 async function fetchLibrary() {
-  const res = await fetch(LIB_URL, { cache: 'no-store' });
+  const headers = {};
+  if (U.token) headers['X-Auth-Token'] = U.token;
+  const key = libKey();
+  const res = await fetch(LIB_URL, { cache: 'no-store', headers });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const copy = res.clone();
   const data = await res.json();
-  try { await (await caches.open(META_CACHE)).put(LIB_URL, copy); } catch (e) { /* storage full or unavailable */ }
+  if (key === libKey()) {                              // still the same account
+    try { await (await caches.open(META_CACHE)).put(key, copy); } catch (e) { /* storage full or unavailable */ }
+  }
   return data;
 }
 function useLibrary(data, source, log) {
@@ -5747,7 +5798,7 @@ window.AX = {
   Smart, Radio, Book, Pod, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
   RECENTS, touchRecent, recentTs, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
-  SIGNOUT, HOME_CARDS, homeCards, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, shuffleOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
+  SIGNOUT, HOME_CARDS, homeCards, Explore, audio, D, P, CTX, SM, WV, makeCtx, setPartyHook, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder, shuffleOrder, playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack,
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,

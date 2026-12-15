@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.1"
+AXDIO_VERSION = "2.58.2"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -744,9 +744,13 @@ def owners_on():
     return bool(cfg().get("library_per_listener", True))
 
 def unowned_shared():
-    """Whether songs nobody owns are everyone's (see EACH LISTENER'S OWN LIBRARY)."""
+    """Whether songs nobody owns are everyone's (see EACH LISTENER'S OWN LIBRARY): only when an admin says so, or on a
+    server that has never had owners and has no library source that can Get songs (else nobody could reach them).
+    Once anyone owns a song, or a source can Get, music nobody owns stays nobody's, even while a plugin is still
+    starting or its source is switched off."""
     if cfg().get("library_unowned_shared", False): return True
-    return not any(s.get("get") and cfg().get(source_setting(s["id"])) for s in list(LIBRARY_SOURCES.values()))
+    if _owners_map(): return False
+    return not any(s.get("get") for s in list(LIBRARY_SOURCES.values()))
 
 def claimable(rel, user):
     """Whether getting, liking or playing a song puts it in this listener's library: it's someone else's, or nobody's
@@ -6430,7 +6434,7 @@ ADMIN_SCHEMA = [
         {"key": "library_per_listener", "type": "bool", "label": "Each listener has their own library", "default": True,
          "help": "Songs a listener brings in (with the Downloader, or Get on any library source) are in their library, mixes, radio and autoplay only, not everyone's. Someone else's song joins a listener's library when they get it too, like it, add it to a playlist or play it."},
         {"key": "library_unowned_shared", "type": "bool", "label": "Music nobody owns is everyone's", "default": False,
-         "help": "Off: a song nobody has got, liked or played is in nobody's library. Listeners find it by searching, and it's theirs once they get, like or play it. On: it's in everyone's. Songs you share under Who has what are everyone's either way. Without a library source that can Get songs (like the Downloader), music nobody owns is always everyone's."},
+         "help": "Off: a song nobody has got, liked or played is in nobody's library. Listeners find it by searching, and it's theirs once they get, like or play it. On: it's in everyone's. Songs you share under Who has what are everyone's either way. Only on a server where nobody owns anything yet and no library source can Get songs (like the Downloader) is music nobody owns everyone's without this."},
         {"key": "external_badge", "type": "bool", "label": "Mark External songs", "default": False,
          "help": "Songs from library sources (such as the Downloader's) that aren't in the library yet get a small External label in song lists and menus. Off, they look like any other song."},
     ]},
@@ -7632,6 +7636,23 @@ def auth_login():
     return jsonify({"success": True, "username": username, "display_name": rec.get("display_name", username),
                     "avatar": rec.get("avatar", ""), "token": token, "is_admin": bool(rec.get("is_admin"))})
 
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    """Signing out of the player: this browser's session stops being the account (its library, mixes and the rest),
+    and the token it signed in with stops working. The admin panel's own sign-in is left alone."""
+    token = request.headers.get("X-Auth-Token")
+    if token:
+        h = token_hash(token)
+        with users_lock:
+            for u, rec in users_data.items():
+                if h in rec.get("tokens", []):
+                    rec["tokens"] = [t for t in rec["tokens"] if t != h]
+                    (rec.get("sessions") or {}).pop(h, None)
+                    save_users(u)
+                    break
+    session.pop("user", None); session.pop("epoch", None)
+    return jsonify({"ok": True})
+
 # --- Two-factor authentication (TOTP, RFC 6238) for admin sign-in ---
 def totp_code(secret, step):
     key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
@@ -8308,8 +8329,35 @@ def _method():
 def _sid(prefix, text):
     return prefix + hashlib.md5(text.encode("utf-8")).hexdigest()[:20]
 
+_SS_mine = collections.OrderedDict()     # user -> that listener's part of the maps (see ss_library)
+
 def ss_library():
-    """ID maps for the API, rebuilt whenever the library index changes."""
+    """ID maps for the API. A Subsonic app gets its listener's own library (EACH LISTENER'S OWN LIBRARY); the
+    player's own uses (smart playlists and the like) get the whole index and leave out other listeners' songs themselves."""
+    full = _ss_full()
+    if not owners_on() or not has_request_context() or not request.path.startswith("/rest/"): return full
+    user = getattr(g, "ss_user", None)
+    foreign = foreign_rels(user)
+    if not foreign: return full
+    key = (full["version"], id(full["songs"]), _owners["rev"], unowned_shared())
+    hit = _SS_mine.get(user or "")
+    if hit and hit["key"] == key: return hit
+    songs = {sid: e for sid, e in full["songs"].items() if e["t"]["rel_path"] not in foreign}
+    albums = {}
+    for alid, al in full["albums"].items():
+        mine = [x for x in al["songs"] if x in songs]
+        if mine: albums[alid] = dict(al, songs=mine, cover=al["cover"] if al["cover"] in songs else mine[0],
+                                     duration=sum(int(songs[x]["t"].get("duration") or 0) for x in mine))
+    artists = {arid: dict(ar, albums=[a for a in ar["albums"] if a in albums]) for arid, ar in full["artists"].items()
+               if any(a in albums for a in ar["albums"])}
+    out = {"key": key, "version": full["version"], "tree": full["tree"], "artists": artists, "albums": albums, "songs": songs,
+           "by_rel": {r: x for r, x in full["by_rel"].items() if x in songs}}
+    _SS_mine[user or ""] = out
+    while len(_SS_mine) > 16: _SS_mine.popitem(last=False)
+    return out
+
+def _ss_full():
+    """The ID maps of the whole library, rebuilt whenever the library index changes."""
     if _SS["version"] == library_version and _SS.get("tree") is cached_prebuilt_tree: return _SS
     with library_cache_lock:
         tree, version = cached_prebuilt_tree, library_version
@@ -19835,6 +19883,12 @@ def daily_pick(day):
         if got: return json.loads(got)
         with library_cache_lock:
             every = {rel: m for rel, m in library_cache_data.items() if isinstance(m, dict)}
+        if owners_on():
+            # Everyone gets the same song, so only one in everyone's library (shared by an admin, or nobody's when
+            # that's everyone's) or in at least two listeners' own: never one listener's music played to the rest.
+            om, open_ = _owners_map(), unowned_shared()
+            every = {rel: m for rel, m in every.items()
+                     if (open_ and rel not in om) or EVERYONE in om.get(rel, ()) or len(om.get(rel, ())) >= 2}
         songs = {rel: m for rel, m in every.items() if float(m.get("duration") or 0) >= 45}
         if len(songs) < 5: songs = every          # a small library: any song will do
         if not songs: return None
@@ -20181,9 +20235,10 @@ def api_taste_genres():
     """Genres present in the local library merged with a broad catalog so listeners can pick or search any genre."""
     counts = Counter()
     canon = {}
+    foreign = foreign_rels(get_current_user())          # the genres of this listener's own library
     with library_cache_lock:
         for rel, m in library_cache_data.items():
-            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
+            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book") or rel in foreign: continue
             g = (m.get("genre") or "").strip()
             if not g: continue
             for part in _TASTE_GENRE_SPLIT.split(g):
@@ -20284,6 +20339,56 @@ def api_taste_search_artists():
             add_hit(dict(h))
 
     return jsonify({"artists": results[:24], "has_external": bool(srcs)})
+
+# --- Something to listen to: new and random music from outside the library ---
+# Home for someone signed out, or a listener whose own library is still (nearly) empty, shows what just came out and
+# a few genres picked at random, from the first library source they may use: never another listener's music. The
+# same for everyone, made once an hour.
+EXPLORE_GENRES = ("pop", "hip hop", "r&b", "country", "rock", "indie", "latin", "afrobeats", "dance", "jazz", "soul", "k-pop",
+                  "reggaeton", "alternative", "electronic", "folk", "metal", "gospel", "blues", "house", "punk", "amapiano")
+_explore_cache = collections.OrderedDict()   # (source id, hour) -> answer
+
+def _explore_item(x):
+    return {k: v for k, v in x.items() if k not in ("rel", "rels")}   # which songs the library has is nobody's business here
+
+@app.route("/api/home/explore")
+def api_home_explore():
+    srcs = usable_sources()
+    if not srcs: return jsonify({"shelves": [], "songs": []})
+    src, hour = srcs[0], int(time.time() // 3600)
+    hit = _explore_cache.get((src["id"], hour))
+    if hit: return jsonify(hit)
+    now = datetime.now()
+    month = now.strftime("%B %Y")
+    rng = random.Random(f"{app.secret_key}|explore|{hour}")
+    g1, g2, g3 = rng.sample(EXPLORE_GENRES, 3)
+    asks = [("New releases", "Just came out", f"new music {month}", "albums"),
+            (f"New {g1}", "Fresh this month", f"new {g1} {now.year}", "albums"),
+            (f"New {g2}", "Something different", f"new {g2} {now.year}", "albums"),
+            ("", "", f"new songs {month}", "songs"),
+            ("", "", f"{g3} hits {now.year}", "songs")]
+
+    def ask(a):
+        d, err = _source_call(src, src["search"], a[2], ttl=6 * 3600)
+        if err or not isinstance(d, dict): return a, [], []
+        return a, _source_list(src, "album", d.get("albums"), 16), _source_list(src, "song", d.get("songs"), 12)
+
+    shelves, songs, seen_al, seen_s = [], [], set(), set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for (title, kicker, _, kind), albs, sgs in pool.map(ask, asks):
+            if kind == "albums":
+                albs = [_explore_item(a) for a in albs if a["id"] not in seen_al]
+                seen_al.update(a["id"] for a in albs)
+                if len(albs) >= 3: shelves.append({"title": title, "kicker": kicker, "albums": albs[:14]})
+            for x in sgs if kind == "songs" else sgs[:3]:
+                if x["id"] not in seen_s:
+                    seen_s.add(x["id"]); songs.append(_explore_item(x))
+    rng.shuffle(songs)
+    out = {"shelves": shelves, "songs": songs[:20], "genres": [g1, g2, g3]}
+    if shelves or songs:
+        _explore_cache[(src["id"], hour)] = out
+        while len(_explore_cache) > 8: _explore_cache.popitem(last=False)
+    return jsonify(out)
 
 @app.route("/api/taste/recommendations", methods=["GET", "POST"])
 def api_taste_recommendations():
