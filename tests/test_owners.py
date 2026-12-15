@@ -187,6 +187,34 @@ class TestOwnLibraries(_Owners):
         self.settings(library_unowned_shared=True)
 
 
+class TestOpenPlayersFollow(_Owners):
+    """2.58.3: songs given to a listener (by an admin, the Downloader, another device) reach the players they have
+    open, without a reload."""
+    def seq(self, user):
+        return server._chg_view(user, -1, "")["seq"]
+
+    def kinds(self, user, since):
+        return server._chg_view(user, since, "some-device")["kinds"]
+
+    def test_giving_and_sharing_tell_the_players(self):
+        rel = self.rel("Opening")
+        r0, c0 = self.seq("rapfan"), self.seq("countryfan")
+        server.library_claim([rel], "rapfan", "admin")
+        self.assertIn("library", self.kinds("rapfan", r0))
+        self.assertNotIn("library", self.kinds("countryfan", c0))     # not theirs: their players stay as they are
+        c1 = self.seq("countryfan")
+        server.library_share([rel])
+        self.assertIn("library", self.kinds("countryfan", c1))        # everyone's now
+        r1 = self.seq("rapfan")
+        server.library_unclaim([rel])
+        self.assertIn("library", self.kinds("rapfan", r1))
+        # The long poll answers with it too.
+        r2 = self.seq("rapfan")
+        server.library_claim([rel], "rapfan")
+        d = self.c.get(f"/api/changes/wait?since={r2}", headers=self.rap).get_json()
+        self.assertIn("library", d["kinds"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

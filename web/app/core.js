@@ -1206,8 +1206,7 @@ const Src = {
     this.timer = setInterval(async () => {
       if (Date.now() > this.until) { clearInterval(this.timer); this.timer = 0; return; }
       try {
-        const v = await libVersion;
-      if (v.error) throw v.error;
+        const v = await api('/api/library/version');
         if (v.version != null && v.version !== L.version) await refreshLibrary();
       } catch (e) { /* next time */ }
     }, 12000);
@@ -1767,6 +1766,8 @@ const Live = {
       if ((U.history[0] && U.history[0].rel_path) !== was.hist) UI.dirty(['recent', 'home', 'profile']);
       if (U.name + '\n' + U.avatar !== was.name) UI.dirty(['profile', 'settings']);
     }
+    // Songs were given to this listener or taken away (an admin, the Downloader, liking one on another device).
+    if (has('library')) await refreshLibrary().catch(() => {});
     if (has('smart')) Smart.refresh();
     if (has('collab') && feat('collab')) Collab.refresh();
     if (has('books')) Book.load();

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.58.3
+
+- **Songs given to you show up straight away.** When an admin gives songs to a listener, the Downloader hands out what they asked for, or a song is shared, unshared or moved, the players that listener has open now reload their library at once. Before, a player that was already open kept showing the library as it was until a full reload, so songs given to you could look missing (Liked Songs showed 0 songs).
+- **After Get, the songs appear when they arrive again.** The player's check for newly arrived songs had been broken since 2.43 (a mistake in a speed-up), so songs you got only showed after a reload.
+
 ## 2.58.2
 
 - **Signing out really signs out.** The player now tells the server, so the browser stops being your account there (before, the session cookie stayed yours, and a signed-out page or the next account signed in on the same browser could still be sent your library). The token that device signed in with stops working too.

@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.2"
+AXDIO_VERSION = "2.58.3"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -772,9 +772,18 @@ def _owners_map():
             _owners["map"] = m
         return _owners["map"]
 
-def _owners_changed():
+def _owners_changed(users=None):
+    """Owners changed: libraries are made again, and the players of the listeners concerned (`users`; "*" or None:
+    everyone) read theirs again at once, so songs given to someone show up without a reload."""
     _owners["rev"] = max(int(time.time() * 1000), _owners["rev"] + 1)
     _scoped_cache.clear()
+    who = set(users or ())
+    if not who or EVERYONE in who:
+        for _ in range(3):              # not under users_lock: callers may hold _owners_lock, and syncs take them the other way
+            try: who = set(users_data); break
+            except RuntimeError: continue
+    for u in who - {EVERYONE}:
+        if u in users_data: changes_note(u, ["library"], device="")
 
 def track_owners(rel):
     return set(_owners_map().get(rel) or ())
@@ -793,24 +802,26 @@ def library_claim(rels, user, how="get"):
         if added:
             now = time.time()
             db().executemany("INSERT OR IGNORE INTO track_owners (rel, user, ts, how) VALUES (?, ?, ?, ?)", [(r, user, now, how) for r in added])
-            _owners_changed()
+            _owners_changed([user])
     return added
 
 def library_unclaim(rels, user=None):
     """Take songs out of `user`'s library, or (no user) make them everyone's again."""
     rels = [r for r in dict.fromkeys(rels or []) if isinstance(r, str)]
     with _owners_lock:
-        m, changed = _owners_map(), []
+        m, changed, told = _owners_map(), [], set()
         for r in rels:
             have = m.get(r)
             if not have or (user and user not in have): continue
+            told.update(have)
             if user: have.discard(user)
             if not user or not have: m.pop(r, None)
             changed.append(r)
         if changed:
             if user: db().executemany("DELETE FROM track_owners WHERE rel = ? AND user = ?", [(r, user) for r in changed])
             else: db().executemany("DELETE FROM track_owners WHERE rel = ?", [(r,) for r in changed])
-            _owners_changed()
+            # Made nobody's: everyone's players, when it was everyone's (or nobody's is everyone's); else its owners'.
+            _owners_changed(None if EVERYONE in told or (not user and unowned_shared()) else told)
     return changed
 
 def _owners_moved(moved):
@@ -822,7 +833,7 @@ def _owners_moved(moved):
         for o, n in hit.items():
             m.setdefault(n, set()).update(m.pop(o))
             db().execute("UPDATE OR REPLACE track_owners SET rel = ? WHERE rel = ?", (n, o))
-        _owners_changed()
+        _owners_changed(set().union(*(m[n] for n in hit.values())))
 
 def visible_to(rel, user):
     """Whether a song is in this listener's library: everyone's, theirs, or someone else's music (another server's)."""
@@ -848,7 +859,7 @@ def library_share(rels):
         m, now = _owners_map(), time.time()
         for r in rels: m[r] = {EVERYONE}
         db().executemany("INSERT OR IGNORE INTO track_owners (rel, user, ts, how) VALUES (?, ?, ?, 'admin')", [(r, EVERYONE, now) for r in rels])
-        _owners_changed()
+        _owners_changed(None)
     return len(rels)
 
 @contextlib.contextmanager
@@ -2346,7 +2357,7 @@ CHANGE_KINDS = {"liked_songs": "liked", "subsonic_starred": "liked", "playlists"
                 "preferences": "prefs", "history": "history", "offline_tracks": "downloads", "book_progress": "books",
                 "display_name": "profile", "avatar": "profile",
                 "podcasts": "podcasts", "podcast_progress": "podcasts"}
-CHANGE_ALL = sorted(set(CHANGE_KINDS.values()) | {"collab", "friends"})
+CHANGE_ALL = sorted(set(CHANGE_KINDS.values()) | {"collab", "friends", "library"})   # library: songs given or taken (_owners_changed)
 CHANGES_WAIT = 25          # seconds a long poll waits before answering "nothing new"
 CHANGES_KEPT = 100         # entries kept per account
 _chg_cv = threading.Condition()
