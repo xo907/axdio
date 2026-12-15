@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.0"
+AXDIO_VERSION = "2.58.1"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -728,7 +728,9 @@ def api_library_version():
 # library, mixes, radio and autoplay, and nobody else's. Songs nobody brought in (what was in the music folder, or
 # what an admin shares) are everyone's. Two people who get the same song both have it. Someone else's song joins your
 # library when you get it too, or like it, or put it in one of your playlists (from a shared link, say).
-# Owners are kept in the track_owners table; a song with no rows there is shared. An admin turns this off with
+# Owners are kept in the track_owners table. A song an admin shares has the owner "*" (everyone). A song with no owner
+# is nobody's (found by searching, and the listener's once they get, like or play it), or everyone's with the setting
+# "Music nobody owns is everyone's" (and always when no library source can Get songs: else nobody could reach them). An admin turns this off with
 # "Each listener has their own library", and gives or shares songs on the Library page (/api/admin/library/owners).
 _owners = {"map": None, "rev": 0}        # rel -> set of usernames; rev: when anything changed (ms)
 _owners_lock = threading.RLock()
@@ -736,8 +738,27 @@ _acting = threading.local()              # who a plugin is bringing songs in for
 _wants = collections.deque(maxlen=300)   # (time, user, {artist keys}) from Get, for downloads that land later
 _scoped_cache = collections.OrderedDict()  # user -> (key, body, count, version)
 
+EVERYONE = "*"                           # the owner of songs an admin shares with everyone
+
 def owners_on():
     return bool(cfg().get("library_per_listener", True))
+
+def unowned_shared():
+    """Whether songs nobody owns are everyone's (see EACH LISTENER'S OWN LIBRARY)."""
+    if cfg().get("library_unowned_shared", False): return True
+    return not any(s.get("get") and cfg().get(source_setting(s["id"])) for s in list(LIBRARY_SOURCES.values()))
+
+def claimable(rel, user):
+    """Whether getting, liking or playing a song puts it in this listener's library: it's someone else's, or nobody's
+    (not when it's everyone's anyway: claiming it would take it away from the others)."""
+    have = _owners_map().get(rel)
+    if have: return user not in have and EVERYONE not in have
+    return not unowned_shared()
+
+def claim_for(user, rels, how):
+    """Put the songs among `rels` that are claimable in this listener's library."""
+    if not owners_on() or not user: return []
+    return library_claim([r for r in rels if isinstance(r, str) and not r.startswith("@") and claimable(r, user)], user, how)
 
 def _owners_map():
     with _owners_lock:
@@ -803,12 +824,28 @@ def visible_to(rel, user):
     """Whether a song is in this listener's library: everyone's, theirs, or someone else's music (another server's)."""
     if not owners_on() or not rel or rel.startswith("@"): return True
     have = _owners_map().get(rel)
-    return not have or (bool(user) and user in have)
+    if not have: return unowned_shared()
+    return EVERYONE in have or (bool(user) and user in have)
 
 def foreign_rels(user):
-    """Songs in other listeners' libraries and not in this one's."""
+    """Songs on this server that aren't in this listener's library: other listeners', and nobody's (unless those are
+    everyone's)."""
     if not owners_on(): return set()
-    return {r for r, have in _owners_map().items() if not user or user not in have}
+    m = _owners_map()
+    out = {r for r, have in m.items() if EVERYONE not in have and (not user or user not in have)}
+    if not unowned_shared():
+        with library_cache_lock: out.update(r for r in library_cache_data if not r.startswith("@") and r not in m)
+    return out
+
+def library_share(rels):
+    """Make songs everyone's."""
+    library_unclaim(rels)
+    with _owners_lock:
+        m, now = _owners_map(), time.time()
+        for r in rels: m[r] = {EVERYONE}
+        db().executemany("INSERT OR IGNORE INTO track_owners (rel, user, ts, how) VALUES (?, ?, ?, 'admin')", [(r, EVERYONE, now) for r in rels])
+        _owners_changed()
+    return len(rels)
 
 @contextlib.contextmanager
 def library_acting_for(user):
@@ -842,7 +879,7 @@ def _scoped_library(user):
         tree, version, count = cached_prebuilt_tree, library_version, cached_prebuilt_count
         foreign = foreign_rels(user)
         if not foreign: return _library_tree_json(), count, max(version, _owners["rev"])
-        key = (version, id(tree), _owners["rev"])
+        key = (version, id(tree), _owners["rev"], unowned_shared())
         hit = _scoped_cache.get(user or "")
         if hit and hit[0] == key: return hit[1], hit[2], hit[3]
         out, n = [], 0
@@ -859,9 +896,9 @@ def _scoped_library(user):
         while len(_scoped_cache) > 16: _scoped_cache.popitem(last=False)
         return body, n, v
 
-def library_sort_by_listening(dry_run=False):
-    """Give songs nobody brought in to the listeners who show they like them: liked, in one of their playlists, or
-    played three times or more. Songs nobody shows that for stay everyone's. Returns {user: songs}."""
+def library_sort_by_listening(dry_run=False, min_plays=3):
+    """Give songs nobody owns to the listeners who show they like them: liked, in one of their playlists, or played
+    `min_plays` times or more (1: played at all, in history or in Rewind's log). Returns {user: songs}."""
     with library_cache_lock: rels = {r for r in library_cache_data if not r.startswith("@")}
     m, plan = _owners_map(), {}
     with users_lock:
@@ -872,9 +909,14 @@ def library_sort_by_listening(dry_run=False):
                 mine.update(b.get("liked_songs") or [])
                 for pl in (b.get("playlists") or {}).values():
                     if isinstance(pl, list): mine.update(r for r in pl if isinstance(r, str))
-                mine.update(h.get("rel_path") for h in b.get("history") or [] if isinstance(h, dict) and (h.get("count") or 0) >= 3)
+                mine.update(h.get("rel_path") for h in b.get("history") or [] if isinstance(h, dict) and (h.get("count") or 0) >= min_plays)
             mine = {r for r in mine if r in rels and r not in m}
             if mine: plan[u] = mine
+    if min_plays <= 1:                               # Rewind's log goes further back than history
+        with _db_lock: rows = db().execute("SELECT DISTINCT user, rel FROM plays").fetchall()
+        for pu, r in rows:
+            u = pu.split(":")[0]
+            if u in users_data and r in rels and r not in m: plan.setdefault(u, set()).add(r)
     if not dry_run:
         for u, mine in plan.items(): library_claim(mine, u, "listening")
     return {u: len(v) for u, v in plan.items()}
@@ -2624,14 +2666,13 @@ def user_sync_data():
         })
 
 def _claim_kept(username, data):
-    """Someone else's songs a listener likes or puts in a playlist (from a shared link, say) join their library."""
+    """Songs that aren't in a listener's library (someone else's, from a shared link, say) join it when they like them
+    or put them in a playlist."""
     if not owners_on(): return
     rels = [r for r in data.get("liked_songs") or [] if isinstance(r, str)]
     for pl in (data.get("playlists") or {}).values() if isinstance(data.get("playlists"), dict) else ():
         if isinstance(pl, list): rels += [r for r in pl if isinstance(r, str)]
-    m = _owners_map()
-    theirs = [r for r in rels if m.get(r) and username not in m[r]]
-    if theirs: library_claim(theirs, username, "kept")
+    claim_for(username, rels, "kept")
 
 @app.route("/api/user/profile", methods=["GET", "POST"])
 def user_profile_endpoint():
@@ -2952,6 +2993,7 @@ def user_record_play():
     if not rel_path: return jsonify({"error": "No track specified"}), 400
     if is_source_path(rel_path): return jsonify({"success": True, "skipped": "not in the library yet"})
     record_play_for(username, rel_path, _req_profile_id())
+    claim_for(username, [rel_path], "played")          # what a listener plays is in their library
     return jsonify({"success": True})
 
 # Songs a listener skips early (the web player reports a skip in the first 30 seconds), counted per song so shuffle can
@@ -4310,15 +4352,18 @@ def api_admin_library_owners():
     if request.method == "POST":
         d = request.get_json(silent=True) or {}
         act = d.get("action")
-        if act == "sort":
-            plan = library_sort_by_listening(dry_run=bool(d.get("dry_run")))
+        if act in ("sort", "fresh"):
+            # fresh: every song anyone has played, liked or kept goes to them, and the rest is nobody's from now on.
+            plan = library_sort_by_listening(dry_run=bool(d.get("dry_run")), min_plays=1 if act == "fresh" else 3)
+            if act == "fresh" and not d.get("dry_run"): cfg_save({"library_unowned_shared": False, "library_per_listener": True})
             activity("library", f"Sorted songs by who listens to them{' (preview)' if d.get('dry_run') else ''}: " +
                              (", ".join(f"{u} {n}" for u, n in plan.items()) or "nothing to sort"))
             return jsonify({"plan": plan, "dry_run": bool(d.get("dry_run"))})
-        if act not in ("give", "add", "share"): return jsonify({"error": "Unknown action."}), 400
+        if act not in ("give", "add", "share", "unshare"): return jsonify({"error": "Unknown action."}), 400
         if not (d.get("paths") or d.get("artists")): return jsonify({"error": "Choose folders, files or artists."}), 400
         rels = scope_rels(d)
-        if act == "share": n = len(library_unclaim(rels))
+        if act == "unshare": n = len(library_unclaim([r for r in rels if EVERYONE in track_owners(r)]))
+        elif act == "share": n = library_share(rels)
         else:
             user = str(d.get("user") or "")
             if user not in users_data: return jsonify({"error": "There's no listener called that."}), 404
@@ -4330,7 +4375,9 @@ def api_admin_library_owners():
     with library_cache_lock: rels = [r for r in library_cache_data if not r.startswith("@")]
     per = collections.Counter(u for r in rels for u in m.get(r) or ())
     with users_lock: names = sorted(users_data)
-    return jsonify({"on": owners_on(), "shared": sum(1 for r in rels if not m.get(r)), "total": len(rels),
+    unowned = sum(1 for r in rels if not m.get(r))
+    return jsonify({"on": owners_on(), "unowned_shared": unowned_shared(), "everyone": per.get(EVERYONE, 0), "unowned": unowned,
+                    "shared": per.get(EVERYONE, 0) + (unowned if unowned_shared() else 0), "total": len(rels),
                     "users": [{"user": u, "songs": per.get(u, 0)} for u in names]})
 
 @app.route("/api/admin/library/scope")
@@ -6381,7 +6428,9 @@ ADMIN_SCHEMA = [
         {"key": "covers_online", "type": "bool", "label": "Find missing covers online", "default": True,
          "help": "Songs without a picture in their file use the cover picture in their folder (cover.jpg, folder.png and the like). When there's none, Axdio looks the album up on MusicBrainz's Cover Art Archive, then iTunes and Deezer, after each scan and with Find missing covers on the Metadata page. Artists get a picture of themselves the same way: from their folder (artist.jpg and the like), else from Deezer. Only artist, album and song names are sent. Music files aren't changed."},
         {"key": "library_per_listener", "type": "bool", "label": "Each listener has their own library", "default": True,
-         "help": "Songs a listener brings in (with the Downloader, or Get on any library source) are in their library, mixes, radio and autoplay only, not everyone's. Music that was in the folder already, or that you share under Who has what, is everyone's. Someone else's song joins a listener's library when they get it too, like it or add it to a playlist."},
+         "help": "Songs a listener brings in (with the Downloader, or Get on any library source) are in their library, mixes, radio and autoplay only, not everyone's. Someone else's song joins a listener's library when they get it too, like it, add it to a playlist or play it."},
+        {"key": "library_unowned_shared", "type": "bool", "label": "Music nobody owns is everyone's", "default": False,
+         "help": "Off: a song nobody has got, liked or played is in nobody's library. Listeners find it by searching, and it's theirs once they get, like or play it. On: it's in everyone's. Songs you share under Who has what are everyone's either way. Without a library source that can Get songs (like the Downloader), music nobody owns is always everyone's."},
         {"key": "external_badge", "type": "bool", "label": "Mark External songs", "default": False,
          "help": "Songs from library sources (such as the Downloader's) that aren't in the library yet get a small External label in song lists and menus. Off, they look like any other song."},
     ]},
@@ -15681,7 +15730,7 @@ def api_source_get(sid):
     # Already on this server (someone else got it): it joins this listener's library, nothing is downloaded.
     have = _source_item_rels(d)
     if have and owners_on():
-        added = library_claim(have, user, "get")
+        added = claim_for(user, have, "get")
         if d.get("kind") == "song": return jsonify({"ok": True, "claimed": len(added), "message": "It's in your library now"})
         # An album: the songs here are theirs now, and the plugin gets the rest.
     note_library_want(user, d)

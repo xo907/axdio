@@ -320,8 +320,10 @@ api.visible_to(rel, user)               # whether a song is in that listener's l
 ```
 
 - Only files that are new go to the listener; a file replaced in place keeps its owners.
-- Songs saved with nobody named (an admin's download, Discover) are everyone's. When a listener asked for something
-  with Get, songs by that artist that arrive in the next week are theirs even if the plugin doesn't say so.
+- Songs saved with nobody named (an admin's download, Discover) are nobody's: listeners find them by searching, and
+  they're theirs once they get, like or play them (or everyone's, with the admin setting **Music nobody owns is
+  everyone's**). When a listener asked for something with Get, songs by that artist that arrive in the next week are
+  theirs even if the plugin doesn't say so.
 - `api.library()` still has every song. Pick songs for a listener (mixes, recommendations) with `visible_to`.
 
 ## In the admin panel

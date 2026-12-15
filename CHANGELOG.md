@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.58.1
+
+- **Start fresh: nothing is everyone's.** New setting **Music nobody owns is everyone's**, off by default: a song nobody has got, liked or played is in nobody's library. Listeners find it by searching (the Downloader marks songs that are on the server), and it's theirs once they get, like or play it. **Admin → Maintenance → Who has what → Start fresh** gives every song to whoever has played, liked or kept it (history and Rewind's log) and leaves the rest as nobody's. Without a library source that can Get songs, music nobody owns stays everyone's, so it can always be reached.
+- **Playing a song puts it in your library**, as getting and liking it do.
+- **Share with everyone** now marks songs as everyone's for good (whatever the setting), and **Stop sharing** undoes it. Getting, liking or playing a song that's everyone's no longer makes it yours alone.
+
 ## 2.58.0
 
 - **Each listener has their own library.** Songs a listener brings in (with the Downloader, or **Get** on any library source) are in their library only: their artists and albums, home, mixes, smart playlists, Discover, Vibe, taste picks, radio and autoplay. Nobody else is played them. Music that was in the folder already is everyone's. Two listeners who get the same song both have it, and someone else's song joins your library when you get it too, like it, or add it to a playlist (Get on a song that's already on the server adds it at once, without downloading it again). On by default: **Admin → Maintenance → Library scanning → Each listener has their own library**.

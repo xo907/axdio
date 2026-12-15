@@ -8,11 +8,13 @@ from test_server import Base, server, MUSIC
 class TestOwnLibraries(Base):
     def setUp(self):
         super().setUp()
-        self.settings(registration="open", require_login=False, min_password_length=8, maintenance_mode=False, library_per_listener=True)
+        self.settings(registration="open", require_login=False, min_password_length=8, maintenance_mode=False, library_per_listener=True,
+                      library_unowned_shared=True)
         for name in ("rapfan", "countryfan"):
             if name not in server.users_data: self.register(name)
         self.rap = {"X-Auth-Token": self.token("rapfan")}
         self.country = {"X-Auth-Token": self.token("countryfan")}
+        self._reset()
         self.addCleanup(self._reset)
 
     def _reset(self):
@@ -21,6 +23,17 @@ class TestOwnLibraries(Base):
             server._owners["map"] = None
             server._owners_changed()
         server._wants.clear()
+        server.LIBRARY_SOURCES.pop("ownmock", None)
+        with server.users_lock:                      # what each test's listeners played and liked
+            for u in ("rapfan", "countryfan"):
+                server.users_data[u].update(history=[], liked_songs=[])
+        with server._db_lock: server.db().execute("DELETE FROM plays WHERE user IN ('rapfan', 'countryfan')")
+
+    def getter(self, asked=None):
+        """A library source that can Get songs (without one, music nobody owns is always everyone's)."""
+        server.LIBRARY_SOURCES["ownmock"] = {"pid": "test", "id": "ownmock", "name": "OwnMock", "search": lambda q: {}, "stream": lambda i: ("", {}),
+                                             "get": lambda d: (asked.append(d) if asked is not None else None) or {"message": "Queued"}}
+        server.cfg_save({server.source_setting("ownmock"): True})
 
     def library_rels(self, h=None):
         tree = self.c.get("/api/library/cache", headers=h or {}).get_json()["library"]
@@ -64,10 +77,7 @@ class TestOwnLibraries(Base):
         rel = "Rap Star/Big Album/01 - Loud.flac"
         self.download_as("rapfan", rel)
         asked = []
-        server.LIBRARY_SOURCES["ownmock"] = {"pid": "test", "id": "ownmock", "name": "OwnMock", "search": lambda q: {}, "stream": lambda i: ("", {}),
-                                             "get": lambda d: asked.append(d) or {"message": "Queued"}}
-        server.cfg_save({server.source_setting("ownmock"): True})
-        self.addCleanup(lambda: server.LIBRARY_SOURCES.pop("ownmock", None))
+        self.getter(asked)
         r = self.c.post("/api/sources/ownmock/get", json={"kind": "song", "id": "abc123", "rel": rel}, headers=self.country).get_json()
         self.assertEqual(r["claimed"], 1)
         self.assertEqual(asked, [])
@@ -125,6 +135,53 @@ class TestOwnLibraries(Base):
         a.post("/api/admin/library/owners", json={"action": "sort"})
         self.assertEqual(server.track_owners(opening), {"rapfan"})
         self.c.post("/api/user/sync", json={"liked_songs": []}, headers=self.rap)
+
+    def test_getting_a_shared_song_keeps_it_shared(self):
+        """Get, a like or a play of a song that's everyone's doesn't take it away from the others."""
+        self.getter()
+        opening = self.rel("Opening")
+        self.c.post("/api/sources/ownmock/get", json={"kind": "song", "id": "abc123", "rel": opening}, headers=self.country)
+        self.c.post("/api/user/record_play", json={"rel_path": opening}, headers=self.country)
+        self.assertEqual(server.track_owners(opening), set())
+        self.assertIn(opening, self.library_rels(self.rap))
+
+    def test_start_fresh(self):
+        """Nothing is everyone's: songs go to whoever played, liked or kept them, the rest is nobody's until someone
+        gets, likes or plays it, and what an admin shares is everyone's."""
+        self.getter()
+        a = self.admin()
+        opening, second, other = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        self.c.post("/api/user/record_play", json={"rel_path": opening}, headers=self.rap)   # before: shared, so not claimed
+        self.assertEqual(server.track_owners(opening), set())
+        prev = a.post("/api/admin/library/owners", json={"action": "fresh", "dry_run": True}).get_json()["plan"]
+        self.assertEqual(prev.get("rapfan"), 1)
+        self.assertTrue(server.unowned_shared())                       # a preview changes nothing
+        a.post("/api/admin/library/owners", json={"action": "fresh"})
+        self.assertFalse(server.unowned_shared())
+        self.assertEqual(server.track_owners(opening), {"rapfan"})
+        self.assertEqual(self.library_rels(self.country) & {opening, second, other}, set())
+        self.assertEqual(self.library_rels(self.rap) & {opening, second, other}, {opening})
+        d = a.get("/api/admin/library/owners").get_json()
+        self.assertEqual((d["shared"], d["unowned_shared"]), (0, False))
+        # Playing, liking or getting a song puts it in your library.
+        self.c.post("/api/user/record_play", json={"rel_path": second}, headers=self.country)
+        self.c.post("/api/user/sync", json={"liked_songs": [opening]}, headers=self.country)
+        self.assertEqual(self.library_rels(self.country) & {opening, second, other}, {opening, second})
+        self.assertEqual(server.track_owners(opening), {"rapfan", "countryfan"})
+        self.assertNotIn(second, self.library_rels(self.rap))
+        # Shared with everyone: in everyone's library; playing it doesn't make it anyone's.
+        a.post("/api/admin/library/owners", json={"action": "share", "artists": ["Other Artist"]})
+        self.assertIn(other, self.library_rels(self.rap))
+        self.assertIn(other, self.library_rels(self.country))
+        self.c.post("/api/user/record_play", json={"rel_path": other}, headers=self.rap)
+        self.assertEqual(server.track_owners(other), {server.EVERYONE})
+        a.post("/api/admin/library/owners", json={"action": "unshare", "artists": ["Other Artist"]})
+        self.assertNotIn(other, self.library_rels(self.rap))
+        # Without a source that can Get songs, music nobody owns is everyone's again (else nobody could reach it).
+        server.LIBRARY_SOURCES.pop("ownmock", None)
+        self.assertTrue(server.unowned_shared())
+        self.c.post("/api/user/sync", json={"liked_songs": []}, headers=self.country)
+        self.settings(library_unowned_shared=True)
 
 
 if __name__ == "__main__":
