@@ -1891,6 +1891,40 @@ async function loadDir(p) {
   } catch (e) { body.innerHTML = `<tr><td colspan="3" class="empty">${esc(e.message)}</td></tr>`; }
 }
 
+/* Who has what (each listener's own library) */
+let OWNERS = { users: [] };
+async function loadOwners() {
+  const el = $('#owners-line'); if (!el) return;
+  try {
+    OWNERS = await api('/api/admin/library/owners');
+    const mine = OWNERS.users.filter(u => u.songs).map(u => `${esc(u.user)} ${nf(u.songs)}`);
+    el.innerHTML = (OWNERS.on ? '' : '<b>Off</b>: everyone sees every song (Each listener has their own library, above). ')
+      + `${plural(OWNERS.shared, 'song')} of ${nf(OWNERS.total)} are everyone's.` + (mine.length ? ` Listeners' own: ${mine.join(', ')}.` : '');
+  } catch (e) { el.textContent = e.message; }
+}
+async function ownersAct(act) {
+  const scope = scopeBody('owners');
+  if (act === 'sort') {
+    const prev = await api('/api/admin/library/owners', { action: 'sort', dry_run: true }).catch(e => { fail(e); return null; });
+    if (!prev) return;
+    const lines = Object.entries(prev.plan).map(([u, n]) => `${u}: ${plural(n, 'song')}`);
+    if (!lines.length) { toast('Nothing to sort: no listener likes, keeps or replays songs that are everyone\'s'); return; }
+    if (!await confirmDlg('Sort by who listens', `Songs that are everyone's go to the listeners who liked them, have them in a playlist or played them three times. ${lines.join(', ')}. The rest stay everyone's.`, 'Sort')) return;
+    await api('/api/admin/library/owners', { action: 'sort' }).then(() => toast('Sorted')).catch(fail);
+    return loadOwners();
+  }
+  if (!scope.paths.length && !scope.artists.length) { toast('Choose folders or artists first'); return; }
+  let body = { action: act, ...scope };
+  if (act === 'give') {
+    const v = await dialog({ title: 'Give to a listener', text: 'The chosen songs go into their library only. Others who had them lose them (they get them back by getting or liking them).', ok: 'Give',
+      fields: [{ name: 'user', label: 'Listener', type: 'select', options: OWNERS.users.map(u => [u.user, u.user]), value: (OWNERS.users[0] || {}).user }] });
+    if (!v) return;
+    body.user = v.user;
+  }
+  try { const r = await api('/api/admin/library/owners', body); toast(`${plural(r.changed, 'song')} changed`); } catch (e) { fail(e); }
+  loadOwners();
+}
+
 /* Maintenance & backups */
 function scanLine(sc) {
   if (!sc) return '';
@@ -1905,6 +1939,10 @@ async function pageMaintenance(el) {
   const ov = await api('/api/admin/v2/overview').catch(() => ({}));
   el.innerHTML = settingsCard('maintenance', { title: 'Maintenance mode' })
     + settingsCard('library', { title: 'Library scanning', extra: `<button class="btn ghost sm" data-act="lib-scan">${ic('refresh', 'sm')}Scan now</button>` }).replace('</section>', `<p class="desc" id="scan-line" style="padding-bottom:18px">${esc(scanLine(ov.scan))}</p></section>`)
+    + `<section class="card"><div class="card-h"><h2>Who has what</h2></div><p class="desc">Songs a listener brings in (the Downloader, Get) are in their library only, and in nobody else's mixes, radio or autoplay. Songs nobody brought in are everyone's. Give an artist or folder to a listener, or share it with everyone.</p>
+      <div class="card-b" id="owners-line">Loading…</div>
+      <div class="card-b">${scopeHtml('owners')}</div>
+      <div class="card-b row wrap"><button class="btn ghost sm" data-act="owners-give">Give to a listener…</button><button class="btn ghost sm" data-act="owners-share">Share with everyone</button><button class="btn ghost sm" data-act="owners-sort" title="Songs nobody brought in go to the listeners who liked them, have them in a playlist or played them three times">Sort by who listens…</button></div></section>`
     + `<section class="card"><div class="card-h"><h2>Tools</h2></div><div class="card-b flush list">
       <div class="li"><div class="grow"><div class="t">Rebuild the library index</div><div class="s">Re-sorts artists and albums from the current tags and tells every app to resync. New files are picked up automatically.</div></div><button class="btn ghost sm" data-act="lib-refresh">${ic('refresh', 'sm')}Rebuild</button></div>
       <div class="li" id="restart-row" hidden><div class="grow"><div class="t">Restart the server</div><div class="s">Reloads the server process to apply code changes. The site stays reachable.</div></div><button class="btn ghost sm" data-act="restart">Restart</button></div>
@@ -1915,6 +1953,7 @@ async function pageMaintenance(el) {
       <div class="card-b flush"><div class="table-wrap"><table><thead><tr><th>Backup</th><th class="num hide-sm">Size</th><th></th></tr></thead><tbody id="backups-body"><tr><td colspan="3" class="empty">Loading…</td></tr></tbody></table></div></div>
       <div class="card-b row wrap"><a class="btn primary sm" href="/api/admin/v2/backup" download>${ic('download', 'sm')}Download a fresh backup</a><label class="btn ghost sm">${ic('upload', 'sm')}Restore from a file…<input type="file" accept="application/json,.json,.gz" id="restore-file" hidden></label></div></section>`;
   loadBackups();
+  drawScope('owners'); loadOwners();
   api('/api/admin/v2/system').then(d => { const r = $('#restart-row'); if (r) r.hidden = !d.restart_available; }).catch(() => {});
   $('#restore-file').addEventListener('change', async e => {
     const file = e.target.files[0]; e.target.value = '';
@@ -2128,6 +2167,9 @@ document.addEventListener('click', async e => {
       catch (e) { fail(e); }
       break;
     }
+    case 'owners-give': ownersAct('give'); break;
+    case 'owners-share': ownersAct('share'); break;
+    case 'owners-sort': ownersAct('sort'); break;
     case 'lib-scan':
       b.disabled = true;
       api('/api/admin/v2/library/scan', {}).then(() => {

@@ -307,6 +307,23 @@ Items are dicts. Ids are 1 to 120 letters, digits, `_`, `.`, `:`, `=` or `-`. Th
 Other fields are kept, and given back to `get`. Songs that are in the library already, and albums and artists the
 library has, are shown from the library instead.
 
+## Each listener's own library
+
+Songs a listener brings in are in their own library, not everyone's (Axdio 2.58; an admin can turn it off). A plugin
+that saves songs for someone says whom:
+
+```python
+with api.acting_for(user):              # new files installed on this thread are that listener's
+    install_and_refresh(...)            # c.install_library_file(...) and api.refresh(rel), as usual
+api.claim(["Artist/Album/01 - Song.flac"], user)   # or put songs in their library afterwards
+api.visible_to(rel, user)               # whether a song is in that listener's library
+```
+
+- Only files that are new go to the listener; a file replaced in place keeps its owners.
+- Songs saved with nobody named (an admin's download, Discover) are everyone's. When a listener asked for something
+  with Get, songs by that artist that arrive in the next week are theirs even if the plugin doesn't say so.
+- `api.library()` still has every song. Pick songs for a listener (mixes, recommendations) with `visible_to`.
+
 ## In the admin panel
 
 A page in the admin panel's menu comes from `admin_pages` in the manifest, or `api.admin_page(id, title, icon, script,

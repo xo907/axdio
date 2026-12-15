@@ -649,15 +649,18 @@ function popular(ar, n = 10) {
     return [score, id];
   }).sort((a, b) => b[0] - a[0]).slice(0, n).map(x => x[1]);
 }
+// Songs like a seed, from this listener's library: the seed's artist, artists related to them, and (when that's
+// thin) the artists the listener plays most. Never songs picked at random from the whole library: those are other
+// people's taste (autoplay fills up with the sources' similar songs instead, see startAutoplay).
 function radioIds(seedId, n = 50, exclude = new Set()) {
   const seed = L.tracks[seedId]; if (!seed) return [];
   const rand = rng(seed.rel + dayKey());
-  const ar = artistOf(seed), pool = [];
+  let ar = artistOf(seed);
+  if (seed.ext && ar) ar = L.artistByKey.get(ar.name.toLowerCase()) || ar;       // a searched External song: the library's artist
+  const pool = [];
   const take = (ids, k) => shuffled(ids, rand).slice(0, k).forEach(id => pool.push(id));
-  take(ar.trackIds, 14);
-  relatedArtists(ar, 10).forEach(r => take(r.trackIds, 5));
+  if (ar) { take(ar.trackIds, 14); relatedArtists(ar, 10).forEach(r => take(r.trackIds, 5)); }
   if (pool.length < n) topArtists(8).forEach(r => take(r.trackIds, 3));
-  while (pool.length < n * 1.5 && L.tracks.length > n * 2) pool.push(Math.floor(rand() * L.tracks.length));
   const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].pod && !L.tracks[id].book && !Hidden.has(id));
   return [seedId, ...out].slice(0, n);
 }
@@ -1107,6 +1110,14 @@ const Src = {
       return (await this.cachedApi(`/api/sources/${src.id}/radio/${encodeURIComponent(id)}`, 24 * 3600e3)).songs || [];
     })().then(v => v, () => []).then(v => { this.radioDone.set(k, v); if (redraw) redraw(); return v; }));
     return null;
+  },
+  // The same, waited for (at most `ms`; [] when the source is slow or has nothing).
+  async radioFor(t, ms = 8000) {
+    const now = this.radioOf(t);
+    if (now) return now;
+    const p = t && this.radios.get(t.rel);
+    if (!p) return [];
+    return Promise.race([p, new Promise(res => setTimeout(() => res([]), ms))]);
   },
   // Of those, the songs the library doesn't have (as tracks), and their albums (as cards).
   newTracks(items, n = 20) { return uniq((items || []).filter(x => !this.libSong(x)).map(x => this.track(x).id)).slice(0, n); },
@@ -3219,11 +3230,29 @@ function prev() {
   load(P.ctx.ids[P.order[P.pos]], true);
   UI.queue();
 }
-function startAutoplay() {
-  const seed = P.cur, played = new Set(P.ctx ? P.ctx.ids : []);
-  const ids = radioIds(seed, 40, played).slice(1);
-  if (!ids.length) { pause(); return; }
+// When a list ends: songs like the last one. First the listener's own library's (same and related artists); with
+// a library source that has a radio (the Downloader's), its similar songs fill in, one after every two of the
+// library's, and make up all of it when the library has nothing close. Nothing is picked from other people's music.
+async function startAutoplay() {
+  const seed = P.cur, played = new Set(P.ctx ? P.ctx.ids : []), seq = P.seq;
   const t = L.tracks[seed];
+  if (!t) { pause(); return; }
+  let ids = radioIds(seed, 40, played).slice(1);
+  if (Src.on() && !t.radio && !t.pod) {
+    UI.toast('Autoplay: finding songs like this…');
+    const items = await Src.radioFor(t, 8000);
+    if (seq !== P.seq) return;                  // something else was played meanwhile
+    const extra = Src.newTracks(items, 25).filter(id => !played.has(id) && id !== seed);
+    if (extra.length) {
+      const mixed = [];
+      for (let i = 0, j = 0; i < ids.length || j < extra.length; i++) {
+        if (i < ids.length) mixed.push(ids[i]);
+        if ((i % 2 === 1 || i >= ids.length) && j < extra.length) mixed.push(extra[j++]);
+      }
+      ids = uniq(mixed).slice(0, 40);
+    }
+  }
+  if (!ids.length) { pause(); UI.toast(`End of ${P.ctx ? P.ctx.name : 'the list'}`); return; }
   P.ctx = makeCtx('mix', 'radio:' + t.rel, 'Autoplay', ids);
   P.order = ids.map((_, i) => i); P.pos = 0; P.fromQueue = false;
   load(ids[0], true);

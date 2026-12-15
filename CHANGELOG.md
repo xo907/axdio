@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.58.0
+
+- **Each listener has their own library.** Songs a listener brings in (with the Downloader, or **Get** on any library source) are in their library only: their artists and albums, home, mixes, smart playlists, Discover, Vibe, taste picks, radio and autoplay. Nobody else is played them. Music that was in the folder already is everyone's. Two listeners who get the same song both have it, and someone else's song joins your library when you get it too, like it, or add it to a playlist (Get on a song that's already on the server adds it at once, without downloading it again). On by default: **Admin → Maintenance → Library scanning → Each listener has their own library**.
+  - **Autoplay stays with your taste.** When a list ends, autoplay plays songs like the last one from *your* library (the same and related artists, then the artists you play most), never random songs from the whole server, and fills up with similar songs from the library sources' radio (the Downloader's YouTube Music), one after every two of yours, or all of it when your library has nothing close.
+  - **Who has what** (Admin → Maintenance): see how many songs each listener has of their own, give an artist or folder to a listener, share it with everyone, or **Sort by who listens** to give songs downloaded before 2.58 to the listeners who liked them, have them in a playlist or played them three times.
+  - Plugins: `api.acting_for(user)`, `api.claim(rels, user)` and `api.visible_to(rel, user)` (PLUGINS.md, "Each listener's own library"). The Downloader saves songs for the listener who asked for them.
+
 ## 2.57.3
 
 - **Public welcome & app overview on private servers (Google OAuth Branding compliance).** Private servers (`require_login`) now show a full public app overview alongside the sign-in form—displaying the server's name, new **AX** logo, tagline, feature summary, YouTube Music / Spotify OAuth data usage note, and clickable links to `/about`, `/privacy` and `/terms` without requiring login. Added a server-rendered public **`/about`** page (accessible even in private-server or maintenance mode, and listed under **Admin → Features → Connected music accounts**) plus semantic `<noscript>` metadata on `/` so both human reviewers and automated crawlers can verify the app without signing in.
