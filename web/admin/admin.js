@@ -494,7 +494,8 @@ function drawLinkedRedirects(d) {
   el.innerHTML = '<b>OAuth Redirect URIs:</b> add the matching redirect URL in your Spotify Developer Dashboard and/or Google Cloud Console OAuth client.'
     + '<div style="margin-top:10px"><b>Spotify</b></div>' + bases.map(b => row(b + d.spotify_redirect_path)).join('')
     + '<div style="margin-top:10px"><b>YouTube Music (Google OAuth)</b></div>' + bases.map(b => row(b + d.youtube_redirect_path)).join('')
-    + '<div style="margin-top:12px"><b>Privacy Policy &amp; Terms of Service</b> (for Google OAuth branding)</div>'
+    + '<div style="margin-top:12px"><b>Public App Info, Privacy Policy &amp; Terms</b> (for Google OAuth branding)</div>'
+    + row((d.public_url || location.origin) + '/about')
     + row((d.public_url || location.origin) + '/privacy')
     + row((d.public_url || location.origin) + '/terms')
     + '<div style="margin-top:10px">Note: YouTube Music browser-cookie linking and ListenBrainz work with no API keys required.</div>';

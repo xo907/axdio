@@ -5456,11 +5456,25 @@ function authGate() {
   const gate = document.createElement('div');
   gate.id = 'ax-gate';
   gate.setAttribute('role', 'dialog'); gate.setAttribute('aria-modal', 'true'); gate.setAttribute('aria-label', 'Sign in');
-  const logo = SITE.custom_logo_url && /^(https?:|\/)/.test(SITE.custom_logo_url) ? `<img src="${esc(SITE.custom_logo_url)}" alt="">` : ic('note');
+  const logo = SITE.custom_logo_url && /^(https?:|\/)/.test(SITE.custom_logo_url) ? `<img src="${esc(SITE.custom_logo_url)}" alt="">` : ic('logo');
+  const title = esc(SITE.site_title || 'Axdio');
+  const tagline = esc(SITE.site_tagline || 'Lossless Self-Hosted Music Streaming');
+  const desc = esc(SITE.meta_description || 'A self-hosted personal music server with lossless playback, synced lyrics, playlists, listening stats, and apps for desktop and mobile.');
+  const aboutHtml = `<section class="axg-about">`
+    + `<div class="axg-brand"><div class="axg-mark">${logo}</div><div><div class="axg-name">${title}</div><div class="axg-tag">${tagline}</div></div></div>`
+    + `<p class="axg-desc">${desc}</p>`
+    + `<ul class="axg-list">`
+    + `<li><b>Lossless playback &amp; synced lyrics</b> — stream your library across desktop, mobile PWA, Windows, Android, and Subsonic apps.</li>`
+    + `<li><b>Playlists, podcasts &amp; stats</b> — smart &amp; collaborative playlists, listening stats, Rewind, audiobooks, and internet radio.</li>`
+    + `<li><b>Optional playlist import</b> — link YouTube Music (<code>youtube.readonly</code>) or Spotify to import your playlists &amp; liked songs. Tokens are encrypted at rest and never shared.</li>`
+    + `<li><b>Private &amp; self-hosted</b> — zero telemetry, end-to-end encrypted messaging, and full data export or account deletion anytime.</li>`
+    + `</ul>`
+    + `<nav class="axg-links" aria-label="App information"><a href="/about">About ${title}</a><span>·</span><a href="/privacy">Privacy Policy</a><span>·</span><a href="/terms">Terms of Service</a></nav>`
+    + `</section>`;
   const draw = () => {
     const r = mode === 'register';
-    gate.innerHTML = `<form class="axg-card" novalidate><div class="axg-mark">${logo}</div><h1>${r ? 'Create your account' : `Sign in to ${esc(SITE.site_title || 'Axdio')}`}</h1>`
-      + `<p>${r && reg === 'invite' ? 'You need an invite code from the server admin.' : QuickSignIn.pending() ? 'Sign in here first, then approve the other device.' : 'This server is private. Sign in to start listening.'}</p>`
+    gate.innerHTML = `<div class="axg-shell">${aboutHtml}<form class="axg-card" novalidate><h1>${r ? 'Create your account' : `Sign in to ${title}`}</h1>`
+      + `<p>${r && reg === 'invite' ? 'You need an invite code from the server admin.' : QuickSignIn.pending() ? 'Sign in here first, then approve the other device.' : 'Sign in to access your library, playlists, and listening history.'}</p>`
       + (reg !== 'closed' ? `<div class="axg-seg"><button type="button" class="${r ? '' : 'on'}" data-m="login">Log in</button><button type="button" class="${r ? 'on' : ''}" data-m="register">Sign up</button></div>` : '')
       + discordButton()
       + (r ? '<label>Display name<input name="name" autocomplete="nickname"></label>' : '')
@@ -5469,7 +5483,7 @@ function authGate() {
       + (r && reg === 'invite' ? `<label>Invite code<input name="invite" value="${esc(invite)}" autocapitalize="characters" spellcheck="false" placeholder="ABCD-1234"></label>` : '')
       + `<div class="axg-err" role="alert"></div><button class="axg-go" type="submit">${r ? 'Sign up' : 'Log in'}</button>`
       + (r || QuickSignIn.pending() ? '' : QuickSignIn.button())
-      + (reg === 'closed' ? '<p class="axg-note">Accounts are created by the server admin.</p>' : '') + '</form>';
+      + (reg === 'closed' ? '<p class="axg-note">Accounts are created by the server admin.</p>' : '') + '</form></div>';
     const form = gate.querySelector('form');
     const qs = gate.querySelector('[data-qs-start]');
     if (qs) qs.onclick = () => {
@@ -5504,11 +5518,24 @@ const CORE_CSS = `
 .ax-announce.success{background:#14532d}.ax-announce.warning{background:#78350f}
 .ax-announce button{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:inherit;opacity:.8;flex-shrink:0;background:none;border:0;cursor:pointer}
 .ax-announce button:hover{opacity:1;background:rgba(255,255,255,.12)}.ax-announce svg{width:18px;height:18px;fill:currentColor}
-#ax-gate{position:fixed;inset:0;z-index:100000;display:grid;place-items:center;padding:24px 16px;background:radial-gradient(120% 70% at 50% 0%,#1d1d1d,#0a0a0a 65%);overflow:auto;font-family:var(--font,system-ui,sans-serif);color:#fff}
-#ax-gate .axg-card{width:100%;max-width:380px;display:flex;flex-direction:column;gap:14px}
-#ax-gate .axg-mark{width:52px;height:52px;border-radius:14px;background:var(--accent,#22c55e);color:var(--on-accent,#000);display:grid;place-items:center;overflow:hidden;margin-bottom:6px}
+#ax-gate{position:fixed;inset:0;z-index:100000;display:grid;place-items:center;padding:28px 20px;background:radial-gradient(120% 70% at 50% 0%,#1d1d1d,#0a0a0a 65%);overflow:auto;font-family:var(--font,system-ui,sans-serif);color:#fff}
+#ax-gate .axg-shell{width:100%;max-width:920px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(300px,380px);gap:40px;align-items:center}
+#ax-gate .axg-about{display:flex;flex-direction:column;gap:14px}
+#ax-gate .axg-brand{display:flex;align-items:center;gap:14px}
+#ax-gate .axg-name{font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
+#ax-gate .axg-tag{color:#a3a3a3;font-size:14px;margin-top:2px}
+#ax-gate .axg-desc{color:#d4d4d4;font-size:15px;line-height:1.55;margin:2px 0 0}
+#ax-gate .axg-list{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:10px;color:#b5b5b5;font-size:13.5px;line-height:1.45}
+#ax-gate .axg-list li{padding-left:14px;position:relative}
+#ax-gate .axg-list li::before{content:"";position:absolute;left:0;top:7px;width:6px;height:6px;border-radius:50%;background:var(--accent,#22c55e)}
+#ax-gate .axg-list b{color:#fff}#ax-gate .axg-list code{background:rgba(255,255,255,.08);padding:1px 5px;border-radius:4px;font-size:12px;color:#fff}
+#ax-gate .axg-links{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:6px;font-size:13.5px;color:#737373}
+#ax-gate .axg-links a{color:var(--accent,#22c55e);text-decoration:none;font-weight:600}#ax-gate .axg-links a:hover{text-decoration:underline}
+#ax-gate .axg-card{width:100%;max-width:380px;display:flex;flex-direction:column;gap:14px;padding:24px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}
+#ax-gate .axg-mark{width:52px;height:52px;border-radius:14px;background:var(--accent,#22c55e);color:var(--on-accent,#000);display:grid;place-items:center;overflow:hidden;flex-shrink:0}
 #ax-gate .axg-mark svg{width:28px;height:28px;fill:currentColor}#ax-gate .axg-mark img{width:100%;height:100%;object-fit:cover}
-#ax-gate h1{font-size:26px;font-weight:800;letter-spacing:-.02em;margin:0}#ax-gate p{color:#a3a3a3;margin:-6px 0 4px;font-size:14px}
+#ax-gate h1{font-size:22px;font-weight:800;letter-spacing:-.02em;margin:0}#ax-gate .axg-card>p{color:#a3a3a3;margin:-6px 0 4px;font-size:13.5px}
+@media (max-width:820px){#ax-gate .axg-shell{grid-template-columns:1fr;gap:24px;max-width:440px}#ax-gate .axg-card{max-width:none}}
 #ax-gate .axg-seg{display:flex;background:#1a1a1a;border-radius:10px;padding:3px}
 #ax-gate .axg-seg button{flex:1;padding:8px;border-radius:8px;font-weight:700;font-size:13.5px;color:#a3a3a3;background:none;border:0;cursor:pointer}
 #ax-gate .axg-seg button.on{background:#2a2a2a;color:#fff}

@@ -7846,6 +7846,14 @@ class TestLinkedAccounts(Base):
             self.assertIn("My Axdio", html_t)
             self.assertIn("ops@example.com", html_t)
 
+            ra = anon.get("/about")
+            self.assertEqual((ra.status_code, ra.mimetype), (200, "text/html"))
+            html_a = ra.get_data(as_text=True)
+            self.assertIn("My Axdio", html_a)
+            self.assertIn("youtube.readonly", html_a)
+            self.assertIn("/privacy", html_a)
+            self.assertIn("/terms", html_a)
+
             self.assertEqual(anon.get("/privacy-policy").headers["Location"], "/privacy")
             self.assertEqual(anon.get("/terms-of-service").headers["Location"], "/terms")
             self.assertEqual(anon.get("/tos").headers["Location"], "/terms")

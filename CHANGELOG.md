@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.57.3
+
+- **Public welcome & app overview on private servers (Google OAuth Branding compliance).** Private servers (`require_login`) now show a full public app overview alongside the sign-in form—displaying the server's name, new **AX** logo, tagline, feature summary, YouTube Music / Spotify OAuth data usage note, and clickable links to `/about`, `/privacy` and `/terms` without requiring login. Added a server-rendered public **`/about`** page (accessible even in private-server or maintenance mode, and listed under **Admin → Features → Connected music accounts**) plus semantic `<noscript>` metadata on `/` so both human reviewers and automated crawlers can verify the app without signing in.
+
 ## 2.57.2
 
 - **New Axdio AX logo.** Replaced the default music-note icon across the web player, admin panel, share pages, default `/favicon.ico`, PWA/Home Screen icons, Windows app & tray icons, and Android adaptive launcher icons with the new geometric **AX** monogram.

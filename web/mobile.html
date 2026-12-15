@@ -173,5 +173,12 @@
   <script src="/web/app/jukebox.js?v=1.0.0"></script>
   <script src="/web/app/carmode.js?v=1.0.0"></script>
   <script src="/web/mobile/mobile.js?v=3.6.0"></script>
+  <noscript>
+    <main style="max-width:720px;margin:40px auto;padding:24px;color:#e5e5e5;font-family:system-ui,sans-serif">
+      <h1>{{ settings.site_title or 'Axdio' }}</h1>
+      <p>{{ settings.site_tagline or 'Lossless Self-Hosted Music Streaming' }} — {{ settings.meta_description or 'Self-hosted personal music server with lossless playback, synced lyrics, playlists, and optional Spotify / YouTube Music playlist import.' }}</p>
+      <p><a href="/about" style="color:#22c55e">About</a> · <a href="/privacy" style="color:#22c55e">Privacy Policy</a> · <a href="/terms" style="color:#22c55e">Terms of Service</a></p>
+    </main>
+  </noscript>
 </body>
 </html>

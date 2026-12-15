@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.57.2"
+AXDIO_VERSION = "2.57.3"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -6847,7 +6847,7 @@ def download_app(kind):
 # --- Request gates: maintenance, private server, feature switches ---
 _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
                   "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/", "/api/jukebox/", "/jukebox/",
-                  "/privacy", "/terms", "/tos")
+                  "/privacy", "/terms", "/tos", "/about")
 _PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books", "/podcasts",
                "/link", "/mobile", "/mobile.html", "/tv"}
 
@@ -6873,7 +6873,31 @@ def _legal_page(kind):
     contact_html = (f'If you have questions about this policy or your data, contact the server administrator at '
                     f'<a href="mailto:{e(contact)}">{e(contact)}</a>.') if contact else (
                     f'This is a self-hosted {e(title)} server. If you have questions about your account or data, please contact the server administrator who invited you or operates this instance.')
-    if kind == "privacy":
+    if kind == "about":
+        heading = title
+        tagline = str(c.get("site_tagline") or "Lossless Self-Hosted Music Streaming")
+        desc = str(c.get("meta_description") or "A self-hosted personal music server with lossless playback, synced lyrics, playlists, and native apps.")
+        other = '<a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a>'
+        body = f"""
+<p class="lead">{e(tagline)} — {e(desc)}</p>
+
+<div class="cta-row"><a class="btn-pri" href="/">Open {e(title)} / Sign in</a><a class="btn-sec" href="/privacy">Privacy Policy</a><a class="btn-sec" href="/terms">Terms of Service</a></div>
+
+<h2>What {e(title)} Does</h2>
+<ul>
+  <li><b>Lossless Audio Streaming:</b> Stream FLAC, MP3, M4A/M4B, OGG/Opus, and WAV files from this self-hosted library to desktop browsers, mobile PWAs, Windows, Android, and Subsonic-compatible apps with gapless playback, EQ, and waveform seek bars.</li>
+  <li><b>Lyrics, Playlists &amp; Discovery:</b> Synced lyrics, smart &amp; collaborative playlists, personal listening statistics, Rewind summaries, podcasts, audiobooks, and internet radio.</li>
+  <li><b>Optional Third-Party Playlist &amp; History Import:</b> Listeners may optionally connect their <b>YouTube Music / Google</b> account (read-only <code>youtube.readonly</code> scope), <b>Spotify</b> account, <b>Last.fm</b>, or <b>ListenBrainz</b> to browse their own playlists and liked songs and match them against this server's music library.</li>
+  <li><b>Private &amp; Self-Hosted:</b> Zero telemetry to external ad networks, optional end-to-end encrypted messaging, and full account data export or deletion at any time.</li>
+</ul>
+
+<h2>How Google &amp; Third-Party Data Is Used</h2>
+<p>Connecting a Google/YouTube or Spotify account is completely optional. When a listener authorizes read-only access, {e(title)} fetches only their playlist names and track listings on demand so they can choose which playlists to import into their account on this server. OAuth tokens are encrypted at rest, never shared with third parties, never used for advertising or AI training, and deleted immediately when disconnected. Read the full <a href="/privacy">Privacy Policy</a> for details.</p>
+
+<h2>Contact</h2>
+<p>{contact_html}</p>
+"""
+    elif kind == "privacy":
         heading = "Privacy Policy"
         other = '<a href="/terms">Terms of Service</a>'
         body = f"""
@@ -6972,6 +6996,10 @@ ul{{margin:0 0 16px;padding-left:20px;color:#d4d4d4}}
 li{{margin:0 0 8px}}
 a{{color:var(--accent)}}
 code{{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:5px;font-size:13px;color:#fff}}
+.cta-row{{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 28px}}
+.btn-pri{{display:inline-flex;align-items:center;padding:10px 18px;border-radius:999px;background:var(--accent);color:#000;font-weight:700;text-decoration:none;font-size:14px}}
+.btn-sec{{display:inline-flex;align-items:center;padding:10px 16px;border-radius:999px;border:1px solid rgba(255,255,255,.18);color:#fff;font-weight:600;text-decoration:none;font-size:14px}}
+.btn-sec:hover{{border-color:rgba(255,255,255,.4)}}
 footer{{margin-top:42px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:#737373}}
 footer a{{color:#a3a3a3;text-decoration:none}}
 footer a:hover{{color:#fff}}
@@ -6981,6 +7009,10 @@ footer a:hover{{color:#fff}}
 <footer><span>{e(title)} · Powered by Axdio {e(AXDIO_VERSION)}</span><span>{other} · <a href="/">Home</a></span></footer>
 </div></body></html>"""
     return Response(html, status=200, mimetype="text/html", headers={"Cache-Control": "no-cache"})
+
+@app.route("/about")
+def page_about():
+    return _legal_page("about")
 
 @app.route("/privacy")
 def page_privacy():
