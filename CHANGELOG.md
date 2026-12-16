@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.58.5
+
+- An artist's page from a library source shows "57,174 followers" (SoundCloud, Audius) or a Bandcamp artist's town as it is, instead of adding "subscribers" after it. YouTube Music's counts still read "3.04M subscribers".
+
 ## 2.58.4
 
 - **A player never shows another account's library.** The library the server sends now says whose it is, and the player checks it against who's signed in: a saved copy, or one read while the account was changing, that belongs to someone else is thrown away and read again, and when the server and the player still disagree the player shows an empty library rather than another account's.

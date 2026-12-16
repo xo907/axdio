@@ -478,7 +478,7 @@ function srcArtistView(el, p) {
     const ctx = vctx('artist', a.key, a.name, ids);
     const lib = Src.libArtist({ name: a.name, songs: 1 });
     const rels = d.albums.length + d.singles.length;
-    const facts = [a.listeners ? a.listeners + ' monthly listeners' : '', a.subscribers ? a.subscribers + ' subscribers' : '', rels ? count(rels, 'release') : ''].filter(Boolean).map(esc).join(' • ');
+    const facts = [a.listeners ? a.listeners + ' monthly listeners' : '', a.subscribers ? (/[a-z]{3,}/i.test(a.subscribers) ? a.subscribers : a.subscribers + ' subscribers') : '', rels ? count(rels, 'release') : ''].filter(Boolean).map(esc).join(' • ');
     let h = vhead(a.name, ctx) + `<div class="art-banner"><div class="bimg" style="background-image:${esc(cssUrl(coverUrl(a.cover || ar.cover)))}"></div><div><h1 class="art-name">${esc(a.name)}</h1><div>${facts}</div></div></div>`
       + `<div class="actions">${ids.length ? playBtn(ctx) + shufBtn() : ''}${srcGetBtn(ar, lib ? 'Get the rest' : 'Get everything')}${lib ? `<button class="pill-btn" data-act="go" data-view="artist" data-id="${lib.id}">In your library</button>` : ''}</div><div class="content">`;
     if (ids.length) h += `<section class="sec"><div class="sec-h"><h2>Popular</h2></div>${tableShell(ctx, { limit: st.more ? 10 : 5, noHead: true, noAlbum: true })}${ids.length > 5 ? `<button class="see-more" data-act="artist-more">${st.more ? 'Show less' : 'See more'}</button>` : ''}</section>`;
