@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.3"
+AXDIO_VERSION = "2.58.4"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -716,11 +716,12 @@ def custom_pwa_icon():
 
 @app.route("/api/library/version")
 def api_library_version():
+    user = get_current_user()
     if owners_on():
-        _, count, version = _scoped_library(get_current_user())
-        return jsonify({"version": version, "count": count})
+        _, count, version = _scoped_library(user)
+        return jsonify({"version": version, "count": count, "viewer": user or ""})
     with library_cache_lock:
-        return jsonify({"version": library_version, "count": cached_prebuilt_count})
+        return jsonify({"version": library_version, "count": cached_prebuilt_count, "viewer": user or ""})
 
 
 # --- EACH LISTENER'S OWN LIBRARY ---
@@ -949,11 +950,13 @@ def _library_tree_json():
 
 @app.route("/api/library/cache")
 def api_library_cache():
-    if owners_on(): tree, count, version = _scoped_library(get_current_user())
+    user = get_current_user()
+    if owners_on(): tree, count, version = _scoped_library(user)
     else:
         with library_cache_lock:
             tree, count, version = _library_tree_json(), cached_prebuilt_count, library_version
-    rest = app.json.dumps({"cached_count": count, "version": version, "storage": get_storage_stats(),
+    # viewer: whose library it is, so a player never keeps one that isn't its signed-in account's.
+    rest = app.json.dumps({"cached_count": count, "version": version, "viewer": user or "", "storage": get_storage_stats(),
                            "settings": get_public_settings()}, separators=(",", ":")).encode()
     return Response(b'{"library":' + tree + b"," + rest[1:], mimetype="application/json")
 
@@ -6874,6 +6877,9 @@ def get_current_user():
     # A token must be one issued at login (sent as a header, never in the URL); a cookie session
     # must match the account's session epoch, which "sign out everywhere" and password resets bump.
     token = request.headers.get("X-Auth-Token")
+    # The player always sends the header, empty when signed out: then the request is nobody's, even when the
+    # browser's session cookie belongs to an account (one signed in in another tab, or the admin panel).
+    if token is not None and not token.strip(): return None
     with users_lock:
         if token:
             h = token_hash(token)

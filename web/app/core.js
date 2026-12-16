@@ -1267,6 +1267,13 @@ const Explore = {
 async function refreshLibrary() {
   const data = await fetchLibrary();
   if (!data || !Array.isArray(data.library)) return;
+  if (data.viewer !== undefined && data.viewer !== libViewer()) {
+    // The server says the library is someone else's than the player thinks is signed in: who's signed in is checked
+    // again, and when they still differ the player shows an empty library rather than another account's.
+    console.warn(`[library] got ${data.viewer || 'the signed-out'} library while ${libViewer() || 'signed out'}: checking the account`);
+    if (U.token) await syncUser();
+    if (data.viewer !== libViewer()) data.library = [];
+  }
   const before = curTrack();
   useLibrary(data, 'server', () => {});
   Src.likeArrived();
@@ -1670,7 +1677,7 @@ function applyUser(d) {
 async function api(path, body, method) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (U.token) headers['X-Auth-Token'] = U.token;
+  headers['X-Auth-Token'] = U.token || '';   // empty when signed out: the server then ignores the browser's session cookie
   if (U.token && Profiles.activeId) headers['X-Axdio-Profile'] = Profiles.activeId;
   if (DEVICE_ID) headers['X-Axdio-Device'] = DEVICE_ID;    // so this device's own changes don't come back to it (Live)
   const res = await fetch(path, { method: method || (body !== undefined ? 'POST' : 'GET'), headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: 'no-store' });
@@ -1776,6 +1783,9 @@ const Live = {
   },
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) Live.wake(); });
+// Signed in or out in another tab: this tab starts again as that account (tabs share the sign-in), instead of carrying
+// on as the old one and mixing the two.
+window.addEventListener('storage', e => { if (e.key === K.token && (e.newValue || '') !== (U.token || '')) location.reload(); });
 async function signIn(username, password, register, displayName, inviteCode) {
   const path = register ? '/api/auth/register' : '/api/auth/login';
   const invite = inviteCode != null ? inviteCode : pendingInvite();
@@ -5658,26 +5668,29 @@ function applySite(s) {
 // Each account's library is its own (and someone signed out has their own too), so this device keeps a copy per
 // account: signing out or in never shows the last account's music.
 const libKey = (who = U.token ? U.username : '') => LIB_URL + '?for=' + encodeURIComponent(who || '');
+// Whose library this player should have: the signed-in account's, or '' (signed out).
+const libViewer = () => (U.token ? U.username : '') || '';
 async function readCachedLibrary() {
   try {
     const c = await caches.open(META_CACHE);
     c.delete(LIB_URL);                                   // the one copy for everyone, from before 2.58.2
     const r = await c.match(libKey());
-    return r ? await r.json() : null;
+    const d = r ? await r.json() : null;
+    // A copy that isn't this account's (or from before copies said whose they are) isn't used.
+    return d && d.viewer === libViewer() ? d : null;
   } catch (e) { return null; }
 }
 async function forgetCachedLibrary(who) {
   try { await (await caches.open(META_CACHE)).delete(libKey(who)); } catch (e) { /* unavailable */ }
 }
 async function fetchLibrary() {
-  const headers = {};
-  if (U.token) headers['X-Auth-Token'] = U.token;
+  const headers = { 'X-Auth-Token': U.token || '' };
   const key = libKey();
   const res = await fetch(LIB_URL, { cache: 'no-store', headers });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const copy = res.clone();
   const data = await res.json();
-  if (key === libKey()) {                              // still the same account
+  if (key === libKey() && data.viewer === libViewer()) {   // still the same account, and the server agrees it's theirs
     try { await (await caches.open(META_CACHE)).put(key, copy); } catch (e) { /* storage full or unavailable */ }
   }
   return data;
@@ -5686,6 +5699,7 @@ function useLibrary(data, source, log) {
   const oldTracks = L.tracks;
   const ms = buildLibrary(data.library);
   L.version = data.version;
+  L.viewer = data.viewer;                              // whose library it is (the server says)
   if (!siteLive) applySite(data.settings);
   log('OK', `Indexed ${nf(L.tracks.length)} tracks · ${nf(L.azArtists.length)} artists · ${nf(L.albums.length)} releases in ${ms} ms (${source})`);
   if (oldTracks.length) Src.carry(oldTracks);
@@ -5772,6 +5786,9 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
     if (await syncUser()) log('OK', `Session restored for ${U.name || U.username}`);
     else log('WARN', 'Could not reach account service — using saved data');
   }
+  // Never another account's library: when the one shown isn't this account's (a saved copy, or the account changed
+  // meanwhile), it's read again.
+  if (L.viewer !== undefined && L.viewer !== libViewer() && navigator.onLine) { log('INFO', 'Library is another account\'s — reading yours…'); await refreshLibrary().catch(() => {}); }
   Radio.register();
   Pod.register();
   restoreState();

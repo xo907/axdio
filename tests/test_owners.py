@@ -215,6 +215,31 @@ class TestOpenPlayersFollow(_Owners):
         self.assertIn("library", d["kinds"])
 
 
+class TestWhoseLibrary(_Owners):
+    """2.58.4: a library says whose it is, and a signed-out player never gets the library of the account its browser's
+    session cookie belongs to (another tab, the admin panel)."""
+    def test_the_library_says_whose_it_is(self):
+        self.assertEqual(self.c.get("/api/library/cache", headers=self.rap).get_json()["viewer"], "rapfan")
+        self.assertEqual(self.c.get("/api/library/version", headers=self.country).get_json()["viewer"], "countryfan")
+        self.assertEqual(server.app.test_client().get("/api/library/cache").get_json()["viewer"], "")
+
+    def test_an_empty_token_is_signed_out_whatever_the_cookie(self):
+        self.settings(library_unowned_shared=False)
+        self.addCleanup(lambda: server.cfg_save({"library_unowned_shared": True}))
+        rel = self.rel("Opening")
+        server.library_claim([rel], "rapfan")
+        c = server.app.test_client()
+        c.post("/api/auth/login", json={"username": "rapfan", "password": "long-password-1"})   # the cookie is rapfan's
+        d = c.get("/api/library/cache").get_json()
+        self.assertEqual(d["viewer"], "rapfan")                                              # a page or player relying on it
+        d = c.get("/api/library/cache", headers={"X-Auth-Token": ""}).get_json()             # the player, signed out
+        self.assertEqual(d["viewer"], "")
+        self.assertNotIn(rel, {t["rel_path"] for a in d["library"] for al in a["albums"] for t in al["tracks"]})
+        d = c.get("/api/library/cache", headers=self.country).get_json()                     # another account's token wins
+        self.assertEqual(d["viewer"], "countryfan")
+        self.assertNotIn(rel, {t["rel_path"] for a in d["library"] for al in a["albums"] for t in al["tracks"]})
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.58.4
+
+- **A player never shows another account's library.** The library the server sends now says whose it is, and the player checks it against who's signed in: a saved copy, or one read while the account was changing, that belongs to someone else is thrown away and read again, and when the server and the player still disagree the player shows an empty library rather than another account's.
+- **Signed out means signed out, whatever the browser's cookie says.** The player always tells the server which account it's using (none when signed out), so a signed-out tab no longer gets the library of an account signed in in another tab or the admin panel of the same browser.
+- **Tabs follow a sign-in or sign-out in another tab.** Signing in as someone else in one tab reloads the player's other tabs as that account, instead of leaving them running as the old one and mixing the two.
+
 ## 2.58.3
 
 - **Songs given to you show up straight away.** When an admin gives songs to a listener, the Downloader hands out what they asked for, or a song is shared, unshared or moved, the players that listener has open now reload their library at once. Before, a player that was already open kept showing the library as it was until a full reload, so songs given to you could look missing (Liked Songs showed 0 songs).
