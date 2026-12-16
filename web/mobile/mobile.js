@@ -1243,88 +1243,106 @@ VIEWS.list = pg => {
 
 /* Settings, equaliser & profile */
 const setRow = ({ act, title, sub, val, tog, chev, danger, attrs: extra = '' }) => `<div class="set-row" ${act ? `data-act="${act}"` : ''} ${extra} role="button"><div class="meta"><div class="t"${danger ? ' style="color:var(--danger)"' : ''}>${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>${val != null ? `<span class="val"${val.attr || ''}>${esc(val.text != null ? val.text : val)}</span>` : ''}${tog != null ? `<span class="tog${tog ? ' on' : ''}" role="switch" aria-checked="${!!tog}"></span>` : ''}${chev ? ic('back', 'chev') : ''}</div>`;
-VIEWS.settings = pg => {
+// Settings: a short list of sections, each opening a page of its own (settings with params.sec). Inside a section,
+// related rows sit together in a card under a small heading.
+const setGroup = (title, rows) => rows ? `${title ? `<div class="set-gh">${esc(title)}</div>` : ''}<div class="set-card">${rows}</div>` : '';
+function settingsSections() {
   const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim().toLowerCase();
   const eqLabel = S.eqOn ? (EQ_PRESETS[S.eqPreset] ? EQ_PRESETS[S.eqPreset][0] : 'Custom') : 'Off';
-  let h = topbar('Settings') + `<div class="hero" style="padding-bottom:0"><h1 class="hero-title">Settings</h1></div>`;
-  const px = window.AX.Plugins, extras = px ? px.menuItems() : [];
-  h += `<div class="set-sec">Account &amp; Profiles</div><div class="set-row" data-act="nav" data-view="profile">${avatarHtml()}<div class="meta"><div class="t">${esc(U.token ? U.name || U.username : Profiles.current().name)}</div><div class="s">${U.token ? 'View profile' : 'Log in to sync likes, playlists and history'}</div></div>${ic('back', 'chev')}</div>`
-    + setRow({ act: 'switch-profile', title: 'Listening profiles', sub: `Active: ${Profiles.current().name}. Separate music for everyone using this device`, chev: true })
-    + setRow({ act: 'edit-taste', title: 'Music taste', sub: Taste.has() ? `${count((Taste.get().genres || []).length, 'genre')} • ${count((Taste.get().artists || []).length, 'favorite artist')}` : 'Pick favorite genres & artists to personalize Home', chev: true });
-  if (U.token && !U.passwordLogin) h += setRow({ act: 'change-pw', title: 'Set a password', sub: 'You sign in with Discord. Add a password to sign in without it too.', chev: true });
-  if (U.token) h += setRow({ act: 'devices-signed', title: 'Signed-in devices', sub: "Sign out devices you don't use", chev: true })
-    + (QuickSignIn.on() ? setRow({ act: 'qs-approve', title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows', chev: true }) : '')
-    + setRow({ act: 'export-data', title: 'Download your data', sub: 'Your profile, likes, playlists and history', chev: true })
-    + setRow({ act: 'delete-account', title: 'Delete account', sub: 'Permanently remove your account', chev: true });
-  h += `<div class="set-sec">Listening Modes &amp; Extras</div>`
-    + setRow({ act: 'vibe-tuner', title: 'Vibe Tuner', sub: 'Pick a mood or dial in energy and pace', chev: true })
-    + (feat('radar') ? setRow({ act: 'release-radar', title: 'Release Radar', sub: 'New albums, EPs and singles from your artists', chev: true }) : '')
-    + (U.token ? setRow({ act: 'jukebox', title: 'Living-Room Jukebox (QR)', sub: 'Let guests scan a QR code to add & upvote songs', chev: true }) : '')
-    + setRow({ act: 'car-mode', title: 'Car Mode', sub: 'Oversized driving controls with screen wake lock', chev: true })
-    + setRow({ act: 'tv-mode', title: 'TV / Couch Mode', sub: 'Big-screen player with synced lyrics & remote control', chev: true })
-    + (U.token ? setRow({ act: 'import-url', title: 'Import / sync playlist link', sub: 'Paste a public M3U8, Deezer, Spotify or YouTube link', chev: true }) : '');
-  if (extras.length) h += `<div class="set-sec">Extras</div>` + extras.map((m, i) => setRow({ act: 'px-menu', attrs: `data-i="${i}"`, title: m.label, chev: true })).join('');
-  if (U.token && (featOn('discord_login') || featOn('discord_presence'))) {
-    h += `<div class="set-sec">Discord</div>`
-      + (featOn('discord_login') ? setRow({ act: U.discord ? 'discord-unlink' : 'discord-link', title: U.discord ? `Connected as @${U.discord.username}` : 'Connect Discord', sub: U.discord ? 'Tap to disconnect' : 'Sign in with Discord too', chev: true }) : '')
-      + (featOn('discord_presence') ? setRow({ act: 'presence-setup', title: 'Show what I play on Discord', sub: U.presence ? 'On, using the helper on your computer' : 'Needs a small helper on your computer', chev: true }) : '');
-  }
+  const px = window.AX.Plugins, extras = px ? px.menuItems() : [], F = U.token && SITE.features ? SITE.features : {};
+  const T = {};   // key -> [label, icon, summary, html]
+  T.account = ['Account', 'person', U.token ? '@' + U.username : 'Not logged in',
+    setGroup('Personal', setRow({ act: 'switch-profile', title: 'Listening profiles', sub: `Active: ${Profiles.current().name}`, chev: true })
+      + setRow({ act: 'edit-taste', title: 'Music taste', sub: Taste.has() ? `${count((Taste.get().genres || []).length, 'genre')} • ${count((Taste.get().artists || []).length, 'favorite artist')}` : 'Pick favorite genres & artists', chev: true })
+      + (U.token && !Profiles.isSecondary() && feat('avatars') ? setRow({ act: 'edit-profile', title: 'Edit profile', sub: 'Name and picture', chev: true }) : ''))
+    + (U.token ? setGroup('Sign-in & security', (Profiles.isSecondary() ? '' : setRow({ act: 'change-pw', title: U.passwordLogin ? 'Change password' : 'Set a password', sub: U.passwordLogin ? '' : 'You sign in with Discord. Add a password too.', chev: true }))
+        + setRow({ act: 'devices-signed', title: 'Signed-in devices', sub: "Sign out devices you don't use", chev: true })
+        + (QuickSignIn.on() ? setRow({ act: 'qs-approve', title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows', chev: true }) : ''))
+      + setGroup('Your data', setRow({ act: 'export-data', title: 'Download your data', sub: 'Your profile, likes, playlists and history', chev: true })
+        + setRow({ act: 'delete-account', title: 'Delete account', sub: 'Permanently remove your account', danger: true }))
+      : setGroup('', setRow({ act: 'nav', attrs: 'data-view="profile"', title: 'Log in or sign up', sub: 'Sync likes, playlists and history', chev: true })))];
+  T.playback = ['Playback', 'play', 'Autoplay, shuffle, sleep timer',
+    setGroup('', setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', tog: S.autoplay })
+      + setRow({ act: 'set-smartshuffle', title: 'Smarter shuffle', sub: 'Spread out artists, play often-skipped songs less', tog: S.smartShuffle })
+      + setRow({ act: 'sleep', title: 'Sleep timer', val: { text: sleepLabel(), attr: ' data-sleep-val' } }))
+    + (feat('smart') ? setGroup('Between songs', setRow({ act: 'set-smart', title: 'Smart transitions', sub: 'Skip silence between songs and let albums flow', tog: S.smart !== false })
+      + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the rest', tog: !!S.matchVol }))) : '')
+    + setGroup('', setRow({ act: 'devices', title: 'Connect to a device', sub: 'Move playback between your phones and computers', chev: true }))];
+  T.audio = ['Audio', 'volume', 'Quality, equalizer, volume',
+    (SITE.features && SITE.features.transcoding ? setGroup('Streaming quality', setRow({ act: 'quality', attrs: 'data-cell=""', title: 'On Wi-Fi', val: QUALITIES[S.quality] || QUALITIES.original, chev: true })
+      + setRow({ act: 'quality', attrs: 'data-cell="1"', title: 'On mobile data', val: S.cellQuality ? QUALITIES[S.cellQuality] : 'Same as Wi-Fi', chev: true })) : '')
+    + setGroup('Sound', setRow({ act: 'nav', attrs: 'data-view="eq"', title: 'Equalizer', val: eqLabel, chev: true })
+      + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', tog: S.normalize })
+      + setRow({ act: 'set-boost', title: 'Volume boost', sub: 'Louder output for quiet tracks', val: Math.round(S.boost * 100) + '%' }))
+    + (IOS ? `<p class="list-foot">${esc(IOS_FX_NOTE)}</p>` : '')];
+  T.display = ['Appearance', 'image', 'Accent colour, colourful pages',
+    setGroup('Accent colour', `<div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>`)
+    + setGroup('', setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages with album artwork colours', tog: S.dynColor })
+      + (feat('waveform') ? setRow({ act: 'set-wave', title: 'Waveform seek bar', sub: 'Show the shape of the song', tog: S.wave !== false }) : ''))];
+  let priv = '';
   if (socialOn()) {
     const ss = Social.me.settings || {};
-    h += `<div class="set-sec">Friends</div>`
-      + setRow({ act: 'set-share-activity', title: 'Share what I listen to', sub: 'Friends see what you play and played recently', tog: ss.share_activity !== false })
+    priv += setGroup('Friends', setRow({ act: 'set-share-activity', title: 'Share what I listen to', sub: 'Friends see what you play and played recently', tog: ss.share_activity !== false })
       + setRow({ act: 'set-discoverable', title: 'Let people find me by name', sub: 'When off, only your exact username finds you', tog: ss.discoverable !== false })
-      + setRow({ act: 'blocked-list', title: 'Blocked people', sub: count((Social.me.blocked || []).length, 'person', 'people') + ' blocked', chev: true });
+      + setRow({ act: 'blocked-list', title: 'Blocked people', val: String((Social.me.blocked || []).length), chev: true }));
   }
   if (chatOn()) {
     const labels = { ready: 'On for this phone', none: 'Not turned on yet', locked: 'Locked on this phone', unsupported: 'Needs an HTTPS connection', off: '…' };
-    h += `<div class="set-sec">Private messages</div>`
-      + setRow({ act: 'nav', attrs: 'data-view="messages"', title: 'End-to-end encryption', sub: labels[E2EE.state] || '', chev: true })
+    priv += setGroup('Private messages', setRow({ act: 'nav', attrs: 'data-view="messages"', title: 'End-to-end encryption', sub: labels[E2EE.state] || '', chev: true })
       + (E2EE.state === 'ready' ? setRow({ act: 'rk-show', title: 'Recovery key', sub: 'Unlocks your messages on a new device', chev: true }) + setRow({ act: 'rk-new', title: 'Make a new recovery key', sub: 'The old one stops working', chev: true }) : '')
-      + (E2EE.state === 'ready' || E2EE.state === 'locked' ? setRow({ act: 'e2ee-reset', title: 'Reset private messages', sub: "Earlier messages can't be read afterwards", danger: true }) : '');
+      + (E2EE.state === 'ready' || E2EE.state === 'locked' ? setRow({ act: 'e2ee-reset', title: 'Reset private messages', sub: "Earlier messages can't be read afterwards", danger: true }) : ''));
   }
-  if (U.token && SITE.features && (SITE.features.linked_accounts || SITE.features.subsonic || SITE.features.scrobbling)) h += `<div class="set-sec">Other apps</div>`
-    + (SITE.features.linked_accounts ? setRow({ act: 'linked-accounts', title: 'Connected music accounts', sub: 'Spotify, YouTube Music, Last.fm or ListenBrainz', chev: true }) : '')
-    + (SITE.features.scrobbling ? setRow({ act: 'scrobbling', title: 'Scrobbling', sub: 'ListenBrainz or Last.fm', chev: true }) : '')
-    + (SITE.features.subsonic ? setRow({ act: 'subsonic', title: 'Subsonic-compatible apps', sub: 'Symfonium, Substreamer, play:Sub and more', chev: true }) : '');
-  h += `<div class="set-sec">Playback</div>`
-    + setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', tog: S.autoplay })
-    + setRow({ act: 'set-smartshuffle', title: 'Smarter shuffle', sub: 'Spread out songs by the same artist and play songs you often skip less', tog: S.smartShuffle })
-    + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: 'Skip silence between songs and let albums flow', tog: S.smart !== false })
-      + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the level of the rest', tog: !!S.matchVol })) : '')
-    + setRow({ act: 'sleep', title: 'Sleep timer', sub: 'Pause playback after a set time', val: { text: sleepLabel(), attr: ' data-sleep-val' } })
-    + setRow({ act: 'devices', title: 'Connect to a device', sub: 'Move playback between your phones and computers', chev: true });
-  h += `<div class="set-sec">Audio</div>`
-    + (SITE.features && SITE.features.transcoding
-      ? setRow({ act: 'quality', attrs: 'data-cell=""', title: 'Streaming quality on Wi-Fi', sub: 'Downloads are always lossless', val: QUALITIES[S.quality] || QUALITIES.original, chev: true })
-        + setRow({ act: 'quality', attrs: 'data-cell="1"', title: 'Streaming quality on mobile data', sub: 'Smaller streams save data and start faster', val: S.cellQuality ? QUALITIES[S.cellQuality] : 'Same as Wi-Fi', chev: true })
-      : '')
-    + setRow({ act: 'nav', attrs: 'data-view="eq"', title: 'Equalizer', sub: 'Fine-tune the sound with presets or your own curve', val: eqLabel, chev: true })
-    + setRow({ act: 'set-boost', title: 'Volume boost', sub: 'Louder output for quiet tracks or weak speakers', val: Math.round(S.boost * 100) + '%' })
-    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', tog: S.normalize })
-    + (IOS ? `<p class="list-foot">${esc(IOS_FX_NOTE)}</p>` : '');
-  h += `<div class="set-sec">Appearance</div><div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>`
-    + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages and the player with album artwork colours', tog: S.dynColor })
-    + (feat('waveform') ? setRow({ act: 'set-wave', title: 'Waveform seek bar', sub: 'Show the shape of the song in the seek bar', tog: S.wave !== false }) : '');
-  h += `<div class="set-sec">Storage</div>`
-    + setRow({ act: 'nav', attrs: 'data-view="downloads"', title: 'Downloads', sub: `${count(Off.set.size, 'song')} saved for offline listening`, chev: true })
-    + setRow({ act: 'dl-remove-all', title: 'Remove all downloads', danger: true })
-    + setRow({ act: 'clear-cache', title: 'Clear cached data', sub: 'Refetch the library and artwork colours. Downloads are kept.' });
-  if (px) h += px.settingsHtml();
-  { const o = appOffer(); if (o && o.kind !== 'windows') h += `<div class="set-sec">Apps</div>` + setRow({ act: 'install-app', title: o.kind === 'ios' ? 'Add to Home Screen' : o.name + (o.version ? ` ${o.version}` : ''),
-      sub: o.kind === 'ios' ? 'Open the player like an app, full screen' : o.kind === 'android' ? 'Keeps playing in the background, with downloads and lock-screen controls' : 'Open the player like any other app', chev: true }); }
-  h += `<div class="set-sec">About</div>`
-    + setRow({ act: 'rename-device', title: 'Device name', sub: 'How this phone appears in Connect', val: Connect.name })
-    + setRow({ title: 'Library', val: `${nf(L.tracks.length)} songs` })
-    + setRow({ act: 'screen-info', title: 'Version', val: `Axdio ${SITE.app_version || '—'}` })
-    + setRow({ act: 'desktop-site', title: 'Switch to desktop site', chev: true })
-    + `<div style="display:flex;justify-content:center;gap:16px;padding:14px 16px 0;font-size:13px"><a class="muted" href="/privacy" target="_blank" rel="noopener">Privacy Policy</a><a class="muted" href="/terms" target="_blank" rel="noopener">Terms of Service</a></div>`;
-  if (U.token) h += `<div class="sheet-foot" style="padding-top:28px"><button class="btn light" data-act="logout">Log out</button></div>`;
-  h += `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`;
+  if (priv) T.social = ['Privacy & social', 'shield', 'Friends, messages, blocking', priv];
+  let conn = '';
+  if (U.token && (featOn('discord_login') || featOn('discord_presence'))) conn += setGroup('Discord',
+    (featOn('discord_login') ? setRow({ act: U.discord ? 'discord-unlink' : 'discord-link', title: U.discord ? `Connected as @${U.discord.username}` : 'Connect Discord', sub: U.discord ? 'Tap to disconnect' : 'Sign in with Discord too', chev: true }) : '')
+    + (featOn('discord_presence') ? setRow({ act: 'presence-setup', title: 'Show what I play on Discord', sub: U.presence ? 'On, using the helper on your computer' : 'Needs a small helper on your computer', chev: true }) : ''));
+  if (U.token) conn += setGroup('Other apps & services', (F.linked_accounts ? setRow({ act: 'linked-accounts', title: 'Connected music accounts', sub: 'Spotify, YouTube Music, Last.fm or ListenBrainz', chev: true }) : '')
+    + setRow({ act: 'import-url', title: 'Import / sync playlist link', sub: 'M3U8, Deezer, Spotify or YouTube', chev: true })
+    + (F.scrobbling ? setRow({ act: 'scrobbling', title: 'Scrobbling', sub: 'ListenBrainz or Last.fm', chev: true }) : '')
+    + (F.subsonic ? setRow({ act: 'subsonic', title: 'Subsonic-compatible apps', sub: 'Symfonium, Substreamer, play:Sub and more', chev: true }) : ''));
+  { const o = appOffer(); if (o && o.kind !== 'windows') conn += setGroup('App', setRow({ act: 'install-app', title: o.kind === 'ios' ? 'Add to Home Screen' : o.name + (o.version ? ` ${o.version}` : ''),
+      sub: o.kind === 'ios' ? 'Open the player like an app, full screen' : o.kind === 'android' ? 'Background play, downloads, lock-screen controls' : 'Open the player like any other app', chev: true })); }
+  if (conn) T.connections = ['Connections', 'external', 'Discord, other apps, imports', conn];
+  T.storage = ['Devices & storage', 'devices', `${count(Off.set.size, 'song')} downloaded`,
+    setGroup('', setRow({ act: 'rename-device', title: 'Device name', sub: 'How this phone appears in Connect', val: Connect.name }))
+    + setGroup('Storage', setRow({ act: 'nav', attrs: 'data-view="downloads"', title: 'Downloads', sub: `${count(Off.set.size, 'song')} saved for offline listening`, chev: true })
+      + setRow({ act: 'clear-cache', title: 'Clear cached data', sub: 'Refetch the library and artwork colours. Downloads are kept.' })
+      + setRow({ act: 'dl-remove-all', title: 'Remove all downloads', danger: true }))];
+  T.modes = ['Listening modes', 'tune', 'Car, TV, jukebox, Vibe Tuner',
+    setGroup('', setRow({ act: 'car-mode', title: 'Car Mode', sub: 'Big driving controls, screen stays on', chev: true })
+      + setRow({ act: 'tv-mode', title: 'TV / Couch Mode', sub: 'Big-screen player with synced lyrics', chev: true })
+      + (U.token ? setRow({ act: 'jukebox', title: 'Living-room jukebox', sub: 'Guests scan a QR code to add & upvote songs', chev: true }) : ''))
+    + setGroup('Discover', setRow({ act: 'vibe-tuner', title: 'Vibe Tuner', sub: 'Pick a mood or dial in energy and pace', chev: true })
+      + (feat('radar') ? setRow({ act: 'release-radar', title: 'Release Radar', sub: 'New releases from your artists', chev: true }) : '')
+      + (U.token && feat('stats') && window.AX.Stats ? setRow({ act: 'stats', title: 'Your stats', chev: true }) : ''))
+    + (extras.length ? setGroup('Extras', extras.map((m, i) => setRow({ act: 'px-menu', attrs: `data-i="${i}"`, title: m.label, chev: true })).join('')) : '')];
+  const plug = px ? px.settingsHtml() : '';
+  if (plug) T.plugins = ['Plugins', 'grid', 'Settings from plugins', plug];
+  T.about = ['About', 'logo', `Axdio ${SITE.app_version || ''}`.trim(),
+    setGroup('', setRow({ act: 'screen-info', title: 'Version', val: `Axdio ${SITE.app_version || '—'}` })
+      + setRow({ title: 'Library', val: `${nf(L.tracks.length)} songs` })
+      + setRow({ act: 'desktop-site', title: 'Switch to desktop site', chev: true }))
+    + `<div style="display:flex;justify-content:center;gap:16px;padding:14px 16px 0;font-size:13px"><a class="muted" href="/privacy" target="_blank" rel="noopener">Privacy Policy</a><a class="muted" href="/terms" target="_blank" rel="noopener">Terms of Service</a></div>`
+    + `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`];
+  return T;
+}
+VIEWS.settings = pg => {
+  const T = settingsSections(), sec = pg.params && pg.params.sec, px = window.AX.Plugins;
+  let h;
+  if (sec && T[sec]) {
+    h = topbar(T[sec][0]) + `<div class="hero" style="padding-bottom:0"><h1 class="hero-title">${esc(T[sec][0])}</h1></div><div class="set-page">${T[sec][3]}</div>`;
+  } else {
+    h = topbar('Settings') + `<div class="hero" style="padding-bottom:0"><h1 class="hero-title">Settings</h1></div><div class="set-page">`
+      + `<div class="set-card"><div class="set-row" data-act="nav" data-view="profile">${avatarHtml()}<div class="meta"><div class="t">${esc(U.token ? U.name || U.username : Profiles.current().name)}</div><div class="s">${U.token ? 'View profile' : 'Log in to sync likes, playlists and history'}</div></div>${ic('back', 'chev')}</div></div>`
+      + `<div class="set-card">${Object.entries(T).map(([k, [l, i, sum]]) => `<div class="set-row set-nav" data-act="set-sec" data-sec="${k}" role="button"><span class="set-ic">${ic(i)}</span><div class="meta"><div class="t">${esc(l)}</div>${sum ? `<div class="s">${esc(sum)}</div>` : ''}</div>${ic('back', 'chev')}</div>`).join('')}</div>`
+      + (U.token ? `<div class="sheet-foot" style="padding-top:20px"><button class="btn light" data-act="logout">Log out</button></div>` : '')
+      + '</div>';
+  }
   pg.el.innerHTML = h;
   const color = pg.el.querySelector('input[type=color]');
-  color.addEventListener('change', () => setAccent(color.value));
-  if (px) px.mount(pg.el);
+  if (color) color.addEventListener('change', () => setAccent(color.value));
+  if (px && sec === 'plugins') px.mount(pg.el);
 };
 VIEWS.eq = pg => {
   pg.el.innerHTML = topbar('Equalizer') + `<div class="hero" style="padding-bottom:4px"><h1 class="hero-title">Equalizer</h1></div>`
@@ -1396,7 +1414,7 @@ VIEWS.profile = pg => {
     const st = pg.state || (pg.state = { mode: (pg.params && pg.params.mode) || 'login' });
     if (reg === 'closed') st.mode = 'login';
     const r = st.mode === 'register';
-    pg.el.innerHTML = topbar('Account') + `<div class="prof-hero">${avatarHtml('lg')}<h1>${r ? 'Create your account' : 'Welcome back'}</h1><div class="muted">${r && reg === 'invite' ? 'Sign-ups here need an invite code from the admin.' : 'Sync liked songs, playlists and history across devices.'}</div><div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:12px"><button class="pill-btn" data-act="switch-profile">Switch profile (${esc(Profiles.current().name)})</button><button class="pill-btn" data-act="edit-taste">${Taste.has() ? 'Music taste' : 'Pick taste'}</button></div></div>`
+    pg.el.innerHTML = topbar('Account') + `<div class="prof-hero">${avatarHtml('lg')}<h1>${r ? 'Create your account' : 'Welcome back'}</h1><div class="muted">${r && reg === 'invite' ? 'Sign-ups here need an invite code from the admin.' : 'Sync liked songs, playlists and history across devices.'}</div></div>`
       + `<div class="auth-card">${reg !== 'closed' ? `<div class="seg" style="margin:0 0 6px"><button class="${r ? '' : 'on'}" data-act="auth-mode" data-m="login">Log in</button><button class="${r ? 'on' : ''}" data-act="auth-mode" data-m="register">Sign up</button></div>` : ''}${discordButton(r ? 'Sign up with Discord' : 'Continue with Discord')}`
       + `<form id="auth-form" novalidate>${r ? '<label class="lbl" for="au-name">Display name</label><input class="input" id="au-name" autocomplete="nickname">' : ''}<label class="lbl" for="au-user">Username</label><input class="input" id="au-user" autocomplete="username" autocapitalize="off" spellcheck="false" required><label class="lbl" for="au-pass">Password</label><input class="input" id="au-pass" type="password" autocomplete="${r ? 'new-password' : 'current-password'}" required>`
       + (r && reg === 'invite' ? `<label class="lbl" for="au-invite">Invite code</label><input class="input" id="au-invite" value="${esc(pendingInvite())}" autocapitalize="characters" spellcheck="false" placeholder="ABCD-1234">` : '')
@@ -1426,7 +1444,7 @@ VIEWS.profile = pg => {
   const plays = U.history.reduce((s, h) => s + h.count, 0);
   let h = topbar(U.name || U.username) + `<div class="wash"></div><div class="prof-hero">${feat('avatars') && !Profiles.isSecondary() ? `<button class="prof-av" data-act="edit-profile" aria-label="Edit profile">${avatarHtml('lg')}</button>` : avatarHtml('lg')}<h1>${esc(U.name || U.username)}</h1><div class="muted">${Profiles.isSecondary() ? 'Listening profile · ' : ''}@${esc(U.username)}</div>`
     + `<div class="prof-stats"><div><b>${nf(Object.keys(U.playlists).length)}</b><span>PLAYLISTS</span></div><div><b>${nf(U.liked.length)}</b><span>LIKED</span></div><div><b>${nf(U.follows.length)}</b><span>FOLLOWING</span></div><div><b>${nf(plays)}</b><span>PLAYS</span></div></div>`
-    + `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:10px"><button class="pill-btn" data-act="switch-profile">Switch profile</button><button class="pill-btn" data-act="edit-taste">${Taste.has() ? 'Music taste' : 'Set music taste'}</button><button class="pill-btn" data-act="edit-profile">Edit profile</button>${feat('stats') && window.AX.Stats ? '<button class="pill-btn" data-act="stats">Your stats</button>' : ''}${socialOn() && !Profiles.isSecondary() ? `<button class="pill-btn soc" data-act="nav" data-view="friends">Friends${(Social.me.friends || []).length ? ' · ' + Social.me.friends.length : ''}<span class="soc-badge" data-b="req"></span></button>` : ''}${Profiles.isSecondary() ? '' : '<button class="pill-btn" data-act="change-pw">Change password</button>'}</div></div>`;
+    + `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:10px">${feat('avatars') && !Profiles.isSecondary() ? '<button class="pill-btn" data-act="edit-profile">Edit profile</button>' : ''}${socialOn() && !Profiles.isSecondary() ? `<button class="pill-btn soc" data-act="nav" data-view="friends">Friends${(Social.me.friends || []).length ? ' · ' + Social.me.friends.length : ''}<span class="soc-badge" data-b="req"></span></button>` : ''}<button class="pill-btn" data-act="nav" data-view="settings">${ic('gear', 'sm')} Settings</button></div></div>`;
   const tops = topArtists(10);
   h += shelf('Top artists this month', tops.map(itArtist), { kicker: 'Only visible to you' });
   const recentIds = uniq(U.history.map(x => L.byRel.get(x.rel_path)).filter(Boolean).map(t => t.id)).slice(0, 5);
@@ -3047,6 +3065,7 @@ const ACT = {
   back: goBack,
   tab: b => switchTab(b.dataset.tab),
   nav: b => { if (b.dataset.view === curPage().view) return; openPage(b.dataset.view, {}); },
+  'set-sec': b => openPage('settings', { sec: b.dataset.sec }),
   open: b => {
     const k = b.dataset.k, id = b.dataset.id;
     const pg = curPage();

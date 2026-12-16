@@ -640,7 +640,30 @@ body.remote .remote-strip { display: flex; }
 .drag-ghost { position: fixed; top: -100px; left: -100px; padding: 8px 14px; border-radius: 4px; background: var(--elev-3); color: #fff; font-weight: 700; font-size: 14px; white-space: nowrap; }
 
 /* ---------- Settings ---------- */
-.set { max-width: 860px; }
+.set { max-width: 1040px; }
+.set-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 40px; margin-top: 28px; align-items: start; }
+.set-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; }
+.set-nav-i { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--text-2); text-align: left; transition: background .15s, color .15s; }
+.set-nav-i:hover { background: var(--hover-2); color: #fff; }
+.set-nav-i.on { background: rgba(255,255,255,.1); color: #fff; }
+.set-nav-i .i { opacity: .85; }
+.set-body { min-width: 0; padding-bottom: 40px; }
+.set-title { font-size: 22px; font-weight: 800; letter-spacing: -.02em; margin: 4px 0 18px; }
+.set-group { margin-bottom: 26px; }
+.set-gh, .set-body .set-sec { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin: 0 0 8px 4px; }
+.set-body .set-sec { margin-top: 26px; }
+.set-card { background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.06); border-radius: 12px; padding: 0 18px; }
+.set-card > .set-row:last-child { border-bottom: 0; }
+.set-row > .btn + .btn { margin-left: -14px; }
+.set-eq { padding: 6px 0 14px; display: flex; flex-direction: column; gap: 10px; }
+.set-eq .chips { align-items: center; }
+.set-lbl { font-size: 12px; min-width: 52px; }
+@media (max-width: 860px) {
+  .set-layout { grid-template-columns: 1fr; gap: 18px; }
+  .set-nav { position: static; flex-direction: row; overflow-x: auto; gap: 6px; scrollbar-width: none; }
+  .set-nav-i { flex-shrink: 0; border-radius: 999px; background: var(--hover-2); padding: 7px 14px; }
+  .set-nav-i.on { background: #fff; color: #000; }
+}
 .set-sec { font-size: 22px; font-weight: 800; letter-spacing: -.02em; margin: 36px 0 8px; }
 .set-row { display: flex; align-items: center; gap: 24px; padding: 14px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
 .set-row .meta { flex: 1; min-width: 0; }

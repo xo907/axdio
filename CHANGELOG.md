@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.58.6
+
+- **A tidier account menu.** The menu under your picture now lists Profile, Switch profile, Friends and Settings, with everything else in two submenus: **Explore** (Radio, Podcasts, Discover, Release Radar, Axdio Daily, Vibe Tuner, your stats, Rewind, Achievements, Friends Chart, Time capsule and plugins) and **Listen on** (Car Mode, TV / Couch Mode, the living-room jukebox, the mobile site and Switch server). Messages, Downloads and Recently played keep their buttons in the top bar; Music taste and Keyboard shortcuts are in Settings.
+- **Settings in sections.** On a computer, Settings lists its sections on the left (Account, Playback, Audio, Appearance, Privacy & social, Connections, Devices & storage, Plugins, About) and shows one at a time, with related settings grouped in cards. On a narrow window the sections become tabs across the top. On the mobile site, Settings is a short list of the same sections (plus Listening modes), each opening a page of its own.
+- The mobile profile page has three buttons: Edit profile, Friends and Settings.
+
 ## 2.58.5
 
 - An artist's page from a library source shows "57,174 followers" (SoundCloud, Audius) or a Bandcamp artist's town as it is, instead of adding "subscribers" after it. YouTube Music's counts still read "3.04M subscribers".

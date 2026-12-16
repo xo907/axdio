@@ -638,6 +638,15 @@ body.fp-open #toast { top: calc(var(--sat) + 62px); bottom: auto; }
 .set-row .meta .s { display: block; font-size: 12.5px; line-height: 1.4; }
 .set-row .val { font-size: 13px; color: var(--text-2); white-space: nowrap; }
 .set-row .i.chev { color: var(--text-3); width: 20px; height: 20px; transform: rotate(180deg); }
+.set-page { padding: 8px 0 24px; }
+.set-gh { padding: 18px 20px 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3, #7c7c7c); }
+.set-card { margin: 8px 12px; background: rgba(255,255,255,.04); border-radius: 14px; overflow: hidden; }
+.set-card > .set-row + .set-row { box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+.set-card .swatches { padding: 14px 16px; }
+.set-page .set-sec { padding: 18px 20px 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3, #7c7c7c); }
+.set-ic { width: 32px; height: 32px; border-radius: 9px; background: rgba(255,255,255,.08); display: grid; place-items: center; flex-shrink: 0; }
+.set-ic .i { width: 18px; height: 18px; }
+.set-nav .meta { flex: 1; min-width: 0; }
 .tog { position: relative; width: 44px; height: 26px; border-radius: 13px; background: #727272; flex-shrink: 0; transition: background .2s; }
 .tog::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .2s var(--ease); box-shadow: 0 1px 3px rgba(0,0,0,.3); }
 .tog.on { background: var(--accent); }

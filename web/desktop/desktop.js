@@ -1072,107 +1072,112 @@ const setRow = ({ act, title, sub, ctl, attrs = '' }) => {
 };
 const setRowHtml = ({ act, title, sub, ctl, attrs = '' }) => `<div class="set-row"${act ? ` data-act="${act}" style="cursor:pointer"` : ''} ${attrs}><div class="meta"><div class="t">${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>${ctl || ''}</div>`;
 const tog = on => `<span class="tog${on ? ' on' : ''}" role="switch" aria-checked="${!!on}"></span>`;
+// Settings come in sections, one shown at a time, picked from the list on the left. Inside a section, related
+// rows sit together in a card under a small heading.
+let SET_TAB = 'account';
+const setGroup = (title, rows) => rows ? `<div class="set-group">${title ? `<div class="set-gh">${esc(title)}</div>` : ''}<div class="set-card">${rows}</div></div>` : '';
 VIEWS.settings = el => {
   const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim().toLowerCase();
-  let h = `<div class="content set"><h1 class="page-title">Settings</h1>`;
-  h += `<div class="set-sec">Account &amp; Profiles</div>`
-    + setRow({ title: 'Listening profiles', sub: `Active: ${Profiles.current().name}. Add separate profiles so multiple people on this device get their own likes, playlists, history and recommendations.`, ctl: `<button class="btn ghost sm" data-act="switch-profile">Switch profile</button>` })
-    + setRow({ title: 'Music taste', sub: Taste.has() ? `${count((Taste.get().genres || []).length, 'genre')} • ${count((Taste.get().artists || []).length, 'favorite artist')}` : 'Tell Axdio what genres and artists you like to personalize your Home feed', ctl: `<button class="btn ghost sm" data-act="edit-taste">${Taste.has() ? 'Edit taste' : 'Set up'}</button>` })
-    + (U.token
-    ? setRow({ title: U.name || U.username, sub: `Logged in as @${U.username}`, ctl: `<button class="btn ghost sm" data-act="go" data-view="profile">View profile</button><button class="btn ghost sm" data-act="logout">Log out</button>` })
-      + setRow({ title: 'Signed-in devices', sub: 'See where you are logged in and sign out devices you don\'t use', ctl: '<button class="btn ghost sm" data-act="devices-signed">Manage</button>' })
-      + (QuickSignIn.on() ? setRow({ title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows to sign it in without your password', ctl: '<button class="btn ghost sm" data-act="qs-approve">Enter code</button>' }) : '')
-      + (U.passwordLogin ? '' : setRow({ title: 'Password', sub: 'You sign in with Discord. Set a password to sign in without it too.', ctl: '<button class="btn ghost sm" data-act="change-pw">Set password</button>' }))
-      + setRow({ title: 'Download your data', sub: 'A copy of your profile, likes, playlists and listening history', ctl: '<button class="btn ghost sm" data-act="export-data">Download</button>' })
-      + setRow({ title: 'Delete account', sub: 'Permanently remove your account and everything saved in it', ctl: '<button class="btn danger sm" data-act="delete-account">Delete</button>' })
-    : setRow({ title: 'Not logged in', sub: 'Log in to sync likes, playlists and history across devices.', ctl: '<button class="btn primary sm" data-act="go" data-view="profile">Log in</button>' }));
   const F = U.token && SITE.features ? SITE.features : {};
-  if (U.token && (featOn('discord_login') || featOn('discord_presence'))) {
-    h += `<div class="set-sec">Discord</div>`
-      + (featOn('discord_login') ? setRow({ title: 'Discord account', sub: U.discord ? `Connected as @${U.discord.username}. You can sign in with Discord.` : 'Connect it to sign in with Discord.',
-          ctl: U.discord ? '<button class="btn ghost sm" data-act="discord-unlink">Disconnect</button>' : `<button class="btn ghost sm" data-act="discord-link">${ic('discord', 'sm')}Connect</button>` }) : '')
-      + (featOn('discord_presence') && DESKTOP && DESKTOP.discord ? desktopDiscordRow()
-        : featOn('discord_presence') ? setRow({ title: 'Show what I play on Discord', sub: U.presence ? 'On. Keep the helper running on the computer where Discord is open.' : 'Your Discord status shows the song, artist, album and artwork while you listen.',
-          ctl: `<div style="display:flex;gap:8px"><button class="btn ghost sm" data-act="presence-setup">${U.presence ? 'Set up again' : 'Set up'}</button>${U.presence ? '<button class="btn ghost sm" data-act="presence-off">Turn off</button>' : ''}</div>` }) : '');
-  }
-  // Inside Axdio for Windows: which server it's connected to, and switching to another (also Ctrl+Shift+S and the
-  // tray menu). Older apps don't have switching here.
-  if (DESKTOP && DESKTOP.switchServer) {
-    h += `<div class="set-sec">Axdio for Windows</div>`
-      + setRow({ title: 'Server', sub: `Connected to ${SITE.site_title && SITE.site_title.toLowerCase() !== location.host.toLowerCase() ? `${SITE.site_title} at ${location.host}` : location.host}. Switch to another Axdio server, or back to one you've used before. Also Ctrl+Shift+S, or Switch server in the Axdio icon's menu in the tray.`,
-        ctl: `<button class="btn ghost sm" data-act="switch-server">${ic('pc', 'sm')}Switch server</button>` });
-  }
-  // The app, for people using the player in a browser.
-  const app = appOffer();
-  if (app && app.kind === 'ios') {
-    h += `<div class="set-sec">Apps</div>`
-      + setRow({ title: 'Add to Home Screen', sub: 'The player full screen with its own icon, opened like any other app',
-        ctl: `<button class="btn ghost sm" data-act="install-app">${ic('add-sq', 'sm')}How</button>` });
-  } else if (app) {
-    h += `<div class="set-sec">Apps</div>`
-      + setRow({ title: app.name + (app.version ? ` ${app.version}` : ''), sub: app.kind === 'windows' ? 'The player as an app: a mini player, media keys, taskbar controls, Discord status built in, and it keeps playing in the tray' : 'The player in a window of its own, opened like any other app',
-        ctl: `<button class="btn ghost sm" data-act="install-app">${ic('dl', 'sm')}Install</button>` });
-  }
+  const T = {};   // section key -> [label, icon, html]
+  // Account
+  T.account = ['Account', 'person', (U.token
+    ? setGroup('', setRow({ title: U.name || U.username, sub: `Logged in as @${U.username}`, ctl: `<button class="btn ghost sm" data-act="go" data-view="profile">View profile</button><button class="btn ghost sm" data-act="logout">Log out</button>` }))
+    : setGroup('', setRow({ title: 'Not logged in', sub: 'Log in to sync likes, playlists and history across devices.', ctl: '<button class="btn primary sm" data-act="go" data-view="profile">Log in</button>' })))
+    + setGroup('Personal', setRow({ title: 'Listening profiles', sub: `Active: ${Profiles.current().name}. Each person on this device gets their own likes, playlists and history.`, ctl: `<button class="btn ghost sm" data-act="switch-profile">Switch</button>` })
+      + setRow({ title: 'Music taste', sub: Taste.has() ? `${count((Taste.get().genres || []).length, 'genre')} • ${count((Taste.get().artists || []).length, 'favorite artist')}` : 'Genres and artists you like, for your Home feed', ctl: `<button class="btn ghost sm" data-act="edit-taste">${Taste.has() ? 'Edit' : 'Set up'}</button>` }))
+    + (U.token ? setGroup('Sign-in & security', setRow({ title: 'Signed-in devices', sub: 'Where you are logged in', ctl: '<button class="btn ghost sm" data-act="devices-signed">Manage</button>' })
+        + (QuickSignIn.on() ? setRow({ title: 'Sign in a device', sub: 'Enter the code a TV, computer or phone shows', ctl: '<button class="btn ghost sm" data-act="qs-approve">Enter code</button>' }) : '')
+        + (U.passwordLogin ? '' : setRow({ title: 'Password', sub: 'You sign in with Discord. Set a password to sign in without it too.', ctl: '<button class="btn ghost sm" data-act="change-pw">Set password</button>' })))
+      + setGroup('Your data', setRow({ title: 'Download your data', sub: 'Profile, likes, playlists and listening history', ctl: '<button class="btn ghost sm" data-act="export-data">Download</button>' })
+        + setRow({ title: 'Delete account', sub: 'Permanently remove your account and everything in it', ctl: '<button class="btn danger sm" data-act="delete-account">Delete</button>' })) : '')];
+  // Playback
+  T.playback = ['Playback', 'play', setGroup('', setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', ctl: tog(S.autoplay) })
+    + setRow({ act: 'set-smartshuffle', title: 'Smarter shuffle', sub: 'Spread out songs by the same artist and play songs you often skip less', ctl: tog(S.smartShuffle) })
+    + setRow({ title: 'Sleep timer', sub: 'Pause playback after a set time', ctl: `<span class="val" data-sleep-val>${esc(sleepLabel())}</span><button class="btn ghost sm" data-act="sleep-menu">Set</button>` }))
+    + setGroup('Between songs', (IOS ? setRow({ title: 'Crossfade and gapless playback', sub: 'Not on iPad: Safari plays one song at a time, so each song starts after the last one ends. Use Axdio on a computer or an Android phone for these.' }) : setRow({ title: 'Crossfade', sub: 'Blend the end of one song into the start of the next', ctl: `<div class="slider-row"><input type="range" class="range" id="set-xf" aria-label="Crossfade length in seconds" min="0" max="12" step="1" value="${S.crossfade}" style="--pct:${S.crossfade / 12 * 100}%"><span id="set-xf-v">${S.crossfade ? S.crossfade + ' s' : 'Off'}</span></div>` })
+      + setRow({ act: 'set-gapless', title: 'Gapless playback', sub: 'Albums and DJ mixes flow without silence', ctl: tog(S.gapless) }))
+      + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: IOS ? 'Skip silence at the start and end of songs' : 'Skip silence, stretch crossfades over a song\'s own fade-out, keep flowing albums gapless', ctl: tog(S.smart !== false) })
+        + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the level of the rest', ctl: tog(!!S.matchVol) })) : ''))];
+  // Audio
+  T.audio = ['Audio', 'volume', (SITE.features && SITE.features.transcoding ? setGroup('', setRow({ title: 'Streaming quality', sub: 'Lossless sounds best; smaller streams start faster. Downloads are always lossless.',
+      ctl: `<div class="seg">${Object.entries(QUALITIES).map(([k, l]) => `<button class="${(S.quality || 'original') === k ? 'on' : ''}" data-act="set-quality" data-q="${k}">${esc(l.split(' · ')[0])}</button>`).join('')}</div>` })) : '')
+    + setGroup('Equalizer', setRow({ act: 'eq-toggle', title: 'Equalizer', sub: 'Shape the sound with presets or drag the curve', ctl: tog(S.eqOn) })
+      + `<div class="set-eq"><div class="chips"><span class="muted set-lbl">Output</span>${EQ_OUTPUTS.map(([k, l]) => `<button class="chip${(S.eqOutput || 'default') === k ? ' on' : ''}" data-act="eq-output" data-o="${k}">${l}</button>`).join('')}</div>`
+      + `<div class="chips"><span class="muted set-lbl">Preset</span>${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button class="chip${S.eqPreset === k ? ' on' : ''}" data-act="eq-preset" data-p="${k}">${l}</button>`).join('')}${S.eqPreset === 'custom' ? '<button class="chip on">Custom</button>' : ''}</div>`
+      + `<div class="eq-wrap${S.eqOn ? '' : ' disabled'}"><svg class="eq-svg" viewBox="0 0 600 220" preserveAspectRatio="none"></svg><div class="eq-labels">${EQ_BANDS.map(f => `<span>${f >= 1000 ? f / 1000 + ' kHz' : f + ' Hz'}</span>`).join('')}</div></div></div>`)
+    + setGroup('Volume', setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', ctl: tog(S.normalize) })
+      + setRow({ title: 'Volume boost', sub: 'Louder output for quiet recordings. Very high values can distort.', ctl: `<div class="seg">${[1, 1.5, 2, 3, 4, 6].map(v => `<button class="${S.boost === v ? 'on' : ''}" data-act="boost" data-v="${v}">${v * 100}%</button>`).join('')}</div>` }))
+    + (IOS ? `<div class="set-foot">${esc(IOS_FX_NOTE)}</div>` : '')];
+  // Appearance
+  T.display = ['Appearance', 'image', setGroup('', setRow({ title: 'Accent colour', sub: 'Buttons, progress and highlights', ctl: `<div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" id="set-color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>` })
+    + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages with album artwork colours', ctl: tog(S.dynColor) })
+    + (feat('waveform') ? setRow({ act: 'set-wave', title: 'Waveform seek bar', sub: 'Show the loud and quiet parts of the song in the seek bar', ctl: tog(S.wave !== false) }) : ''))
+    + setGroup('Notifications', setRow({ act: 'set-notify', title: 'Desktop notifications', sub: 'Show the new song when it changes while this tab is in the background', ctl: tog(S.notify) }))];
+  // Privacy: friends and private messages
+  let priv = '';
   if (socialOn()) {
     const st = Social.me.settings || {};
-    h += `<div class="set-sec">Friends</div>`
-      + setRow({ act: 'set-share-activity', title: 'Share what I listen to', sub: 'Friends see what you are playing and what you played recently', ctl: tog(st.share_activity !== false) })
+    priv += setGroup('Friends', setRow({ act: 'set-share-activity', title: 'Share what I listen to', sub: 'Friends see what you are playing and what you played recently', ctl: tog(st.share_activity !== false) })
       + setRow({ act: 'set-discoverable', title: 'Let people find me by name', sub: 'When off, people can only find you by your exact username', ctl: tog(st.discoverable !== false) })
-      + setRow({ title: 'Blocked people', sub: `${count((Social.me.blocked || []).length, 'person', 'people')} blocked`, ctl: '<button class="btn ghost sm" data-act="blocked-list">Manage</button>' });
+      + setRow({ title: 'Blocked people', sub: `${count((Social.me.blocked || []).length, 'person', 'people')} blocked`, ctl: '<button class="btn ghost sm" data-act="blocked-list">Manage</button>' }));
   }
   if (chatOn()) {
     const labels = { ready: 'On for this device', none: 'Not turned on yet', locked: 'Set up, but locked on this device', unsupported: 'Needs an HTTPS connection', off: '…' };
-    h += `<div class="set-sec">Private messages</div>`
-      + setRow({ title: 'End-to-end encryption', sub: labels[E2EE.state] || '', ctl: E2EE.state === 'ready' ? `<span class="val">${ic('shield', 'sm')} On</span>` : E2EE.state === 'unsupported' ? '' : `<button class="btn primary sm" data-act="go" data-view="messages">${E2EE.state === 'locked' ? 'Unlock' : 'Turn on'}</button>` })
-      + (E2EE.state === 'ready' ? setRow({ title: 'Recovery key', sub: 'Unlocks your messages on a new device when your other devices aren\'t around', ctl: '<button class="btn ghost sm" data-act="rk-show">Show</button><button class="btn ghost sm" data-act="rk-new">Make a new one</button>' }) : '')
-      + (E2EE.state === 'ready' || E2EE.state === 'locked' ? setRow({ title: 'Reset private messages', sub: 'Makes new keys. Messages sent before can no longer be read on any of your devices.', ctl: '<button class="btn danger sm" data-act="e2ee-reset">Reset</button>' }) : '');
+    priv += setGroup('Private messages', setRow({ title: 'End-to-end encryption', sub: labels[E2EE.state] || '', ctl: E2EE.state === 'ready' ? `<span class="val">${ic('shield', 'sm')} On</span>` : E2EE.state === 'unsupported' ? '' : `<button class="btn primary sm" data-act="go" data-view="messages">${E2EE.state === 'locked' ? 'Unlock' : 'Turn on'}</button>` })
+      + (E2EE.state === 'ready' ? setRow({ title: 'Recovery key', sub: 'Unlocks your messages on a new device when your other devices aren\'t around', ctl: '<button class="btn ghost sm" data-act="rk-show">Show</button><button class="btn ghost sm" data-act="rk-new">New</button>' }) : '')
+      + (E2EE.state === 'ready' || E2EE.state === 'locked' ? setRow({ title: 'Reset private messages', sub: 'Makes new keys. Earlier messages can no longer be read on any of your devices.', ctl: '<button class="btn danger sm" data-act="e2ee-reset">Reset</button>' }) : ''));
   }
-  if (F.linked_accounts || F.scrobbling || F.subsonic) h += `<div class="set-sec">Other apps</div>`
-    + (F.linked_accounts ? setRow({ title: 'Connected music accounts', sub: 'Link Spotify, YouTube Music, Last.fm or ListenBrainz to import private playlists, Liked Songs and listening history', ctl: '<button class="btn ghost sm" data-act="linked-accounts">Manage &amp; import</button>' }) : '')
+  if (priv) T.social = ['Privacy & social', 'shield', priv];
+  // Connections: Discord, other apps and services, the app itself, the server
+  let conn = '';
+  if (U.token && (featOn('discord_login') || featOn('discord_presence'))) {
+    conn += setGroup('Discord', (featOn('discord_login') ? setRow({ title: 'Discord account', sub: U.discord ? `Connected as @${U.discord.username}. You can sign in with Discord.` : 'Connect it to sign in with Discord.',
+        ctl: U.discord ? '<button class="btn ghost sm" data-act="discord-unlink">Disconnect</button>' : `<button class="btn ghost sm" data-act="discord-link">${ic('discord', 'sm')}Connect</button>` }) : '')
+      + (featOn('discord_presence') && DESKTOP && DESKTOP.discord ? desktopDiscordRow()
+        : featOn('discord_presence') ? setRow({ title: 'Show what I play on Discord', sub: U.presence ? 'On. Keep the helper running on the computer where Discord is open.' : 'Your Discord status shows the song, artist, album and artwork while you listen.',
+          ctl: `<div style="display:flex;gap:8px"><button class="btn ghost sm" data-act="presence-setup">${U.presence ? 'Set up again' : 'Set up'}</button>${U.presence ? '<button class="btn ghost sm" data-act="presence-off">Turn off</button>' : ''}</div>` }) : ''));
+  }
+  if (F.linked_accounts || F.scrobbling || F.subsonic) conn += setGroup('Other apps & services',
+    (F.linked_accounts ? setRow({ title: 'Connected music accounts', sub: 'Import playlists, Liked Songs and history from Spotify, YouTube Music, Last.fm or ListenBrainz', ctl: '<button class="btn ghost sm" data-act="linked-accounts">Manage</button>' }) : '')
     + (F.scrobbling ? setRow({ title: 'Scrobbling', sub: 'Keep track of what you play on ListenBrainz or Last.fm', ctl: '<button class="btn ghost sm" data-act="scrobbling">Connect</button>' }) : '')
-    + (F.subsonic ? setRow({ title: 'Subsonic-compatible apps', sub: 'Symfonium (Android), Substreamer and play:Sub (iPhone), Feishin and Sonixd (computer), DSub, Tempo and more can play from this server', ctl: '<button class="btn ghost sm" data-act="subsonic">Set up</button>' }) : '');
-  h += `<div class="set-sec">Playback</div>`
-    + setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', ctl: tog(S.autoplay) })
-    + setRow({ act: 'set-smartshuffle', title: 'Smarter shuffle', sub: 'Spread out songs by the same artist and play songs you often skip less', ctl: tog(S.smartShuffle) })
-    + (IOS ? setRow({ title: 'Crossfade and gapless playback', sub: 'Not on iPad: Safari plays one song at a time, so each song starts after the last one ends. Use Axdio on a computer or an Android phone for these.' }) : setRow({ title: 'Crossfade songs', sub: 'Blend the end of one song into the start of the next', ctl: `<div class="slider-row"><input type="range" class="range" id="set-xf" aria-label="Crossfade length in seconds" min="0" max="12" step="1" value="${S.crossfade}" style="--pct:${S.crossfade / 12 * 100}%"><span id="set-xf-v">${S.crossfade ? S.crossfade + ' s' : 'Off'}</span></div>` })
-    + setRow({ act: 'set-gapless', title: 'Gapless playback', sub: 'Buffer the next song early so albums and DJ mixes flow without silence', ctl: tog(S.gapless) }))
-    + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: IOS ? 'Skip silence at the start and end of songs' : 'Skip silence between songs, stretch crossfades over a song\'s own fade-out, and keep albums that flow together gapless', ctl: tog(S.smart !== false) })
-      + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the level of the rest, so nothing jumps out', ctl: tog(!!S.matchVol) })) : '')
-    + setRow({ title: 'Sleep timer', sub: 'Pause playback after a set time', ctl: `<span class="val" data-sleep-val>${esc(sleepLabel())}</span><button class="btn ghost sm" data-act="sleep-menu">Set</button>` });
-  h += `<div class="set-sec">Audio</div>`
-    + (SITE.features && SITE.features.transcoding ? setRow({ title: 'Streaming quality', sub: 'Lossless sounds best; smaller streams start faster and use less data. Downloads are always lossless.',
-        ctl: `<div class="seg">${Object.entries(QUALITIES).map(([k, l]) => `<button class="${(S.quality || 'original') === k ? 'on' : ''}" data-act="set-quality" data-q="${k}">${esc(l.split(' · ')[0])}</button>`).join('')}</div>` }) : '')
-    + setRow({ act: 'eq-toggle', title: 'Equalizer', sub: 'Shape the sound with presets or drag the curve', ctl: tog(S.eqOn) })
-    + `<div class="chips" style="margin:6px 0 4px"><span class="muted" style="font-size:12px;align-self:center;margin-right:4px">Output:</span>${EQ_OUTPUTS.map(([k, l]) => `<button class="chip${(S.eqOutput || 'default') === k ? ' on' : ''}" data-act="eq-output" data-o="${k}">${l}</button>`).join('')}</div>`
-    + `<div class="chips" style="margin:6px 0 8px">${Object.entries(EQ_PRESETS).map(([k, [l]]) => `<button class="chip${S.eqPreset === k ? ' on' : ''}" data-act="eq-preset" data-p="${k}">${l}</button>`).join('')}${S.eqPreset === 'custom' ? '<button class="chip on">Custom</button>' : ''}</div>`
-    + `<div class="eq-wrap${S.eqOn ? '' : ' disabled'}"><svg class="eq-svg" viewBox="0 0 600 220" preserveAspectRatio="none"></svg><div class="eq-labels">${EQ_BANDS.map(f => `<span>${f >= 1000 ? f / 1000 + ' kHz' : f + ' Hz'}</span>`).join('')}</div></div>`
-    + setRow({ title: 'Volume boost', sub: 'Louder output for quiet recordings. Very high values can distort.', ctl: `<div class="seg">${[1, 1.5, 2, 3, 4, 6].map(v => `<button class="${S.boost === v ? 'on' : ''}" data-act="boost" data-v="${v}">${v * 100}%</button>`).join('')}</div>` })
-    + setRow({ act: 'set-normalize', title: 'Volume normalization', sub: 'Even out loudness between songs', ctl: tog(S.normalize) })
-    + (IOS ? `<div class="set-foot">${esc(IOS_FX_NOTE)}</div>` : '');
-  h += `<div class="set-sec">Display</div>`
-    + setRow({ title: 'Accent colour', sub: 'Used for buttons, progress and highlights', ctl: `<div class="swatches">${ACCENTS.map(c => `<button class="sw${c === accent ? ' on' : ''}" style="background:${c}" data-act="set-accent" data-c="${c}" aria-label="Accent ${c}"></button>`).join('')}<label class="sw custom" aria-label="Custom colour"><input type="color" id="set-color" value="${/^#[0-9a-f]{6}$/i.test(accent) ? accent : '#1ed760'}"></label></div>` })
-    + setRow({ act: 'set-dyncolor', title: 'Colourful pages', sub: 'Tint pages with album artwork colours', ctl: tog(S.dynColor) })
-    + (feat('waveform') ? setRow({ act: 'set-wave', title: 'Waveform seek bar', sub: 'Show the shape of the song, its loud and quiet parts, in the seek bar', ctl: tog(S.wave !== false) }) : '')
-    + setRow({ act: 'set-notify', title: 'Desktop notifications', sub: 'Show the new song when a track changes while this tab is in the background', ctl: tog(S.notify) });
-  h += `<div class="set-sec">Devices & storage</div>`
-    + setRow({ act: 'rename-device', title: 'Device name', sub: 'How this computer appears in Connect', ctl: `<span class="val">${esc(Connect.name)}</span>` })
-    + setRow({ act: 'go', attrs: 'data-view="downloads"', title: 'Downloads', sub: `${count(Off.set.size, 'song')} saved for offline listening`, ctl: ic('fwd', 'md') })
-    + setRow({ title: 'Remove all downloads', ctl: '<button class="btn danger sm" data-act="dl-remove-all">Remove</button>' })
-    + setRow({ title: 'Clear cached data', sub: 'Download the library index again. Downloads, likes and playlists are kept.', ctl: '<button class="btn ghost sm" data-act="clear-cache">Clear</button>' });
-  if (window.AX.Plugins) h += window.AX.Plugins.settingsHtml();
-  h += `<div class="set-sec">About</div>`
-    + setRow({ title: 'Keyboard shortcuts', ctl: '<button class="btn ghost sm" data-act="shortcuts">Show</button>' })
+    + (F.subsonic ? setRow({ title: 'Subsonic-compatible apps', sub: 'Symfonium, Substreamer, play:Sub, Feishin, DSub and more can play from this server', ctl: '<button class="btn ghost sm" data-act="subsonic">Set up</button>' }) : ''));
+  // Inside Axdio for Windows: which server it's connected to, and switching to another (also Ctrl+Shift+S and the
+  // tray menu). Older apps don't have switching here.
+  if (DESKTOP && DESKTOP.switchServer) {
+    conn += setGroup('Axdio for Windows', setRow({ title: 'Server', sub: `Connected to ${SITE.site_title && SITE.site_title.toLowerCase() !== location.host.toLowerCase() ? `${SITE.site_title} at ${location.host}` : location.host}. Also Ctrl+Shift+S, or the tray icon's menu.`,
+      ctl: `<button class="btn ghost sm" data-act="switch-server">${ic('pc', 'sm')}Switch server</button>` }));
+  }
+  // The app, for people using the player in a browser.
+  const app = appOffer();
+  if (app && app.kind === 'ios') conn += setGroup('Apps', setRow({ title: 'Add to Home Screen', sub: 'The player full screen with its own icon, opened like any other app', ctl: `<button class="btn ghost sm" data-act="install-app">${ic('add-sq', 'sm')}How</button>` }));
+  else if (app) conn += setGroup('Apps', setRow({ title: app.name + (app.version ? ` ${app.version}` : ''), sub: app.kind === 'windows' ? 'Mini player, media keys, taskbar controls and Discord status built in' : 'The player in a window of its own, opened like any other app',
+    ctl: `<button class="btn ghost sm" data-act="install-app">${ic('dl', 'sm')}Install</button>` }));
+  if (conn) T.connections = ['Connections', 'external', conn];
+  // Storage
+  T.storage = ['Devices & storage', 'devices', setGroup('', setRow({ act: 'rename-device', title: 'Device name', sub: 'How this computer appears in Connect', ctl: `<span class="val">${esc(Connect.name)}</span>` }))
+    + setGroup('Storage', setRow({ act: 'go', attrs: 'data-view="downloads"', title: 'Downloads', sub: `${count(Off.set.size, 'song')} saved for offline listening`, ctl: ic('fwd', 'md') })
+      + setRow({ title: 'Remove all downloads', ctl: '<button class="btn danger sm" data-act="dl-remove-all">Remove</button>' })
+      + setRow({ title: 'Clear cached data', sub: 'Download the library index again. Downloads, likes and playlists are kept.', ctl: '<button class="btn ghost sm" data-act="clear-cache">Clear</button>' }))];
+  const plug = window.AX.Plugins ? window.AX.Plugins.settingsHtml() : '';
+  if (plug) T.plugins = ['Plugins', 'grid', plug];
+  T.about = ['About', 'logo', setGroup('', setRow({ title: 'Version', ctl: `<span class="val">Axdio ${esc(SITE.app_version || '—')} • ${D.els.length === 2 ? 'gapless engine' : 'single deck'}</span>` })
     + setRow({ title: 'Library', ctl: `<span class="val">${nf(L.tracks.length)} songs • ${nf(L.albums.length)} releases</span>` })
-    + setRow({ title: 'Version', ctl: `<span class="val">Axdio ${esc(SITE.app_version || '—')} • ${D.els.length === 2 ? 'gapless engine' : 'single deck'}</span>` })
-    + setRow({ title: 'Mobile site', sub: 'The touch-friendly player for phones and tablets', ctl: '<a class="btn ghost sm" href="/mobile">Open</a>' })
-    + setRow({ title: 'Privacy &amp; terms', ctl: '<div style="display:flex;gap:8px"><a class="btn ghost sm" href="/privacy" target="_blank" rel="noopener">Privacy Policy</a><a class="btn ghost sm" href="/terms" target="_blank" rel="noopener">Terms of Service</a></div>' })
-    + `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`;
-  el.innerHTML = h + '</div>';
+    + setRow({ title: 'Keyboard shortcuts', ctl: '<button class="btn ghost sm" data-act="shortcuts">Show</button>' })
+    + setRow({ title: 'Mobile site', sub: 'The touch-friendly player for phones and tablets', ctl: '<a class="btn ghost sm" href="/mobile">Open</a>' }))
+    + setGroup('Legal', setRow({ title: 'Privacy Policy', ctl: `<a class="btn ghost sm" href="/privacy" target="_blank" rel="noopener">Open</a>` })
+      + setRow({ title: 'Terms of Service', ctl: `<a class="btn ghost sm" href="/terms" target="_blank" rel="noopener">Open</a>` }))
+    + `<a class="set-credit" href="${esc(CREDIT.url)}" target="_blank" rel="noopener">${esc(CREDIT.text)}</a>`];
+  if (!T[SET_TAB]) SET_TAB = 'account';
+  const nav = Object.entries(T).map(([k, [l, i]]) => `<button class="set-nav-i${k === SET_TAB ? ' on' : ''}" data-act="set-tab" data-t="${k}"${k === SET_TAB ? ' aria-current="page"' : ''}>${ic(i, 'sm')}<span>${esc(l)}</span></button>`).join('');
+  el.innerHTML = `<div class="content set"><h1 class="page-title">Settings</h1><div class="set-layout"><nav class="set-nav" aria-label="Settings sections">${nav}</nav><div class="set-body"><h2 class="set-title">${esc(T[SET_TAB][0])}</h2>${T[SET_TAB][2]}</div></div></div>`;
   const xf = el.querySelector('#set-xf');
   if (xf) xf.addEventListener('input', () => { S.crossfade = +xf.value; xf.style.setProperty('--pct', S.crossfade / 12 * 100 + '%'); el.querySelector('#set-xf-v').textContent = S.crossfade ? S.crossfade + ' s' : 'Off'; saveSSoon(); });
-  el.querySelector('#set-color').addEventListener('change', e => setAccent(e.target.value));
-  eqEditor(el.querySelector('.eq-svg'), el);
-  if (window.AX.Plugins) window.AX.Plugins.mount(el);
+  const col = el.querySelector('#set-color');
+  if (col) col.addEventListener('change', e => setAccent(e.target.value));
+  const eq = el.querySelector('.eq-svg');
+  if (eq) eqEditor(eq, el);
+  if (plug) window.AX.Plugins.mount(el);
 };
 function eqEditor(svg, root) {
   const W = 600, Hh = 220, pad = 24, xs = EQ_BANDS.map((_, i) => pad + i * (W - 2 * pad) / (EQ_BANDS.length - 1));
@@ -2289,6 +2294,43 @@ function creditsDialog(t) {
   modal({ title: 'Credits', ok: 'Close', cancel: null, body: `<div class="kbd-grid" style="grid-template-columns:auto 1fr">${rows.map(([k, v]) => `<span class="muted">${k}</span><span>${v}</span>`).join('')}</div>` });
 }
 // Axdio for Windows: switching servers from the account menu.
+// The avatar menu: who you are, where your account lives, and the extras tucked into two submenus so the
+// first glance is short. Messages, Downloads and Recently played have their own buttons in the top bar.
+const subOf = (label, icon, items) => { items = items.filter(Boolean); return !items.length ? null : items.length === 1 ? items[0] : { label, icon, sub: items }; };
+function meMenu() {
+  const prof = { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : '', act: () => profilesModal() };
+  const main = !Profiles.isSecondary() || !U.token;
+  const explore = subOf('Explore', 'compass', [
+    Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null,
+    Pod.on() ? { label: 'Podcasts', icon: 'podcast', act: () => go('podcasts') } : null,
+    feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null,
+    window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null,
+    feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null,
+    window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null,
+    U.token && feat('stats') && window.AX.Stats ? { label: 'Your stats', icon: 'stats', act: () => window.AX.Stats.open() } : null,
+    U.token && feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null,
+    U.token && feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null,
+    U.token && socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null,
+    U.token && feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null,
+    ...pluginMenu(),
+  ]);
+  const listenOn = subOf('Listen on', 'devices', [
+    window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null,
+    { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } },
+    U.token && window.AX.Jukebox ? { label: 'Living-room jukebox', icon: 'queue', act: () => window.AX.Jukebox.open() } : null,
+    { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } },
+    ...appServerMenu(),
+  ]);
+  return U.token
+    ? [{ head: U.name || U.username }, { label: 'Profile', icon: 'person', act: () => go('profile') }, prof,
+      socialOn() && main ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null,
+      { label: 'Settings', icon: 'gear', act: () => go('settings') },
+      { sep: true }, explore, listenOn,
+      { sep: true }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
+    : [{ head: Profiles.current().name }, { label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, prof,
+      { label: 'Settings', icon: 'gear', act: () => go('settings') },
+      { sep: true }, explore, listenOn];
+}
 const appServerMenu = () => DESKTOP && DESKTOP.switchServer ? [{ label: 'Switch server', icon: 'pc', act: () => DESKTOP.switchServer() }] : [];
 function shortcutsDialog() {
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -2857,7 +2899,7 @@ function renderFriendsPanel(rp) {
     }).join('');
   }
   const share = Social.me.settings && Social.me.settings.share_activity !== false;
-  h += `<p class="list-foot">Friends ${share ? 'can' : "can't"} see what you play. <a class="lnk" data-act="go" data-view="settings">Change</a></p></div>`;
+  h += `<p class="list-foot">Friends ${share ? 'can' : "can't"} see what you play. <a class="lnk" data-act="set-tab" data-t="social">Change</a></p></div>`;
   rp.innerHTML = h;
 }
 
@@ -3458,10 +3500,9 @@ const ACT = {
   'eq-output': b => { setEqOutput(b.dataset.o); render(view.scrollTop); },
   'queue-restore': () => { if (QueueHistory.restore(0)) renderPanel(); },
   'switch-profile': () => profilesModal(),
+  'set-tab': b => { SET_TAB = b.dataset.t; if (V.route.view === 'settings') render(0); else go('settings'); },
   'edit-taste': () => tasteModal(),
-  'me-menu': b => menuAt(b, U.token
-    ? [{ head: U.name || U.username }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, { sep: true }, { label: 'Profile', icon: 'person', act: () => go('profile') }, socialOn() && !Profiles.isSecondary() ? { label: 'Friends', icon: 'people', act: () => go('friends') } : null, chatOn() && !Profiles.isSecondary() ? { label: 'Messages', icon: 'chat', act: () => go('messages') } : null, { label: 'Settings', icon: 'gear', act: () => go('settings') }, { label: 'Downloads', icon: 'dl', act: () => go('downloads') }, Radio.on() ? { label: 'Radio', icon: 'radio', act: () => go('radio') } : null, Pod.on() ? { label: 'Podcasts', icon: 'podcast', act: () => go('podcasts') } : null, window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null, window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null, window.AX.Jukebox ? { label: 'Living-Room Jukebox (QR)', icon: 'queue', act: () => window.AX.Jukebox.open() } : null, window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null, { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } }, feat('daily') && window.AX.Daily ? { label: 'Axdio Daily', icon: 'note', act: () => window.AX.Daily.open() } : null, feat('discover') && window.AX.Discover ? { label: 'Discover', icon: 'compass', act: () => window.AX.Discover.open() } : null, feat('achievements') && window.AX.Achieve ? { label: 'Achievements', icon: 'trophy', act: () => window.AX.Achieve.open() } : null, socialOn() && feat('chart') && window.AX.Chart ? { label: 'Friends Chart', icon: 'chart', act: () => window.AX.Chart.open() } : null, feat('capsule') && window.AX.Capsule ? { label: 'Time capsule', icon: 'history', act: () => window.AX.Capsule.open() } : null, feat('stats') && window.AX.Stats ? { label: 'Your stats', icon: 'stats', act: () => window.AX.Stats.open() } : null, feat('rewind') && window.AX.Rewind ? { label: 'Your Rewind', icon: 'spark', act: () => window.AX.Rewind.open() } : null, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }, { label: 'Log out', icon: 'logout', act: ACT.logout }]
-    : [{ head: Profiles.current().name }, { label: 'Switch profile', icon: 'people', note: Profiles.list.length > 1 ? `${Profiles.list.length}` : 'Add', act: () => profilesModal() }, { label: 'Music taste', icon: 'spark', act: () => tasteModal() }, window.AX.Vibe ? { label: 'Vibe Tuner', icon: 'tune', act: () => window.AX.Vibe.open() } : null, window.AX.Radar ? { label: 'Release Radar', icon: 'new', act: () => window.AX.Radar.open() } : null, window.AX.CarMode ? { label: 'Car Mode', icon: 'play', act: () => window.AX.CarMode.open() } : null, { label: 'TV / Couch Mode', icon: 'pc', act: () => { location.href = '/tv'; } }, { sep: true }, { label: 'Log in or sign up', icon: 'person', act: () => go('profile') }, { label: 'Settings', icon: 'gear', act: () => go('settings') }, ...pluginMenu(), { label: 'Keyboard shortcuts', icon: 'keyboard', act: shortcutsDialog }, ...appServerMenu(), { sep: true }, { label: 'Mobile site', icon: 'phone', act: () => { location.href = '/mobile'; } }]),
+  'me-menu': b => menuAt(b, meMenu()),
   'toggle-np': () => setPanel('np'),
   'toggle-friends': () => setPanel('friends'),
   'party': () => { setPanel('party'); if (window.AX.Party && RP.mode === 'party') window.AX.Party.refresh(); },
