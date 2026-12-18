@@ -685,12 +685,13 @@ function genreArtistCounts() {
 }
 // Artists here who share an artist's genres, the most alike first (none when the artist's songs have no genre). Each
 // genre counts by the share of both artists' songs that have it and by how rare it is here; a genre most artists here
-// have (a library of mostly electronic music all tagged "Electronic") doesn't make two artists alike on its own,
-// in a library big enough to tell.
+// have doesn't make two artists alike on its own, in a library big enough to tell: in a big library a genre more
+// than one artist in eight has (a "Pop" tag on half the shelf, or a piano artist tagged Pop by their distributor) says
+// nothing; in a small one, one most of them have ("Electronic" on a library of electronic music).
 function sameGenreArtists(ar, n = 8, skip = new Set()) {
   const mine = artistGenres(ar); if (!mine.size) return [];
   const df = genreArtistCounts(), share = g => df.total ? (df.n.get(g) || 0) / df.total : 1;
-  const weight = g => df.total >= 10 && share(g) > 0.4 ? 0 : Math.log(1 + df.total / Math.max(1, df.n.get(g) || 0));
+  const weight = g => df.total >= 10 && share(g) > (df.total >= 40 ? 0.12 : 0.4) ? 0 : Math.log(1 + df.total / Math.max(1, df.n.get(g) || 0));
   const sum = m => [...m.values()].reduce((a, b) => a + b, 0) || 1, myN = sum(mine);
   const out = [];
   for (const o of L.artists) {

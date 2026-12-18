@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.10"
+AXDIO_VERSION = "2.58.11"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -6325,8 +6325,8 @@ ADMIN_SCHEMA = [
         {"key": "feature_collab", "type": "bool", "label": "Collaborative playlists", "default": True, "help": "Playlist owners can invite friends to add, remove and reorder songs."},
         {"key": "feature_smartpl", "type": "bool", "label": "Smart playlists", "default": True,
          "help": "Listeners can make playlists that fill themselves from rules (genre, year, similar artists, when songs were added, how often and how lately they played them, likes, length) and keep up as the library and their listening change. Each listener's are their own; Subsonic apps see them as playlists."},
-        {"key": "smart_similar_online", "type": "bool", "label": "Similar artists from ListenBrainz in smart playlists", "default": True,
-         "help": "A smart playlist rule like \"similar to Deftones\" asks ListenBrainz (and Last.fm, when there's a Last.fm API key below) which artists people who listen to Deftones also play, and MusicBrainz to find the artist. Only the artist names typed in such rules are sent, nothing about who asked. Answers are kept for a week. Turned off, the rule uses only what this server knows: featured artists, compilations and what its listeners play together."},
+        {"key": "smart_similar_online", "type": "bool", "label": "Similar artists from ListenBrainz and Deezer (radios, smart playlists)", "default": True,
+         "help": "An artist's radio and a smart playlist rule like \"similar to Deftones\" ask ListenBrainz (and Last.fm, when there's a Last.fm API key below) which artists people who listen to Deftones also play, MusicBrainz to find the artist, and Deezer for its related artists. Only artist names are sent (artists on this server, or typed in such rules), nothing about who asked. Answers are kept for a week. Turned off, radios go by featured artists, compilations and genre, and the rule uses only what this server knows: featured artists, compilations and what its listeners play together."},
         {"key": "smart_artist_genres_online", "type": "bool", "label": "Genres from MusicBrainz for songs without one", "default": True,
          "help": "When a smart playlist has a genre rule, songs without a genre tag count as their artist's genres: first what the artist's other songs here are tagged with, else the genres MusicBrainz lists for the artist (looked up in the background, one artist a second, and kept for a month). Only the names of those artists are sent. Turned off, only this server's own tags are used."},
         {"key": "feature_party", "type": "bool", "label": "Listening parties", "default": True,
@@ -18735,8 +18735,22 @@ def _mb_artist_id(name):
     best = same[0] if same else (arts[0] if arts and int(arts[0].get("score") or 0) >= 95 else None)
     return best["id"] if best else None
 
+def _deezer_related(name):
+    """[(artist, how alike 0–1)] from Deezer's related artists of the best-known artist with this very name, [] when
+    Deezer has no such artist, None when it didn't answer. Deezer knows many small artists ListenBrainz has few
+    listens for, and needs no key."""
+    d = http_json("https://api.deezer.com/search/artist?limit=10&q=" + urllib.parse.quote(name), host_gap=1.0, timeout=8, retries=1)
+    if not isinstance(d, dict): return None
+    hits = [x for x in d.get("data") or [] if isinstance(x, dict) and x.get("id") and _smart_words(x.get("name")) == _smart_words(name)]
+    if not hits: return []
+    best = max(hits, key=lambda x: int(x.get("nb_fan") or 0))
+    r = http_json(f"https://api.deezer.com/artist/{int(best['id'])}/related?limit=50", host_gap=1.0, timeout=8, retries=1)
+    if not isinstance(r, dict) or not isinstance(r.get("data"), list): return None
+    names = [str(a.get("name") or "") for a in r["data"] if isinstance(a, dict) and a.get("name")]
+    return [(n, round(1 - i / max(1, len(names)), 3)) for i, n in enumerate(names)]
+
 def _similar_online(name):
-    """[(artist, how alike 0–1)] from ListenBrainz and Last.fm, most alike first, or None when neither answered."""
+    """[(artist, how alike 0–1)] from ListenBrainz, Deezer and Last.fm, most alike first, or None when none answered."""
     lists, answered = [], False
     mbid = _mb_artist_id(name)
     if mbid:
@@ -18748,6 +18762,11 @@ def _similar_online(name):
             rows = [(str(a.get("name") or ""), float(a.get("score") or 0)) for a in d if isinstance(a, dict) and a.get("name")]
             top = max([s for _, s in rows] or [1]) or 1
             lists.append([(n, s / top) for n, s in rows])
+    try: dz = _deezer_related(name)
+    except Exception: dz = None
+    if dz is not None:
+        answered = True
+        if dz: lists.append(dz)
     if cfg().get("lastfm_api_key"):
         try: d = _lastfm("artist.getSimilar", {"artist": name, "limit": SIMILAR_KEEP, "autocorrect": 1}, signed=False)
         except Exception: d = None
@@ -18789,7 +18808,7 @@ def similar_artist_names(name):
     if cfg().get("smart_similar_online", True):
         with _similar_name_locks[key]:      # one look per name at a time; the others wait for its answer
             with _similar_lock: hit = _similar_store().get(key)
-            fresh = isinstance(hit, dict) and time.time() - float(hit.get("t") or 0) < (SIMILAR_TTL if hit.get("ok") else SIMILAR_FAIL_TTL)
+            fresh = isinstance(hit, dict) and time.time() - float(hit.get("t") or 0) < (SIMILAR_TTL if hit.get("ok") and hit.get("names") else SIMILAR_FAIL_TTL)
             if not fresh:
                 got = _similar_online(name)
                 hit = {"t": time.time(), "ok": got is not None, "names": [n for n, _ in got or []]}

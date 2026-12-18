@@ -5706,6 +5706,7 @@ class TestSmartSimilar(Social):
         lf = {"similarartists": {"artist": [{"name": "Chevelle", "match": "1"}, {"name": "Hum", "match": "0.7"}, {"name": "korn", "match": "0.5"}]}}
         try:
             with unittest.mock.patch.object(server, "_mb_artist_id", lambda n: "mbid-1"), \
+                 unittest.mock.patch.object(server, "_deezer_related", lambda n: None), \
                  unittest.mock.patch.object(server, "_http_json", lambda url, **k: lb), \
                  unittest.mock.patch.object(server, "_lastfm", lambda *a, **k: lf):
                 self.settings(lastfm_api_key="")
@@ -5713,6 +5714,7 @@ class TestSmartSimilar(Social):
                 self.settings(lastfm_api_key="k")
                 self.assertEqual(server._similar_online("Deftones"), [("Chevelle", 1.0), ("Korn", 0.556), ("Hum", 0.7)])
             with unittest.mock.patch.object(server, "_mb_artist_id", lambda n: None), \
+                 unittest.mock.patch.object(server, "_deezer_related", lambda n: None), \
                  unittest.mock.patch.object(server, "_lastfm", lambda *a, **k: {"error": 6}):
                 self.assertIsNone(server._similar_online("Nobody"))
             with unittest.mock.patch.object(server, "http_json", lambda url, **k: {"artists": [
@@ -7875,6 +7877,31 @@ class TestArtistSimilar(Base):
             self.assertEqual(self.c.get("/api/artist/similar?name=Someone Else").get_json()["artists"], [])
             self.assertEqual(self.c.get("/api/artist/similar").get_json()["artists"], [])
         self.assertEqual(asked, ["Test Artist"])
+
+    def test_deezer_related_artists(self):
+        def fake(url, **kw):
+            if "search/artist" in url:
+                return {"data": [{"id": 1, "name": "Julius Aston", "nb_fan": 115}, {"id": 2, "name": "Julius Aston", "nb_fan": 900},
+                                 {"id": 3, "name": "Julius Astonish", "nb_fan": 9999}]}
+            self.assertIn("/artist/2/related", url)        # the best-known artist with that very name
+            return {"data": [{"name": "Novo Talos"}, {"name": "Ever So Blue"}]}
+        with unittest.mock.patch.object(server, "http_json", fake):
+            self.assertEqual([n for n, _ in server._deezer_related("Julius Aston")], ["Novo Talos", "Ever So Blue"])
+        with unittest.mock.patch.object(server, "http_json", lambda url, **kw: {"data": []}):
+            self.assertEqual(server._deezer_related("Nobody"), [])
+        with unittest.mock.patch.object(server, "http_json", lambda url, **kw: None):
+            self.assertIsNone(server._deezer_related("Nobody"))
+
+    def test_an_empty_answer_is_asked_again(self):
+        calls = []
+        def online(n): calls.append(n); return []
+        with unittest.mock.patch.object(server, "_similar_online", online), \
+             unittest.mock.patch.object(server, "_similar_local", lambda n: []):
+            server._similar_store().pop("quiet one", None)
+            server.similar_artist_names("Quiet One")
+            server._similar_store()["quiet one"]["t"] -= server.SIMILAR_FAIL_TTL + 1    # an hour on, not a week
+            server.similar_artist_names("Quiet One")
+        self.assertEqual(len(calls), 2)
 
     def test_play_together_is_not_alike(self):
         # Without ListenBrainz, the server's relations are what its listeners play together: not sent for a radio.

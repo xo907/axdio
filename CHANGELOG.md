@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.58.11
+
+- **Artist radio finds similar artists for smaller artists too.** Besides ListenBrainz (and Last.fm with a key), the server now asks Deezer for an artist's related artists. Deezer needs no key and knows many artists ListenBrainz has few listens for. Only the names of artists on your server are sent. The setting is now called "Similar artists from ListenBrainz and Deezer (radios, smart playlists)".
+- **An empty answer is asked again after an hour.** It used to be kept for a week, so an artist that wasn't found once had a radio without similar artists all week.
+- **Broad genres don't pick a radio's artists.** When no similar artists are in your library, the radio goes by genre. In a library of 40 or more artists, a genre more than one artist in eight has (like Pop) no longer counts, so a piano artist tagged Pop gets artists from their rarer genres instead of all your pop.
+
 ## 2.58.10
 
 - **Artist radio no longer brings in the artists you play most.** When ListenBrainz and Last.fm don't know an artist, the radio used the server's own idea of related artists, which counts any artists a listener plays a lot as related: a quiet piano artist's radio got phonk because you play both. It now goes by featured credits, compilations and genre instead.
