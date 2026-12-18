@@ -1,0 +1,81 @@
+{
+  "id": "colab-ai",
+  "name": "Colab AI",
+  "version": "1.0.0",
+  "description": "Use a Google Colab GPU for sonic audio embeddings, BPM and mood analysis, smart music suggestions, and natural-language AI playlists.",
+  "author": "Axdio",
+  "license": "MIT",
+  "homepage": "https://github.com/xo907/axdio/tree/main/tools/colab-ai",
+  "axdio": "2.12.0",
+  "api": 2,
+  "server": "server.py",
+  "app": {
+    "scripts": ["colab-ai.js"],
+    "styles": ["colab-ai.css"]
+  },
+  "admin_pages": [
+    {
+      "id": "colab-ai",
+      "title": "Colab AI",
+      "icon": "spark",
+      "script": "admin/colab-ai-admin.js",
+      "group": "Library"
+    }
+  ],
+  "settings": {
+    "id": "colab-ai",
+    "title": "Colab AI",
+    "desc": "Connect a Google Colab GPU notebook for library audio embeddings (CLAP), real BPM/key/mood extraction, and live LLM playlist curation. Disabling or removing this plugin leaves Axdio untouched.",
+    "fields": [
+      {
+        "key": "colab_ai_enabled",
+        "type": "bool",
+        "label": "Show Colab AI in the player",
+        "default": true,
+        "public": true,
+        "help": "Turn off to hide Colab AI from listeners without removing your stored index."
+      },
+      {
+        "key": "colab_ai_endpoint",
+        "type": "url",
+        "label": "Colab tunnel URL",
+        "default": "",
+        "help": "Optional manual override (e.g. https://example.trycloudflare.com). Leave blank to use the URL announced automatically by your Colab notebook."
+      },
+      {
+        "key": "colab_ai_use_live_llm",
+        "type": "bool",
+        "label": "Use live Colab LLM for playlist curation",
+        "default": true,
+        "public": true,
+        "help": "When your Colab notebook is running, use its GPU LLM to curate and explain playlists. When offline, Axdio automatically uses your local AI index on CPU."
+      },
+      {
+        "key": "colab_ai_llm_model",
+        "type": "text",
+        "label": "Colab LLM model",
+        "default": "qwen2.5:7b",
+        "help": "Ollama model name served by your Colab notebook (for example qwen2.5:7b or qwen2.5:3b)."
+      },
+      {
+        "key": "colab_ai_timeout",
+        "type": "number",
+        "label": "Colab request timeout (seconds)",
+        "default": 45,
+        "min": 5,
+        "max": 180,
+        "help": "How long to wait for the Colab GPU before falling back to local CPU recommendations."
+      },
+      {
+        "key": "colab_ai_max_playlist_tracks",
+        "type": "number",
+        "label": "Default playlist size",
+        "default": 25,
+        "min": 5,
+        "max": 100,
+        "public": true,
+        "help": "Default number of songs when listeners generate an AI playlist."
+      }
+    ]
+  }
+}

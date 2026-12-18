@@ -1,0 +1,85 @@
+/* Axdio Colab AI — Player styles (uses Axdio theme variables so desktop, mobile & custom themes match) */
+.cai-page { max-width: 920px; margin: 0 auto; padding: 20px 16px 48px; }
+.cai-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 24px; border-radius: 18px;
+  background: linear-gradient(125deg, rgba(16, 185, 129, .18), rgba(59, 130, 246, .16) 55%, rgba(168, 85, 247, .14));
+  border: 1px solid var(--line); margin-bottom: 20px; }
+.cai-hero-title { display: flex; align-items: center; gap: 14px; }
+.cai-badge-ic { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: #fff; flex-shrink: 0;
+  background: linear-gradient(135deg, #10b981, #2563eb 65%, #7c3aed); }
+.cai-badge-ic .i { width: 24px; height: 24px; }
+.cai-hero h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; margin: 0 0 2px; }
+.cai-hero p { color: var(--text-2); font-size: 13px; margin: 0; }
+.cai-status { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--elev); border: 1px solid var(--line); color: var(--text-2); }
+.cai-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex-shrink: 0; }
+.cai-status.on { color: var(--text); border-color: rgba(34, 197, 94, .45); }
+.cai-status.on .cai-dot { background: #22c55e; box-shadow: 0 0 10px #22c55e; }
+
+.cai-card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin-bottom: 18px; }
+.cai-card h2 { font-size: 16px; font-weight: 700; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.cai-sub { font-size: 13px; color: var(--text-2); margin: 0 0 14px; }
+
+.cai-form { display: flex; flex-direction: column; gap: 12px; }
+.cai-input-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.cai-prompt { flex: 1 1 260px; min-height: 44px; padding: 10px 14px; border-radius: 12px; background: var(--elev);
+  border: 1px solid var(--line); color: var(--text); font-size: 14px; outline: none; }
+.cai-prompt:focus { border-color: var(--accent); }
+.cai-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.cai-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 13px; color: var(--text-2); }
+.cai-opts select { background: var(--elev); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; }
+.cai-opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+
+.cai-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.cai-chip { padding: 6px 12px; border-radius: 999px; font-size: 12px; background: var(--elev); border: 1px solid var(--line);
+  color: var(--text-2); transition: background .15s, color .15s, border-color .15s; }
+.cai-chip:hover { background: var(--hover-2); color: var(--text); border-color: var(--accent); }
+
+.cai-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 16px; border-radius: 999px;
+  font-size: 13px; font-weight: 700; border: 1px solid var(--line); background: var(--elev); color: var(--text); transition: transform .1s, background .15s; }
+.cai-btn:hover { background: var(--elev-2); }
+.cai-btn:active { transform: scale(.98); }
+.cai-btn:disabled { opacity: .55; cursor: not-allowed; }
+.cai-btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.cai-btn.primary:hover { filter: brightness(1.06); }
+.cai-btn.sm { padding: 6px 12px; font-size: 12px; }
+.cai-btn .i { width: 15px; height: 15px; }
+
+.cai-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.cai-tab { padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--elev);
+  color: var(--text-2); border: 1px solid transparent; }
+.cai-tab.on { background: var(--accent); color: var(--on-accent); }
+.cai-tab:not(.on):hover { background: var(--hover-2); color: var(--text); }
+
+.cai-res-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.cai-res-title { display: flex; flex-direction: column; gap: 3px; }
+.cai-res-title h3 { font-size: 18px; font-weight: 800; margin: 0; }
+.cai-res-title span { font-size: 12.5px; color: var(--text-2); }
+.cai-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.cai-save-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; padding: 10px 12px;
+  border-radius: 12px; background: var(--elev); border: 1px solid var(--line); }
+.cai-save-row input { flex: 1 1 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+
+.cai-note { font-size: 12.5px; color: var(--text-2); padding: 9px 12px; border-radius: 10px; background: var(--elev);
+  border-left: 3px solid var(--accent); margin-bottom: 12px; }
+
+.cai-list { display: flex; flex-direction: column; gap: 4px; }
+.cai-row { display: grid; grid-template-columns: 42px 1fr auto; align-items: center; gap: 12px; padding: 8px 10px;
+  border-radius: 10px; transition: background .12s; cursor: pointer; }
+.cai-row:hover { background: var(--hover); }
+.cai-art { width: 42px; height: 42px; border-radius: 8px; overflow: hidden; background: var(--elev-2);
+  display: grid; place-items: center; color: var(--text-3); flex-shrink: 0; }
+.cai-art img { width: 100%; height: 100%; object-fit: cover; }
+.cai-meta { min-width: 0; }
+.cai-t { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cai-a { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cai-why { font-size: 11.5px; color: var(--text-3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cai-tags { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.cai-pill { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--elev-2); color: var(--text-2); white-space: nowrap; }
+.cai-empty { text-align: center; padding: 28px 14px; color: var(--text-2); font-size: 13.5px; }
+
+@media (max-width: 640px) {
+  .cai-hero { padding: 16px; }
+  .cai-card { padding: 14px; }
+  .cai-tags { display: none; }
+}
