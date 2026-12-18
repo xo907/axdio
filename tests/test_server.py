@@ -7859,3 +7859,19 @@ class TestLinkedAccounts(Base):
             self.assertEqual(anon.get("/tos").headers["Location"], "/terms")
         finally:
             self.settings(site_title="Axdio", contact_email="", require_login=False, maintenance_mode=False)
+
+
+class TestArtistSimilar(Base):
+    """Artist radio asks which artists here are like one (/api/artist/similar)."""
+    def test_names_from_elsewhere_become_artists_here(self):
+        asked = []
+        def names(name):
+            asked.append(name)
+            return ["Nobody Here", "OTHER artist", "Test Artist", "other artist"], "listenbrainz"
+        with unittest.mock.patch.object(server, "similar_artist_names", names):
+            d = self.c.get("/api/artist/similar?name=Test Artist").get_json()
+            self.assertEqual(d, {"artists": ["other artist"], "from": "listenbrainz"})   # only artists here, not itself, once
+            # An artist that isn't here is never looked up (its name doesn't leave the server).
+            self.assertEqual(self.c.get("/api/artist/similar?name=Someone Else").get_json()["artists"], [])
+            self.assertEqual(self.c.get("/api/artist/similar").get_json()["artists"], [])
+        self.assertEqual(asked, ["Test Artist"])

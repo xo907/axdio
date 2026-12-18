@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.58.9
+
+- **Artist radio plays artists like the one you started from.** An artist's radio (and a song's) now asks the server which artists are like them, from ListenBrainz and Last.fm when the similar artists lookup is on (as smart playlists' "artists like" rule does), else from what the server relates. When those don't fill it, it adds artists who share the artist's genres. It no longer fills up with the artists you play most, so an orchestral artist's radio isn't topped up with rock or pop. "Fans also like" on artist pages uses the same artists.
+- Only artists on your server are looked up. The first radio of an artist can take a few seconds to find them, and it fills in when they come.
+
 ## 2.58.8
 
 - **One count for Liked Songs.** The library list, your profile and the "add to" pickers now count Liked Songs the way the page does: the songs it shows, including songs you liked from search before getting them. Likes of songs no longer on the server aren't counted, so the numbers agree.

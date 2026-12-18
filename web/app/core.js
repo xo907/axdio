@@ -631,8 +631,57 @@ function creditParts(t) {
   if (!out.some(p => p.artist)) return [{ text: t.artist, artist: artistOf(t) }];
   return out;
 }
+// Artists like one, as the server knows them (ListenBrainz and Last.fm, else its own relations; /api/artist/similar):
+// their keys, most alike first. Asked once per artist; until the answer is in, null, and when it comes the radios
+// are made again and the artist page or radio on screen is drawn again.
+const SimilarArtists = {
+  got: new Map(), asking: new Set(),
+  of(ar) {
+    if (!ar || ar.ext || ar.radio || ar.pod) return [];
+    if (this.got.has(ar.key)) return this.got.get(ar.key);
+    if (!this.asking.has(ar.key)) {
+      this.asking.add(ar.key);
+      api('/api/artist/similar?name=' + encodeURIComponent(ar.name)).then(d => (d && Array.isArray(d.artists) ? d.artists : []), () => [])
+        .then(keys => {
+          this.asking.delete(ar.key); this.got.set(ar.key, keys);
+          if (!keys.length) return;
+          for (const id of [...MIX.byId.keys()]) if (id.startsWith('artist-radio:') || id.startsWith('radio:')) MIX.byId.delete(id);
+          UI.dirty(['artist', 'mix'], true);
+        });
+    }
+    return null;
+  },
+};
+// The artists most like one that have songs here: the ones the server finds alike and the ones this library links
+// (featured credits, shared compilations), taken in turn.
 function relatedArtists(ar, n = 8) {
-  return [...ar.rel.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(x => L.artists[x[0]]).filter(a => a.trackIds.length);
+  const own = [...ar.rel.entries()].sort((a, b) => b[1] - a[1]).map(x => L.artists[x[0]]);
+  const like = (SimilarArtists.of(ar) || []).map(k => L.artistByKey.get(k)).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < Math.max(own.length, like.length); i++) out.push(like[i], own[i]);
+  return uniq(out.filter(a => a && a !== ar && a.trackIds.length && !a.ext && !a.radio && !a.pod)).slice(0, n);
+}
+// An artist's genres (from their songs' tags), with how many of their songs have each.
+const genreWords = g => String(g || '').toLowerCase().split(/\s*[;,/|]\s*/).map(x => x.trim()).filter(x => x && !/^(other|unknown|none|misc)$/.test(x));
+function artistGenres(ar) {
+  if (!ar._genres) {
+    const m = new Map();
+    for (const id of ar.trackIds) for (const g of genreWords(L.tracks[id].genre)) m.set(g, (m.get(g) || 0) + 1);
+    ar._genres = m;
+  }
+  return ar._genres;
+}
+// Artists here who share an artist's genres, the most shared first (none when the artist's songs have no genre).
+function sameGenreArtists(ar, n = 8, skip = new Set()) {
+  const mine = artistGenres(ar); if (!mine.size) return [];
+  const out = [];
+  for (const o of L.artists) {
+    if (o === ar || skip.has(o) || !o.trackIds.length || o.ext || o.radio || o.pod) continue;
+    let score = 0;
+    for (const g of artistGenres(o).keys()) if (mine.has(g)) score += mine.get(g);
+    if (score) out.push([score + (hashStr(ar.key + o.key) % 100) / 1000, o]);
+  }
+  return out.sort((a, b) => b[0] - a[0]).slice(0, n).map(x => x[1]);
 }
 function artistPlays() {
   const m = new Map();
@@ -649,9 +698,10 @@ function popular(ar, n = 10) {
     return [score, id];
   }).sort((a, b) => b[0] - a[0]).slice(0, n).map(x => x[1]);
 }
-// Songs like a seed, from this listener's library: the seed's artist, artists related to them, and (when that's
-// thin) the artists the listener plays most. Never songs picked at random from the whole library: those are other
-// people's taste (autoplay fills up with the sources' similar songs instead, see startAutoplay).
+// Songs like a seed, from this listener's library: the seed's artist, the artists most like them, and (when that's
+// thin) artists who share their genres. Never the listener's most played or songs picked at random: a radio of an
+// orchestral artist stays orchestral, and a short radio is better than an unrelated one (mixes and autoplay fill up
+// with the sources' similar songs, see Src.mixIds and startAutoplay).
 function radioIds(seedId, n = 50, exclude = new Set()) {
   const seed = L.tracks[seedId]; if (!seed) return [];
   const rand = rng(seed.rel + dayKey());
@@ -659,8 +709,11 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
   if (seed.ext && ar) ar = L.artistByKey.get(ar.name.toLowerCase()) || ar;       // a searched External song: the library's artist
   const pool = [];
   const take = (ids, k) => shuffled(ids, rand).slice(0, k).forEach(id => pool.push(id));
-  if (ar) { take(ar.trackIds, 14); relatedArtists(ar, 10).forEach(r => take(r.trackIds, 5)); }
-  if (pool.length < n) topArtists(8).forEach(r => take(r.trackIds, 3));
+  if (ar) {
+    const rel = relatedArtists(ar, 10);
+    take(ar.trackIds, 14); rel.forEach(r => take(r.trackIds, 5));
+    if (pool.length < n) sameGenreArtists(ar, 10, new Set(rel)).forEach(r => take(r.trackIds, 3));
+  }
   const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].pod && !L.tracks[id].book && !Hidden.has(id));
   return [seedId, ...out].slice(0, n);
 }
@@ -760,7 +813,7 @@ function getMix(id) {
   if (id.startsWith('artist-radio:')) {
     const ar = L.artistByKey.get(id.slice(13)); if (!ar) return null;
     const seed = popular(ar, 1)[0];
-    const m = { id, name: `${ar.name} Radio`, desc: `With ${relatedArtists(ar, 3).map(a => a.name).concat(ar.name).join(', ')}.`, ids: radioIds(seed, 50), cover: { type: 'band', img: coverUrl(ar.cover), m1: '#e13300', label: 'Radio' } };
+    const m = { id, name: `${ar.name} Radio`, desc: `With ${(relatedArtists(ar, 3).length ? relatedArtists(ar, 3) : sameGenreArtists(ar, 3)).map(a => a.name).concat(ar.name).join(', ')}.`, ids: radioIds(seed, 50), cover: { type: 'band', img: coverUrl(ar.cover), m1: '#e13300', label: 'Radio' } };
     MIX.byId.set(id, m); return m;
   }
   if (id.startsWith('feat:')) {

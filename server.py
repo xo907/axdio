@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.8"
+AXDIO_VERSION = "2.58.9"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -18803,6 +18803,32 @@ def similar_artist_names(name):
                     except Exception as ex: logging.warning("Couldn't save similar artists: %s", ex)
         if hit.get("names"): return list(hit["names"]), "listenbrainz"
     return _similar_local(name), "library"
+
+_similar_keys_cache = {"of": None, "map": {}}
+
+def _artist_keys_by_words(idx):
+    """This server's artists by their words ("Sigur Rós" and "sigur ros" alike), for matching names from elsewhere."""
+    if _similar_keys_cache["of"] is not idx["artists"]:
+        m = {}
+        for k in idx["artists"]: m.setdefault(_smart_words(k), k)
+        _similar_keys_cache.update(of=idx["artists"], map=m)
+    return _similar_keys_cache["map"]
+
+@app.route("/api/artist/similar")
+def api_artist_similar():
+    """The artists on this server most like one, for its radio: their keys, most alike first. From ListenBrainz and
+    Last.fm when the lookup is on (see similar_artist_names), else what this server relates. Only an artist that's
+    here is looked up, so names nobody has never leave the server."""
+    name = str(request.args.get("name") or "").strip()[:200]
+    idx = share_index()
+    if not name or name.lower() not in idx["artists"]: return jsonify({"artists": [], "from": ""})
+    try: names, src = similar_artist_names(name)
+    except Exception: names, src = [], ""
+    keys, out, seen = _artist_keys_by_words(idx), [], {name.lower()}
+    for n in names:
+        k = keys.get(_smart_words(n))
+        if k and k not in seen: seen.add(k); out.append(k)
+    return jsonify({"artists": out[:40], "from": src})
 
 # Side projects: for a band, its members (as solo artists) and their other bands; for a person, the bands they're in
 # ("Deftones" brings Crosses, Team Sleep and Palms through Chino Moreno). From MusicBrainz's artist relationships, kept
