@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.58.10
+
+- **Artist radio no longer brings in the artists you play most.** When ListenBrainz and Last.fm don't know an artist, the radio used the server's own idea of related artists, which counts any artists a listener plays a lot as related: a quiet piano artist's radio got phonk because you play both. It now goes by featured credits, compilations and genre instead.
+- **Genres match more closely.** A genre shared by two artists counts more the rarer it is in your library, and by how much of each artist's music has it. A tag most of your artists have (a broad "Electronic") no longer makes two artists alike on its own. Artists whose songs have no genre tag get a radio of mostly their own songs.
+
 ## 2.58.9
 
 - **Artist radio plays artists like the one you started from.** An artist's radio (and a song's) now asks the server which artists are like them, from ListenBrainz and Last.fm when the similar artists lookup is on (as smart playlists' "artists like" rule does), else from what the server relates. When those don't fill it, it adds artists who share the artist's genres. It no longer fills up with the artists you play most, so an orchestral artist's radio isn't topped up with rock or pop. "Fans also like" on artist pages uses the same artists.

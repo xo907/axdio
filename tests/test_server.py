@@ -7875,3 +7875,8 @@ class TestArtistSimilar(Base):
             self.assertEqual(self.c.get("/api/artist/similar?name=Someone Else").get_json()["artists"], [])
             self.assertEqual(self.c.get("/api/artist/similar").get_json()["artists"], [])
         self.assertEqual(asked, ["Test Artist"])
+
+    def test_play_together_is_not_alike(self):
+        # Without ListenBrainz, the server's relations are what its listeners play together: not sent for a radio.
+        with unittest.mock.patch.object(server, "similar_artist_names", lambda n: (["other artist"], "library")):
+            self.assertEqual(self.c.get("/api/artist/similar?name=Test Artist").get_json()["artists"], [])

@@ -671,15 +671,35 @@ function artistGenres(ar) {
   }
   return ar._genres;
 }
-// Artists here who share an artist's genres, the most shared first (none when the artist's songs have no genre).
+// How many artists here have each genre, to weigh a shared genre by how telling it is: two artists tagged "Neoclassical"
+// are alike, two tagged "Electronic" much less so. Made again with the library.
+function genreArtistCounts() {
+  if (L._gdf && L._gdf.of === L.artists) return L._gdf;
+  const n = new Map(); let total = 0;
+  for (const o of L.artists) {
+    if (!o.trackIds.length || o.ext || o.radio || o.pod) continue;
+    const g = artistGenres(o); if (!g.size) continue;
+    total++; for (const k of g.keys()) n.set(k, (n.get(k) || 0) + 1);
+  }
+  return (L._gdf = { of: L.artists, n, total });
+}
+// Artists here who share an artist's genres, the most alike first (none when the artist's songs have no genre). Each
+// genre counts by the share of both artists' songs that have it and by how rare it is here; a genre most artists here
+// have (a library of mostly electronic music all tagged "Electronic") doesn't make two artists alike on its own,
+// in a library big enough to tell.
 function sameGenreArtists(ar, n = 8, skip = new Set()) {
   const mine = artistGenres(ar); if (!mine.size) return [];
+  const df = genreArtistCounts(), share = g => df.total ? (df.n.get(g) || 0) / df.total : 1;
+  const weight = g => df.total >= 10 && share(g) > 0.4 ? 0 : Math.log(1 + df.total / Math.max(1, df.n.get(g) || 0));
+  const sum = m => [...m.values()].reduce((a, b) => a + b, 0) || 1, myN = sum(mine);
   const out = [];
   for (const o of L.artists) {
     if (o === ar || skip.has(o) || !o.trackIds.length || o.ext || o.radio || o.pod) continue;
+    const theirs = artistGenres(o); if (!theirs.size) continue;
+    const oN = sum(theirs);
     let score = 0;
-    for (const g of artistGenres(o).keys()) if (mine.has(g)) score += mine.get(g);
-    if (score) out.push([score + (hashStr(ar.key + o.key) % 100) / 1000, o]);
+    for (const [g, c] of theirs) if (mine.has(g)) score += (mine.get(g) / myN) * (c / oN) * weight(g);
+    if (score > 0.05) out.push([score + (hashStr(ar.key + o.key) % 100) / 1e5, o]);
   }
   return out.sort((a, b) => b[0] - a[0]).slice(0, n).map(x => x[1]);
 }

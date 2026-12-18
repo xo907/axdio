@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.9"
+AXDIO_VERSION = "2.58.10"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -18824,6 +18824,11 @@ def api_artist_similar():
     if not name or name.lower() not in idx["artists"]: return jsonify({"artists": [], "from": ""})
     try: names, src = similar_artist_names(name)
     except Exception: names, src = [], ""
+    if src != "listenbrainz":
+        # Without an answer from ListenBrainz or Last.fm, the server's own relations count what its listeners play
+        # together, which says nothing about sound (a phonk and an orchestral artist both played a lot). The player
+        # already links featured credits and compilations itself, and goes by genre past that, so nothing is sent.
+        names = []
     keys, out, seen = _artist_keys_by_words(idx), [], {name.lower()}
     for n in names:
         k = keys.get(_smart_words(n))
