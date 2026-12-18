@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.58.7
+
+- **Liked Songs shows every song you liked.** Songs you liked or put in a playlist are now always in your own library, so Liked Songs shows them all instead of only a few while still counting the rest. Likes from before each listener had their own library, stars from Subsonic apps and songs brought in by an import were left out before. They join your library when your player next opens, and for every account when the server starts. A song you like can still be someone else's too: nothing is taken from them.
+- **Colab AI (optional).** `tools/colab-ai` has a plugin and a Google Colab notebook that use a Colab GPU to tag your library (sound, mood, BPM, key, energy) for For You, Deep Cuts, Flow From Now Playing and Similar vibe, and to build playlists while the notebook runs. Nothing changes unless you install it; see its README.
+
 ## 2.58.6
 
 - **A tidier account menu.** The menu under your picture now lists Profile, Switch profile, Friends and Settings, with everything else in two submenus: **Explore** (Radio, Podcasts, Discover, Release Radar, Axdio Daily, Vibe Tuner, your stats, Rewind, Achievements, Friends Chart, Time capsule and plugins) and **Listen on** (Car Mode, TV / Couch Mode, the living-room jukebox, the mobile site and Switch server). Messages, Downloads and Recently played keep their buttons in the top bar; Music taste and Keyboard shortcuts are in Settings.

@@ -76,6 +76,27 @@ class TestOwnLibraries(_Owners):
         self.assertIn(rel, self.library_rels(self.country))
         self.assertNotEqual(self.c.get("/api/library/version", headers=self.country).get_json()["version"], before)
 
+    def test_liked_songs_the_library_lacks_join_it(self):
+        """Likes kept without a sync (from before libraries were each listener's, a Subsonic star, an import) show
+        in Liked Songs: the player reading the account puts them in the listener's library."""
+        rel, opening = "Rap Star/Big Album/01 - Loud.flac", self.rel("Opening")
+        self.settings(library_unowned_shared=False)
+        self.download_as("rapfan", rel)                                # someone else's, and Opening is nobody's
+        with server.users_lock:
+            server.users_data["countryfan"]["liked_songs"] = [rel, "Gone/Gone/01 - Gone.flac"]
+            server.users_data["countryfan"]["playlists"] = {"Mine": [opening]}
+        self.addCleanup(lambda: server.users_data["countryfan"].update(playlists={}))
+        self.assertNotIn(rel, self.library_rels(self.country))
+        self.assertTrue(self.c.get("/api/user/sync", headers=self.country).get_json()["authenticated"])
+        self.assertEqual(server.track_owners(rel), {"rapfan", "countryfan"})
+        self.assertEqual(server.track_owners(opening), {"countryfan"})
+        self.assertEqual(server.track_owners("Gone/Gone/01 - Gone.flac"), set())    # a song no longer here isn't claimed
+        self.assertTrue({rel, opening} <= self.library_rels(self.country))
+        # At startup, for every account (Subsonic apps never read /api/user/sync).
+        server.library_unclaim([rel, opening], "countryfan")
+        self.assertEqual(server.claim_kept_all(), {"countryfan": 2})
+        self.assertEqual(server.claim_kept_all(), {})
+
     def test_get_of_a_song_already_here_claims_without_downloading(self):
         rel = "Rap Star/Big Album/01 - Loud.flac"
         self.download_as("rapfan", rel)

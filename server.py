@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.58.6"
+AXDIO_VERSION = "2.58.7"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -562,6 +562,7 @@ def scan_library():
         SCAN.update(running=False, last=time.time(), took=round(time.time() - t0, 1))
 
 _audit_resumed = False
+_kept_claimed = [False]                  # liked and playlist songs claimed for their listeners since the start
 
 def library_scanner():
     global _audit_resumed
@@ -579,6 +580,12 @@ def library_scanner():
         if not REFILE_REPAIR_MARK.exists() and not SCAN["error"]:
             try: repair_refiling()
             except Exception as ex: print(f"[WARN] Filing fixed songs by their tags failed: {ex}")
+        if not _kept_claimed[0] and not SCAN["error"]:
+            _kept_claimed[0] = True
+            try:
+                n = claim_kept_all()
+                if n: print(f"[INFO] Liked and playlist songs put in their listeners' libraries: {n}")
+            except Exception as ex: print(f"[WARN] Putting liked songs in their listeners' libraries failed: {ex}")
         if not _audit_resumed and not SCAN["error"]:
             _audit_resumed = True
             try: resume_audit("the server restarted while it was running")
@@ -2653,6 +2660,7 @@ def user_sync_data():
     username = get_current_user()
     if not username:
         return jsonify({"authenticated": False, "liked_songs": [], "playlists": {}, "offline_tracks": [], "history": []})
+    if request.method == "GET": claim_kept(username)      # liked songs the library doesn't have yet join it
     with users_lock:
         u = users_data.get(username, {})
         bucket, pid = _profile_bucket(u)
@@ -2691,6 +2699,32 @@ def _claim_kept(username, data):
     for pl in (data.get("playlists") or {}).values() if isinstance(data.get("playlists"), dict) else ():
         if isinstance(pl, list): rels += [r for r in pl if isinstance(r, str)]
     claim_for(username, rels, "kept")
+
+def _kept_rels(rec):
+    """Songs a listener keeps: liked, or in one of their playlists, in their account and its listening profiles."""
+    out = []
+    for b in [rec] + [p for p in (rec.get("profiles") or {}).values() if isinstance(p, dict)]:
+        out += [r for r in b.get("liked_songs") or [] if isinstance(r, str)]
+        pls = b.get("playlists")
+        for pl in pls.values() if isinstance(pls, dict) else ():
+            if isinstance(pl, list): out += [r for r in pl if isinstance(r, str)]
+    return out
+
+def claim_kept(username):
+    """Put every song a listener keeps (liked, in a playlist) in their library, wherever the like came from: from
+    before libraries were each listener's own, a Subsonic star, an import. Else Liked Songs counts songs it can't
+    show. Only songs still on this server; returns the ones that joined."""
+    if not owners_on() or not username: return []
+    with users_lock:
+        rec = users_data.get(username)
+        rels = _kept_rels(rec) if isinstance(rec, dict) else []
+    with library_cache_lock: rels = [r for r in dict.fromkeys(rels) if r in library_cache_data]
+    return claim_for(username, rels, "kept")
+
+def claim_kept_all():
+    """claim_kept for every account (once the library is read at startup)."""
+    with users_lock: names = list(users_data)
+    return {u: n for u in names if (n := len(claim_kept(u)))}
 
 @app.route("/api/user/profile", methods=["GET", "POST"])
 def user_profile_endpoint():
@@ -9153,6 +9187,7 @@ def _star(user, on):
         for sid in request.values.getlist("artistId"): _toggle(star["artists"], sid, on)
         set_liked(rec, liked)
         save_users(user)
+    if on: claim_kept(user)
     return ss_response()
 
 def _toggle(lst, item, on):
@@ -10511,6 +10546,7 @@ def api_linked_import_playlists(provider):
                 if entry.get("id") == "__liked__": entry["liked_added"] = liked_added
         if to_save or liked_added:
             save_users(u)
+    if to_save or liked_added: claim_kept(u)
     return jsonify({"provider": provider, "results": results, "liked_added": liked_added})
 
 @app.route("/api/user/linked/<provider>/history", methods=["POST"])
