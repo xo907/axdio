@@ -1055,7 +1055,9 @@ const Src = {
     if (on) this.likes.set(t.item.path, { ...t.item, at: Date.now() / 1000 }); else this.likes.delete(t.item.path);
     this.saveLikes();
     $$(`[data-act="like"][data-t="${t.id}"], .pb-like`).filter(b => b.dataset.t != null || curTrack() === t).forEach(b => { b.classList.toggle('liked', on); setUse(b, on ? 'heart-f' : 'heart'); });
-    UI.toast(on ? 'Liked. It goes into Liked Songs once it’s in your library' : 'Removed from Liked Songs');
+    UI.toast(on ? 'Added to Liked Songs' : 'Removed from Liked Songs');
+    UI.dirty(['liked', 'library'], true);
+    UI.dirty(['home', 'artist', 'profile']);
     return true;
   },
   // They're kept with the listener's account (its preferences), so every device has them, and on this device.
@@ -1601,6 +1603,11 @@ function likedAll() {
   U.liked.forEach((r, i) => { const t = L.byRel.get(r); if (t) rows.push([t, at[r] || 0, i]); });
   [...Src.likes.values()].forEach((x, i) => { const t = Src.track(x); if (t.ext) rows.push([t, x.at || 0, i]); });
   return rows.sort((a, b) => b[1] - a[1] || b[2] - a[2]).map(x => x[0]);
+}
+// How many songs Liked Songs shows, wherever it's counted (the sidebar, the profile, pickers): the library's liked
+// songs and the outside ones liked before they're in it. Likes of songs no longer here aren't counted.
+function likedCount() {
+  return L.ready ? likedAll().length : U.liked.length + Src.likes.size;
 }
 function setHistory(arr) {
   U.history = (arr || []).filter(h => h && h.rel_path).map(h => ({ rel_path: h.rel_path, count: h.count || 1, last_played: h.last_played || '' }));
@@ -5007,7 +5014,7 @@ function itSearchPl(x) {
   if (x.k === 'spl') { const p = Smart.get(x.id); return p ? itSmart(p) : null; }
   const m = getMix(x.id); return m ? itMix(m) : null;
 }
-function itLiked() { return { k: 'liked', id: '', title: 'Liked Songs', sub: `Playlist • ${count(U.liked.length, 'song')}`, cover: `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, ck: 'liked', pinned: true }; }
+function itLiked() { return { k: 'liked', id: '', title: 'Liked Songs', sub: `Playlist • ${count(likedCount(), 'song')}`, cover: `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, ck: 'liked', pinned: true }; }
 function itDownloads() { return { k: 'downloads', id: '', title: 'Downloads', sub: `${count(Off.set.size, 'song')} on this device`, cover: `<div class="cover-glyph dl-art">${ic('dl-f')}</div>`, ck: 'downloads', pinned: true }; }
 function itRadio() { return { k: 'radio', id: '', title: 'Radio', sub: count(Radio.list.length, 'station'), cover: `<div class="cover-glyph radio-art">${ic('radio')}</div>`, ck: 'radio', pinned: true }; }
 function itStation(st) { return { k: 'station', id: st.id, title: st.name, sub: st.genre || (st.shared ? 'Radio station' : 'Your station'), cover: img(Radio.art(st.id)), ck: 'radio:' + st.id }; }
@@ -5026,7 +5033,7 @@ function itFromKey(k) {
   if (kind === 'spl') { const p = Smart.get(ref); return p ? itSmart(p) : null; }
   if (kind === 'plf') { const f = PlFolders.get(ref); return f ? itPlFolder(f) : null; }
   if (kind === 'mix') { const m = getMix(ref); return m ? itMix(m) : null; }
-  if (kind === 'liked') return U.liked.length ? itLiked() : null;
+  if (kind === 'liked') return likedCount() ? itLiked() : null;
   if (kind === 'downloads') return Off.set.size ? itDownloads() : null;
   if (kind === 'books') return Book.albums().length ? itBooks() : null;
   if (kind === 'podcasts') return Pod.on() && Pod.list.length ? itPodcasts() : null;
@@ -5810,7 +5817,7 @@ window.AX = {
   byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, REDUCED, smooth, holdFocus, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
-  L, Src, isLiked, likedAll, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
+  L, Src, isLiked, likedAll, likedCount, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, takeLinkedNote, Linked, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, PlSort, Hidden, Ratings, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, Pod, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,

@@ -339,7 +339,7 @@ VIEWS.home = pg => {
   // Quick picks: pinned + recently used, topped up with taste-matched music (local + external) before daily randoms.
   const seen = new Set(), quick = [];
   const addQ = it => { if (it && !seen.has(it.ck) && quick.length < 8) { seen.add(it.ck); quick.push(it); } };
-  if (U.liked.length) addQ(itLiked());
+  if (window.AX.likedCount()) addQ(itLiked());
   RECENTS.forEach(r => addQ(itFromKey(r.k)));
   U.history.forEach(hh => { const t = L.byRel.get(hh.rel_path); if (t) addQ(itAlbum(albumOf(t))); });
   if (trec) {
@@ -1443,7 +1443,7 @@ VIEWS.profile = pg => {
   }
   const plays = U.history.reduce((s, h) => s + h.count, 0);
   let h = topbar(U.name || U.username) + `<div class="wash"></div><div class="prof-hero">${feat('avatars') && !Profiles.isSecondary() ? `<button class="prof-av" data-act="edit-profile" aria-label="Edit profile">${avatarHtml('lg')}</button>` : avatarHtml('lg')}<h1>${esc(U.name || U.username)}</h1><div class="muted">${Profiles.isSecondary() ? 'Listening profile · ' : ''}@${esc(U.username)}</div>`
-    + `<div class="prof-stats"><div><b>${nf(Object.keys(U.playlists).length)}</b><span>PLAYLISTS</span></div><div><b>${nf(U.liked.length)}</b><span>LIKED</span></div><div><b>${nf(U.follows.length)}</b><span>FOLLOWING</span></div><div><b>${nf(plays)}</b><span>PLAYS</span></div></div>`
+    + `<div class="prof-stats"><div><b>${nf(Object.keys(U.playlists).length)}</b><span>PLAYLISTS</span></div><div><b>${nf(window.AX.likedCount())}</b><span>LIKED</span></div><div><b>${nf(U.follows.length)}</b><span>FOLLOWING</span></div><div><b>${nf(plays)}</b><span>PLAYS</span></div></div>`
     + `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:10px">${feat('avatars') && !Profiles.isSecondary() ? '<button class="pill-btn" data-act="edit-profile">Edit profile</button>' : ''}${socialOn() && !Profiles.isSecondary() ? `<button class="pill-btn soc" data-act="nav" data-view="friends">Friends${(Social.me.friends || []).length ? ' · ' + Social.me.friends.length : ''}<span class="soc-badge" data-b="req"></span></button>` : ''}<button class="pill-btn" data-act="nav" data-view="settings">${ic('gear', 'sm')} Settings</button></div></div>`;
   const tops = topArtists(10);
   h += shelf('Top artists this month', tops.map(itArtist), { kicker: 'Only visible to you' });
@@ -2185,8 +2185,8 @@ function ctxSheet(k, id) {
     items = si('save', 'add', 'Save as playlist');
     h.save = (b, close) => close().then(() => saveMixAsPlaylist(m));
   } else if (k === 'liked') {
-    cover = `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`; title = 'Liked Songs'; sub = count(U.liked.length, 'song');
-    ids = window.AX.likedAll().filter(t => !t.ext).map(t => t.id);
+    cover = `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`; title = 'Liked Songs';
+    ids = window.AX.likedAll().filter(t => !t.ext).map(t => t.id); sub = count(ids.length, 'song');
   }
   const s = Off.summary(ids);
   items += si('queue', 'queue', 'Add to queue') + si('pl', 'pl-add', 'Add to playlist')
@@ -2203,7 +2203,7 @@ function playlistPicker(ids, { title = 'Add to playlist', suggested } = {}) {
   const inAll = name => { const set = new Set(U.playlists[name]); return ids.every(id => set.has(L.tracks[id].rel)); };
   const pickRow = (sa, name, cover, sub, on) => `<div class="pick${on ? ' on' : ''}" data-sa="${sa}" data-n="${esc(name)}"><div class="row-art">${cover}</div><div class="meta"><div class="t">${esc(name)}</div><div class="s"><span>${esc(sub)}</span></div></div><span class="tick">${ic('check')}</span></div>`;
   const html = `<div class="sheet-title">${esc(title)}</div><div class="sheet-foot" style="padding-top:0"><button class="btn light" data-sa="new">New playlist</button></div><div class="sheet-body">`
-    + (single ? pickRow('liked', 'Liked Songs', `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, count(U.liked.length, 'song'), U.likedSet.has(single.rel)) : '')
+    + (single ? pickRow('liked', 'Liked Songs', `<div class="cover-glyph liked-art">${ic('heart-f')}</div>`, count(window.AX.likedCount(), 'song'), U.likedSet.has(single.rel)) : '')
     + names.map(n => pickRow('toggle', n, plCover(U.playlists[n], 'playlist:' + n), count(U.playlists[n].length, 'song'), inAll(n))).join('')
     + Collab.list.map(p => { const set = new Set(Collab.rels(p.id)); return pickRow('ctoggle', p.name, plCover(Collab.rels(p.id)), `Collaborative • ${count(p.tracks.length, 'song')}`, ids.every(id => set.has(L.tracks[id].rel))).replace('data-n=', `data-c="${esc(p.id)}" data-n=`); }).join('')
     + (names.length || Collab.list.length ? '' : '<p class="list-foot" style="text-align:center">You have no playlists yet.</p>') + '</div>';

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.58.8
+
+- **One count for Liked Songs.** The library list, your profile and the "add to" pickers now count Liked Songs the way the page does: the songs it shows, including songs you liked from search before getting them. Likes of songs no longer on the server aren't counted, so the numbers agree.
+- **Liking a song you haven't got updates straight away.** Liked Songs and its count follow at once, as they do for songs in your library, and the message says "Added to Liked Songs" (they're listed there already).
+
 ## 2.58.7
 
 - **Liked Songs shows every song you liked.** Songs you liked or put in a playlist are now always in your own library, so Liked Songs shows them all instead of only a few while still counting the rest. Likes from before each listener had their own library, stars from Subsonic apps and songs brought in by an import were left out before. They join your library when your player next opens, and for every account when the server starts. A song you like can still be someone else's too: nothing is taken from them.

@@ -224,7 +224,7 @@ VIEWS.home = el => {
   if (Taste.has() && !trec && !Taste._busy) Taste.loadRecs();
   const seen = new Set(), quick = [];
   const addQ = it => { if (it && !seen.has(it.ck) && quick.length < 8) { seen.add(it.ck); quick.push(it); } };
-  if (U.liked.length) addQ(itLiked());
+  if (window.AX.likedCount()) addQ(itLiked());
   RECENTS.forEach(r => addQ(itFromKey(r.k)));
   U.history.forEach(h => { const t = L.byRel.get(h.rel_path); if (t) addQ(itAlbum(albumOf(t))); });
   // Populate quick picks from the profile's taste (local + external) before falling back to random library albums.
@@ -1263,7 +1263,7 @@ VIEWS.profile = el => {
   }
   const plays = U.history.reduce((s, x) => s + x.count, 0);
   const tops = topArtists(10);
-  let h = `<div class="vbg"></div><div class="prof-hero">${feat('avatars') && !Profiles.isSecondary() ? `<button class="prof-av" data-act="edit-profile" aria-label="Choose photo">${avatarHtml('lg')}<span class="ph-over">${ic('edit')}<span>Choose photo</span></span></button>` : avatarHtml('lg')}<div class="flex1"><div class="hero-kind">${Profiles.isSecondary() ? 'Listening profile' : 'Profile'}</div><h1>${esc(U.name || U.username)}</h1><div class="hero-line"><span class="muted">@${esc(U.username)}</span><span class="dot"></span><span>${count(Object.keys(U.playlists).length, 'playlist')}</span><span class="dot"></span><span>${count(U.liked.length, 'liked song')}</span><span class="dot"></span><span>${count(U.follows.length, 'following', 'following')}</span><span class="dot"></span><span>${count(plays, 'play')}</span></div></div></div>`
+  let h = `<div class="vbg"></div><div class="prof-hero">${feat('avatars') && !Profiles.isSecondary() ? `<button class="prof-av" data-act="edit-profile" aria-label="Choose photo">${avatarHtml('lg')}<span class="ph-over">${ic('edit')}<span>Choose photo</span></span></button>` : avatarHtml('lg')}<div class="flex1"><div class="hero-kind">${Profiles.isSecondary() ? 'Listening profile' : 'Profile'}</div><h1>${esc(U.name || U.username)}</h1><div class="hero-line"><span class="muted">@${esc(U.username)}</span><span class="dot"></span><span>${count(Object.keys(U.playlists).length, 'playlist')}</span><span class="dot"></span><span>${count(window.AX.likedCount(), 'liked song')}</span><span class="dot"></span><span>${count(U.follows.length, 'following', 'following')}</span><span class="dot"></span><span>${count(plays, 'play')}</span></div></div></div>`
     + `<div class="actions"><button class="pill-btn" data-act="switch-profile">Switch profile</button><button class="pill-btn" data-act="edit-taste">${Taste.has() ? 'Edit music taste' : 'Set music taste'}</button><button class="pill-btn" data-act="edit-profile">Edit profile</button>${feat('stats') && window.AX.Stats ? '<button class="pill-btn" data-act="stats">Your stats</button>' : ''}${socialOn() && !Profiles.isSecondary() ? `<button class="pill-btn" data-act="go" data-view="friends">Friends${Social.me.friends && Social.me.friends.length ? ' · ' + Social.me.friends.length : ''}</button>` : ''}${Profiles.isSecondary() ? '' : '<button class="pill-btn" data-act="change-pw">Change password</button>'}<button class="pill-btn" data-act="logout">Log out</button></div><div class="content">`;
   h += shelf('Top artists', tops.map(itArtist), { kicker: 'Only visible to you' });
   const recentIds = uniq(U.history.map(x => L.byRel.get(x.rel_path)).filter(Boolean).map(t => t.id)).slice(0, 5);
