@@ -2002,6 +2002,7 @@ function trackMenu(ids, o = {}) {
     dlItem(ids, t ? t.title : count(ids.length, 'song')),
     { label: allHidden ? (t ? 'Unhide song' : 'Unhide these songs') : (t ? 'Hide song' : 'Hide these songs'), icon: 'block', act: () => Hidden.toggle(ids, !allHidden) },
     { sep: true },
+    t && !t.radio && !t.pod && !t.book ? { label: 'Start song radio', icon: 'radio', act: () => window.AX.SongRadio.start(t.id) } : null,
     t ? { label: 'Go to song radio', icon: 'radio', act: () => go('mix', { id: 'radio:' + t.rel }) } : null,
     t && arts.length > 1 ? { label: 'Go to artist', icon: 'person', sub: arts.map(a => ({ label: a.name, icon: 'person', act: () => goArtist(a.id) })) } : null,
     t && arts.length <= 1 ? { label: 'Go to artist', icon: 'person', act: () => goArtist((arts[0] || artistOf(t)).id) } : null,

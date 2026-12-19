@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.59.0
+
+- **Start song radio.** A song's menu, on desktop and mobile, can now start a radio from it: the song plays, and an endless run of songs like it follows. Songs are chosen from your library by artist (the song's own, then similar artists from ListenBrainz and Deezer, then artists linked by featured credits and compilations), by genre (a rare shared genre counts more than a broad one like Pop) and by how near their year is. Songs without a similar artist or a strongly shared genre stay out.
+- The radio adds more songs when about five are left, and carries on after the player is reloaded. Songs come back only once everything like the first one has played. With a library source that has a radio, its similar songs are mixed in. "Go to song radio" still opens the song's radio as a list.
+
 ## 2.58.11
 
 - **Artist radio finds similar artists for smaller artists too.** Besides ListenBrainz (and Last.fm with a key), the server now asks Deezer for an artist's related artists. Deezer needs no key and knows many artists ListenBrainz has few listens for. Only the names of artists on your server are sent. The setting is now called "Similar artists from ListenBrainz and Deezer (radios, smart playlists)".

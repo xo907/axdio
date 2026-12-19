@@ -2044,6 +2044,7 @@ function trackSheet(t, o = {}) {
     + si('next', 'next', 'Play next')
     + si('dl', dl === 'done' ? 'dl-f' : 'dl', dl === 'done' ? 'Remove download' : dl === 'busy' ? 'Cancel download' : 'Download', { on: dl === 'done' })
     + si('hide', 'block', hidden ? 'Unhide song' : 'Hide song')
+    + (!t.radio && !t.pod && !t.book ? si('sradio', 'radio', 'Start song radio') : '')
     + si('radio', 'radio', 'Go to song radio')
     + si('album', 'album', 'View album')
     + si('artist', 'person', 'View artist')
@@ -2067,6 +2068,7 @@ function trackSheet(t, o = {}) {
     next: (b, close) => { close(); addToQueue([t.id], true); },
     hide: (b, close) => { close(); Hidden.toggle([t.id], !hidden); },
     dl: (b, close) => { close(); if (dl === 'done') { Off.remove([t.rel]); toast('Removed from downloads'); } else if (dl === 'busy') Off.cancel([t.rel]); else { Off.enqueue([t.rel]); toast('Downloading'); } },
+    sradio: (b, close) => { close(); window.AX.SongRadio.start(t.id); },
     radio: thenNav(() => openPage('mix', { id: 'radio:' + t.rel })),
     album: thenNav(() => openPage('album', { id: al.id })),
     artist: thenNav(() => openPage('artist', { id: ar.id })),

@@ -635,7 +635,18 @@ function creditParts(t) {
 // their keys, most alike first. Asked once per artist; until the answer is in, null, and when it comes the radios
 // are made again and the artist page or radio on screen is drawn again.
 const SimilarArtists = {
-  got: new Map(), asking: new Set(),
+  got: new Map(), asking: new Set(), waits: new Map(),
+  // The same, waited for at most `ms` (null when it isn't in by then).
+  wait(ar, ms = 3000) {
+    const now = this.of(ar);
+    if (now) return Promise.resolve(now);
+    if (!ar || !this.asking.has(ar.key)) return Promise.resolve(null);
+    return new Promise(res => {
+      const done = () => res(this.got.get(ar.key) || null);
+      const list = this.waits.get(ar.key) || []; list.push(done); this.waits.set(ar.key, list);
+      setTimeout(done, ms);
+    });
+  },
   of(ar) {
     if (!ar || ar.ext || ar.radio || ar.pod) return [];
     if (this.got.has(ar.key)) return this.got.get(ar.key);
@@ -644,6 +655,7 @@ const SimilarArtists = {
       api('/api/artist/similar?name=' + encodeURIComponent(ar.name)).then(d => (d && Array.isArray(d.artists) ? d.artists : []), () => [])
         .then(keys => {
           this.asking.delete(ar.key); this.got.set(ar.key, keys);
+          (this.waits.get(ar.key) || []).forEach(f => f()); this.waits.delete(ar.key);
           if (!keys.length) return;
           for (const id of [...MIX.byId.keys()]) if (id.startsWith('artist-radio:') || id.startsWith('radio:')) MIX.byId.delete(id);
           UI.dirty(['artist', 'mix'], true);
@@ -738,6 +750,129 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
   const out = uniq(shuffled(pool, rand)).filter(id => id !== seedId && !exclude.has(id) && !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].pod && !L.tracks[id].book && !Hidden.has(id));
   return [seedId, ...out].slice(0, n);
 }
+
+// Song radio: an endless run of songs like one, started from a song's menu. Every song here is scored against the
+// seed: its artist (the seed's own, then the artists ListenBrainz and Deezer find alike, then the ones this library
+// links), its genres (a rare shared genre counts more than a broad one), and how near its year is. Only songs with a
+// like artist or a strongly shared genre are taken, so a short radio beats an unrelated one. Batches keep the seed's
+// artist to about one song in four, take at most three songs of anyone else, and don't play an artist twice in a row.
+// When the radio has five songs left it adds more (songs already played come back only once the rest are used up,
+// and not within the last 60, or fewer when few songs here are like it), with a library source's similar songs mixed in when there is one.
+const SongRadio = {
+  ext: new Map(),                                   // seed rel → songs from the sources' radio, not yet used
+  is: c => !!c && c.type === 'songradio',
+  artist(t) { let ar = artistOf(t); if (t.ext && ar) ar = L.artistByKey.get(ar.name.toLowerCase()) || ar; return ar && !ar.ext ? ar : null; },
+  words(t) {
+    const w = genreWords(t.genre);
+    if (w.length) return w;
+    const ar = this.artist(t);
+    return ar ? [...artistGenres(ar).entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]) : [];
+  },
+  year: t => { const y = parseInt(String(t.date || '').slice(0, 4), 10); return y > 1000 ? y : 0; },
+  pick(seedId, n = 25, exclude = new Set()) {
+    const seed = L.tracks[seedId]; if (!seed) return [];
+    const ar = this.artist(seed), df = genreArtistCounts();
+    const sim = new Map((ar && SimilarArtists.of(ar) || []).map((k, i, a) => [k, i / Math.max(1, a.length)]));
+    // A genre counts by how rare it is here; in a big library one more than one artist in eight has counts a third
+    // (measured against the seed's genres at full weight, so a song tagged only "Pop" doesn't match all of Pop).
+    const idf = g => Math.log(1 + df.total / Math.max(1, df.n.get(g) || 0));
+    const gw = g => idf(g) * (df.total >= 40 && (df.n.get(g) || 0) / df.total > 0.12 ? 0.3 : 1);
+    // the seed's own genres and its artist's main ones (a piano piece tagged "Pop" by its distributor, by an artist
+    // whose other songs are tagged Classical, also matches Classical)
+    const mine = uniq(this.words(seed).concat(ar ? [...artistGenres(ar).entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]) : []));
+    const mineW = mine.reduce((a, g) => a + idf(g), 0) || 1, y0 = this.year(seed);
+    const rand = rng(seed.rel + dayKey() + exclude.size);
+    const cand = [];
+    for (const t of L.tracks) {
+      if (t.id === seedId || exclude.has(t.id) || t.ext || t.radio || t.pod || t.book || Hidden.has(t.id)) continue;
+      const o = artistOf(t);
+      const a = !o ? 0 : o === ar ? 1 : sim.has(o.key) ? 0.95 - 0.45 * sim.get(o.key) : ar && ar.rel.has(o.id) ? 0.5 : 0;
+      let g = 0;
+      if (mine.length) { const theirs = new Set(this.words(t)); for (const w of mine) if (theirs.has(w)) g += gw(w); g /= mineW; }
+      if (!a && g < 0.5) continue;
+      const y = this.year(t), dy = y0 && y ? Math.abs(y - y0) : 99;
+      cand.push([a + 0.6 * g + (dy <= 2 ? 0.15 : dy <= 5 ? 0.1 : dy <= 10 ? 0.05 : 0) + (U.likedSet.has(t.rel) ? 0.05 : 0) + rand() * 0.15, t]);
+    }
+    cand.sort((x, y) => y[0] - x[0]);
+    const out = [], per = new Map(), own = Math.max(1, Math.ceil(n / 4));
+    let held = [];
+    for (const [, t] of cand) {
+      if (out.length >= n) break;
+      const c = per.get(t.artistId) || 0;
+      if (c >= (artistOf(t) === ar ? own : 3)) continue;
+      const last = out.length ? L.tracks[out[out.length - 1]].artistId : seed.artistId;
+      if (t.artistId === last) { held.push(t); continue; }
+      out.push(t.id); per.set(t.artistId, c + 1);
+      // a song held back for following its own artist goes in as soon as it doesn't
+      held = held.filter(h => {
+        if (out.length >= n || h.artistId === L.tracks[out[out.length - 1]].artistId) return true;
+        const hc = per.get(h.artistId) || 0; if (hc >= (artistOf(h) === ar ? own : 3)) return false;
+        out.push(h.id); per.set(h.artistId, hc + 1); return false;
+      });
+    }
+    for (const h of held) {                         // nothing else left to put between them
+      if (out.length >= n) break;
+      const hc = per.get(h.artistId) || 0; if (hc >= (artistOf(h) === ar ? own : 3)) continue;
+      out.push(h.id); per.set(h.artistId, hc + 1);
+    }
+    return out;
+  },
+  // The sources' similar songs for the seed (when a library source has a radio), fetched once, used a few at a time.
+  fetchExt(seed) {
+    if (this.ext.has(seed.rel) || !Src.on() || seed.radio || seed.pod) return;
+    this.ext.set(seed.rel, []);
+    Src.radioFor(seed, 10000).then(items => {
+      const c = P.ctx;
+      this.ext.set(seed.rel, Src.newTracks(items, 60).filter(id => !(c && this.is(c) && c.ids.includes(id))));
+    });
+  },
+  next(seed, n, exclude) {
+    let ids = this.pick(seed.id, n, exclude);
+    // Used up: songs played a while ago come back (not the last 60; in a library with few like it, not the last 20,
+    // or 6).
+    for (const back of [60, 20, 6]) {
+      if (ids.length >= Math.min(5, n)) break;
+      const recent = new Set(P.ctx && this.is(P.ctx) ? P.ctx.ids.slice(-back) : [seed.id]);
+      ids = uniq(ids.concat(this.pick(seed.id, n, recent))).slice(0, n);
+    }
+    const extra = this.ext.get(seed.rel) || [];
+    if (extra.length) {                               // one of the sources' after every two of the library's
+      const out = [];
+      for (let i = 0; out.length < n && (i < ids.length || extra.length); i++) {
+        if (i < ids.length) out.push(ids[i]);
+        if (i % 2 === 1 || i >= ids.length) {
+          while (extra.length && exclude.has(extra[0])) extra.shift();
+          if (extra.length) out.push(extra.shift());
+        }
+      }
+      ids = uniq(out);
+    }
+    return ids;
+  },
+  async start(id) {
+    const t = L.tracks[id]; if (!t || t.radio || t.pod || t.book) return;
+    const ar = this.artist(t), seq = P.seq;
+    UI.toast(`Starting ${t.title} radio…`);
+    this.fetchExt(t);
+    if (ar && !SimilarArtists.got.has(ar.key)) await SimilarArtists.wait(ar, 3500);
+    if (seq !== P.seq) return;                        // something else was played meanwhile
+    const ids = [id, ...this.next(t, 25, new Set([id]))];
+    if (ids.length < 2) UI.toast('Few songs here are like this one yet: the radio will play what there is');
+    playCtx(makeCtx('songradio', t.rel, `${t.title} Radio`, ids));
+  },
+  // Called as the radio plays: adds the next batch when five or fewer songs are left.
+  topUp() {
+    const c = P.ctx; if (!this.is(c)) return;
+    if (P.order.length - P.pos > 6) return;
+    const seed = L.byRel.get(c.ref); if (!seed) return;
+    this.fetchExt(seed);
+    const more = this.next(seed, 20, new Set(c.ids));
+    if (!more.length) return;
+    const at = c.ids.length;
+    c.ids.push(...more); P.order.push(...more.map((_, i) => at + i));
+    UI.queue();
+  },
+};
 
 /* Generated "Made for you" mixes — deterministic per day / week so they feel stable. */
 const MIX = { key: '', list: [], byId: new Map() };
@@ -3330,6 +3465,7 @@ function next(auto = false, fromError = false) {
   if (!P.ctx) return;
   let np = P.pos + (P.fromQueue ? 0 : 1);
   if (P.fromQueue) { P.fromQueue = false; np = P.pos + 1; }
+  if (SongRadio.is(P.ctx)) { const keep = P.pos; P.pos = np; SongRadio.topUp(); P.pos = keep; }
   np = skipHidden(np);
   if (np >= P.order.length) {
     if (P.repeat === 1 || P.ctx.type === 'radio') {
@@ -5891,7 +6027,7 @@ window.AX = {
   byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, REDUCED, smooth, holdFocus, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
   LS, K, S, saveS, saveSSoon, AUDIO_CACHE, META_CACHE, streamUrl, playUrl, QUALITIES, streamQuality, setQuality, onCellular, SITE, feat, featOn, CREDIT, minPassword, pendingInvite, authGate,
   PH, coverUrl, img, tone, hexRgb, dominant, applyAccent, ACCENTS, setAccent, setThemeColor,
-  L, Src, isLiked, likedAll, likedCount, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
+  L, Src, SongRadio, isLiked, likedAll, likedCount, refreshLibrary, relYear, relDate, sortName, DESKTOP, WINDOWS_APP_URL, appOffer, installApp, iosGuideHtml, iosGuideDue, iosGuideSeen, fileExt, buildLibrary, albumArtist, albumSource, albumOf, artistOf, creditParts, relatedArtists, topArtists, popular, radioIds, MIX, PALETTE, buildMixes, getMix, searchAll, LyrSearch,
   U, Profiles, Taste, api, signIn, signOut, finishSignIn, QuickSignIn, takeDiscordNote, takeLinkedNote, Linked, discordSignIn, discordLink, discordUnlink, discordFinish, discordButton, presenceInfo, presenceSetup, presenceOff, updateProfile, pickImage, squarePhoto, uploadAvatar, removeAvatar, changePassword, listSessions, revokeSession, exportMyData, deleteAccount, subsonicInfo, subsonicPassword, scrobbleInfo, connectListenBrainz, disconnectScrobbler, cacheUser, recordPlay, toggleLike, setLikedMany, toggleFollow, toggleSaveAlbum,
   addToPlaylist, removeFromPlaylist, reorderPlaylist, plCreate, plRename, plDelete, PlIO, PlFolders, PlSort, Hidden, Ratings, pushLibrary, pushPrefs, Collab, Live,
   Smart, Radio, Book, Pod, TagEdit, LyrSync, BOOK_SPEEDS, smartForm, smartFormInit, smartSummary, smartRuleText, fmtLong,
