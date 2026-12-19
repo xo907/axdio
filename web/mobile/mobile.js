@@ -2084,10 +2084,12 @@ function srcTrackSheet(t, o) {
   openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, featOn('ext_badge') ? `${t.artist} • External` : t.artist) + '<div class="sheet-body">'
     + (can ? si('get', 'dl', 'Get it into the library') : '')
     + si('queue', 'queue', 'Add to queue') + si('next', 'next', 'Play next')
+    + si('sradio', 'radio', 'Start song radio')
     + si('album', 'album', 'View album') + si('artist', 'person', 'View artist')
     + (o.player ? si('sleep', 'moon', 'Sleep timer', { note: sleepLabel() }) + si('eq', 'tune', 'Equalizer') : '')
     + '</div>', {
     get: (b, close) => { close(); Src.get(t.item); },
+    sradio: (b, close) => { close(); window.AX.SongRadio.start(t.id); },
     queue: (b, close) => { close(); addToQueue([t.id]); },
     next: (b, close) => { close(); addToQueue([t.id], true); },
     album: thenNav(() => openPage('album', { id: al.id })),

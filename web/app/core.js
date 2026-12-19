@@ -759,7 +759,7 @@ function radioIds(seedId, n = 50, exclude = new Set()) {
 // When the radio has five songs left it adds more (songs already played come back only once the rest are used up,
 // and not within the last 60, or fewer when few songs here are like it), with a library source's similar songs mixed in when there is one.
 const SongRadio = {
-  ext: new Map(),                                   // seed rel → songs from the sources' radio, not yet used
+  pools: new Map(),                                 // seed rel → its songs from a source's radio, not yet used (see fill)
   is: c => !!c && c.type === 'songradio',
   artist(t) { let ar = artistOf(t); if (t.ext && ar) ar = L.artistByKey.get(ar.name.toLowerCase()) || ar; return ar && !ar.ext ? ar : null; },
   words(t) {
@@ -817,60 +817,98 @@ const SongRadio = {
     }
     return out;
   },
-  // The sources' similar songs for the seed (when a library source has a radio), fetched once, used a few at a time.
-  fetchExt(seed) {
-    if (this.ext.has(seed.rel) || !Src.on() || seed.radio || seed.pod) return;
-    this.ext.set(seed.rel, []);
-    Src.radioFor(seed, 10000).then(items => {
-      const c = P.ctx;
-      this.ext.set(seed.rel, Src.newTracks(items, 60).filter(id => !(c && this.is(c) && c.ids.includes(id))));
-    });
+  // Similar songs from a library source's radio: the seed's, and when those run low the radios of the source's songs
+  // already in this run, the ones nearest the seed first, so it goes on without drifting off quickly. Kept as the
+  // source's items (track numbers change when the library is read again).
+  pool(seed) {
+    if (!this.pools.has(seed.rel)) this.pools.set(seed.rel, { items: [], seen: new Set([seed.rel]), asked: new Set(), busy: null });
+    return this.pools.get(seed.rel);
+  },
+  fill(seed) {
+    const p = this.pool(seed);
+    if (p.busy || p.items.length >= 12 || !Src.on()) return p.busy;
+    const from = () => {
+      const run = this.is(P.ctx) && P.ctx.ref === seed.rel ? P.ctx.ids.map(id => L.tracks[id]).filter(t => t && t.ext) : [];
+      return [seed, ...run].find(t => !p.asked.has(t.rel));
+    };
+    if (!from()) return null;
+    p.busy = (async () => {
+      for (let k = 0, t; k < 4 && p.items.length < 12 && (t = from()); k++) {
+        p.asked.add(t.rel);
+        for (const x of await Src.radioFor(t, 12000)) if (!p.seen.has(x.path)) { p.seen.add(x.path); p.items.push(x); }
+      }
+    })().catch(() => {}).then(() => { p.busy = null; if (this.is(P.ctx) && P.ctx.ref === seed.rel) this.topUp(); });
+    return p.busy;
   },
   next(seed, n, exclude) {
+    const p = this.pool(seed), run = this.is(P.ctx) ? P.ctx.ids : [seed.id];
     let ids = this.pick(seed.id, n, exclude);
-    // Used up: songs played a while ago come back (not the last 60; in a library with few like it, not the last 20,
-    // or 6).
+    // Used up: songs played a while ago come back (not the last 60; with few like it, not the last 20, or 6), unless
+    // the source has more or is still being asked (at the end of the list the player waits for it, see waitNext).
     for (const back of [60, 20, 6]) {
-      if (ids.length >= Math.min(5, n)) break;
-      const recent = new Set(P.ctx && this.is(P.ctx) ? P.ctx.ids.slice(-back) : [seed.id]);
-      ids = uniq(ids.concat(this.pick(seed.id, n, recent))).slice(0, n);
+      if (ids.length + p.items.length >= Math.min(5, n) || p.busy) break;
+      const recent = new Set(run.slice(-back));
+      ids = uniq(ids.concat(this.pick(seed.id, n, recent), shuffled(run.filter(id => !recent.has(id)), Math.random))).slice(0, n);
     }
-    const extra = this.ext.get(seed.rel) || [];
-    if (extra.length) {                               // one of the sources' after every two of the library's
-      const out = [];
-      for (let i = 0; out.length < n && (i < ids.length || extra.length); i++) {
-        if (i < ids.length) out.push(ids[i]);
-        if (i % 2 === 1 || i >= ids.length) {
-          while (extra.length && exclude.has(extra[0])) extra.shift();
-          if (extra.length) out.push(extra.shift());
+    // The source's after every two of the library's, or after each one when the seed is the source's own song (its
+    // radio knows that very song; the library only its artist). The library's copy is played when it has one.
+    const out = [];
+    for (let i = 0; out.length < n && (i < ids.length || p.items.length); i++) {
+      if (i < ids.length) out.push(ids[i]);
+      if (seed.ext || i % 2 === 1 || i >= ids.length) {
+        while (p.items.length) {
+          const id = Src.track(p.items.shift()).id;
+          if (id !== seed.id && !exclude.has(id) && !Hidden.has(id) && !ids.includes(id) && !out.includes(id)) { out.push(id); break; }
         }
       }
-      ids = uniq(out);
     }
-    return ids;
+    return uniq(out);
   },
   async start(id) {
     const t = L.tracks[id]; if (!t || t.radio || t.pod || t.book) return;
-    const ar = this.artist(t), seq = P.seq;
+    const ar = this.artist(t), seq = P.seq, away = PartyHook.h || Remote.on, ctx = ids => makeCtx('songradio', t.rel, `${t.title} Radio`, ids);
+    this.pools.delete(t.rel);
     UI.toast(`Starting ${t.title} radio…`);
-    this.fetchExt(t);
-    if (ar && !SimilarArtists.got.has(ar.key)) await SimilarArtists.wait(ar, 3500);
-    if (seq !== P.seq) return;                        // something else was played meanwhile
+    const similar = ar && !SimilarArtists.got.has(ar.key) ? SimilarArtists.wait(ar, 3500) : null;
+    if (t.ext && !away) {                             // a source's song plays at once: its radio can take a while
+      playCtx(ctx([id]));
+      const c = P.ctx;
+      await similar;
+      await this.fill(t);
+      if (P.ctx !== c) return;                        // something else was played meanwhile
+      this.topUp();
+      if (c.ids.length < 2) UI.toast(`Found no songs like ${t.title}`);
+      return;
+    }
+    const filled = this.fill(t);
+    await similar;
+    if (t.ext) await filled;                          // played on another device, or with others: sent as one list
+    if (seq !== P.seq) return;
     const ids = [id, ...this.next(t, 25, new Set([id]))];
     if (ids.length < 2) UI.toast('Few songs here are like this one yet: the radio will play what there is');
-    playCtx(makeCtx('songradio', t.rel, `${t.title} Radio`, ids));
+    playCtx(ctx(ids));
   },
   // Called as the radio plays: adds the next batch when five or fewer songs are left.
   topUp() {
     const c = P.ctx; if (!this.is(c)) return;
     if (P.order.length - P.pos > 6) return;
     const seed = L.byRel.get(c.ref); if (!seed) return;
-    this.fetchExt(seed);
+    this.fill(seed);
     const more = this.next(seed, 20, new Set(c.ids));
+    this.fill(seed);                                  // ready for the next time
     if (!more.length) return;
     const at = c.ids.length;
     c.ids.push(...more); P.order.push(...more.map((_, i) => at + i));
     UI.queue();
+  },
+  // At the end of what there is while the source is still being asked: goes on when its songs are in.
+  waitNext() {
+    const c = P.ctx, seed = this.is(c) && L.byRel.get(c.ref), busy = seed && this.pool(seed).busy;
+    if (!busy) return false;
+    const seq = P.seq;
+    UI.toast('Finding more songs like this…');
+    busy.then(() => { if (P.ctx === c && P.seq === seq) next(true); });
+    return true;
   },
 };
 
@@ -3473,6 +3511,7 @@ function next(auto = false, fromError = false) {
       np = skipHidden(0);
       if (np >= P.order.length) { pause(); UI.toast('Every song here is hidden'); return; }
     }
+    else if (SongRadio.waitNext()) return;
     else if (S.autoplay && P.cur != null && !P.ctx.book && !Book.is(curTrack())) { startAutoplay(); return; }
     else { pause(); if (!Book.is(curTrack())) audio.currentTime = 0; UI.toast(`End of ${P.ctx.name}`); return; }
   }
@@ -4597,11 +4636,15 @@ function saveState(force = true) {
     ctx: c ? { type: c.type, ref: c.ref, name: c.name, recent: c.recent, rels: c.ids.length <= 3000 ? c.ids.map(id => L.tracks[id].rel) : null } : null,
     order: c && P.shuffle && c.ids.length <= 3000 ? P.order : null, pos: P.pos, fromQueue: P.fromQueue,
     queue: P.queue.slice(0, 300).map(id => L.tracks[id].rel),
+    // what's needed to play songs of sources again: the one playing, the queue's and the list's around it
+    items: uniq([P.cur, ...P.queue.slice(0, 50), ...(c ? P.order.slice(Math.max(0, P.pos - 20), P.pos + 80).map(i => c.ids[i]) : []), SongRadio.is(c) && L.byRel.has(c.ref) ? L.byRel.get(c.ref).id : null])
+      .map(id => id != null && L.tracks[id]).filter(x => x && x.ext && x.item).map(x => x.item),
   });
 }
 function restoreState() {
   const st = LS.get(K.playback, null);
   if (!st || !st.cur) return;
+  for (const x of st.items || []) if (x && x.src && x.path && !L.byRel.has(x.path)) { const own = Src.track(x); if (own.rel !== x.path) L.byRel.set(x.path, own); }
   const t = L.byRel.get(st.cur);
   if (!t) return;
   if (st.ctx) {
@@ -4612,7 +4655,9 @@ function restoreState() {
       P.ctx = makeCtx(st.ctx.type, st.ctx.ref, st.ctx.name, ids, st.ctx.recent);
       const ok = Array.isArray(st.order) && st.order.length === ids.length;
       P.order = ok ? st.order : ids.map((_, i) => i);
-      const at = ids.indexOf(t.id);
+      // Where it was in the list: a song can be in it more than once (a song radio that came round again).
+      const had = st.ctx.rels && !st.order ? st.ctx.rels.map(r => L.byRel.get(r)) : [];
+      const at = had[st.pos] === t ? had.slice(0, st.pos).filter(Boolean).length : ids.indexOf(t.id);
       P.pos = ok ? clamp(st.pos | 0, 0, ids.length - 1) : Math.max(0, at);
       if (P.ctx.ids[P.order[P.pos]] !== t.id && at >= 0 && !st.fromQueue) P.pos = Math.max(0, P.order.indexOf(at));
       P.fromQueue = !!st.fromQueue;

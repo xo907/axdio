@@ -2025,6 +2025,7 @@ function srcTrackMenu(ids, o) {
     { label: 'Play next', icon: 'next', act: () => addToQueue(ids, true) },
     t && t.ext && Src.canGet(t.ext) && !Src.wasAsked(t.item) ? { label: 'Get it into the library', icon: 'dl', act: () => Src.get(t.item) } : null,
     t ? { sep: true } : null,
+    t ? { label: 'Start song radio', icon: 'radio', act: () => window.AX.SongRadio.start(t.id) } : null,
     t ? { label: 'Go to artist', icon: 'person', act: () => goArtist(t.artistId) } : null,
     t ? { label: 'Go to album', icon: 'album', act: () => goAlbum(t.albumId) } : null,
   ];

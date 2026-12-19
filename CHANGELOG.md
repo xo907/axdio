@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.59.1
+
+- **Start song radio for songs you haven't got.** The menu of a song from a library source, on desktop and mobile, can now start a radio from it. The song plays at once, and songs like it follow as the source's own radio finds them, mixed with the ones from your library that fit. Where you already have a song, your copy plays.
+- **A song radio keeps finding new songs.** With a source that has a radio, it asks for more songs like the ones it has played, nearest the first song first, also when it started from a song in your library. Songs come back only once the source has nothing new.
+- **Songs you haven't got stay in the queue after a reload.** They used to drop out. The song playing and the ones around it now come back, and a list with the same song in it twice carries on from the right place.
+
 ## 2.59.0
 
 - **Start song radio.** A song's menu, on desktop and mobile, can now start a radio from it: the song plays, and an endless run of songs like it follows. Songs are chosen from your library by artist (the song's own, then similar artists from ListenBrainz and Deezer, then artists linked by featured credits and compilations), by genre (a rare shared genre counts more than a broad one like Pop) and by how near their year is. Songs without a similar artist or a strongly shared genre stay out.
