@@ -2909,6 +2909,7 @@ class TestParties(Social):
     def test_songs_play_to_the_end_by_themselves(self):
         ha = self.user("host2")
         one, two, _ = self.rels()
+        for r in (one, two): self.addCleanup(server.library_cache_data[r].update, duration=server.library_cache_data[r]["duration"])
         with server.library_cache_lock:
             server.library_cache_data[one]["duration"] = 1.0
             server.library_cache_data[two]["duration"] = 30.0
