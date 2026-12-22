@@ -16,7 +16,10 @@ works with any Axdio server and gets new player features when the server updates
   and in the tray menu
 - media keys and the Windows media flyout (from the player's own media session)
 - **updates itself**: the installed app looks for a new version a little after it starts and every few hours,
-  downloads it in the background and installs it when you quit (or now: tray → Restart to update)
+  downloads it in the background and installs it when you quit. To look for one or update now, press Ctrl+Shift+U, or use
+  Settings, the account menu or the tray: the update screen opens over the player, tells what's new while the music plays
+  on, and brings you back to the same song. Its chapters are the `- **Title.** Text` lines of
+  [build/release-notes.md](build/release-notes.md), so rewrite those for each version
 - keeps playing in the tray when the window is closed (can be turned off in the tray menu), Start with Windows
 - remembers where its windows were; F11 full screen, Ctrl +/−/0 zoom, Ctrl+Shift+S switch server, F5 reload, Alt ←/→ back and forward
 - shared song, album and artist links open in the player; the admin panel and other sites open in the browser

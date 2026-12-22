@@ -8,6 +8,7 @@ const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, session, ne
 const path = require('path');
 const fs = require('fs');
 const { Presence } = require('./discord');
+const { createUpdates } = require('./updates');
 
 const ASSETS = path.join(__dirname, '..', 'assets');
 const asset = name => nativeImage.createFromPath(path.join(ASSETS, name));
@@ -19,14 +20,16 @@ if (process.env.AXDIO_PROFILE) app.setPath('userData', path.resolve(process.env.
 
 // ---------- Settings (in %APPDATA%\Axdio\settings.json) ----------
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
-let settings = { server: '', servers: [], bounds: null, maximized: false, closeToTray: true, trayNoticeShown: false, miniBounds: null, discord: null };
+let settings = { server: '', servers: [], bounds: null, maximized: false, closeToTray: true, trayNoticeShown: false, miniBounds: null, discord: null, update: null, lastVersion: '' };
 try { settings = { ...settings, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8').replace(/^\uFEFF/, '')) }; } catch (e) { /* first run */ }
 let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try { fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch (e) { /* read-only profile */ }
-  }, 300);
+  saveTimer = setTimeout(saveNow, 300);
+}
+function saveNow() {
+  clearTimeout(saveTimer);
+  try { fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch (e) { /* read-only profile */ }
 }
 const LOG_FILE = path.join(app.getPath('userData'), 'axdio-app.log');
 function log(msg) {
@@ -41,7 +44,7 @@ function log(msg) {
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 app.setAppUserModelId('com.xo.axdio.desktop');    // the taskbar and notifications know it as Axdio
 
-let win = null, mini = null, tray = null, quitting = false, updateReady = '', presence = null;
+let win = null, mini = null, tray = null, quitting = false, presence = null;
 const now = { playing: false, hasTrack: false, title: '', artist: '', album: '', art: '', pos: 0, dur: 0, liked: null };
 
 const origin = () => { try { return new URL(settings.server).origin; } catch (e) { return ''; } };
@@ -157,6 +160,7 @@ function keys(e, input, wc) {
   else if (ctrl && input.shift && k.toLowerCase() === 'i') { e.preventDefault(); wc.toggleDevTools(); }
   else if (ctrl && input.shift && k.toLowerCase() === 'm') { e.preventDefault(); toggleMini(); }
   else if (ctrl && input.shift && k.toLowerCase() === 's') { e.preventDefault(); openSwitcher(); }
+  else if (ctrl && input.shift && k.toLowerCase() === 'u') { e.preventDefault(); updates.open(); }
   else if (ctrl && (k === '=' || k === '+')) { e.preventDefault(); wc.setZoomLevel(Math.min(3, wc.getZoomLevel() + 0.5)); }
   else if (ctrl && k === '-') { e.preventDefault(); wc.setZoomLevel(Math.max(-3, wc.getZoomLevel() - 0.5)); }
   else if (ctrl && k === '0') { e.preventDefault(); wc.setZoomLevel(0); }
@@ -189,6 +193,9 @@ let captionBg = '#000000';
 function setCaption(color) {
   if (!win || win.isDestroyed() || !/^#[0-9a-f]{6}$/i.test(String(color)) || color === captionBg) return;
   captionBg = color;
+  captionPaint(color);
+}
+function captionPaint(color) {
   const n = parseInt(color.slice(1), 16), lum = (.299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255)) / 255;
   try { win.setTitleBarOverlay({ color, symbolColor: lum > .55 ? '#000000' : '#ffffff', height: TOP }); } catch (e) { /* not supported here */ }
 }
@@ -224,6 +231,7 @@ function runCommand(c) {
   else if (c === 'close-mini') closeMini();
   else if (c === 'expand') { closeMini(); showWindow(); }
   else if (c === 'switch-server') openSwitcher();
+  else if (c === 'update') updates.open();
   else if (c.startsWith('seek:')) control.seek(c.slice(5));
   else if (control[c]) control[c]();
 }
@@ -336,28 +344,33 @@ async function setDiscord(on) {
 ipcMain.handle('axdio:discord-get', () => discordState());
 ipcMain.handle('axdio:discord-set', (e, on) => setDiscord(!!on));
 
-// ---------- Updates ----------
-// Installed copies look for a new version (on GitHub, the "windows-latest" release) a little after starting and
-// every few hours, download it in the background, and install it when Axdio quits (or now, from the tray).
-let updater = null;
-function setupUpdates() {
-  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;      // the portable app is updated by hand
-  try { ({ autoUpdater: updater } = require('electron-updater')); } catch (e) { log('updater unavailable: ' + e.message); return; }
-  if (process.env.AXDIO_UPDATE_URL) updater.setFeedURL({ provider: 'generic', url: process.env.AXDIO_UPDATE_URL });
-  updater.autoDownload = true;
-  updater.disableWebInstaller = true;
-  updater.autoInstallOnAppQuit = true;
-  updater.logger = { info: m => log('update: ' + m), warn: m => log('update (warn): ' + m), error: m => log('update (error): ' + m), debug: () => {} };
-  updater.on('update-downloaded', info => {
-    updateReady = info.version;
-    refreshTray();
-    if (tray) tray.displayBalloon({ title: `Axdio ${info.version} is ready`, content: 'It installs when you quit Axdio. Or right-click the Axdio icon in the tray and choose Restart to update.', icon: asset('icon.png'), noSound: true });
-  });
-  updater.on('error', e => log('update error: ' + (e && e.message)));
-  const check = () => updater.checkForUpdates().catch(e => log('update check failed: ' + e.message));
-  setTimeout(check, +process.env.AXDIO_UPDATE_DELAY || 20000);
-  setInterval(check, 6 * 3600 * 1000);
-}
+// ---------- Updates (updates.js) ----------
+const updates = createUpdates({
+  log, settings, saveNow, showWindow: () => { closeMini(); showWindow(); },
+  window: () => win,
+  playing: () => now.playing && now.hasTrack,
+  quitting: on => { quitting = on; },
+  changed: info => { refreshTray(); if (win && !win.isDestroyed() && isServer(win.webContents.getURL())) win.webContents.send('axdio:update-info', info); },
+  // While the update screen is up, the Windows buttons float over its picture; then back on the player's colour.
+  covered: on => { if (win && !win.isDestroyed()) { if (on) { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#ffffff', height: TOP }); } catch (e) { /* not supported here */ } } else captionPaint(captionBg); } },
+  announce: v => {
+    if (!tray) return;
+    tray.displayBalloon({ title: `Axdio ${v} is here`, content: 'Click to see what\'s new and update. Or do nothing: it installs when you quit Axdio.', icon: asset('icon.png'), noSound: true });
+    onBalloon = () => updates.open();
+  },
+  // The music goes down with the light, then pauses (so the player remembers the place), and comes back up after.
+  fadeOut: ms => inPlayer(`const d = [...document.querySelectorAll('audio')], v = d.map(x => x.volume), t0 = performance.now();
+    const step = () => { const k = Math.min(1, (performance.now() - t0) / ${ms}); d.forEach((x, i) => { x.volume = v[i] * (1 - k) * (1 - k); });
+      if (k < 1) setTimeout(step, 40); else { if (d.some(x => !x.paused)) A.togglePlay(); setTimeout(() => d.forEach((x, i) => { x.volume = v[i]; }), 400); } }; step(); return 1;`),
+  resume: async () => {
+    for (let i = 0; i < 40; i++) {                    // the player may still be loading its library (and if another device plays by now, that one keeps the music)
+      const r = await inPlayer("if (A.Remote && A.Remote.on) return 1; if (!A.curTrack || !A.curTrack()) return null; if ([...document.querySelectorAll('audio')].some(x => !x.paused)) return 1; A.togglePlay(); return 1;");
+      if (r) return;
+      await new Promise(res => setTimeout(res, 500));
+    }
+  },
+});
+ipcMain.handle('axdio:update-info', () => updates.info());
 
 // ---------- Tray and jump list ----------
 function trayMenu() {
@@ -380,7 +393,8 @@ function trayMenu() {
       click: m => app.setLoginItemSettings({ openAtLogin: m.checked, args: ['--hidden'] }) },
     serverMenu(),
     { type: 'separator' },
-    ...(updateReady ? [{ label: `Restart to update to Axdio ${updateReady}`, click: () => { quitting = true; updater.quitAndInstall(true, true); } }] : []),
+    updates.ready() ? { label: `Update to Axdio ${updates.ready()}…`, accelerator: 'Ctrl+Shift+U', click: () => updates.open() }
+      : { label: 'Check for updates…', accelerator: 'Ctrl+Shift+U', click: () => updates.open() },
     { label: `Axdio for Windows ${app.getVersion()}`, enabled: false },
     { label: 'Quit Axdio', click: () => { quitting = true; app.quit(); } },
   ]);
@@ -406,7 +420,7 @@ async function switchTo(url) {
     openSwitcher();
   }
 }
-let trayTimer = 0;
+let trayTimer = 0, onBalloon = null;
 function refreshTray() {
   clearTimeout(trayTimer);
   trayTimer = setTimeout(() => {
@@ -422,6 +436,7 @@ function createTray() {
   tray = new Tray(img);
   tray.setToolTip('Axdio');
   tray.setContextMenu(trayMenu());
+  tray.on('balloon-click', () => { const f = onBalloon; onBalloon = null; if (f) f(); else showWindow(); });
   tray.on('click', () => { if (win && win.isVisible() && win.isFocused()) win.hide(); else showWindow(); });
 }
 
@@ -497,9 +512,10 @@ app.whenReady().then(() => {
   });
   createWindow();
   createTray();
+  updates.arrive({ hidden: process.argv.includes('--hidden') });
   setJumpList();
   startPresence();
-  setupUpdates();
+  updates.start();
   // Servers remembered before names were kept get theirs, quietly.
   settings.servers.filter(x => !x.name).slice(0, 3).forEach(x => serverName(x.url).then(name => nameServer(x.url, name)));
   log(`started ${app.getVersion()}`);

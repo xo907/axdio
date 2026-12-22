@@ -1,5 +1,15 @@
 # Changelog
 
+## Axdio for Windows 1.3.0
+
+- **Updating feels like coming home.** A full-screen, animated update screen: it starts under the northern lights and travels to a small house, whose lights come on as the download arrives. It tells what's new along the way, dawn breaks when the update is ready, and you step inside to install it. Your music keeps playing until then, and one click picks up the same song after the restart.
+- **Check for updates whenever you like.** Press Ctrl+Shift+U, or use Settings, your account menu or the tray. Updates still arrive by themselves and install when you quit, if you'd rather not think about them.
+- **It says when something goes wrong.** No connection, or an update that didn't finish, is explained with a way to try again. The portable app, which can't update itself, now tells you when there's a newer one.
+
+## 2.60.0
+
+- **Update from the player in the Windows app.** With Axdio for Windows 1.3 or newer, a version waiting to be installed shows as "Update" in the top bar. Settings → Connections and the account menu can look for one.
+
 ## Axdio for Windows 1.2.2
 
 - **A sharp logo.** The app, taskbar and tray icons are made from the new vector logo.

@@ -1,0 +1,3 @@
+- **Updates feel like coming home.** A new version now arrives as a small story over the player, from a night sky to a door with the light on. Your music keeps playing until the very last moment.
+- **Look for one whenever you like.** Press Ctrl+Shift+U, or find Check for updates in Settings, your account menu or the tray.
+- **It picks up where you left off.** When Axdio comes back, one click carries on with the song that was playing.

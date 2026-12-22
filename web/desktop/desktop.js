@@ -1145,7 +1145,9 @@ VIEWS.settings = el => {
   // Inside Axdio for Windows: which server it's connected to, and switching to another (also Ctrl+Shift+S and the
   // tray menu). Older apps don't have switching here.
   if (DESKTOP && DESKTOP.switchServer) {
-    conn += setGroup('Axdio for Windows', setRow({ title: 'Server', sub: `Connected to ${SITE.site_title && SITE.site_title.toLowerCase() !== location.host.toLowerCase() ? `${SITE.site_title} at ${location.host}` : location.host}. Also Ctrl+Shift+S, or the tray icon's menu.`,
+    conn += setGroup('Axdio for Windows', (DESKTOP.update ? setRow({ title: APP_UPDATE.phase === 'ready' ? `Axdio ${APP_UPDATE.version} is ready` : 'Updates',
+      sub: `You're on ${APP_UPDATE.current || 'the Windows app'}. ${APP_UPDATE.phase === 'ready' ? "See what's new and update now, or it installs when you quit." : 'New versions arrive by themselves. Also Ctrl+Shift+U.'}`,
+      ctl: `<button class="btn ${APP_UPDATE.phase === 'ready' ? 'primary' : 'ghost'} sm" data-act="app-update">${APP_UPDATE.phase === 'ready' ? 'Update' : 'Check for updates'}</button>` }) : '') + setRow({ title: 'Server', sub: `Connected to ${SITE.site_title && SITE.site_title.toLowerCase() !== location.host.toLowerCase() ? `${SITE.site_title} at ${location.host}` : location.host}. Also Ctrl+Shift+S, or the tray icon's menu.`,
       ctl: `<button class="btn ghost sm" data-act="switch-server">${ic('pc', 'sm')}Switch server</button>` }));
   }
   // The app, for people using the player in a browser.
@@ -2333,12 +2335,22 @@ function meMenu() {
       { label: 'Settings', icon: 'gear', act: () => go('settings') },
       { sep: true }, explore, listenOn];
 }
-const appServerMenu = () => DESKTOP && DESKTOP.switchServer ? [{ label: 'Switch server', icon: 'pc', act: () => DESKTOP.switchServer() }] : [];
+const appServerMenu = () => DESKTOP && DESKTOP.switchServer ? [{ label: 'Switch server', icon: 'pc', act: () => DESKTOP.switchServer() },
+  DESKTOP.update ? { label: APP_UPDATE.phase === 'ready' ? `Update to Axdio ${APP_UPDATE.version}` : 'Check for updates', icon: 'dl', act: () => DESKTOP.update.open() } : null].filter(Boolean) : [];
+// Axdio for Windows 1.3 and newer: a version waiting to be installed shows in the top bar; the app has the rest.
+let APP_UPDATE = { phase: '', version: '', current: '' };
+function appUpdate(i) {
+  const was = APP_UPDATE;
+  APP_UPDATE = i || APP_UPDATE;
+  byId('btn-app-update').hidden = APP_UPDATE.phase !== 'ready';
+  if (V.route && V.route.view === 'settings' && (was.phase === 'ready') !== (APP_UPDATE.phase === 'ready')) render(view.scrollTop);
+}
+if (DESKTOP && DESKTOP.update) { DESKTOP.update.on(appUpdate); DESKTOP.update.get().then(appUpdate).catch(() => {}); }
 function shortcutsDialog() {
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const rows = [['Play / pause', 'Space'], ['Next song', `${mod} →`], ['Previous song', `${mod} ←`], ['Volume up / down', `${mod} ↑ / ↓`], ['Search', `${mod} K  or  /`], ['Like the current song', 'Alt Shift B'],
     ['Shuffle', 'Alt S'], ['Repeat', 'Alt R'], ['Queue', 'Alt Q'], ['Lyrics', 'Alt L'], ['Full screen', 'Alt F'], ['Visuals in full screen', 'Alt V'], ['New playlist', 'Alt N'], ['Select all songs in a list', `${mod} A`], ['Remove selected from playlist', 'Delete'], ['Go back / forward', 'Alt ← / →'],
-    ...(DESKTOP && DESKTOP.switchServer ? [['Mini player', 'Ctrl Shift M'], ['Switch server', 'Ctrl Shift S']] : []), ['Show this list', '?']];
+    ...(DESKTOP && DESKTOP.switchServer ? [['Mini player', 'Ctrl Shift M'], ['Switch server', 'Ctrl Shift S']] : []), ...(DESKTOP && DESKTOP.update ? [['Check for updates', 'Ctrl Shift U']] : []), ['Show this list', '?']];
   modal({ title: 'Keyboard shortcuts', ok: 'Done', cancel: null, body: `<div class="kbd-grid">${rows.map(([a, b]) => `<span>${a}</span><span>${b.split('  or  ').map(k => k.split(' ').map(x => `<kbd>${esc(x)}</kbd>`).join('')).join(' or ')}</span>`).join('')}</div>` });
 }
 function editProfileDialog() {
@@ -3520,6 +3532,7 @@ const ACT = {
   'discord-link': () => discordLink(),
   'discord-unlink': async () => { if (await confirmDlg({ title: 'Disconnect Discord?', text: "You won't be able to sign in with Discord until you connect it again.", ok: 'Disconnect' })) { try { await discordUnlink(); toast('Discord disconnected'); render(view.scrollTop); } catch (e) { toast(e.message); } } },
   'presence-setup': () => presenceDialog(),
+  'app-update': () => { if (DESKTOP && DESKTOP.update) DESKTOP.update.open(); },
   'switch-server': () => { if (DESKTOP && DESKTOP.switchServer) DESKTOP.switchServer(); },
   'desktop-discord': async () => {
     const on = !(DSK_DISCORD && DSK_DISCORD.on);
