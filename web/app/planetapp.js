@@ -37,7 +37,16 @@ if (!window.AxNative) {
   /* ---- Private messages: their keys never leave the app ---- */
   AX.E2EE = { state: N.chatState() };
 
+  /* ---- The phone's own bars lie over the page: the app says how much of each edge they take (in CSS pixels) ---- */
+  const edges = (t, r, b, l) => [['t', t], ['r', r], ['b', b], ['l', l]].forEach(([k, v]) => document.documentElement.style.setProperty('--app-' + k, `${Math.max(0, +v || 0)}px`));
+  if (N.insets) edges(...String(N.insets()).split(','));
+  else {                                                 // Axdio for Android before 1.21 doesn't say: room for the usual bars
+    const guess = () => (innerWidth > innerHeight && innerHeight < 600 ? edges(28, 48, 24, 0) : edges(34, 0, 48, 0));
+    guess(); addEventListener('resize', guess);
+  }
+
   window.AxNative = {
+    insets: edges,
     state(playing, held) { now.playing = playing; now.held = held; const P = AX.Party; if (P && P.blocked !== held) { P.blocked = held; P.paint(); } },
     bins(b64) { const s = atob(b64); for (let i = 0; i < s.length; i++) bins[i] = s.charCodeAt(i); },
     chat(state) { AX.E2EE.state = state; this.keys(); },

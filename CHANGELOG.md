@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.64.0
+
+- **Listening parties keep going.** When the queue runs out, songs like the ones people picked last play on. They're songs everyone in the party has in their library, and External songs when those are allowed in parties. What people add plays first, and the host can turn it off with **Keep the music going**.
+- **Parties no longer pause themselves.** With your account open on two devices, both joined the party and kept pausing each other. On slow connections the player no longer stops again and again to catch up, and a song that couldn't be loaded is tried again.
+- **Playlists can't be overwritten by an old copy any more.** Only what you changed is sent, and the server adds it to what's there, so a device that was offline or out of date can't remove songs or playlists added elsewhere. Changes made offline are kept until they're saved.
+- The party planet's buttons keep clear of the phone's own bars in Axdio for Android.
+
 ## Axdio for Android 1.21.0
 
 - The party planet's buttons keep clear of the phone's status bar, navigation buttons and camera hole.

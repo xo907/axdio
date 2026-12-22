@@ -492,6 +492,65 @@ class TestLikedOrder(Base):
         save({k: v for k, v in likes.items() if k not in ("@s:in", "@s:5")})
         self.assertEqual(kept(), set(likes) - {"@s:in", "@s:5"})        # one unliked by a device that knew them all
 
+class TestPlaylistChanges(Base):
+    """A device that's behind never undoes what another one did to the playlists."""
+    def setUp(self):
+        super().setUp()
+        self.settings(registration="open", require_login=False, min_password_length=8, maintenance_mode=False)
+        if "plsync" not in server.users_data: self.register("plsync")
+        self.h, self.phone = ({"X-Auth-Token": self.token("plsync")} for _ in range(2))
+        with server.users_lock:
+            u = server.users_data["plsync"]; u["playlists"] = {"P": ["a", "b", "c"], "Q": ["x"]}; u["preferences"] = {}
+
+    def post(self, h, **body): return self.c.post("/api/user/sync", json=body, headers=h).get_json()
+    def change(self, *changes): return self.post(self.h, playlist_changes=list(changes))["playlists"]
+    def read(self, h): return self.c.get("/api/user/sync", headers=h).get_json()["playlists"]
+
+    def test_changes_are_merged(self):
+        P = lambda base, now, **k: {"name": "P", "base": base, "now": now, **k}
+        self.assertEqual(self.change(P(["a", "b"], ["a", "b", "n"])), {"P": ["a", "b", "c", "n"], "Q": ["x"]})   # behind: c stays
+        self.assertEqual(self.change(P(["a", "b"], ["a", "b", "n"]))["P"], ["a", "b", "c", "n"])                 # sent twice
+        self.assertEqual(self.change(P(["a", "b"], ["b"]))["P"], ["b", "c", "n"])
+        self.assertEqual(self.change(P(["b", "n"], ["n", "b"]))["P"], ["c", "n", "b"])                           # moved; c stays before n
+        self.assertEqual(self.change(P(["c", "n", "b"], ["c", "n"]))["P"], ["c", "n"])                           # up to date: exactly this
+        # A new playlist with a name that's there already: both devices' songs. One deleted elsewhere: back only with new songs.
+        self.assertEqual(self.change(P(None, ["z"]))["P"], ["c", "n", "z"])
+        gone = {"name": "G", "base": ["a", "b"], "now": ["a"]}
+        self.assertNotIn("G", self.change(gone))
+        self.assertEqual(self.change({**gone, "now": ["a", "b", "c"]})["G"], ["a", "b", "c"])
+        self.assertEqual(self.change({"name": "G", "base": ["a"], "now": None}, None, {"name": 5}, {"name": " ", "now": []}),
+                         {"P": ["c", "n", "z"], "Q": ["x"]})
+
+    def test_rename(self):
+        with server.users_lock:
+            server.users_data["plsync"]["preferences"] = {"pl_covers": {"playlist:P": "/api/playlist-cover/" + "a" * 20 + ".jpg"},
+                                                          "pl_folders": [{"id": "f", "name": "F", "items": ["playlist:P"]}]}
+        ren = {"name": "R", "from": "P", "base": ["a"], "now": ["a"]}
+        self.assertEqual(self.change(ren), {"R": ["a", "b", "c"], "Q": ["x"]})              # songs added elsewhere come along
+        self.assertEqual(self.change(ren, {"name": "P", "base": None, "now": ["new"]}), {"R": ["a", "b", "c"], "Q": ["x"], "P": ["new"]})
+        prefs = server.users_data["plsync"]["preferences"]
+        self.assertEqual(list(prefs["pl_covers"]), ["playlist:R"])
+        self.assertEqual(prefs["pl_folders"][0]["items"], ["playlist:R"])
+
+    def test_an_old_whole_set_never_loses_playlists(self):
+        """Older players and the Android app send all their playlists, which may be old ones."""
+        self.post(self.phone, playlists={"New": ["n"], "P": ["a", "z"]})                   # never read the account: only adds
+        self.assertEqual(self.read(self.h), {"P": ["a", "b", "c", "z"], "Q": ["x"], "New": ["n"]})
+        have = self.read(self.phone)
+        self.change({"name": "P", "base": have["P"], "now": have["P"] + ["other"]}, {"name": "Made", "base": None, "now": ["m"]})
+        # What it did itself counts; what the other device did meanwhile stays.
+        self.post(self.phone, playlists={"P": ["b", "a", "z", "mine"], "Renamed": ["n"]})
+        self.assertEqual(self.read(self.h), {"P": ["b", "a", "z", "mine", "other"], "Renamed": ["n"], "Made": ["m"]})
+
+    def test_an_old_whole_set_leaving_out_a_lot(self):
+        songs = [f"s{i}" for i in range(50)]
+        with server.users_lock: server.users_data["plsync"]["playlists"] = {n: songs for n in "ABCD"}
+        self.read(self.phone)
+        self.post(self.phone, playlists={})
+        self.read(self.phone)
+        self.post(self.phone, playlists={**{n: songs for n in "BCD"}, "A": songs[:3]})
+        self.assertEqual(self.read(self.h), {n: songs for n in "ABCD"})
+
 class TestLibraryAnswer(Base):
     """/api/library/cache, compressed as browsers ask for it."""
     def setUp(self):
@@ -2742,6 +2801,10 @@ class TestUpdates(Base):
 
 class TestParties(Social):
     """Listening parties: one clock, one queue, everyone in sync."""
+    def setUp(self):
+        super().setUp()
+        find = unittest.mock.patch.object(server, "_party_more"); find.start(); self.addCleanup(find.stop)       # TestPartyGoesOn
+
     def rels(self):
         return [self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")]
 
@@ -6045,12 +6108,149 @@ class TestSmartExternal(Social):
         self.assertEqual(call2("stream", id="ex-far-ft1")["error"]["code"], 50)
 
 
+class TestPartyGoesOn(Social):
+    """When a party's queue runs out, similar music plays on."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.user("goeson")
+        lib, arts = {}, {}
+        for artist, genre, n in (("Seed", "Rock", 6), ("Near", "Rock", 6), ("Kin", "Folk", 6), ("Far", "Jazz", 6)):
+            for i in range(n):
+                rel = f"{artist}/A/{i}.flac"
+                e = {"rel_path": rel, "title": f"{artist} {i}", "artist": artist, "display_artist": artist, "genre": genre, "duration": 100.0}
+                lib[rel] = e; arts.setdefault(artist, []).append(e)
+        idx = {"track": {r: {"t": e, "album": "", "artist": e["artist"].lower()} for r, e in lib.items()}}
+        for name, val in (("share_index", lambda: idx), ("library_entry", lib.get), ("visible_to", lambda r, u: r not in self.not_theirs.get(u, ())),
+                          ("similar_artist_names", lambda a: (["Kin"], "library")), ("usable_sources", lambda: [])):
+            m = unittest.mock.patch.object(server, name, val); m.start(); self.addCleanup(m.stop)
+        self.not_theirs = {}
+
+    def tearDown(self):
+        with server._party_cv:
+            for p in list(server._parties.values()): server._party_end(p)
+
+    def start(self, *rels):
+        self.pid = self.c.post("/api/party", json={"queue": list(rels)}, headers=self.h).get_json()["id"]
+        return self.view()
+
+    def view(self):
+        for _ in range(200):
+            if not server._parties[self.pid].get("finding"): break
+            time.sleep(0.02)
+        return self.c.get(f"/api/party/{self.pid}/wait?rev=-1", headers=self.h).get_json()
+
+    def op(self, **d):
+        r = self.c.post(f"/api/party/{self.pid}", json=d, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        return self.view()
+
+    def finish(self):
+        """The song plays to its end."""
+        with server._party_cv: server._parties[self.pid]["state"]["at"] -= 1000
+        self.view()                                                              # moves the party on, and may look for more
+        return self.view()
+
+    def test_similar_songs_wait_at_the_end_of_the_queue(self):
+        v = self.start("Seed/A/0.flac")
+        self.assertEqual(len(v["queue"]), server.PARTY_MORE)
+        self.assertTrue(all(q["auto"] and q["by"] == "" for q in v["queue"]))
+        who = [q["r"].split("/")[0] for q in v["queue"]]
+        self.assertNotIn("Far", who)                                            # another genre, and nobody says it's alike
+        self.assertTrue({"Near", "Kin"} <= set(who), who)
+        self.assertLessEqual(who.count("Seed"), 2)
+        self.assertTrue(all(a != b for a, b in zip(who, who[1:])), who)
+        # What people add plays first; what they move up or pick is theirs from then on.
+        v = self.op(op="add", rels=["Far/A/0.flac"])
+        self.assertEqual((v["queue"][0]["r"], v["queue"][0]["by"]), ("Far/A/0.flac", "goeson"))
+        moved = v["queue"][-1]
+        v = self.op(op="move", id=moved["id"], to=0)
+        self.assertEqual((v["queue"][0]["r"], v["queue"][0]["by"], v["queue"][0].get("auto")), (moved["r"], "goeson", None))
+
+    def test_the_party_never_ends(self):
+        self.start("Seed/A/0.flac")
+        heard = []
+        for _ in range(40):
+            v = self.finish()
+            self.assertTrue(v["state"]["playing"])
+            heard.append(v["state"]["rel"])
+        self.assertTrue(all(a != b for a, b in zip(heard, heard[1:])))
+        self.assertEqual(len(set(heard[:10])), 10)                               # nothing comes back soon
+        said = [f["text"] for f in server._parties[self.pid]["feed"] if f["kind"] == "system"]
+        self.assertEqual(said, ["The queue ran out, so similar music plays on."])
+
+    def test_skipping_past_the_end_waits_for_what_is_found(self):
+        with unittest.mock.patch.object(server, "_party_more"): self.start("Seed/A/0.flac")
+        v = self.op(op="next")
+        self.assertTrue(v["state"]["playing"]); self.assertTrue(v["state"]["auto"])
+
+    def test_only_what_everyone_has_and_nobody_hides(self):
+        self.not_theirs = {"goesguest": {f"Kin/A/{i}.flac" for i in range(6)}}
+        hg = self.user("goesguest")
+        with server.users_lock: server.users_data["goesguest"].setdefault("preferences", {})["hidden"] = ["Near/A/1.flac"]
+        with unittest.mock.patch.object(server, "_party_more"): v = self.start("Seed/A/0.flac")
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hg)
+        heard = {self.finish()["state"]["rel"] for _ in range(20)}
+        self.assertFalse([r for r in heard if r.startswith("Kin/") or r == "Near/A/1.flac"])
+
+    def test_the_host_can_turn_it_off(self):
+        self.start("Seed/A/0.flac")
+        v = self.op(op="settings", auto=False)
+        self.assertEqual((v["queue"], v["perm"]["auto"]), ([], False))
+        v = self.finish()
+        self.assertFalse(v["state"]["playing"])
+        self.assertEqual(v["feed"][-1]["text"], server.PARTY_LAST)
+        self.assertTrue(self.op(op="settings", auto=True)["queue"])
+
+    def test_nothing_to_find(self):
+        with unittest.mock.patch.object(server, "party_similar", return_value=[]) as find:
+            self.start("Seed/A/0.flac"); self.view(); self.view()
+            self.assertEqual(find.call_count, 1)                                 # not asked again and again
+            v = self.finish()
+            self.assertFalse(v["state"]["playing"]); self.assertEqual(v["feed"][-1]["text"], server.PARTY_LAST)
+
+    def test_songs_from_a_source(self):
+        song = lambda i: {"id": f"s{i}", "title": f"Tune {i}", "artists": ["Away"], "duration": 90}
+        api = server.PluginAPI("goplug", {"name": "Go Plugin"})
+        api.source("gosrc", "Go Away", search=lambda q: {"songs": [dict(song(0), title="Seed 0")]}, stream=lambda i: b"", radio=lambda i: {"songs": [song(k) for k in range(1, 9)]})
+        self.addCleanup(server._plugin_unregister, "goplug")
+        self.settings(library_source_gosrc=True, party_external=True)
+        with unittest.mock.patch.object(server, "usable_sources", lambda: [server.LIBRARY_SOURCES["gosrc"]]): v = self.start("Seed/A/0.flac")
+        ext = [q["r"] for q in v["queue"] if q["r"].startswith("@gosrc/")]
+        self.assertTrue(ext); self.assertLess(len(ext), len(v["queue"]))
+        self.assertEqual(v["items"][ext[0]]["artists"], ["Away"])
+        self.settings(party_external=False)
+        self.assertEqual(server.party_similar(["Seed/A/0.flac"], [], set(), ["goeson"], ["gosrc"])[0][1], None)
+
+
+class TestPartyOnTwoDevices(Social):
+    def beat(self, h, dev, rel, playing=True):
+        return self.c.post("/api/devices/heartbeat", json={"device_id": dev, "device_name": dev, "state": {"playing": playing, "rel_path": rel}}, headers=h).get_json()["commands"]
+
+    def test_devices_in_the_same_party_do_not_pause_each_other(self):
+        """An account plays on one device at a time, but not in its listening party: its devices kept pausing each other."""
+        h = self.user("twodev"); one, two, other = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        self.beat(h, "phone", other); self.beat(h, "pc", other)
+        self.assertEqual([c["why"] for c in self.beat(h, "phone", other, False)], ["elsewhere"])            # no party: as ever
+        with unittest.mock.patch.object(server, "_party_more"):
+            pid = self.c.post("/api/party", json={"queue": [one, two]}, headers=h).get_json()["id"]
+            self.addCleanup(lambda: self.c.post(f"/api/party/{pid}", json={"op": "end"}, headers=h))
+            for dev in ("phone", "pc"): self.beat(h, dev, "", False)
+            self.beat(h, "tablet", one); self.beat(h, "laptop", one)
+            self.assertEqual(self.beat(h, "tablet", one), [])
+            self.c.post(f"/api/party/{pid}", json={"op": "next"}, headers=h)
+            self.beat(h, "laptop", two, False); self.beat(h, "laptop", two)                                          # on the next song first
+            self.assertEqual(self.beat(h, "tablet", one), [])
+            self.beat(h, "laptop", "", False); self.beat(h, "laptop", other)                                          # something of its own
+            self.assertEqual([c["why"] for c in self.beat(h, "tablet", two)], ["elsewhere"])
+
+
 class TestPartyExternal(Social):
     """External songs (a library source's) in listening parties: whoever adds one must be allowed to use the source;
     then everyone in the party hears it and sees its artwork, also people the source doesn't play for otherwise.
     An admin switch turns it off."""
     def setUp(self):
         super().setUp()
+        find = unittest.mock.patch.object(server, "_party_more"); find.start(); self.addCleanup(find.stop)       # TestPartyGoesOn
         self.h, self.g, self.out = self.user("pxhost"), self.user("pxguest"), self.user("pxout")
         self.one = self.rel("Opening")
         self.public = None

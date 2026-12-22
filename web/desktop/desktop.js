@@ -2827,7 +2827,7 @@ document.addEventListener('drop', e => {
     }
     const rels = U.playlists[name] || [];
     U.playlists[name] = order.map(i => L.tracks[ctx.ids[i]].rel).concat(rels.filter(r => !L.byRel.has(r)));
-    window.AX.pushLibrary();
+    window.AX.pushLibrary(name);
     render(view.scrollTop);
   }
 });

@@ -1668,7 +1668,7 @@ const Profiles = {
   },
   async switchTo(pid) {
     const nextId = pid || '';
-    if (!U.token) saveLocalUser(); else { await Likes.flush(); U.fresh = false; }
+    if (!U.token) saveLocalUser(); else { await Promise.all([Likes.flush(), Pls.flush()]); U.fresh = false; }
     try { pause(); } catch (e) { /* ignore */ }
     this.activeId = nextId;
     LS.setRaw(K.activeProfile, nextId);
@@ -1677,7 +1677,7 @@ const Profiles = {
     Taste.clearCache();
     if (U.token) {
       LS.del(K.userCache);
-      await syncUser();
+      if (!await syncUser()) Pls.read({});             // never the other profile's playlists
     } else {
       loadLocalUser();
     }
@@ -1933,6 +1933,83 @@ const pushLikesNow = debounce(() => {
   cacheUser();
   Likes.flush().then(ok => { if (!ok) UI.toast("Couldn't sync your changes — will retry"); });
 }, 500);
+/* Playlist changes on their way to the account, the same way: each says how the playlist was before and how it is now
+   (or that it was renamed or deleted), and the server puts that change into the playlist as it is there. So a device
+   that's behind never undoes what another one changed. They go in the order they were made. */
+const Pls = {
+  KEY: 'axdio_playlists_unsent',
+  srv: {}, log: [], who: '', busy: null, flying: 0, sent: 0,   // srv: as the server has them; flying: how many of `log` are being sent
+  copy: pls => Object.fromEntries(Object.entries(pls && typeof pls === 'object' && !Array.isArray(pls) ? pls : {}).filter(x => Array.isArray(x[1])).map(([n, l]) => [n, l.slice()])),
+  same(a, b) { const k = Object.keys(a); return k.length === Object.keys(b).length && k.every(n => b[n] && b[n].length === a[n].length && a[n].every((r, i) => r === b[n][i])); },
+  _store(fn) {                                         // read again each time: other tabs keep theirs here too
+    const all = LS.get(this.KEY, {}) || {}, mine = fn(Array.isArray(all[this.who]) ? all[this.who] : []);
+    if (mine.length) all[this.who] = mine; else delete all[this.who];
+    if (Object.keys(all).length) LS.set(this.KEY, all); else LS.del(this.KEY);
+  },
+  // Whose playlists these are (see Likes.use).
+  use() {
+    const who = U.token ? Likes.me() : '';
+    if (who === this.who) return;
+    const early = this.who.startsWith('?|') && this.who.slice(1) === who.slice(who.lastIndexOf('|')) ? this.log : [];
+    if (early.length) this._store(() => []);
+    this.who = who; this.log = []; this.srv = {}; this.flying = 0;
+    if (!who) return;
+    this._store(x => (this.log = x.concat(early)));
+    if (this.log.length) { Live.mine = now(); pushLibraryNow(); }
+  },
+  // The server's playlists with what hasn't reached it yet.
+  view() {
+    let out = this.copy(this.srv);
+    this.log.forEach(c => {
+      if (!c.now) { delete out[c.name]; return; }
+      if (c.from && out[c.from] && !out[c.name]) out = Object.fromEntries(Object.entries(out).map(([n, l]) => [n === c.from ? c.name : n, l]));
+      out[c.name] = c.now.slice();
+    });
+    return out;
+  },
+  read(pls) { this.use(); this.srv = this.copy(pls); U.playlists = this.view(); },
+  // U.playlists[name] was changed, made or deleted, or renamed from `from`.
+  note(name, from) {
+    if (!U.token) return;
+    this.use();
+    const was = this.view(), base = was[from || name] || null, songs = U.playlists[name] ? U.playlists[name].slice() : null;
+    if (!from && JSON.stringify(base) === JSON.stringify(songs)) return;
+    let c = null;
+    if (songs && !from) for (let i = this.log.length - 1; i >= this.flying; i--) {     // more changes to one that's waiting
+      const x = this.log[i];
+      if (x.name === name && x.now) { c = x; break; }
+      if (x.from || !x.now) break;
+    }
+    if (c) c.now = songs;
+    else this.log.push(c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name, ...(from ? { from } : {}), base, now: songs });
+    this._store(x => (x.some(y => y.id === c.id) ? x.map(y => (y.id === c.id ? c : y)) : x.concat(c)));
+  },
+  forget(keep) { if (this.who && !keep) this._store(() => []); this.who = ''; this.log = []; this.srv = {}; this.flying = 0; },
+  // Sends them. True once there's nothing left to send.
+  async flush() {
+    while (this.busy) await this.busy;
+    if (!U.token) return true;
+    this.use();
+    if (!this.log.length) return true;
+    const who = this.who, going = this.log.slice();
+    this.flying = going.length; Live.sending++;
+    let d = null;
+    this.busy = api('/api/user/sync', { playlist_changes: going.map(({ id, ...c }) => c) }).then(x => { d = x; }, () => {});
+    await this.busy;
+    this.busy = null; Live.sending--;
+    if (who !== this.who) return true;                 // signed out or another profile meanwhile
+    this.flying = 0;
+    if (!d || !d.success) { Again.need('playlists'); return false; }
+    const ids = new Set(going.map(c => c.id));
+    this.sent++;
+    this.log = this.log.filter(c => !ids.has(c.id)); this._store(x => x.filter(c => !ids.has(c.id)));
+    this.srv = this.copy(d.playlists);
+    const next = this.view();                          // with what other devices changed meanwhile
+    if (!this.same(next, U.playlists)) { U.playlists = next; UI.dirty(['playlist', 'library', 'home', 'profile'], true); }
+    cacheUser();
+    return !this.log.length;
+  },
+};
 /* What couldn't be read or sent (no connection, the server restarting) is tried again until it works: after a few
    seconds, then up to a minute apart, and as soon as there's a connection or the player is back on screen. Without this a
    player that missed one answer while opening kept showing its old saved copy until something else changed. */
@@ -1948,6 +2025,7 @@ const Again = {
     const todo = [...this.want]; this.want.clear();
     try {
       if (todo.includes('likes')) await Likes.flush();
+      if (todo.includes('playlists')) await Pls.flush();
       if (todo.includes('user') && U.token && !await Live.account()) this.want.add('user');
       if (todo.includes('library')) await refreshLibrary().catch(() => this.want.add('library'));
     } finally { this.busy = false; }
@@ -2000,7 +2078,7 @@ function saveLocalUser() {
 }
 function cacheUser() {
   if (!U.token) return;
-  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, profile_color: U.profileColor, active_profile: Profiles.activeId, profiles: Profiles.list, prefs: U.prefs, liked: U.liked, liked_at: U.likedAt, playlists: U.playlists, history: U.history.slice(0, 400), skips: skipsObj(), follows: U.follows, saved: U.saved });
+  LS.set(K.userCache, { username: U.username, name: U.name, avatar: U.avatar, profile_color: U.profileColor, active_profile: Profiles.activeId, profiles: Profiles.list, prefs: U.prefs, liked: U.liked, liked_at: U.likedAt, playlists: Pls.srv, history: U.history.slice(0, 400), skips: skipsObj(), follows: U.follows, saved: U.saved });
 }
 function applyUser(d) {
   U.username = d.username || ''; U.name = d.display_name || d.name || U.username; U.avatar = d.avatar || '';
@@ -2015,7 +2093,7 @@ function applyUser(d) {
     else if (!at && U.likedSet.has(r)) { U.likedSet.delete(r); U.liked = U.liked.filter(x => x !== r); }
   });
   setHistory(d.history); setSkips(d.skips);
-  U.playlists = (d.playlists && typeof d.playlists === 'object' && !Array.isArray(d.playlists)) ? d.playlists : {};
+  Pls.read(d.playlists);
   U.follows = d.follows || U.prefs.followed_artists || [];
   U.saved = d.saved || U.prefs.saved_albums || [];
   if ('discord' in d) U.discord = d.discord || null;
@@ -2036,11 +2114,11 @@ async function api(path, body, method) {
   if (!res.ok) { const err = new Error((data && data.error) || `Request failed (${res.status})`); err.status = res.status; throw err; }
   return data || {};
 }
-// The account from the server. Read again when likes reached the server meanwhile: the answer may be from before them.
+// The account from the server. Read again when changes reached the server meanwhile: the answer may be from before them.
 async function readAccount() {
   for (;;) {
-    const n = Likes.sent, d = await api('/api/user/sync');
-    if (n === Likes.sent) return d;
+    const n = Likes.sent + Pls.sent, d = await api('/api/user/sync');
+    if (n === Likes.sent + Pls.sent) return d;
   }
 }
 async function syncUser() {
@@ -2055,13 +2133,16 @@ async function syncUser() {
     return true;
   } catch (e) { Again.need('user'); return false; }
 }
-// Playlists changed. (Likes go on their own: see Likes.)
-function pushLibrary() { Live.mine = now(); pushLibraryNow(); }
+// A playlist changed, was made or deleted, or was renamed from `from`. Without a name: any may have changed.
+function pushLibrary(name, from) {
+  Live.mine = now();
+  (name == null ? Object.keys(U.playlists) : [name]).forEach(n => Pls.note(n, from));
+  pushLibraryNow();
+}
 const pushLibraryNow = debounce(() => {
   if (!U.token) { saveLocalUser(); return; }
-  Live.sending++;
-  api('/api/user/sync', { playlists: U.playlists }).catch(() => UI.toast("Couldn't sync your changes — will retry")).finally(() => Live.sending--);
   cacheUser();
+  Pls.flush().then(ok => { if (!ok && Again.want.has('playlists')) UI.toast("Couldn't sync your changes — will retry"); });
 }, 500);
 function pushPrefs() { Live.mine = now(); pushPrefsNow(); }
 const pushPrefsNow = debounce(() => {
@@ -2258,7 +2339,7 @@ function signOut(silent) {
   // The server forgets this browser's session and token too, so nothing it sends afterwards is the account's.
   const bye = U.token ? api('/api/auth/logout', {}).catch(() => {}) : Promise.resolve();
   forgetCachedLibrary(was);
-  Likes.forget(silent); U.fresh = false;
+  Likes.forget(silent); Pls.forget(silent); U.fresh = false;
   U.token = ''; LS.del(K.token); LS.del(K.userCache);
   Profiles.activeId = ''; LS.setRaw(K.activeProfile, '');
   reloadProfileRecents();
@@ -2423,7 +2504,7 @@ function addToPlaylist(name, ids) {
   const list = U.playlists[name] || (U.playlists[name] = []);
   const rels = ids.map(id => L.tracks[id].rel).filter(r => !list.includes(r));
   list.push(...rels);
-  pushLibrary();
+  pushLibrary(name);
   UI.dirty(['playlist', 'library', 'home'], true);
   return rels.length;
 }
@@ -2445,12 +2526,12 @@ function removeFromPlaylist(name, rels) {
   const list = U.playlists[name]; if (!list) return () => {};
   const drop = new Set(rels), gone = list.filter(r => drop.has(r));
   U.playlists[name] = list.filter(r => !drop.has(r));
-  pushLibrary();
+  pushLibrary(name);
   UI.dirty(['playlist', 'library'], true);
   return () => {
     const cur = U.playlists[name]; if (!cur || !gone.length) return;
     U.playlists[name] = putBack(cur, list, gone);
-    pushLibrary();
+    pushLibrary(name);
     UI.dirty(['playlist', 'library', 'home'], true);
   };
 }
@@ -2459,7 +2540,7 @@ function reorderPlaylist(name, ids, from, to) {
   const list = ids.map(id => L.tracks[id].rel);
   const [m] = list.splice(from, 1); list.splice(to, 0, m);
   U.playlists[name] = list.concat(rels.filter(r => !L.byRel.has(r)));
-  pushLibrary();
+  pushLibrary(name);
 }
 // Returns an error message, or '' on success.
 function plCreate(name, ids = []) {
@@ -2467,7 +2548,7 @@ function plCreate(name, ids = []) {
   if (!name) return 'Give your playlist a name';
   if (U.playlists[name]) return 'A playlist with that name already exists';
   U.playlists[name] = [];
-  if (ids.length) addToPlaylist(name, ids); else pushLibrary();
+  if (ids.length) addToPlaylist(name, ids); else pushLibrary(name);
   UI.dirty(['library', 'home', 'profile'], true);
   return '';
 }
@@ -2483,7 +2564,7 @@ function plRename(name, nn) {
   PlFolders.rekey('playlist:' + name, 'playlist:' + nn);
   PlCovers.rekey('playlist:' + name, 'playlist:' + nn);
   const srt = PlSort.get(name); if (srt) { PlSort.set(name, ''); PlSort.set(nn, srt); }
-  pushLibrary();
+  pushLibrary(nn, name);
   UI.dirty(['playlist', 'library', 'home', 'profile'], true);
   return '';
 }
@@ -2492,7 +2573,7 @@ function plDelete(name) {
   PlFolders.forget('playlist:' + name);
   PlCovers.forget('playlist:' + name);
   PlSort.set(name, '');
-  pushLibrary();
+  pushLibrary(name);
   UI.dirty(['library', 'home', 'profile', 'playlist'], true);
 }
 /* Playlist covers: a picture the listener chose for one of their playlists or smart playlists, shown instead of the
@@ -5020,6 +5101,11 @@ D.els.forEach((el, i) => {
     document.body.classList.remove('buffering');
     const t = curTrack();
     if (t && t.radio) { Radio.lost(t, true); return; }
+    if (PartyHook.h) {                                    // the party goes on: try again, less and less often
+      if (++P.errors === 2) UI.toast(`Couldn't play ${t ? `"${t.title}"` : 'this song'} — trying again`);
+      setTimeout(() => next(true, true), Math.min(500 * 2 ** P.errors, 10000));
+      return;
+    }
     if (++P.errors >= 4) { UI.toast('Playback stopped — several songs failed to load'); return; }
     UI.toast(`Couldn't play ${t ? `"${t.title}"` : 'this song'} — skipping`);
     setTimeout(() => next(true, true), 900);

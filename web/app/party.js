@@ -220,12 +220,20 @@ const Party = {
     }, 1800);
   },
   listenAlong() { this.blocked = false; play(); this.follow(); this.paint(); },
+  jumps: { item: null, from: 0, until: 0, wait: 3000, lead: 0, landed: true },
   drift() {
     if (!this.active) return;
     const st = this.v.state, el = D.a;
     if (!st.playing || el.paused || P.pending || el.readyState < 3 || !isFinite(el.duration)) { if (el.playbackRate !== 1) el.playbackRate = 1; return; }
-    const d = el.currentTime - this.target();
-    if (Math.abs(d) > .45) { el.currentTime = clamp(this.target(), 0, el.duration - .2); el.playbackRate = 1; }
+    // On a slow connection a jump takes a while to load, and lands behind again: the next one aims that much further
+    // ahead, and waits longer, instead of the song stopping again and again. Somebody seeking counts at once.
+    const d = el.currentTime - this.target(), now = performance.now(), J = this.jumps, from = st.at - st.pos;
+    if (J.item !== st.item || Math.abs(J.from - from) > .3) Object.assign(J, { item: st.item, from, until: 0, wait: 3000, landed: true });
+    if (!J.landed) { J.landed = true; J.lead = clamp(J.lead - d, 0, 4); }
+    if (Math.abs(d) > .45 && now >= J.until) {
+      el.currentTime = clamp(this.target() + J.lead, 0, el.duration - .2); el.playbackRate = 1;
+      J.until = now + J.wait; J.wait = Math.min(J.wait * 2, 30000); J.landed = false;
+    }
     else if (Math.abs(d) > .025) el.playbackRate = clamp(1 - d * .6, .94, 1.06);
     else if (el.playbackRate !== 1) el.playbackRate = 1;
   },
@@ -347,7 +355,7 @@ const Party = {
       cls = ' pq';
       const now = t ? `<div class="pq-label">Now playing</div><div class="pq-row now">${rowCover(t)}<div class="flex1"><b>${esc(t.title)}</b><span>${esc(t.artist)}${st.by ? ` · picked by ${esc(who(st.by))}` : ''}</span></div>${st.playing ? `<span class="pq-eq">${AX.EQB || ''}</span>` : ''}</div>` : '';
       const rows = v.queue.map((q, i) => { const qt = trackOf(q.r); if (!qt) return ''; const mine = q.by === U.username;
-        return `<div class="pq-row">${rowCover(qt)}<div class="flex1"><b>${esc(qt.title)}</b><span>${esc(qt.artist)} · ${esc(who(q.by))}</span></div><div class="pq-act">`
+        return `<div class="pq-row">${rowCover(qt)}<div class="flex1"><b>${esc(qt.title)}</b><span>${esc(qt.artist)} · ${q.auto ? 'similar music' : esc(who(q.by))}</span></div><div class="pq-act">`
           + (v.can_control ? `<button data-pa="jump" data-id="${q.id}" title="Play now" aria-label="Play now">${ic('play', 'sm')}</button>${i ? `<button data-pa="up" data-id="${q.id}" data-i="${i}" title="Move up" aria-label="Move up">${ic('up', 'sm')}</button>` : ''}` : '')
           + (v.can_control || mine ? `<button data-pa="remove" data-id="${q.id}" title="Remove" aria-label="Remove">${ic('close', 'sm')}</button>` : '') + `</div></div>`; }).join('');
       body = now + `<div class="pq-label">Up next</div>` + (rows || `<p class="pq-empty">${v.can_add ? 'Nothing up next. Add songs with <b>Add to queue</b>, or tap any song to play it for everyone.' : 'The host picks the songs.'}</p>`);
@@ -390,6 +398,7 @@ const Party = {
       body = `<form class="ps-name" data-pf="rename"><input id="party-name" maxlength="60" value="${esc(v.name)}" aria-label="Party name"><button>Rename</button></form>`
         + tog('add', 'Guests add songs', 'Anyone can add to the queue', v.perm.add)
         + tog('control', 'Guests control playback', 'Anyone can pause, skip and seek', v.perm.control)
+        + tog('auto', 'Keep the music going', 'Similar songs play when the queue runs out', v.perm.auto !== false)
         + tog('visible', 'Visible to friends', 'Friends of people here can join', v.visible)
         + `<button class="pp-leave" data-pa="end">End the party for everyone</button>`;
     }
@@ -445,7 +454,7 @@ const Party = {
 const deny = () => { UI.toast('The host controls playback in this party'); return true; };
 const HOOK = {
   toggle() { const v = Party.v; if (!v) return false; if (Party.blocked || (v.state.playing && D.a.paused)) { Party.listenAlong(); return true; } if (!v.can_control) return deny(); Party.op(v.state.playing ? 'pause' : 'resume'); return true; },
-  next(auto) { const v = Party.v; if (!v) return; if (auto) return; if (!v.can_control) { deny(); return; } Party.op('next'); },
+  next(auto, failed) { const v = Party.v; if (!v) return; if (failed) { if (D.a.error || !D.a.readyState) { Party.item = null; Party.follow(); } return; } if (auto) return; if (!v.can_control) { deny(); return; } Party.op('next'); },
   prev() { const v = Party.v; if (!v) return; if (!v.can_control) { deny(); return; } Party.op('prev'); },
   seek(sec) { const v = Party.v; if (!v) return false; if (!v.can_control) return deny(); Party.op('seek', { pos: sec }); return true; },
   ended() {

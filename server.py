@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.63.1"
+AXDIO_VERSION = "2.64.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -2126,7 +2126,8 @@ def api_library_warm():
 # devices changes or a command for this one arrives. The others show the device that's playing as their own player and
 # control it (POST /api/devices/command): play, pause, skip, seek, volume, or play something else there. An account
 # plays on one device at a time: when one starts, the one that was playing pauses, the way Spotify Connect does.
-# Signed out, the devices on one network are one "account" (connect_owner), but those don't pause each other.
+# Signed out, the devices on one network are one "account" (connect_owner), but those don't pause each other. Nor do an
+# account's devices that are in its listening party together: there they're meant to play the same song.
 DEVICE_ALIVE = 15          # seconds a device stays listed after it was last heard from (and while it waits)
 DEVICE_COMMANDS = ("play", "pause", "toggle", "next", "prev", "seek", "volume", "mute", "shuffle", "repeat", "play_rels", "transfer_playback")
 _dev_cv = threading.Condition(device_registry_lock)
@@ -2217,9 +2218,11 @@ def _dev_started(owner, did, now):
     """This device just started playing: it's the one that plays now, and (for an account) the one before it pauses."""
     _dev_active[owner] = did
     if owner.startswith("guest@"): return
-    for oid, o in (active_devices.get(owner) or {}).items():
+    devs = active_devices.get(owner) or {}
+    here = (devs.get(did) or {}).get("state") or {}
+    for oid, o in devs.items():
         st = o.get("state") or {}
-        if oid != did and st.get("playing") and not st.get("remote"):
+        if oid != did and st.get("playing") and not st.get("remote") and not party_plays(owner, here, st):
             st.update(currentTime=_dev_pos(st, now), playing=False, at=now)
             o["held"] = now
             _dev_queue(owner, oid, {"type": "pause", "from": did, "why": "elsewhere", "at": now})
@@ -2465,7 +2468,7 @@ def set_liked(u, rels, times=None):
 # another device's likes. What such a list leaves out is only unliked when that device has seen the like (it read the
 # account after it, or sent it itself), and never many at once.
 LIKES_DROP_MAX = 5
-_likes_seen = collections.OrderedDict()      # (device's token, profile) -> {"at": when it last read the account, "sent": songs}
+_likes_seen = collections.OrderedDict()      # (device's token, profile) -> {"at": when it last read the account, "sent": songs, "playlists": as it last read or sent them}
 
 def _likes_device(pid):
     key = (token_hash(request.headers.get("X-Auth-Token") or f"{session.get('user')}:{change_device()}"), pid)
@@ -2508,6 +2511,68 @@ def external_likes_changed(bucket, change):
     for p, item in (change.get("add") if isinstance(change.get("add"), dict) else {}).items():
         if isinstance(item, dict): likes[p] = item
     prefs["external_likes"] = likes
+
+# Playlists the same way. Players send what they changed ("playlist_changes": [{"name", "from" (its old name, when
+# renamed), "base": its songs before (null: a new playlist), "now": its songs after (null: deleted)}], oldest first) and
+# it's merged into the playlist as it is now, so a device that's behind never undoes another's changes. Older players (and
+# the Android app) send all their playlists instead: those are compared with what that device last read or sent, and only
+# the difference counts. From a device that hasn't read the account, or that leaves out a lot at once, they only add.
+PLAYLISTS_DROP_MAX = 2       # playlists; songs: LIKES_DROP_MAX
+
+def _songs(v): return [r for r in v if isinstance(r, str)] if isinstance(v, list) else None
+
+def _pl_merge(cur, base, now):
+    """A playlist's songs (`cur`) with the change a device made to it (`base` -> `now`)."""
+    if cur == base: return list(now)
+    in_base, in_now, in_cur = set(base), set(now), set(cur)
+    if [r for r in base if r in in_now] == [r for r in now if r in in_base]:
+        out = [r for r in cur if r in in_now or r not in in_base]         # its removals, and then its new songs
+        order, new = now, in_now - in_base - in_cur
+    else:                                                                 # it moved songs: its order, with others' changes
+        out = [r for r in now if r in in_cur or r not in in_base]
+        order, new = cur, in_cur - in_base - in_now
+    have, before, nxt = set(out), {}, None                                # each goes before the song that follows it
+    for r in reversed(order):
+        if r in new: before.setdefault(nxt, []).append(r); new.discard(r)
+        elif r in have: nxt = r
+    res = []
+    for r in out: res += reversed(before.pop(r, [])); res.append(r)
+    return res + list(reversed(before.get(None, [])))
+
+def playlists_changed(bucket, changes):
+    """Apply a player's changes to a user's playlists. Call with users_lock held."""
+    for c in changes:
+        if not isinstance(c, dict) or not isinstance(c.get("name"), str) or not c["name"].strip(): continue
+        name, old, base, now = c["name"], c.get("from"), _songs(c.get("base")), _songs(c.get("now"))
+        before = bucket["playlists"] if isinstance(bucket.get("playlists"), dict) else {}
+        pls = dict(before)
+        renamed = isinstance(old, str) and old in pls and name not in pls
+        if now is None: pls.pop(name, None)
+        else:
+            cur = _songs(pls.get(old if renamed else name))
+            if cur is None and base is not None and not set(now) - set(base): continue      # deleted elsewhere, nothing new in it
+            songs = list(now) if cur is None else _pl_merge(cur, base or [], now)
+            if renamed: pls = {(name if n == old else n): v for n, v in pls.items()}
+            pls[name] = songs
+        bucket["playlists"] = pls
+        follow_pl_renames(bucket, before, pls, renamed=(old, name) if renamed else None)
+
+def playlists_from_list(bucket, sent, seen):
+    """Apply all of a player's playlists, as an older one sends them. Call with users_lock held."""
+    if not isinstance(sent, dict): return
+    sent = {n: songs for n, v in sent.items() if (songs := _songs(v)) is not None}
+    known = seen.get("playlists") or {}
+    dropped = sum(len(set(known[n]) - set(sent[n])) for n in known if n in sent)
+    if dropped > LIKES_DROP_MAX or sum(n not in sent for n in known) > PLAYLISTS_DROP_MAX: known = {}
+    gone, added = [n for n in known if n not in sent], [n for n in sent if n not in known]
+    changes = []
+    if len(gone) == 1 and len(added) == 1 and known[gone[0]] == sent[added[0]]:
+        changes.append({"name": added[0], "from": gone[0], "base": known[gone[0]], "now": sent[added[0]]})
+        gone, added = [], []
+    changes += [{"name": n, "base": known[n], "now": None} for n in gone]
+    changes += [{"name": n, "base": known.get(n), "now": v} for n, v in sent.items() if n in added or (n in known and known[n] != v)]
+    playlists_changed(bucket, changes)
+    seen["playlists"] = sent
 
 # Additional listening profiles (sub-profiles under one account so multiple people on the same device
 # get completely separate likes, playlists, play history, skips, and music taste).
@@ -2723,17 +2788,19 @@ def user_sync_data():
         bucket, pid = _profile_bucket(u)
         if request.method == "POST":
             data = request.json or {}
-            old_pls = bucket.get("playlists")
-            for k in ["playlists", "offline_tracks"]:
-                if k in data: bucket[k] = data[k]
-            if "playlists" in data: follow_pl_renames(bucket, old_pls, bucket["playlists"])
+            if "offline_tracks" in data: bucket["offline_tracks"] = data["offline_tracks"]
+            merged = isinstance(data.get("playlist_changes"), list)
+            if merged: playlists_changed(bucket, data["playlist_changes"])
+            elif "playlists" in data: playlists_from_list(bucket, data["playlists"], _likes_device(pid))
             if isinstance(data.get("likes"), dict): likes_changed(bucket, data["likes"])
             elif "liked_songs" in data: set_liked(bucket, likes_from_list(bucket, data["liked_songs"], _likes_device(pid)), data.get("liked_at"))
             if isinstance(data.get("external_likes"), dict): external_likes_changed(bucket, data["external_likes"])
             save_users(username)
             _claim_kept(username, data)
-            return jsonify({"success": True, "active_profile": pid})
-        _likes_device(pid)["at"] = time.time()
+            return jsonify({"success": True, "active_profile": pid, **({"playlists": bucket.get("playlists") or {}} if merged else {})})
+        seen = _likes_device(pid)
+        seen["at"] = time.time()
+        seen["playlists"] = {n: list(v) for n, v in (bucket.get("playlists") or {}).items() if isinstance(v, list)}
         prefs = bucket.get("preferences") if isinstance(bucket.get("preferences"), dict) else {}
         return jsonify({
             "authenticated": True, "username": username,
@@ -2759,6 +2826,8 @@ def _claim_kept(username, data):
     if isinstance(data.get("likes"), dict): rels += list(data["likes"].get("add") or {})
     for pl in (data.get("playlists") or {}).values() if isinstance(data.get("playlists"), dict) else ():
         if isinstance(pl, list): rels += [r for r in pl if isinstance(r, str)]
+    for c in data["playlist_changes"] if isinstance(data.get("playlist_changes"), list) else ():
+        if isinstance(c, dict): rels += _songs(c.get("now")) or []
     claim_for(username, rels, "kept")
 
 def _kept_rels(rec):
@@ -17534,6 +17603,15 @@ def _party_src_public(src):
     return bool(r if isinstance(r, bool) else (r and r[0]))
 
 
+def party_plays(u, *states):
+    """Whether these devices of an account (what each says it plays) are all playing along with its listening party. They
+    change songs a moment apart, so the songs just before and after count too. Takes no lock: Connect holds its own."""
+    p = _parties.get(_party_of.get(u) or "")
+    if not p: return False
+    near = {p["state"]["rel"]} | {x["r"] for x in p["played"][-3:] + p["queue"][:3]}
+    return all(st.get("rel_path") in near for st in states)
+
+
 def _party_code():
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"            # no 0/O, 1/I
     while True:
@@ -17569,9 +17647,13 @@ def _party_event(p, kind, user=None, **kw):
 def _party_start(p, item):
     """Play a queue item now (from its start)."""
     st = p["state"]
-    if st["rel"]: p["played"].append({"id": st["item"], "r": st["rel"], "by": st.get("by")})
+    auto = bool(item.get("auto"))
+    if st["rel"]: p["played"].append({"id": st["item"], "r": st["rel"], "by": st.get("by"), "auto": st.get("auto", False)})
     del p["played"][:-50]
-    p["state"] = {"rel": item["r"], "item": item["id"], "by": item.get("by"), "playing": True, "pos": 0.0, "at": time.time(), "dur": _party_dur(item["r"], p)}
+    if auto and not st.get("auto"): _party_event(p, "system", text="The queue ran out, so similar music plays on.")
+    if not auto: p["picks"] = (p.get("picks", []) + [item["r"]])[-5:]
+    p["dry"] = False
+    p["state"] = {"rel": item["r"], "item": item["id"], "by": item.get("by"), "auto": auto, "playing": True, "pos": 0.0, "at": time.time(), "dur": _party_dur(item["r"], p)}
 
 
 def _party_next(p, auto=False):
@@ -17580,7 +17662,142 @@ def _party_next(p, auto=False):
     else:
         st = p["state"]
         st.update(pos=_party_pos(p), at=time.time(), playing=False)
-        if auto: _party_event(p, "system", text="That was the last song in the queue. Add more to keep the party going.")
+        p["dry"] = p["perm"].get("auto", True)              # similar music plays as soon as some is found (_party_more)
+        if auto and not p["dry"]: _party_event(p, "system", text=PARTY_LAST)
+
+
+# Similar music: with less than PARTY_LOW songs left, a few like the ones people picked last join the end of the queue,
+# so a party goes on by itself (the host can turn that off). What people add plays before them. They come from the
+# library, only songs everyone here has in theirs, and from the sources (External songs) somebody here may use.
+PARTY_LOW, PARTY_MORE = 2, 5
+PARTY_LAST = "That was the last song in the queue. Add more to keep the party going."
+
+def _party_more(p):
+    """Look for similar music when the queue runs low. In a thread of its own: asking who's similar can take seconds."""
+    if p["ended"] or p.get("finding") or not p["perm"].get("auto", True) or len(p["queue"]) >= PARTY_LOW or not p["state"]["rel"]: return
+    if p.get("none_for") == p["state"]["item"] and not p.get("dry"): return             # there was nothing: again at the next song
+    p["finding"] = True
+    if party_ext_on():
+        try: p["srcs"] = p.get("srcs", set()) | {x["id"] for x in usable_sources() if x.get("radio")}
+        except Exception: pass
+    threading.Thread(target=_party_find, args=(p,), daemon=True, name="party-more").start()
+
+
+def _party_find(p):
+    with _party_cv:
+        seeds = [r for r in dict.fromkeys(reversed(p.get("picks", [])))][:3] or [p["state"]["rel"]]
+        past = [x["r"] for x in p["played"]] + [p["state"]["rel"]]
+        args = (seeds, past, {q["r"] for q in p["queue"]}, list(p["members"]), sorted(p.get("srcs", ())), {r: dict(p["items"][r]) for r in seeds if r in p.get("items", {})})
+    try: found = party_similar(*args)
+    except Exception:
+        logging.exception("Couldn't find similar music for a party")
+        found = []
+    with _party_cv:
+        p["finding"] = False
+        if p["ended"] or not p["perm"].get("auto", True): return
+        have = {q["r"] for q in p["queue"]} | {p["state"]["rel"]}
+        found = [(r, it) for r, it in found if r not in have]
+        for r, it in found:
+            if it: p.setdefault("items", {})[r] = it
+            p["queue"].append({"id": uuid.uuid4().hex[:8], "r": r, "by": "", "auto": True})
+        if not found:
+            p["none_for"] = p["state"]["item"]
+            if p.get("dry"): _party_event(p, "system", text=PARTY_LAST)
+        if p.get("dry"):
+            p["dry"] = False
+            if p["queue"]: _party_next(p)
+        _party_changed(p)
+
+
+def _like_song(rel, item=None):
+    """What finding similar music goes by: (title, artist, {genres}, year), of a library song or a source's."""
+    if item: return str(item.get("title") or ""), str((item.get("artists") or [""])[0]), set(), 0
+    e = library_entry(rel) or {}
+    return str(e.get("title") or ""), str(e.get("display_artist") or e.get("artist") or e.get("album_artist") or ""), {_smart_words(x) for x in _ss_genres(e)}, _ss_year(e) or 0
+
+
+def party_similar(seeds, past, queued, members, srcs=(), items=None, n=PARTY_MORE):
+    """Up to `n` songs like `seeds` for a party: [(path, a source's song or None)]. `past`: what it played, oldest
+    first. With few songs like them, ones played a while ago come back, and then anything everyone has."""
+    items = items or {}
+    recs = [users_data.get(u) or {} for u in members]
+    hidden = {r for rec in recs for r in ((rec.get("preferences") or {}).get("hidden") or []) if isinstance(r, str)}
+    pool = [x for x in list(share_index()["track"].values()) if x["t"]["rel_path"] not in hidden and x["t"]["rel_path"] not in queued
+            and not x["t"].get("book") and all(visible_to(x["t"]["rel_path"], u) for u in members)]
+    ranked, words = [], {}
+    for seed in seeds:
+        _, artist, genres, year = _like_song(seed, items.get(seed))
+        names = similar_artist_names(artist)[0] if artist else []
+        rank = {}
+        for i, name in enumerate(names): rank.setdefault(_smart_words(name), 0.95 - 0.45 * i / len(names))
+        own, scored = _smart_words(artist), []
+        for x in pool:
+            t = x["t"]; k = x["artist"]
+            if k not in words: words[k] = _smart_words(k)
+            a = 1 if words[k] == own else rank.get(words[k], 0)
+            theirs = {_smart_words(g) for g in _ss_genres(t)} if genres else ()
+            like = len(genres & theirs) / len(genres) if theirs else 0
+            if not a and like < 0.5: continue
+            y = _ss_year(t) or 0
+            near = 0.1 if year and y and abs(year - y) <= 5 else 0
+            scored.append((a + 0.6 * like + near + random.random() * 0.25, t["rel_path"], k))
+        ranked.append([(r, k) for _, r, k in sorted(scored, reverse=True)])
+    out, per, last = [], Counter(), None
+    def take(rows, avoid, most):
+        nonlocal last
+        for _ in range(2):                                   # the same artist twice in a row only when there's no other
+            for r, k in rows:
+                if r in avoid or any(r == o for o, _ in out) or per[k] >= most or (k == last and _ == 0): continue
+                out.append((r, None)); per[k] += 1; last = k
+                return True
+        return False
+    def fill(lists, avoid, most):
+        going = True
+        while going and len(out) < n:
+            going = False
+            for rows in lists:
+                if len(out) < n and take(rows, avoid, most): going = True
+    fill(ranked, set(past), 2)
+    ext = _party_similar_ext(seeds, items, srcs, set(past) | queued | {r for r, _ in out}, n) if srcs else []
+    if ext:                                                  # one of the source's after every two of the library's
+        mixed, mine = [], list(out)
+        while len(mixed) < n and (mine or ext):
+            mixed += mine[:2]; del mine[:2]
+            if ext: mixed.append((ext[0]["path"], ext.pop(0)))
+        out = mixed[:n]
+    for back in (20, 6, 1):
+        if out: break
+        fill(ranked, set(past[-back:]), n)
+    if not out:
+        random.shuffle(pool)
+        fill([[(x["t"]["rel_path"], x["artist"]) for x in pool]], set(past[-6:]), 2)
+        if not out: fill([[(x["t"]["rel_path"], x["artist"]) for x in pool]], set(past[-1:]), n)
+    return out
+
+
+def _party_similar_ext(seeds, items, srcs, avoid, n):
+    """Songs like `seeds` from the sources' own radios, as the sources' songs, without ones the library has."""
+    out = []
+    for sid in srcs:
+        src = LIBRARY_SOURCES.get(sid)
+        if not src or not src.get("radio") or not party_ext_on() or not cfg().get(source_setting(sid)) or not _party_src_public(src): continue
+        for seed in seeds:
+            if len(out) >= n: return out
+            its, iid = source_of(seed)
+            if not its or its["id"] != sid:                  # another's, or the library's: this source's copy of it first
+                title, artist, _, _ = _like_song(seed, items.get(seed))
+                if not title: continue
+                d, _ = _source_call(src, src["search"], f"{title} {artist}".strip(), ttl=3600)
+                hit = next((x for x in _source_list(src, "song", d.get("songs") if isinstance(d, dict) else None, 20) if _smart_words(x["title"]) == _smart_words(title)), None)
+                if not hit: continue
+                iid = hit["id"]
+            d, _ = _source_call(src, src["radio"], iid, ttl=3600)
+            got = 0
+            for x in _source_list(src, "song", d.get("songs") if isinstance(d, dict) else d, 50):
+                if got >= 2 or len(out) >= n: break
+                if x["path"] == seed or x["path"] in avoid or not x["title"] or _source_item_rels(x): continue
+                avoid.add(x["path"]); out.append(x); got += 1
+    return out
 
 
 def _party_tick(p):
@@ -17715,7 +17932,7 @@ def party_home():
             name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:60] or f"{_party_name(u)}'s party"
             pid = "pty_" + secrets.token_urlsafe(9)
             p = {"id": pid, "code": _party_code(), "name": name, "host": u, "created": time.time(), "members": {}, "rev": 0, "keyv": 0, "wraps": {},
-                 "perm": {"add": True, "control": False}, "visible": True, "queue": [], "played": [], "items": {},
+                 "perm": {"add": True, "control": False, "auto": True}, "visible": True, "queue": [], "played": [], "items": {},
                  "feed": collections.deque(maxlen=80), "ended": False,
                  "state": {"rel": None, "item": None, "by": None, "playing": False, "pos": 0.0, "at": time.time(), "dur": 0.0}}
             _parties[pid] = p
@@ -17729,6 +17946,7 @@ def party_home():
                 if d.get("pos"): p["state"]["pos"] = max(0.0, float(d["pos"]))
             activity("party", f"Started a listening party ({name})", u)
             events_add(u, "party_host", pid)
+            _party_more(p)
             return jsonify(party_view(p, u))
         mine = _parties.get(_party_of.get(u) or "")
         live = [{"id": p["id"], "code": p["code"], "name": p["name"], "host": user_card(p["host"]), "members": len(p["members"]),
@@ -17771,6 +17989,7 @@ def party_wait(pid):
             _party_tick(p)
         if p["ended"] or u not in p["members"]:
             return jsonify({"error": "The party has ended.", "gone": True}), 410
+        _party_more(p)
         return jsonify(party_view(p, u))
 
 
@@ -17816,12 +18035,14 @@ def party_op(pid):
             if _party_pos(p) > 3 or not p["played"]: st.update(pos=0.0, at=time.time())
             else:
                 back = p["played"].pop()
-                if st["rel"]: p["queue"].insert(0, {"id": st["item"], "r": st["rel"], "by": st.get("by")})
-                st.update(rel=back["r"], item=back["id"], by=back.get("by"), pos=0.0, at=time.time(), playing=True, dur=_party_dur(back["r"], p))
+                if st["rel"]: p["queue"].insert(0, {"id": st["item"], "r": st["rel"], "by": st.get("by"), **({"auto": True} if st.get("auto") else {})})
+                p["dry"] = False
+                st.update(rel=back["r"], item=back["id"], by=back.get("by"), auto=back.get("auto", False), pos=0.0, at=time.time(), playing=True, dur=_party_dur(back["r"], p))
         elif op == "jump":
             i = next((i for i, it in enumerate(p["queue"]) if it["id"] == d.get("id")), None)
             if i is None: return jsonify({"error": "That song isn't in the queue any more."}), 404
             item = p["queue"].pop(i)
+            if item.pop("auto", None): item["by"] = u            # picked now
             _party_start(p, item)
         elif op == "add":
             rels, why = _party_rels(d.get("rels") or [], p, d.get("items"))
@@ -17829,7 +18050,9 @@ def party_op(pid):
             if len(p["queue"]) + len(rels) > 1000: return jsonify({"error": "The queue is full."}), 400
             items = [{"id": uuid.uuid4().hex[:8], "r": r, "by": u} for r in rels]
             if d.get("next"): p["queue"][0:0] = items
-            else: p["queue"].extend(items)
+            else:                                                # before the similar music that waits for the queue to end
+                i = next((i for i, it in enumerate(p["queue"]) if it.get("auto")), len(p["queue"]))
+                p["queue"][i:i] = items
             _party_event(p, "add", u, rel=rels[0], count=len(rels))
             if not st["rel"] or (not st["playing"] and st["dur"] and _party_pos(p) >= st["dur"] - 0.5): _party_next(p)
         elif op == "remove":
@@ -17841,6 +18064,7 @@ def party_op(pid):
             i = next((i for i, it in enumerate(p["queue"]) if it["id"] == d.get("id")), None)
             if i is None: return jsonify({"error": "That song isn't in the queue any more."}), 404
             item = p["queue"].pop(i)
+            if item.pop("auto", None): item["by"] = u
             p["queue"].insert(max(0, min(int(d.get("to") or 0), len(p["queue"]))), item)
         elif op == "react":
             emoji = str(d.get("emoji") or "")
@@ -17871,8 +18095,9 @@ def party_op(pid):
             else:
                 return jsonify({"error": "The party's key just changed.", "stale": True}), 409
         elif op == "settings":
-            for k in ("add", "control"):
+            for k in ("add", "control", "auto"):
                 if k in d: p["perm"][k] = bool(d[k])
+            if not p["perm"]["auto"]: p["queue"], p["dry"] = [it for it in p["queue"] if not it.get("auto")], False
             if "visible" in d: p["visible"] = bool(d["visible"])
             if d.get("name"): p["name"] = re.sub(r"\s+", " ", str(d["name"])).strip()[:60] or p["name"]
         elif op == "kick":
@@ -17903,6 +18128,7 @@ def party_op(pid):
         elif op not in ("pause", "resume", "seek"):
             return jsonify({"error": "Unknown party action."}), 400
         if p.get("items"): _party_tidy(p)
+        _party_more(p)
         _party_changed(p)
         return jsonify(party_view(p, u))
 
