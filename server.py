@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.59.2"
+AXDIO_VERSION = "2.59.3"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -524,8 +524,9 @@ def scan_library():
     new_rels, changed_rels = [], []
     reread = not REREAD_MARK.exists()
     top = str(music_dir); top_sep = os.path.join(top, "")
+    unread = []                       # folders that couldn't be read (a network share that hiccuped, say)
     try:
-        for root, dirs, files in os.walk(music_dir):
+        for root, dirs, files in os.walk(music_dir, onerror=lambda ex: unread.append(os.path.relpath(ex.filename or top, top))):
             dirs[:] = [d for d in dirs if not d.startswith((".", "@"))]
             for name in files:
                 if name.startswith(".") or os.path.splitext(name)[1].lower() not in AUDIO_TYPES: continue
@@ -545,6 +546,8 @@ def scan_library():
                 else: added += 1; new_rels.append(rel)
         with library_cache_lock:
             gone = [r for r in library_cache_data if r not in current]
+            # Songs of a folder that couldn't be read aren't gone: they stay until it can be looked into again.
+            if unread: gone = [r for r in gone if not any(d == "." or r.startswith(d + os.sep) for d in unread)]
             # A remote mount that drops out looks like an empty folder; don't wipe the library for it.
             if len(gone) > 50 and len(gone) > 0.5 * len(library_cache_data):
                 SCAN["error"] = f"Skipped removing {len(gone)} songs: most of the library vanished at once (is the music folder mounted?)"
@@ -554,6 +557,7 @@ def scan_library():
             save_and_rebuild_cache()
             if new_rels: _claim_new_from_wants([(r, library_cache_data.get(r)) for r in new_rels])
             plugin_emit("library", added=new_rels, updated=changed_rels, removed=list(gone))
+        if unread: print(f"[WARN] Scan: {len(unread)} folder(s) couldn't be read, their songs are kept: {', '.join(unread[:3])}")
         if reread: REREAD_MARK.touch()
         SCAN.update(files=len(current), added=added, updated=updated, removed=len(gone))
     except Exception as ex:
@@ -724,6 +728,7 @@ def custom_pwa_icon():
 @app.route("/api/library/version")
 def api_library_version():
     user = get_current_user()
+    claim_kept(user)
     if owners_on():
         _, count, version = _scoped_library(user)
         return jsonify({"version": version, "count": count, "viewer": user or ""})
@@ -958,10 +963,12 @@ def _library_tree_json():
 @app.route("/api/library/cache")
 def api_library_cache():
     user = get_current_user()
+    claim_kept(user)                  # what they like is in it from the start (players read it before their likes)
     if owners_on(): tree, count, version = _scoped_library(user)
     else:
         with library_cache_lock:
             tree, count, version = _library_tree_json(), cached_prebuilt_count, library_version
+    g.library_sent = (user or "", tree, version)            # for the compressed copy (_gzip_library_for)
     # viewer: whose library it is, so a player never keeps one that isn't its signed-in account's.
     rest = app.json.dumps({"cached_count": count, "version": version, "viewer": user or "", "storage": get_storage_stats(),
                            "settings": get_public_settings()}, separators=(",", ":")).encode()
@@ -2452,6 +2459,56 @@ def set_liked(u, rels, times=None):
     u["liked_at"] = at
     return rels
 
+# Players send what was liked and unliked ("likes": {"add": {song: when}, "remove": [songs]}, and "external_likes" the
+# same way, path -> song), so one that's behind never takes likes away. Older players (and the Android app) send their
+# whole list instead, which may be an old one: a saved copy shown because the account couldn't be read, or from before
+# another device's likes. What such a list leaves out is only unliked when that device has seen the like (it read the
+# account after it, or sent it itself), and never many at once.
+LIKES_DROP_MAX = 5
+_likes_seen = collections.OrderedDict()      # (device's token, profile) -> {"at": when it last read the account, "sent": songs}
+
+def _likes_device(pid):
+    key = (token_hash(request.headers.get("X-Auth-Token") or f"{session.get('user')}:{change_device()}"), pid)
+    seen = _likes_seen.setdefault(key, {"at": 0, "sent": set()})
+    _likes_seen.move_to_end(key)
+    while len(_likes_seen) > 2000: _likes_seen.popitem(last=False)
+    return seen
+
+def _num(v): return v if isinstance(v, (int, float)) else 0
+
+def _left_out(have, sent, when, seen, gone_ok=()):
+    """The likes among `have` that a whole list (`sent`) from a device leaves out and that must stay. `when(x)`: when x
+    was liked; `gone_ok`: ones that may go anyway. Call with users_lock held."""
+    missing = [x for x in have if x not in sent and x not in gone_ok]
+    keep = {x for x in missing if x not in seen["sent"] and when(x) >= seen["at"]}
+    if len(missing) - len(keep) > LIKES_DROP_MAX: keep = set(missing)
+    seen["sent"] = {x for x in seen["sent"] if x not in have} | set(sent)
+    return keep
+
+def likes_from_list(bucket, rels, seen):
+    """A player's whole Liked Songs list, with the likes it can't have known about put back."""
+    rels = [r for r in rels if isinstance(r, str)] if isinstance(rels, list) else []
+    have, at = bucket.get("liked_songs") or [], bucket.get("liked_at") or {}
+    keep = _left_out(have, set(rels), lambda r: _num(at.get(r)), seen)
+    return rels + [r for r in have if r in keep]
+
+def likes_changed(bucket, change):
+    """Apply a player's likes and unlikes to a user's Liked Songs."""
+    add = change.get("add") if isinstance(change.get("add"), dict) else {}
+    gone = {r for r in change.get("remove") or [] if isinstance(r, str)}
+    have = [r for r in bucket.get("liked_songs") or [] if r not in gone]
+    set_liked(bucket, have + [r for r in add if r not in gone], add)
+
+def external_likes_changed(bucket, change):
+    """The same for songs liked before they're in the library (preferences.external_likes)."""
+    prefs = bucket.setdefault("preferences", {})
+    likes = dict(prefs["external_likes"]) if isinstance(prefs.get("external_likes"), dict) else {}
+    for p in change.get("remove") or []:
+        if isinstance(p, str): likes.pop(p, None)
+    for p, item in (change.get("add") if isinstance(change.get("add"), dict) else {}).items():
+        if isinstance(item, dict): likes[p] = item
+    prefs["external_likes"] = likes
+
 # Additional listening profiles (sub-profiles under one account so multiple people on the same device
 # get completely separate likes, playlists, play history, skips, and music taste).
 PROFILE_MAX = 10
@@ -2670,10 +2727,13 @@ def user_sync_data():
             for k in ["playlists", "offline_tracks"]:
                 if k in data: bucket[k] = data[k]
             if "playlists" in data: follow_pl_renames(bucket, old_pls, bucket["playlists"])
-            if "liked_songs" in data: set_liked(bucket, data["liked_songs"], data.get("liked_at"))
+            if isinstance(data.get("likes"), dict): likes_changed(bucket, data["likes"])
+            elif "liked_songs" in data: set_liked(bucket, likes_from_list(bucket, data["liked_songs"], _likes_device(pid)), data.get("liked_at"))
+            if isinstance(data.get("external_likes"), dict): external_likes_changed(bucket, data["external_likes"])
             save_users(username)
             _claim_kept(username, data)
             return jsonify({"success": True, "active_profile": pid})
+        _likes_device(pid)["at"] = time.time()
         prefs = bucket.get("preferences") if isinstance(bucket.get("preferences"), dict) else {}
         return jsonify({
             "authenticated": True, "username": username,
@@ -2696,6 +2756,7 @@ def _claim_kept(username, data):
     or put them in a playlist."""
     if not owners_on(): return
     rels = [r for r in data.get("liked_songs") or [] if isinstance(r, str)]
+    if isinstance(data.get("likes"), dict): rels += list(data["likes"].get("add") or {})
     for pl in (data.get("playlists") or {}).values() if isinstance(data.get("playlists"), dict) else ():
         if isinstance(pl, list): rels += [r for r in pl if isinstance(r, str)]
     claim_for(username, rels, "kept")
@@ -2726,11 +2787,23 @@ def claim_kept_all():
     with users_lock: names = list(users_data)
     return {u: n for u in names if (n := len(claim_kept(u)))}
 
+def _external_arrived(username):
+    """The External likes a player's whole list leaves out because their songs are in the library now (it moved them to
+    Liked Songs)."""
+    prefs = (request.json or {}).get("preferences")
+    sent = prefs.get("external_likes") if isinstance(prefs, dict) else None
+    if not isinstance(sent, dict): return set()
+    with users_lock:
+        have = (_profile_bucket(users_data.get(username, {}))[0].get("preferences") or {}).get("external_likes")
+        missing = {p: x for p, x in have.items() if p not in sent and isinstance(x, dict)} if isinstance(have, dict) else {}
+    return {p for p, x in missing.items() if _find_in_library(x.get("artists") or [], x.get("title") or "")}
+
 @app.route("/api/user/profile", methods=["GET", "POST"])
 def user_profile_endpoint():
     username = get_current_user()
     if not username:
         return jsonify({"error": "Authentication required"}), 401
+    arrived = _external_arrived(username) if request.method == "POST" else set()
 
     with users_lock:
         u = users_data.get(username, {})
@@ -2759,6 +2832,12 @@ def user_profile_endpoint():
                 if "ratings" in prefs: prefs["ratings"] = clean_ratings(prefs["ratings"])
                 if "pl_covers" in prefs: prefs["pl_covers"] = clean_pl_covers(prefs["pl_covers"])
                 if "taste" in prefs: prefs["taste"] = clean_taste(prefs["taste"])
+                if isinstance(prefs.get("external_likes"), dict):      # a player's whole list: see likes_from_list
+                    have = (bucket.get("preferences") or {}).get("external_likes")
+                    have = have if isinstance(have, dict) else {}
+                    seen = _likes_device("external:" + pid); seen["at"] = _likes_device(pid)["at"]
+                    keep = _left_out(have, set(prefs["external_likes"]), lambda p: _num(have[p].get("at")) if isinstance(have[p], dict) else 0, seen, arrived)
+                    prefs["external_likes"] = {**{p: x for p, x in have.items() if p in keep}, **prefs["external_likes"]}
                 bucket.setdefault("preferences", {}).update(prefs)
             save_users(username)
             return jsonify({
@@ -7459,7 +7538,20 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'",
 }
 _GZIP_TYPES = ("text/", "application/json", "application/javascript", "application/manifest+json", "image/svg+xml")
-_gzip_library = {"key": None, "body": b""}
+_gzip_library = collections.OrderedDict()   # listener -> (library JSON it was made from, version, settings, gzipped answer)
+
+def _gzip_library_for(resp, user, tree, version):
+    """The library's answer, compressed once per listener and library. Each listener's library is their own (see EACH
+    LISTENER'S OWN LIBRARY), so a copy is only sent again to the listener it was made for, and only while their library
+    is the very one it was made from: one copy for everybody sent people each other's songs, or their own from before
+    songs joined it (Liked Songs then showed a few of them, until the next scan found something new)."""
+    hit = _gzip_library.get(user)
+    if hit and hit[0] is tree and hit[1:3] == (version, _cfg_state["mtime"]): return hit[3]
+    body = gzip.compress(resp.get_data(), 6)
+    _gzip_library[user] = (tree, version, _cfg_state["mtime"], body)
+    _gzip_library.move_to_end(user)
+    while len(_gzip_library) > 16: _gzip_library.popitem(last=False)
+    return body
 
 _request_counts = collections.Counter()
 
@@ -7544,11 +7636,8 @@ def finish_response(resp):
     try:
         if (resp.status_code == 200 and "gzip" in request.headers.get("Accept-Encoding", "")
                 and not resp.headers.get("Content-Encoding") and (resp.mimetype or "").startswith(_GZIP_TYPES)):
-            if request.path == "/api/library/cache":
-                key = (library_version, _cfg_state["mtime"])
-                if _gzip_library["key"] != key:
-                    _gzip_library.update(key=key, body=gzip.compress(resp.get_data(), 6))
-                body = _gzip_library["body"]
+            if request.path == "/api/library/cache" and getattr(g, "library_sent", None):
+                body = _gzip_library_for(resp, *g.library_sent)
             elif request.path.startswith("/web/") and resp.headers.get("ETag"):
                 key = (request.path, resp.headers.get("ETag"))
                 body = _gzip_assets.get(key)

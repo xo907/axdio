@@ -407,6 +407,7 @@ class TestLikedOrder(Base):
         self.h = {"X-Auth-Token": self.token("likes")}
         with server.users_lock:
             u = server.users_data["likes"]; u["liked_songs"] = []; u.pop("liked_at", None)
+            (u.get("preferences") or {}).pop("external_likes", None)
 
     def sync(self, liked, at=None):
         body = {"liked_songs": liked}
@@ -442,6 +443,107 @@ class TestLikedOrder(Base):
         server.remap_song_paths({"x/a.flac": "y/a.flac"})
         d = self.c.get("/api/user/sync", headers=self.h).get_json()
         self.assertEqual((d["liked_songs"], d["liked_at"]), (["y/a.flac"], {"y/a.flac": 1_800_000_000}))
+
+    def liked(self):
+        return self.c.get("/api/user/sync", headers=self.h).get_json()["liked_songs"]
+
+    def test_likes_sent_as_changes(self):
+        """The player sends what was liked and unliked, so a device that's behind can't take other likes away."""
+        have = [f"x/{i}.flac" for i in range(100)]
+        self.sync(have)
+        post = lambda **b: self.c.post("/api/user/sync", json=b, headers=self.h)
+        self.assertTrue(post(likes={"add": {"x/new.flac": 1_700_000_000}, "remove": ["x/3.flac"]}).get_json()["success"])
+        self.assertEqual(set(self.liked()), set(have) - {"x/3.flac"} | {"x/new.flac"})
+        self.assertEqual(server.users_data["likes"]["liked_at"]["x/new.flac"], 1_700_000_000)
+        post(playlists={"P": ["x/1.flac"]})
+        self.assertEqual(len(self.liked()), 100)
+        song = lambda t: {"src": "s", "id": t, "path": f"@s:{t}", "title": t, "artists": ["Nobody Known"]}
+        post(external_likes={"add": {"@s:a": song("a"), "@s:b": song("b")}})
+        post(external_likes={"add": {"@s:c": song("c")}, "remove": ["@s:a"]})
+        self.assertEqual(set(server.users_data["likes"]["preferences"]["external_likes"]), {"@s:b", "@s:c"})
+
+    def test_an_old_whole_list_never_loses_likes(self):
+        """Older players and the Android app send their whole list, which may be an old one."""
+        have = [f"x/{i}.flac" for i in range(100)]
+        self.sync(have)
+        # A device that hasn't read the account: its short list only adds.
+        phone = {"X-Auth-Token": self.token("likes")}
+        self.c.post("/api/user/sync", json={"liked_songs": ["x/new.flac"]}, headers=phone)
+        self.assertEqual(len(self.liked()), 101)
+        # One that read it, and then sends a short list anyway.
+        self.c.get("/api/user/sync", headers=phone)
+        self.c.post("/api/user/sync", json={"liked_songs": have[:11]}, headers=phone)
+        self.assertEqual(len(self.liked()), 101)
+        # A like from another device since it last read them stays; the song it unliked goes.
+        self.c.post("/api/user/sync", json={"likes": {"add": {"x/other.flac": time.time()}}}, headers=self.h)
+        self.c.post("/api/user/sync", json={"liked_songs": have[1:] + ["x/new.flac"]}, headers=phone)
+        self.assertEqual(set(self.liked()), set(have[1:]) | {"x/new.flac", "x/other.flac"})
+
+    def test_an_old_list_of_external_likes_never_loses_them(self):
+        song = lambda t, a="Nobody Known": {"src": "s", "id": t, "path": f"@s:{t}", "title": t, "artists": [a], "at": 1_700_000_000}
+        likes = {f"@s:{i}": song(str(i)) for i in range(20)}
+        likes["@s:in"] = song("Opening", "Test Artist")                 # it's in the library by now
+        save = lambda x: self.c.post("/api/user/profile", json={"preferences": {"external_likes": x}}, headers=self.h)
+        kept = lambda: set(server.users_data["likes"]["preferences"]["external_likes"])
+        with server.users_lock: server.users_data["likes"].setdefault("preferences", {})["external_likes"] = dict(likes)
+        save({"@s:0": likes["@s:0"]})
+        self.assertEqual(kept(), set(likes) - {"@s:in"})                # moved to Liked Songs by the player; the rest stays
+        self.c.get("/api/user/sync", headers=self.h)
+        save({k: v for k, v in likes.items() if k not in ("@s:in", "@s:5")})
+        self.assertEqual(kept(), set(likes) - {"@s:in", "@s:5"})        # one unliked by a device that knew them all
+
+class TestLibraryAnswer(Base):
+    """/api/library/cache, compressed as browsers ask for it."""
+    def setUp(self):
+        super().setUp()
+        self.settings(registration="open", require_login=False, min_password_length=8, library_per_listener=True)
+        for u in ("gzone", "gztwo"):
+            if u not in server.users_data: self.register(u)
+        self.one, self.two = ({"X-Auth-Token": self.token(u), "Accept-Encoding": "gzip"} for u in ("gzone", "gztwo"))
+        # A source that can Get songs, as with the Downloader: music nobody has is nobody's.
+        server.LIBRARY_SOURCES["gz-src"] = {"id": "gz-src", "name": "Src", "get": lambda *a: None}
+        self.addCleanup(server.LIBRARY_SOURCES.pop, "gz-src", None)
+        self.addCleanup(server.library_unclaim, [self.rel(t) for t in ("Opening", "Second Song", "Something Else")])
+
+    def songs(self, h):
+        r = self.c.get("/api/library/cache", headers=h)
+        self.assertEqual(r.headers.get("Content-Encoding"), "gzip")
+        d = json.loads(gzip.decompress(r.data))
+        return d["viewer"], {t["rel_path"] for a in d["library"] for al in a["albums"] for t in al["tracks"]}
+
+    def test_each_listener_gets_their_own_and_it_is_never_old(self):
+        """One compressed copy was kept for everybody until a scan changed something: listeners got each other's library,
+        or their own from before songs joined it, and Liked Songs showed only a few songs."""
+        a, b, c = (self.rel(t) for t in ("Opening", "Second Song", "Something Else"))
+        self.c.post("/api/user/sync", json={"likes": {"add": {a: time.time()}}}, headers=self.one)
+        self.assertEqual(self.songs(self.one), ("gzone", {a}))
+        self.assertEqual(self.songs(self.two), ("gztwo", set()))
+        self.c.post("/api/user/sync", json={"likes": {"add": {b: time.time(), c: time.time()}}}, headers=self.one)
+        self.assertEqual(self.songs(self.one), ("gzone", {a, b, c}))
+        self.assertEqual(self.songs({"X-Auth-Token": "", "Accept-Encoding": "gzip"}), ("", set()))
+        with unittest.mock.patch.object(server.gzip, "compress", side_effect=AssertionError("compressed again")):
+            r = self.c.get("/api/library/cache", headers=self.one)
+        self.assertEqual(r.headers.get("Content-Encoding"), "gzip")          # the same library again: the kept copy
+
+    def test_liked_songs_are_in_the_library_when_it_is_read(self):
+        """The player reads its library before its likes, so liked songs join it then, not only with the likes."""
+        a = self.rel("Opening")
+        with server.users_lock: server.users_data["gztwo"]["liked_songs"] = [a]
+        self.addCleanup(server.users_data["gztwo"].update, liked_songs=[])
+        self.assertEqual(self.c.get("/api/library/version", headers=self.two).get_json()["count"], 1)
+        self.assertEqual(self.songs(self.two), ("gztwo", {a}))
+
+    def test_a_folder_that_cannot_be_read_keeps_its_songs(self):
+        a, walk = self.rel("Opening"), os.walk
+        def broken(top, onerror=None, **k):
+            for root, dirs, files in walk(top, **k):
+                if "Test Artist" in dirs:
+                    dirs.remove("Test Artist")
+                    if onerror: onerror(PermissionError(13, "no", os.path.join(root, "Test Artist")))
+                yield root, dirs, files
+        with unittest.mock.patch.object(server.os, "walk", broken): server.scan_library()
+        self.assertIn(a, server.library_cache_data)
+        self.assertEqual(server.SCAN["removed"], 0)
 
 class TestSubsonic(Base):
     def setUp(self):

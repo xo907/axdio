@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.59.3
+
+- **Liked Songs shows all your songs again.** It could open with only a few of them and stay that way until the library next changed, sometimes hours later. The server kept one compressed copy of the library for every account, so a listener could get an old copy of theirs, without most of their liked songs in it. Each listener now gets their own, always up to date.
+- **Listeners no longer get each other's library.** The same shared copy could send one account the song, artist and album names in another account's library.
+- **A device that's behind can't remove your likes.** Each like used to send that device's whole list, which replaced the one on the server, so an old list could delete newer likes for good. The web player now sends only what you liked or unliked, and keeps it on the device until the server has it. From older players and the Android app, which still send whole lists, removals that look out of date are ignored; that includes unliking more than five songs at once.
+- **A missed answer while opening is asked for again.** When the account or library can't be read, the player tries again until it can, instead of staying on its old saved copy.
+- **Songs in a folder that can't be read stay in the library.** A network share that drops out for a moment during a scan no longer takes its songs away.
+
 ## 2.59.2
 
 - **Messages fit on an iPad.** With Friend Activity open, a chat was squeezed into a strip a letter or two wide. When the Messages panel is too narrow for the list and a chat side by side, it now shows one at a time, with a back arrow to the list. Narrow desktop windows get the same.

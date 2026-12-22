@@ -86,7 +86,7 @@ class TestOwnLibraries(_Owners):
             server.users_data["countryfan"]["liked_songs"] = [rel, "Gone/Gone/01 - Gone.flac"]
             server.users_data["countryfan"]["playlists"] = {"Mine": [opening]}
         self.addCleanup(lambda: server.users_data["countryfan"].update(playlists={}))
-        self.assertNotIn(rel, self.library_rels(self.country))
+        self.assertEqual(server.track_owners(rel), {"rapfan"})
         self.assertTrue(self.c.get("/api/user/sync", headers=self.country).get_json()["authenticated"])
         self.assertEqual(server.track_owners(rel), {"rapfan", "countryfan"})
         self.assertEqual(server.track_owners(opening), {"countryfan"})

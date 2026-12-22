@@ -1300,7 +1300,7 @@ const Src = {
   like(t, btn) {
     const on = !this.likes.has(t.item.path);
     if (on) this.likes.set(t.item.path, { ...t.item, at: Date.now() / 1000 }); else this.likes.delete(t.item.path);
-    this.saveLikes();
+    this.saveLikes([t.item.path]);
     $$(`[data-act="like"][data-t="${t.id}"], .pb-like`).filter(b => b.dataset.t != null || curTrack() === t).forEach(b => { b.classList.toggle('liked', on); setUse(b, on ? 'heart-f' : 'heart'); });
     UI.toast(on ? 'Added to Liked Songs' : 'Removed from Liked Songs');
     UI.dirty(['liked', 'library'], true);
@@ -1308,35 +1308,36 @@ const Src = {
     return true;
   },
   // They're kept with the listener's account (its preferences), so every device has them, and on this device.
-  saveLikes() {
+  // `paths`: the ones just liked or unliked (the account is sent those: see Likes).
+  saveLikes(paths) {
     const o = {};
     for (const [k, v] of this.likes) { const { link, rel, explicit, ...keep } = v; o[k] = keep; }
     if (!Profiles.activeId) LS.set('axdio_src_likes', o);
-    if (U.token) { U.prefs.external_likes = o; pushPrefs(); }
+    if (U.token) { U.prefs.external_likes = o; paths.forEach(p => Likes.note('ext', p, o[p] || 0)); pushLikes(); }
     else if (Profiles.activeId) saveLocalUser();
   },
   // The account's, once it's read (the first time on the primary profile, it takes what this device liked before).
   fromPrefs() {
     const o = U.token && U.prefs && U.prefs.external_likes;
-    if (o && typeof o === 'object') { this.likes = new Map(Object.entries(o)); if (!Profiles.activeId) LS.set('axdio_src_likes', o); }
+    if (o && typeof o === 'object') { this.likes = new Map(Object.entries(o)); Likes.over('ext', (p, x) => { if (x) this.likes.set(p, x); else this.likes.delete(p); }); if (!Profiles.activeId) LS.set('axdio_src_likes', o); }
     else if (Profiles.activeId) this.likes = new Map();
-    else if (U.token && this.likes.size) this.saveLikes();
+    else if (U.token && this.likes.size) this.saveLikes([...this.likes.keys()]);
   },
   addLikes(entries) {
-    let more = false;
-    for (const [k, v] of entries) if (!this.likes.has(k)) { this.likes.set(k, v); more = true; }
-    if (more) { this.saveLikes(); UI.dirty(['liked', 'library'], true); }
+    const more = entries.filter(([k]) => !this.likes.has(k) || !U.fresh).map(([k, v]) => { if (!this.likes.has(k)) this.likes.set(k, v); return k; });
+    if (more.length) { this.saveLikes(more); UI.dirty(['liked', 'library'], true); }
   },
   // Songs liked before they were in the library: liked for real once they are.
   likeArrived() {
-    let any = false;
+    if (U.token && !U.fresh) return;                   // the account isn't read yet: which likes there are isn't known
+    const gone = [];
     for (const [path, it] of this.likes) {
       const t = this.libSong(it);
       if (!t) continue;
-      this.likes.delete(path); any = true;
-      if (!U.likedSet.has(t.rel)) { U.likedSet.add(t.rel); U.liked.push(t.rel); markLiked(t.rel, it.at); }
+      this.likes.delete(path); gone.push(path);
+      if (!U.likedSet.has(t.rel)) { U.likedSet.add(t.rel); U.liked.push(t.rel); markLiked(t.rel, it.at); Likes.note('lib', t.rel, U.likedAt[t.rel]); }
     }
-    if (any) { this.saveLikes(); pushLibrary(); UI.dirty(['liked', 'library'], true); }
+    if (gone.length) { this.saveLikes(gone); pushLikes(); UI.dirty(['liked', 'library'], true); }
   },
   // Liked songs that aren't in the library yet, newest first, as tracks of the player.
   likedTracks() { return [...this.likes.values()].reverse().map(x => this.track(x)).filter(t => t.ext); },
@@ -1670,7 +1671,7 @@ const Profiles = {
   },
   async switchTo(pid) {
     const nextId = pid || '';
-    if (!U.token) saveLocalUser();
+    if (!U.token) saveLocalUser(); else { await Likes.flush(); U.fresh = false; }
     try { pause(); } catch (e) { /* ignore */ }
     this.activeId = nextId;
     LS.setRaw(K.activeProfile, nextId);
@@ -1846,9 +1847,10 @@ function markLiked(rel, at) { U.likedAt = U.likedAt || {}; U.likedAt[rel] = at |
 // Liked Songs, newest first: the library's and the External songs liked before they're in it, by when they were liked
 // (songs liked before times were kept count as oldest, in their old order).
 function likedAll() {
-  const at = U.likedAt || {}, rows = [];
+  const at = U.likedAt || {}, rows = [], own = new Set();
   U.liked.forEach((r, i) => { const t = L.byRel.get(r); if (t) rows.push([t, at[r] || 0, i]); });
-  [...Src.likes.values()].forEach((x, i) => { const t = Src.track(x); if (t.ext) rows.push([t, x.at || 0, i]); });
+  // One that has just come into the library shows as the library's copy, also before it's moved over (likeArrived).
+  [...Src.likes.values()].forEach((x, i) => { const t = Src.track(x); if (t.ext || (!U.likedSet.has(t.rel) && !own.has(t.id))) { own.add(t.id); rows.push([t, x.at || 0, i]); } });
   return rows.sort((a, b) => b[1] - a[1] || b[2] - a[2]).map(x => x[0]);
 }
 // How many songs Liked Songs shows, wherever it's counted (the sidebar, the profile, pickers): the library's liked
@@ -1865,6 +1867,98 @@ function setHistory(arr) {
 function setSkips(obj) {
   U.skips = new Map(Object.entries(obj && typeof obj === 'object' ? obj : {}).filter(([r, n]) => typeof r === 'string' && n > 0).map(([r, n]) => [r, Math.min(n | 0, 99)]));
 }
+/* Likes and unlikes on their way to the account. Only what the listener changed is sent, never the whole list: this
+   device's list may be an old one (the account couldn't be read, or another device liked songs meanwhile), and sending it
+   would take the other likes away. What hasn't reached the server is kept on this device per account and profile, laid
+   over what the server says, and sent again until it's there. */
+const Likes = {
+  KEY: 'axdio_likes_unsent',
+  lib: new Map(), ext: new Map(),                      // library song -> when it was liked (0: unliked); source song -> it (0)
+  who: '', busy: null, sent: 0,                        // sent: how many times some reached the server
+  me: () => (U.username || '?') + '|' + Profiles.activeId,
+  _store(fn) {                                         // read again each time: other tabs keep theirs here too
+    const all = LS.get(this.KEY, {}) || {}, mine = all[this.who] || {};
+    const x = { lib: mine.lib || {}, ext: mine.ext || {} };
+    if (!fn) return x;
+    fn(x);
+    if (Object.keys(x.lib).length || Object.keys(x.ext).length) all[this.who] = x; else delete all[this.who];
+    if (Object.keys(all).length) LS.set(this.KEY, all); else LS.del(this.KEY);
+  },
+  // Whose likes these are. Ones made before the account's name was known ('?') become that account's.
+  use() {
+    const who = U.token ? this.me() : '';
+    if (who === this.who) return;
+    const early = this.who.startsWith('?|') && this.who.slice(1) === who.slice(who.lastIndexOf('|')) ? [[...this.lib], [...this.ext]] : null;
+    if (early) this._store(x => { x.lib = {}; x.ext = {}; });
+    this.who = who; this.lib = new Map(); this.ext = new Map();
+    if (!who) return;
+    if (early) this._store(x => { Object.assign(x.lib, Object.fromEntries(early[0])); Object.assign(x.ext, Object.fromEntries(early[1])); });
+    const x = this._store();
+    this.lib = new Map(Object.entries(x.lib)); this.ext = new Map(Object.entries(x.ext));
+    if (this.any()) pushLikes();
+  },
+  any() { return this.lib.size > 0 || this.ext.size > 0; },
+  note(kind, k, v) {
+    if (!U.token) return;
+    this.use();
+    this[kind].set(k, v); this._store(x => { x[kind][k] = v; });
+  },
+  over(kind, fn) { this.use(); this[kind].forEach((v, k) => fn(k, v)); },
+  // Signing out. When the session ended by itself (`keep`), what's unsent waits for the same account to sign in again.
+  forget(keep) { if (this.who && !keep) this._store(x => { x.lib = {}; x.ext = {}; }); this.who = ''; this.lib = new Map(); this.ext = new Map(); },
+  // Sends them. True once there's nothing left to send.
+  async flush() {
+    while (this.busy) await this.busy;
+    if (!U.token) return true;
+    this.use();
+    if (!this.any()) return true;
+    const who = this.who, lib = [...this.lib], ext = [...this.ext];
+    const part = list => ({ add: Object.fromEntries(list.filter(x => x[1])), remove: list.filter(x => !x[1]).map(x => x[0]) });
+    const body = {};
+    if (lib.length) body.likes = part(lib);
+    if (ext.length) body.external_likes = part(ext);
+    Live.sending++;
+    let ok = false;
+    this.busy = api('/api/user/sync', body).then(d => { ok = !!d.success; }, () => {});
+    await this.busy;
+    this.busy = null; Live.sending--;
+    if (who !== this.who) return true;                 // signed out or another profile meanwhile
+    if (!ok) { Again.need('likes'); return false; }
+    const done = (kind, sent) => sent.forEach(([k, v]) => { if (this[kind].get(k) === v) { this[kind].delete(k); this._store(x => { delete x[kind][k]; }); } });
+    this.sent++;
+    done('lib', lib); done('ext', ext);
+    return !this.any();
+  },
+};
+function pushLikes() { Live.mine = now(); pushLikesNow(); }
+const pushLikesNow = debounce(() => {
+  if (!U.token) { saveLocalUser(); return; }
+  cacheUser();
+  Likes.flush().then(ok => { if (!ok) UI.toast("Couldn't sync your changes — will retry"); });
+}, 500);
+/* What couldn't be read or sent (no connection, the server restarting) is tried again until it works: after a few
+   seconds, then up to a minute apart, and as soon as there's a connection or the player is back on screen. Without this a
+   player that missed one answer while opening kept showing its old saved copy until something else changed. */
+const Again = {
+  want: new Set(), tries: 0, timer: 0, busy: false,
+  need(what) {
+    this.want.add(what);
+    if (!this.timer && !this.busy) this.timer = setTimeout(() => this.run(), Math.min(60000, 3000 * 2 ** Math.min(5, this.tries++)));
+  },
+  async run() {
+    if (this.busy || !this.want.size) return;
+    clearTimeout(this.timer); this.timer = 0; this.busy = true;
+    const todo = [...this.want]; this.want.clear();
+    try {
+      if (todo.includes('likes')) await Likes.flush();
+      if (todo.includes('user') && U.token && !await Live.account()) this.want.add('user');
+      if (todo.includes('library')) await refreshLibrary().catch(() => this.want.add('library'));
+    } finally { this.busy = false; }
+    if (this.want.size) this.need([...this.want][0]); else this.tries = 0;
+  },
+};
+window.addEventListener('online', () => Again.run());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Again.run(); });
 const skipsObj = () => Object.fromEntries([...U.skips].slice(-2000));
 function loadLocalUser() {
   Profiles.refreshLocalList();
@@ -1918,7 +2012,12 @@ function applyUser(d) {
   if ('active_profile' in d) { Profiles.activeId = d.active_profile || ''; LS.setRaw(K.activeProfile, Profiles.activeId); }
   U.prefs = d.preferences || d.prefs || {};
   Src.fromPrefs();
-  setLiked(d.liked_songs || d.liked, d.liked_at); setHistory(d.history); setSkips(d.skips);
+  setLiked(d.liked_songs || d.liked, d.liked_at);
+  Likes.over('lib', (r, at) => {                       // liked or unliked here and not on the server yet
+    if (at && !U.likedSet.has(r)) { U.likedSet.add(r); U.liked.push(r); markLiked(r, at); }
+    else if (!at && U.likedSet.has(r)) { U.likedSet.delete(r); U.liked = U.liked.filter(x => x !== r); }
+  });
+  setHistory(d.history); setSkips(d.skips);
   U.playlists = (d.playlists && typeof d.playlists === 'object' && !Array.isArray(d.playlists)) ? d.playlists : {};
   U.follows = d.follows || U.prefs.followed_artists || [];
   U.saved = d.saved || U.prefs.saved_albums || [];
@@ -1940,22 +2039,31 @@ async function api(path, body, method) {
   if (!res.ok) { const err = new Error((data && data.error) || `Request failed (${res.status})`); err.status = res.status; throw err; }
   return data || {};
 }
+// The account from the server. Read again when likes reached the server meanwhile: the answer may be from before them.
+async function readAccount() {
+  for (;;) {
+    const n = Likes.sent, d = await api('/api/user/sync');
+    if (n === Likes.sent) return d;
+  }
+}
 async function syncUser() {
   if (!U.token) return false;
   try {
-    const d = await api('/api/user/sync');
+    const d = await readAccount();
     if (!d.authenticated) { UI.toast('Your session expired. Please log in again.'); signOut(true); return false; }
+    U.fresh = true;
     applyUser(d); cacheUser();
     Smart.refresh();
     Book.load();
     return true;
-  } catch (e) { return false; }
+  } catch (e) { Again.need('user'); return false; }
 }
+// Playlists changed. (Likes go on their own: see Likes.)
 function pushLibrary() { Live.mine = now(); pushLibraryNow(); }
 const pushLibraryNow = debounce(() => {
   if (!U.token) { saveLocalUser(); return; }
   Live.sending++;
-  api('/api/user/sync', { liked_songs: U.liked, liked_at: U.likedAt, playlists: U.playlists }).catch(() => UI.toast("Couldn't sync your changes — will retry")).finally(() => Live.sending--);
+  api('/api/user/sync', { playlists: U.playlists }).catch(() => UI.toast("Couldn't sync your changes — will retry")).finally(() => Live.sending--);
   cacheUser();
 }, 500);
 function pushPrefs() { Live.mine = now(); pushPrefsNow(); }
@@ -1963,8 +2071,9 @@ const pushPrefsNow = debounce(() => {
   if (!U.token) { saveLocalUser(); return; }
   U.prefs = Object.assign({}, U.prefs, { followed_artists: U.follows, saved_albums: U.saved });
   const accent = LS.raw(K.accent); if (accent) U.prefs.theme_accent = accent;
+  const { external_likes, ...prefs } = U.prefs;          // likes are sent on their own (Likes)
   Live.sending++;
-  api('/api/user/profile', { preferences: U.prefs }).catch(() => { /* retried on next change */ }).finally(() => Live.sending--);
+  api('/api/user/profile', { preferences: prefs }).catch(() => { /* retried on next change */ }).finally(() => Live.sending--);
   cacheUser();
 }, 700);
 // Live: a like, a playlist or a setting changed on another device shows up here at once. The server numbers each
@@ -1999,36 +2108,42 @@ const Live = {
   },
   // Back from the background: a long poll the browser put to sleep may never answer, so start a fresh one.
   wake() { if (this.running && now() - this.at > 40000) { this.at = now(); this.loop(); } },
+  // Reads the account again and redraws what changed. False when it couldn't be read.
+  async account() {
+    const d = await readAccount().catch(() => null);
+    if (!d) return false;
+    if (!d.authenticated || !U.token) return true;
+    U.fresh = true;
+    const was = { liked: U.likedSet, pl: JSON.stringify(U.playlists), follows: U.follows.join('\n'), saved: U.saved.join('\n'),
+                  ext: [...Src.likes.keys()].join('\n'), plf: JSON.stringify(PlFolders.list()), hist: U.history[0] && U.history[0].rel_path, name: U.name + '\n' + U.avatar };
+    applyUser(d); cacheUser(); Ratings.paint();
+    const changed = [...was.liked].filter(r => !U.likedSet.has(r)).concat(U.liked.filter(r => !was.liked.has(r)));
+    const extChanged = [...Src.likes.keys()].join('\n') !== was.ext;
+    if (changed.length || extChanged) {
+      changed.forEach(r => { const t = L.byRel.get(r); if (t) refreshLike(t.id); });
+      if (extChanged) $$('[data-act="like"][data-t]').forEach(b => refreshLike(b.dataset.t));
+      if (P.cur != null) refreshLike(P.cur);
+      UI.dirty(['liked', 'library'], true); UI.dirty(['home', 'artist', 'profile']);
+    }
+    if (JSON.stringify(PlFolders.list()) !== was.plf) UI.dirty(['library', 'plf', 'home'], true);
+    if (JSON.stringify(U.playlists) !== was.pl) UI.dirty(['playlist', 'library', 'home', 'profile'], true);
+    if (U.follows.join('\n') !== was.follows || U.saved.join('\n') !== was.saved) {
+      $$('[data-follow]').forEach(b => { const ar = L.artists[b.dataset.follow]; if (!ar) return; const on = U.follows.includes(ar.key); b.classList.toggle('on', on); b.textContent = on ? 'Following' : 'Follow'; });
+      $$('[data-save]').forEach(b => { const al = L.albums[b.dataset.save]; if (!al) return; const on = U.saved.includes(al.key); b.classList.toggle('lit', on); b.innerHTML = ic(on ? 'check-c' : 'add'); });
+      UI.dirty(['library', 'home'], true);
+    }
+    if ((U.history[0] && U.history[0].rel_path) !== was.hist) UI.dirty(['recent', 'home', 'profile']);
+    if (U.name + '\n' + U.avatar !== was.name) UI.dirty(['profile', 'settings']);
+    Src.likeArrived();
+    return true;
+  },
   async apply(kinds) {
     const has = k => kinds.includes(k);
     // Changes of our own not yet sent win: wait for them to reach the server first.
     while (now() - this.mine < 800 || this.sending > 0) await new Promise(r => setTimeout(r, 150));
-    if (['liked', 'playlists', 'prefs', 'history', 'downloads', 'profile'].some(has)) {
-      const d = await api('/api/user/sync').catch(() => null);
-      if (!d || !d.authenticated || !U.token) return;
-      const was = { liked: U.likedSet, pl: JSON.stringify(U.playlists), follows: U.follows.join('\n'), saved: U.saved.join('\n'),
-                    ext: [...Src.likes.keys()].join('\n'), plf: JSON.stringify(PlFolders.list()), hist: U.history[0] && U.history[0].rel_path, name: U.name + '\n' + U.avatar };
-      applyUser(d); cacheUser(); Ratings.paint();
-      const changed = [...was.liked].filter(r => !U.likedSet.has(r)).concat(U.liked.filter(r => !was.liked.has(r)));
-      const extChanged = [...Src.likes.keys()].join('\n') !== was.ext;
-      if (changed.length || extChanged) {
-        changed.forEach(r => { const t = L.byRel.get(r); if (t) refreshLike(t.id); });
-        if (extChanged) $$('[data-act="like"][data-t]').forEach(b => refreshLike(b.dataset.t));
-        if (P.cur != null) refreshLike(P.cur);
-        UI.dirty(['liked', 'library'], true); UI.dirty(['home', 'artist', 'profile']);
-      }
-      if (JSON.stringify(PlFolders.list()) !== was.plf) UI.dirty(['library', 'plf', 'home'], true);
-      if (JSON.stringify(U.playlists) !== was.pl) UI.dirty(['playlist', 'library', 'home', 'profile'], true);
-      if (U.follows.join('\n') !== was.follows || U.saved.join('\n') !== was.saved) {
-        $$('[data-follow]').forEach(b => { const ar = L.artists[b.dataset.follow]; if (!ar) return; const on = U.follows.includes(ar.key); b.classList.toggle('on', on); b.textContent = on ? 'Following' : 'Follow'; });
-        $$('[data-save]').forEach(b => { const al = L.albums[b.dataset.save]; if (!al) return; const on = U.saved.includes(al.key); b.classList.toggle('lit', on); b.innerHTML = ic(on ? 'check-c' : 'add'); });
-        UI.dirty(['library', 'home'], true);
-      }
-      if ((U.history[0] && U.history[0].rel_path) !== was.hist) UI.dirty(['recent', 'home', 'profile']);
-      if (U.name + '\n' + U.avatar !== was.name) UI.dirty(['profile', 'settings']);
-    }
+    if (['liked', 'playlists', 'prefs', 'history', 'downloads', 'profile'].some(has) && !await this.account()) Again.need('user');
     // Songs were given to this listener or taken away (an admin, the Downloader, liking one on another device).
-    if (has('library')) await refreshLibrary().catch(() => {});
+    if (has('library')) await refreshLibrary().catch(() => Again.need('library'));
     if (has('smart')) Smart.refresh();
     if (has('collab') && feat('collab')) Collab.refresh();
     if (has('books')) Book.load();
@@ -2052,15 +2167,15 @@ async function signIn(username, password, register, displayName, inviteCode) {
 }
 async function finishSignIn(d, fallbackName) {
   const local = { liked: U.liked.slice(), likedAt: { ...(U.likedAt || {}) }, follows: U.follows.slice(), saved: U.saved.slice(), ext: [...Src.likes] };
-  U.token = d.token; LS.setRaw(K.token, d.token);
+  U.token = d.token; LS.setRaw(K.token, d.token); U.fresh = false;
   await syncUser();
   // Carry over anything liked or followed while logged out.
-  const before = U.liked.length;
-  local.liked.forEach(r => { if (!U.likedSet.has(r)) markLiked(r, local.likedAt[r]); });
+  const extra = local.liked.filter(r => !U.likedSet.has(r) || !U.fresh);
+  extra.forEach(r => { markLiked(r, local.likedAt[r]); Likes.note('lib', r, U.likedAt[r]); });
   setLiked(U.liked.concat(local.liked));
   const extraFollows = local.follows.filter(k => !U.follows.includes(k)), extraSaved = local.saved.filter(k => !U.saved.includes(k));
   U.follows = U.follows.concat(extraFollows); U.saved = U.saved.concat(extraSaved);
-  if (U.liked.length !== before) pushLibrary();
+  if (extra.length) pushLikes();
   if (extraFollows.length || extraSaved.length) pushPrefs();
   Src.addLikes(local.ext);                     // External songs liked while signed out, too
   Radio.load();                               // their own stations
@@ -2146,6 +2261,7 @@ function signOut(silent) {
   // The server forgets this browser's session and token too, so nothing it sends afterwards is the account's.
   const bye = U.token ? api('/api/auth/logout', {}).catch(() => {}) : Promise.resolve();
   forgetCachedLibrary(was);
+  Likes.forget(silent); U.fresh = false;
   U.token = ''; LS.del(K.token); LS.del(K.userCache);
   Profiles.activeId = ''; LS.setRaw(K.activeProfile, '');
   reloadProfileRecents();
@@ -2265,14 +2381,14 @@ function toggleLike(t, btn) {
   if (t.ext) { if (!Src.like(t, btn)) notYet(t); return; }
   haptic();
   if (U.likedSet.has(t.rel)) {
-    U.likedSet.delete(t.rel); U.liked = U.liked.filter(r => r !== t.rel);
+    U.likedSet.delete(t.rel); U.liked = U.liked.filter(r => r !== t.rel); Likes.note('lib', t.rel, 0);
     UI.toast('Removed from Liked Songs', { action: 'Undo', onAction: () => toggleLike(t) });
   } else {
-    U.likedSet.add(t.rel); U.liked.push(t.rel); markLiked(t.rel);
+    U.likedSet.add(t.rel); U.liked.push(t.rel); markLiked(t.rel); Likes.note('lib', t.rel, U.likedAt[t.rel]);
     if (btn) { btn.classList.remove('heart-pop'); void btn.offsetWidth; btn.classList.add('heart-pop'); }
     UI.toast('Added to Liked Songs', { action: 'Change', onAction: () => UI.pickPlaylist([t.id]) });
   }
-  pushLibrary();
+  pushLikes();
   refreshLike(t.id);
   UI.dirty(['liked', 'library'], true);
   UI.dirty(['home', 'artist', 'profile']);
@@ -2282,9 +2398,9 @@ function setLikedMany(ids, on) {
   ids = ids.filter(id => !L.tracks[id].ext && !L.tracks[id].radio && !L.tracks[id].pod);
   if (!ids.length) return;
   const rels = ids.map(id => L.tracks[id].rel);
-  if (on) rels.forEach(r => { if (!U.likedSet.has(r)) { U.likedSet.add(r); U.liked.push(r); markLiked(r); } });
-  else { const s = new Set(rels); U.liked = U.liked.filter(r => !s.has(r)); rels.forEach(r => U.likedSet.delete(r)); }
-  pushLibrary(); ids.forEach(refreshLike);
+  if (on) rels.forEach(r => { if (!U.likedSet.has(r)) { U.likedSet.add(r); U.liked.push(r); markLiked(r); Likes.note('lib', r, U.likedAt[r]); } });
+  else { const s = new Set(rels); U.liked = U.liked.filter(r => !s.has(r)); rels.forEach(r => { if (U.likedSet.delete(r)) Likes.note('lib', r, 0); }); }
+  pushLikes(); ids.forEach(refreshLike);
   UI.toast(on ? `Added ${count(ids.length, 'song')} to Liked Songs` : `Removed ${count(ids.length, 'song')} from Liked Songs`);
   UI.dirty(['liked', 'library'], true);
 }
@@ -6027,7 +6143,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   if (cached && Array.isArray(cached.library)) { useLibrary(cached, 'local cache', log); onLibrary(); }
   else log('INFO', 'No local library cache — fetching manifest from server…');
 
-  let fresh = null;
+  let fresh = null, missed = false;
   try {
     if (cached && cached.version != null) {
       const v = await libVersion;
@@ -6036,6 +6152,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
       else log('OK', `Library up to date (v${String(cached.version).slice(0, 12)})`);
     } else fresh = await fetchLibrary();
   } catch (e) {
+    missed = true;
     log('WARN', navigator.onLine ? `Library sync failed: ${e.message}` : 'Offline — using cached library');
   }
   if (fresh && Array.isArray(fresh.library)) useLibrary(fresh, 'server', log);
@@ -6051,9 +6168,11 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   // Never another account's library: when the one shown isn't this account's (a saved copy, or the account changed
   // meanwhile), it's read again.
   if (L.viewer !== undefined && L.viewer !== libViewer() && navigator.onLine) { log('INFO', 'Library is another account\'s — reading yours…'); await refreshLibrary().catch(() => {}); }
+  Src.likeArrived();
   Radio.register();
   Pod.register();
   restoreState();
+  if (missed) Again.need('library');
   // Downloads interrupted by closing the app resume now.
   const pendingDl = LS.get(K.dlQueue, []).filter(r => L.byRel.has(r));
   if (pendingDl.length && navigator.onLine) Off.enqueue(pendingDl);
