@@ -10,8 +10,8 @@ const AX = window.AX;
 if (!AX || AX.Party) return;
 const { UI, api, L, U, P, D, S, esc, ic, img, coverUrl, count, clamp, fmt, feat, makeCtx, load, play, pause, curTrack, trackChanged, haptic, SITE, Src } = AX;
 const on = () => !!U.token && feat('party');
-// A party's song as a track of the player: the library's, or an External song (a library source's) the party sent
-// along in `items`, which plays through the server for everyone in the party.
+// A party's song as a track of the player: the library's, or one the party sent along in `items`: an External song (a
+// library source's), or a library song this listener doesn't have. Those play for everyone while they're in the party.
 const trackOf = rel => {
   if (!rel) return null;
   const t = L.byRel.get(rel);
@@ -120,6 +120,7 @@ const Party = {
     this.v = null; this.rev = -1; this.item = null; this.blocked = false;
     AX.setPartyHook(null);
     D.els.forEach(el => { el.playbackRate = 1; });
+    Src.unlend();
     if (wasActive && msg) UI.toast(msg);
     document.body.classList.remove('in-party');
     this.paint();
@@ -168,6 +169,7 @@ const Party = {
     if (prevV && prevV.id === v.id) fresh.forEach(f => this.announce(f));
     if (prevV && prevV.id === v.id && this.tab !== 'chat') this.unread += fresh.filter(f => f.kind === 'chat' && f.user !== U.username).length;
     this.follow();
+    Src.unlend(v.items);                                  // songs that played or were taken off the queue
     this.syncKey();
     this.paint();
     if (fromWait && (!prevV || prevV.state.item !== v.state.item) && v.state.by && v.state.by !== U.username && v.state.rel) {

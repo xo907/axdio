@@ -262,7 +262,7 @@ function trackRow(t, i, o = {}) {
   const lead = o.num ? `<div class="num"><span class="num-n">${i + 1}</span>${EQB}</div>` : o.noArt ? '' : `<div class="row-art">${img(coverUrl(t.rel, 96))}${EQB}</div>`;
   const tail = o.tail != null ? o.tail : t.ext ? srcRowTail(t)
     : `<button class="row-act${liked ? ' liked' : ''}" data-act="like" data-t="${t.id}" aria-label="${liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}">${ic(liked ? 'heart-f' : 'heart', 'md')}</button><button class="row-act" data-act="more" data-t="${t.id}" aria-label="More options for ${esc(t.title)}">${ic('more-v', 'md')}</button>`;
-  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}${Hidden.has(t.id) ? ' hid' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
+  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}${Hidden.has(t.id) ? ' hid' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && t.ext !== Src.LENT && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
 }
 function srcRowTail(t) {
   const lk = Src.liked(t);
@@ -2081,7 +2081,7 @@ function trackSheet(t, o = {}) {
 // A song from a source (not in the library yet): queue it, get it, or go to where it's from.
 function srcTrackSheet(t, o) {
   const al = albumOf(t), ar = artistOf(t), can = Src.canGet(t.ext) && !Src.wasAsked(t.item);
-  openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, featOn('ext_badge') ? `${t.artist} • External` : t.artist) + '<div class="sheet-body">'
+  openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, t.ext !== Src.LENT && featOn('ext_badge') ? `${t.artist} • External` : t.artist) + '<div class="sheet-body">'
     + (can ? si('get', 'dl', 'Get it into the library') : '')
     + si('queue', 'queue', 'Add to queue') + si('next', 'next', 'Play next')
     + si('sradio', 'radio', 'Start song radio')
@@ -2888,7 +2888,7 @@ REDUCED.addEventListener('change', () => { if (overlay.player) fitTitle(); });
 // AX.UI.track — core has already marked playing rows, like buttons, the tab title and the media session.
 function onTrackChange(t) {
   el.mini.classList.toggle('hide', !t);
-  if (!t) return;
+  if (!t) { closeOverlay('player'); return; }
   const al = albumOf(t), src = coverUrl(t.rel);
   document.body.classList.toggle('live', !!t.radio);
   document.body.classList.toggle('pod', !!t.pod);

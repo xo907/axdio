@@ -1148,7 +1148,7 @@ const Src = {
   },
   // A song of a source as a track of the player: the library's copy when it has one.
   track(s) {
-    const own = this.libSong(s);
+    const own = s.lib ? null : this.libSong(s);          // lib: a song of this server's library, lent by a party (see LENT)
     if (own) return own;
     const have = L.byRel.get(s.path);
     if (have) return have;
@@ -1159,9 +1159,30 @@ const Src = {
                 mtime: 0, hc: true, st: norm(s.title || ''), sa: norm((s.artists || []).join(' ')), s: '', src: '', ext: s.src, item: s };
     t.s = `${t.st} ${t.sa} ${norm(al.title)}`;
     L.tracks.push(t); L.byRel.set(t.rel, t); al.trackIds.push(t.id); ar.trackIds.push(t.id);
+    if (s.lib) this.lent.add(t.rel);
     if (!al.cover) al.cover = t.rel;
     if (!ar.cover) ar.cover = t.rel;
     return t;
+  },
+  // Library songs a listening party plays that this listener doesn't have (PARTY_LENT in server.py): theirs to hear while
+  // they're in the party, so like a source's songs they're in no list, search or mix.
+  LENT: '_party', lent: new Set(),
+  // The lent songs not in `keep` ({path: …}) are the party's again. The player lets go of them, and stops when it's on one.
+  unlend(keep = {}) {
+    const gone = new Set();
+    for (const rel of this.lent) {
+      if (keep[rel]) continue;
+      this.lent.delete(rel);
+      const t = L.byRel.get(rel);
+      if (t && t.ext === this.LENT) { L.byRel.delete(rel); gone.add(t.id); }
+    }
+    if (!gone.size) return;
+    const stop = gone.has(P.cur);
+    if (stop) { endCrossfade(true); D.a.pause(); }
+    if (stop || (D.ready && gone.has(D.ready.id))) dropPrepared();
+    remapPlayer(L.tracks);
+    if (stop) { P.seq++; setDeckSrc(D.i, null); trackChanged(); UI.progress(true); }
+    UI.queue();
   },
   // A card for a source's album or artist (the library's own when it has it).
   card(a) {
@@ -1293,7 +1314,7 @@ const Src = {
     } catch (e) { if (btn) btn.disabled = false; UI.toast(e.message); }
   },
   // A song liked before it's in the library goes into Liked Songs once it's in (Get brings it in; liking doesn't).
-  liked(t) { return !!(t && t.ext && this.likes.has(t.item.path)); },
+  liked(t) { return !!(t && t.ext && (t.ext === this.LENT ? U.likedSet.has(t.rel) : this.likes.has(t.item.path))); },
   like(t, btn) {
     const on = !this.likes.has(t.item.path);
     if (on) this.likes.set(t.item.path, { ...t.item, at: Date.now() / 1000 }); else this.likes.delete(t.item.path);
@@ -2456,7 +2477,7 @@ function toggleLike(t, btn) {
   if (!t) return;
   if (t.radio) { UI.toast("Radio stations can't be added to Liked Songs"); return; }
   if (t.pod) { UI.toast("Podcast episodes can't be added to Liked Songs"); return; }
-  if (t.ext) { if (!Src.like(t, btn)) notYet(t); return; }
+  if (t.ext && t.ext !== Src.LENT) { if (!Src.like(t, btn)) notYet(t); return; }      // a lent song joins their library when they like it
   haptic();
   if (U.likedSet.has(t.rel)) {
     U.likedSet.delete(t.rel); U.liked = U.liked.filter(r => r !== t.rel); Likes.note('lib', t.rel, 0);
@@ -4832,7 +4853,7 @@ function saveState(force = true) {
     queue: P.queue.slice(0, 300).map(id => L.tracks[id].rel),
     // what's needed to play songs of sources again: the one playing, the queue's and the list's around it
     items: uniq([P.cur, ...P.queue.slice(0, 50), ...(c ? P.order.slice(Math.max(0, P.pos - 20), P.pos + 80).map(i => c.ids[i]) : []), SongRadio.is(c) && L.byRel.has(c.ref) ? L.byRel.get(c.ref).id : null])
-      .map(id => id != null && L.tracks[id]).filter(x => x && x.ext && x.item).map(x => x.item),
+      .map(id => id != null && L.tracks[id]).filter(x => x && x.ext && x.ext !== Src.LENT && x.item).map(x => x.item),      // a party's own songs come with the party
   });
 }
 function restoreState() {
@@ -5404,7 +5425,7 @@ function shareId(kind, ref) {
   return out;
 }
 // External music has links the same way; the server is told it was shared (the link's id is a hash: it couldn't tell).
-const extShared = (o, kind) => { const it = o && o.ext && o.item; if (it && it.id) api(`/api/sources/${o.ext}/share`, { kind, id: it.id }).catch(() => {}); };
+const extShared = (o, kind) => { const it = o && o.ext && o.ext !== Src.LENT && o.item; if (it && it.id) api(`/api/sources/${o.ext}/share`, { kind, id: it.id }).catch(() => {}); };
 const trackLink = t => { extShared(t, 'song'); return '/track/' + shareId('t', t.rel); };
 const albumLink = al => { extShared(al, 'album'); return '/album/' + shareId('a', al.key); };
 const artistLink = ar => { extShared(ar, 'artist'); return '/artist/' + shareId('r', ar.key); };

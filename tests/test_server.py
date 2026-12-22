@@ -6183,8 +6183,17 @@ class TestPartyGoesOn(Social):
         v = self.op(op="next")
         self.assertTrue(v["state"]["playing"]); self.assertTrue(v["state"]["auto"])
 
-    def test_only_what_everyone_has_and_nobody_hides(self):
-        self.not_theirs = {"goesguest": {f"Kin/A/{i}.flac" for i in range(6)}}
+    def test_a_guest_with_other_music_does_not_end_it(self):
+        self.not_theirs = {"goesguest": {f"{a}/A/{i}.flac" for a in ("Seed", "Near", "Kin", "Far") for i in range(6)}}
+        hg = self.user("goesguest")
+        v = self.start("Seed/A/0.flac")
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hg)
+        for _ in range(12): self.assertTrue(self.finish()["state"]["playing"])
+        g = self.c.get(f"/api/party/{self.pid}/wait?rev=-1", headers=hg).get_json()
+        self.assertTrue(g["queue"]); self.assertTrue({g["state"]["rel"], *(q["r"] for q in g["queue"])} <= set(g["items"]))      # and they hear all of it
+
+    def test_only_what_the_host_has_and_nobody_hides(self):
+        self.not_theirs = {"goeson": {f"Kin/A/{i}.flac" for i in range(6)}}
         hg = self.user("goesguest")
         with server.users_lock: server.users_data["goesguest"].setdefault("preferences", {})["hidden"] = ["Near/A/1.flac"]
         with unittest.mock.patch.object(server, "_party_more"): v = self.start("Seed/A/0.flac")
@@ -6242,6 +6251,86 @@ class TestPartyOnTwoDevices(Social):
             self.assertEqual(self.beat(h, "tablet", one), [])
             self.beat(h, "laptop", "", False); self.beat(h, "laptop", other)                                          # something of its own
             self.assertEqual([c["why"] for c in self.beat(h, "tablet", two)], ["elsewhere"])
+
+
+class TestPartyLendsSongs(Social):
+    """With a library for each listener, a party plays library songs a guest doesn't have. They hear what's playing and
+    coming up while they're in the party; it isn't added to their library, and the rest of the host's stays the host's."""
+    def setUp(self):
+        super().setUp()
+        find = unittest.mock.patch.object(server, "_party_more"); find.start(); self.addCleanup(find.stop)       # TestPartyGoesOn
+        self.h, self.g = self.user("lendhost"), self.user("lendguest")
+        self.one, self.two, self.other = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        self.settings(library_per_listener=True, library_unowned_shared=False)
+        self.addCleanup(self.disown)
+        self.disown()
+        server.library_claim([self.one, self.two, self.other], "lendhost")
+
+    def disown(self):
+        with server._party_cv:
+            for p in list(server._parties.values()): server._party_end(p)
+        with server._owners_lock:
+            server.db().execute("DELETE FROM track_owners"); server._owners["map"] = None; server._owners_changed()
+
+    def start(self, *rels):
+        v = self.c.post("/api/party", json={"queue": list(rels)}, headers=self.h).get_json()
+        self.pid = v["id"]
+        return v, self.c.post("/api/party/join", json={"code": v["code"]}, headers=self.g).get_json()
+
+    def op(self, h, **d): return self.c.post(f"/api/party/{self.pid}", json=d, headers=h)
+    def view(self, h): return self.c.get(f"/api/party/{self.pid}/wait?rev=-1", headers=h).get_json()
+    def library(self, h):
+        return {t["rel_path"] for a in self.c.get("/api/library/cache", headers=h).get_json()["library"] for al in a["albums"] for t in al["tracks"]}
+
+    def test_a_guest_gets_what_the_party_plays(self):
+        host, guest = self.start(self.one, self.two)
+        self.assertEqual(host["items"], {})                                       # the host has them
+        self.assertEqual(set(guest["items"]), {self.one, self.two})               # and nothing of the third
+        it = guest["items"][self.one]
+        self.assertEqual((it["src"], it["lib"], it["path"], it["title"], it["artists"], it["album"]), (server.PARTY_LENT, True, self.one, "Opening", ["Test Artist"], "First Album"))
+        self.assertAlmostEqual(it["duration"], 12.0, delta=0.2)
+        self.assertNotIn("Something Else", json.dumps(guest))
+        r = self.c.get("/api/stream_path", query_string={"path": self.one}, headers=self.g)
+        self.assertEqual(r.status_code, 200); self.assertEqual(r.data, (MUSIC / self.one).read_bytes()); r.close()
+        self.assertEqual(self.c.get("/api/cover", query_string={"path": self.one}, headers=self.g).status_code, 200)
+        self.assertEqual(self.library(self.g), set())
+        # What was added later comes along; what has played, or was taken off the queue, goes.
+        self.op(self.h, op="add", rels=[self.other])
+        self.assertEqual(set(self.view(self.g)["items"]), {self.one, self.two, self.other})
+        self.op(self.h, op="remove", id=self.view(self.h)["queue"][-1]["id"]); self.op(self.h, op="next")
+        self.assertEqual(set(self.view(self.g)["items"]), {self.two})
+
+    def test_hearing_it_does_not_put_it_in_the_library(self):
+        self.start(self.one, self.two)
+        play = lambda rel: self.c.post("/api/user/record_play", json={"rel_path": rel}, headers=self.g)
+        play(self.one)
+        self.op(self.h, op="next"); play(self.one)                                # told of just after the party moved on
+        self.assertEqual(server.track_owners(self.one), {"lendhost"}); self.assertEqual(self.library(self.g), set())
+        # Liking it is asking for it, as for any other song.
+        self.c.post("/api/user/sync", json={"liked_songs": [self.two]}, headers=self.g)
+        self.assertEqual(self.library(self.g), {self.two}); self.assertEqual(self.view(self.g)["items"], {})
+        self.c.post("/api/user/sync", json={"liked_songs": []}, headers=self.g)
+        # Out of the party, playing works as ever.
+        self.op(self.g, op="leave"); play(self.other)
+        self.assertIn(self.other, self.library(self.g))
+
+    def test_only_for_members_and_only_the_partys_songs(self):
+        self.start(self.one)
+        self.assertTrue(server.party_lends(self.one, "lendguest")); self.assertFalse(server.party_lends(self.two, "lendguest"))
+        # A guest can't find out about the host's other songs by adding them, but can add again what's playing.
+        r = self.op(self.g, op="add", rels=[self.other])
+        self.assertEqual(r.status_code, 400); self.assertNotIn("Something Else", r.get_data(as_text=True))
+        self.assertEqual(self.op(self.g, op="add", rels=[self.other, self.one]).get_json()["queue"][0]["r"], self.one)
+        self.assertEqual(self.view(self.g)["queue_len"], 1)
+        self.op(self.g, op="leave")
+        self.assertFalse(server.party_lends(self.one, "lendguest"))
+        self.assertEqual(self.c.get(f"/api/party/{self.pid}/wait?rev=-1", headers=self.g).status_code, 410)
+        self.assertNotIn("Opening", json.dumps(self.c.get("/api/library/cache", headers=self.g).get_json()["library"]))
+
+    def test_one_library_for_everyone_lends_nothing(self):
+        self.settings(library_per_listener=False)
+        self.addCleanup(self.settings, library_per_listener=True)
+        self.assertEqual(self.start(self.one, self.two)[1]["items"], {})
 
 
 class TestPartyExternal(Social):

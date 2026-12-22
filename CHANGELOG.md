@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.64.1
+
+- **Everyone in a listening party hears every song,** also the ones that aren't in their own library. They stay out of it unless you like them, and the rest of the host's library isn't shown to guests.
+- Similar music at the end of the queue comes from the host's library, so a party goes on also when its guests have other music.
+
 ## Axdio for Android 1.21.1
 
 - In a listening party you now hear songs that aren't in your own library, instead of silence. They're yours to hear while you're in the party, and join your library only when you like them (needs Axdio 2.64.1 on your server).
