@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.63.1
+
+- Starting or joining another listening party while something was still being sent to the last one no longer stops the player from following the new one until it's reloaded.
+
 ## 2.63.0
 
 - **The planet, rebuilt in high detail.** Real grass that parts as you walk through it, leafy trees, a stone path, rippling water with koi, wood, wool and stone you can almost feel, soft shadows, glowing lights, northern lights and ringed planets in the sky. The avatars have finer shapes, shining eyes, and shoes with laces.

@@ -143,12 +143,13 @@ const Party = {
   },
   async op(op, data = {}) {
     if (!this.v) return null;
+    const id = this.v.id, here = () => !!this.v && this.v.id === id;       // another party may have begun before the answer is here
     try {
-      const t0 = Date.now(), v = await api(`/api/party/${this.v.id}`, { op, ...data }), t1 = Date.now();
-      if (v && v.id) { Clock.add(v.now, t0, t1); this.apply(v); }
+      const t0 = Date.now(), v = await api(`/api/party/${id}`, { op, ...data }), t1 = Date.now();
+      if (v && v.id && here()) { Clock.add(v.now, t0, t1); this.apply(v); }
       return v;
     } catch (e) {
-      if (e.status === 410) { this.left('The party has ended'); return null; }
+      if (e.status === 410) { if (here()) this.left('The party has ended'); return null; }
       UI.toast(e.message);
       return null;
     }
@@ -262,7 +263,7 @@ const Party = {
       if (need.length) {
         const wraps = {};
         for (const m of need) wraps[m.username] = await S2.wrap(m.username, m.keys, raw, ctx);
-        await api(`/api/party/${v.id}`, { op: 'keys', v: v.keyv, wraps }).then(nv => nv && nv.id && this.apply(nv)).catch(() => {});
+        await api(`/api/party/${v.id}`, { op: 'keys', v: v.keyv, wraps }).then(nv => nv && this.v && nv.id === this.v.id && this.apply(nv)).catch(() => {});
       }
     } catch (e) { /* tried again on the next update */ }
     finally { this.keying = false; if (this.rekey) { this.rekey = false; setTimeout(() => this.syncKey(), 0); } }
@@ -273,7 +274,7 @@ const Party = {
     if (!wraps[U.username]) return;
     this.keys.set(ctx, raw);
     const nv = await api(`/api/party/${this.v.id}`, { op: 'keys', v: ver, wraps }).catch(() => null);
-    if (nv && nv.id) this.apply(nv);
+    if (nv && this.v && nv.id === this.v.id) this.apply(nv);
   },
   // A chat message's text, or null when this device can't read it (sent before it had the key).
   async reveal(f) {
