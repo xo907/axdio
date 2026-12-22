@@ -1,1 +1,1 @@
-- **Room for the sky.** The minimise, maximise and close buttons float over the party planet instead of covering its own buttons.
+- **The update screen gives you an answer.** It says when you're up to date, instead of staying on "Checking for a new version". A light along the bottom shows it's working, and if the update can't be reached it says so and lets you try again.

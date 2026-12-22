@@ -46,11 +46,14 @@ button.main:active { transform: scale(.985); }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 #line { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, .10); opacity: 0; transition: opacity 1.4s; }
 #line.on { opacity: 1; }
+#line.looking i { width: 28%; transform: none; background: linear-gradient(90deg, transparent, #fff, transparent); animation: along 2.1s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes along { from { transform: translateX(-100%); } to { transform: translateX(358%); } }
 #line i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, rgba(255, 255, 255, .25), #fff); transform-origin: 0 50%; transform: scaleX(0); }
 
 @media (max-width: 1000px) { #words { width: calc(100vw - 96px); top: 15vh; } .right { gap: 12px; } button { padding: 0 16px; } button.main { padding: 0 20px; } }
 @media (max-height: 620px) { #words { top: 74px; } }
 @media (prefers-reduced-motion: reduce) {
+  #line.looking i { width: 100%; animation: breathe 2.4s ease-in-out infinite; } @keyframes breathe { 0%, 100% { opacity: .25; } 50% { opacity: .8; } }
   .w, .beat p, button { animation: plain .5s both !important; } .beat.gone { animation: bye .3s both !important; } button.main:hover { transform: none; }
   @keyframes plain { from { opacity: 0; } } @keyframes bye { to { opacity: 0; } }
 }

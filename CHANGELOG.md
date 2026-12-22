@@ -1,5 +1,10 @@
 # Changelog
 
+## Axdio for Windows 1.4.2
+
+- The update screen says when you're up to date. A quick answer used to be replaced by "Checking for a new version", which then stayed there.
+- A light along the bottom shows that it's checking, and it says so when the connection is slow. After 25 seconds without an answer it tells you, and you can try again.
+
 ## 2.64.1
 
 - **Everyone in a listening party hears every song,** also the ones that aren't in their own library. They stay out of it unless you like them, and the rest of the host's library isn't shown to guests.

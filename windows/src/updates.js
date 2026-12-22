@@ -67,8 +67,11 @@ function createUpdates(ax) {
     if (['downloading', 'installing', 'checking'].includes(st.phase)) return;
     if (st.phase !== 'ready') set({ phase: 'checking', error: '' });
     if (!updater) { await lookByHand(); return; }
-    try { await updater.checkForUpdates(); if (st.phase === 'checking') set({ phase: 'none' }); }
+    let timer;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('no answer in time')), +process.env.AXDIO_UPDATE_TIMEOUT || 25000); });
+    try { await Promise.race([updater.checkForUpdates(), late]); if (st.phase === 'checking') set({ phase: 'none' }); }
     catch (e) { log('update check failed: ' + e.message); if (st.phase === 'checking' || st.phase === 'downloading') set({ phase: 'error', error: '' }); }
+    finally { clearTimeout(timer); }
   }
   // The portable app (and one run from source) only learns which version is the newest.
   async function lookByHand() {

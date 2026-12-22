@@ -10,6 +10,7 @@ const stage = $('stage'), words = $('words');
 let st = { phase: 'checking' }, shown = '', acts = '', beats = [], at = -1, turn = 0, left = false, checkedAt = 0, opened = performance.now(), hold = 0;
 
 // ---------- Words ----------
+let coming = 0;
 function say(title, text) {
   const key = title + '|' + text;
   if (key === shown) return;
@@ -29,7 +30,8 @@ function say(title, text) {
   });
   beat.append(h);
   if (text) { const p = document.createElement('p'); p.textContent = text; p.style.setProperty('--p', `${.45 + list.length * .085}s`); beat.append(p); }
-  setTimeout(() => words.append(beat), words.children.length ? 620 : 0);
+  clearTimeout(coming);                                   // words that were still to come are old already
+  coming = setTimeout(() => words.append(beat), words.children.length ? 620 : 0);
 }
 function buttons(list) {
   const key = list.map(b => b[0]).join('|');
@@ -74,7 +76,9 @@ function update() {
   if (left) return;
   const p = st.phase, get = p === 'downloading';
   $('ver').textContent = st.version && st.version !== st.current && !['arrived', 'none'].includes(p) ? `Axdio ${st.current} \u2192 ${st.version}` : `Axdio ${st.current || ''}`;
-  $('line').classList.toggle('on', get && st.percent != null);
+  $('line').classList.toggle('on', p === 'checking' || (get && st.percent != null));
+  $('line').classList.toggle('looking', p === 'checking');            // it's busy: a light goes along the bottom
+  if (p === 'checking') { $('line').firstElementChild.style.transform = ''; $('line').removeAttribute('aria-valuenow'); }
   if (get && st.percent != null) {
     $('line').firstElementChild.style.transform = `scaleX(${st.percent / 100})`; $('line').setAttribute('aria-valuenow', Math.round(st.percent));
   }
@@ -84,9 +88,9 @@ function update() {
 
   if (scene && !['installing', 'arrived'].includes(p)) scene.light = 0;
 
-  if (p === 'checking') { look(.05); say('Looking down the road.', 'Checking for a new version.'); buttons([['Back to the music', close]]); }
+  if (p === 'checking') { look(.05); say('Looking down the road.', slow ? 'Still checking for a new version. The connection seems slow, so this can take a little longer.' : `Checking for a version newer than ${st.current || 'this one'}.`); buttons([['Back to the music', close]]); }
   else if (p === 'none') {
-    look(.84); say('You\u2019re already home.', `Axdio ${st.current} is the newest version. Nothing to do but listen.`);
+    look(.84); say('You\u2019re already home.', `You\u2019re up to date: Axdio ${st.current} is the newest version.`);
     buttons([['Back to the music', close, true]]);
   } else if (get || p === 'ready') {
     if (at < 0) { beats = makeBeats(); next(); return; }
@@ -127,12 +131,16 @@ function close() {
   setTimeout(() => A.cmd('closed'), calm ? 500 : 1250);
 }
 
+let slow = false, slowT = 0;
 function take(s) {
   // A quick answer still gets a moment to be read.
   const now = performance.now();
   if (st.phase === 'checking' && s.phase !== 'checking' && checkedAt && now - checkedAt < 2600) { clearTimeout(hold); hold = setTimeout(() => take(s), 2600 - (now - checkedAt)); return; }
   clearTimeout(hold);
-  if (s.phase === 'checking' && (st.phase !== 'checking' || !checkedAt)) checkedAt = now;
+  if (s.phase === 'checking' && (st.phase !== 'checking' || !checkedAt)) {
+    checkedAt = now; slow = false; clearTimeout(slowT);
+    slowT = setTimeout(() => { if (st.phase === 'checking') { slow = true; update(); } }, 7000);
+  }
   if (st.phase !== s.phase && !['downloading', 'ready'].includes(s.phase)) { clearTimeout(turn); turn = 0; at = -1; }
   st = s;
   update();
@@ -150,7 +158,11 @@ const awake = () => { document.body.classList.remove('idle'); clearTimeout(idle)
 addEventListener('pointermove', awake); awake();
 
 (async () => {
-  const s = await A.get();
+  // The answer can come before the first words are up: what's shown then is the latest, not how it was at the start
+  // (that said "checking" over the answer, for good).
+  let latest = null, begun = false;
+  A.on(v => { latest = v; if (begun) take(v); });
+  const s = latest = await A.get();
   if (scene) {
     if (s.phase === 'arrived') { stage.classList.add('lit'); scene.jump(1, 1); }
     scene.start();
@@ -158,6 +170,5 @@ addEventListener('pointermove', awake); awake();
   }
   else { stage.classList.add('plain'); if (s.phase === 'arrived') look(1); }
   requestAnimationFrame(() => stage.classList.add('in'));
-  A.on(take);
-  setTimeout(() => take(s), s.phase === 'arrived' ? 1500 : 900);
+  setTimeout(() => { begun = true; take(latest); }, s.phase === 'arrived' ? 1500 : 900);
 })();
