@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.62.0
+
+- **The party planet.** A listening party now has a place: a tiny round 3D world where everyone hears the same song
+  at the same moment. Walk all the way around it, dance on the record that's playing (its cover in the middle, the
+  lights and trees moving to the beat), sit by the fire or on the moon, swing, bounce on mushrooms, play the pond's
+  stones like a piano, send up wishing lanterns, high five each other and look for ten golden notes. Reactions and
+  the party's end-to-end encrypted chat show over whoever they're from. The sky is your own time of day. Open it from
+  the listening party panel with **Visit the planet**.
+- **Make yourself.** Everyone has an avatar: a person, cat, bunny, bear, fox, frog, axolotl or chick, with hair,
+  faces, outfits, hats and extras to choose from. It's kept with your account.
+- WASD or the arrow keys walk, Space jumps, E does what's next to you, 1 to 6 dance. On phones and tablets there's a
+  thumb stick, or tap where to go. Admins can turn the planet off in the settings.
+
 ## Axdio for Windows 1.4.0
 
 - **The house is there from the start.** With a server that takes a moment to answer, the app opens on the new opening picture right away, instead of showing no window until the page arrives.

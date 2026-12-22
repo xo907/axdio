@@ -1228,3 +1228,4 @@ body.is-playing .ep-row.on .ep-pb .pp-pause { display: contents; }
 .la-chk input { accent-color: var(--accent); width: 18px; height: 18px; }
 .la-res { display: flex; flex-direction: column; gap: 8px; }
 .la-res-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 8px; background: rgba(255,255,255,.05); font-size: 13.5px; }
+:root { --planet-z: 390; }   /* the party planet: under sheets, dialogs and toasts */

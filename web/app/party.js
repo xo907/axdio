@@ -45,6 +45,23 @@ const Party = {
   v: null, rev: -1, loopId: 0, seen: new Set(), item: null, blocked: false, lastErr: '', tab: 'queue', live: [], busy: false,
   keys: new Map(), plain: new Map(), keying: false, rekey: false, unread: 0, emo: false,
   get active() { return !!(this.v && !this.v.ended); },
+  track() { return this.v ? trackOf(this.v.state.rel) : null; },
+
+  /* ---- The planet (planet.js): fetched when first opened, it brings a 3D engine along ---- */
+  async planet() {
+    if (this.landing) return;
+    this.landing = true; this.paint();
+    try {
+      if (!this.v) await this.create();
+      if (!this.active) return;
+      for (const [have, src] of [[() => window.THREE, '/web/app/three.js?v=1.0.0'], [() => window.AXAvatar, '/web/app/avatar.js?v=1.0.0'], [() => AX.Planet, '/web/app/planet.js?v=1.0.0']]) {
+        if (have()) continue;
+        await new Promise((ok, no) => { const el = Object.assign(document.createElement('script'), { src }); el.onload = ok; el.onerror = () => { el.remove(); no(new Error("The planet couldn't be loaded. Check your connection and try again")); }; document.head.appendChild(el); });
+      }
+      if (AX.Planet) await AX.Planet.show();
+    } catch (e) { UI.toast(e.message); }
+    finally { this.landing = false; this.paint(); }
+  },
 
   /* ---- Joining and leaving ---- */
   async refresh() {
@@ -210,6 +227,7 @@ const Party = {
 
   /* ---- Reactions and messages ---- */
   announce(f) {
+    if (AX.Planet && AX.Planet.open && AX.Planet.heard(f)) return;         // shows over whoever it's from
     if (f.kind === 'react') float(f.emoji, f.user === U.username ? '' : this.nameOf(f.user));
     else if (f.kind === 'chat' && f.user !== U.username && !this.panelOpen()) this.reveal(f).then(t => { if (t) UI.toast(`${this.nameOf(f.user)}: ${t}`); });
     else if (f.kind === 'join' && f.user !== U.username) UI.toast(`${this.nameOf(f.user)} joined the party`);
@@ -279,6 +297,12 @@ const Party = {
   paint() {
     for (const el of this.mounts) { if (!el.isConnected) this.mounts.delete(el); else this.draw(el); }
     if (UI.party) UI.party(this.v);
+    if (AX.Planet) AX.Planet.partyChanged(this.v);
+  },
+  planetCard() {
+    if (!feat('planet') || (AX.Planet && AX.Planet.open)) return '';
+    const n = this.v ? (this.v.planet || []).length : 0;
+    return `<button class="party-planet" data-pa="planet"${this.landing ? ' disabled' : ''}><i></i><span><b>${this.landing ? 'Taking off…' : 'Visit the planet'}</b><small>${n ? `${count(n, 'person', 'people')} there now` : 'Walk, dance and hang out in 3D'}</small></span></button>`;
   },
   draw(el) {
     const keep = el.querySelector('#party-msg');
@@ -297,7 +321,7 @@ const Party = {
     const live = this.live.map(p => `<div class="party-live">${img(coverUrl(p.now && p.now.rel ? p.now.rel : ''))}<div class="flex1"><b>${esc(p.name)}</b><span>${esc(p.host.display_name)} · ${count(p.members, 'listener')}</span></div><button class="btn primary sm" data-pa="join-id" data-id="${esc(p.id)}">Join</button></div>`).join('');
     return `<div class="party-ui"><div class="party-hero"><div class="party-orb">${ic('people', 'xl')}</div><h3>Listen together</h3>
       <p>Start a party and everyone who joins hears the same song at the same moment, wherever they are. Share the queue, react, and chat along.</p>
-      <button class="btn primary" data-pa="create">${ic('spark', 'sm')}Start a party${t ? ' with this song' : ''}</button></div>
+      <button class="btn primary" data-pa="create">${ic('spark', 'sm')}Start a party${t ? ' with this song' : ''}</button></div>${this.planetCard()}
       <form class="party-join" data-pf="join"><input id="party-code" maxlength="8" placeholder="Party code" autocomplete="off" autocapitalize="characters" aria-label="Party code"><button class="btn ghost sm">Join</button></form>
       ${live ? `<div class="party-sec">Your friends' parties</div>${live}` : ''}</div>`;
   },
@@ -363,6 +387,7 @@ const Party = {
     return `<div class="party-ui" data-live>
       <div class="pt-head"><div class="flex1"><div class="pt-name"><span class="party-live-dot"></span>${esc(v.name)}</div><div class="pt-sub"><span class="pt-faces">${faces}</span>${count(v.members.length, 'listener')}</div></div>
         <button class="pt-invite" data-pa="invite" data-link="${esc(link)}" title="Copy the invite link">${ic('share', 'sm')}<code>${esc(v.code)}</code></button></div>
+      ${this.planetCard()}
       ${this.blocked ? `<button class="party-along" data-pa="along">${ic('play', 'sm')}Tap to listen along</button>` : ''}
       <nav class="pt-tabs">${tabs.map(([k, label, n, hot]) => `<button class="${this.tab === k ? 'on' : ''}${k === 'host' ? ' cog' : ''}" data-pa="tab" data-tab="${k}" ${k === 'host' ? 'aria-label="Settings" title="Settings"' : ''}>${k === 'host' ? ic('gear', 'sm') : label}${n ? `<em class="${hot ? 'hot' : ''}">${n}</em>` : ''}</button>`).join('')}</nav>
       <div class="pt-body${cls}">${body}</div></div>`;
@@ -372,6 +397,7 @@ const Party = {
     const a = b.dataset.pa, id = b.dataset.id;
     haptic(8);
     if (a === 'create') this.create();
+    else if (a === 'planet') this.planet();
     else if (a === 'join-id') this.join('', id);
     else if (a === 'tab') { this.tab = b.dataset.tab; if (this.tab === 'chat') this.unread = 0; this.paint(); }
     else if (a === 'along') this.listenAlong();
@@ -509,6 +535,14 @@ const css = `
 .party-dots b:nth-child(2) { animation-delay: .15s; } .party-dots b:nth-child(3) { animation-delay: .3s; }
 @keyframes party-dot { 50% { opacity: 1; transform: translateY(-2px); } }
 
+/* The way to the planet */
+.party-planet { position: relative; flex: none; display: flex; align-items: center; gap: 14px; width: 100%; box-sizing: border-box; margin: 0 0 6px; padding: 11px 16px 11px 13px; border: 0; border-radius: 18px; overflow: hidden; text-align: left; font: inherit; color: #fff; cursor: pointer;
+  background: radial-gradient(1.5px 1.5px at 62% 24%, #fff, transparent), radial-gradient(1px 1px at 74% 66%, #fff, transparent), radial-gradient(1.5px 1.5px at 88% 34%, #fff, transparent), radial-gradient(1px 1px at 95% 72%, #fff, transparent), linear-gradient(100deg, #1f2a66, #6a549f 70%, #b9739f); }
+.party-planet:hover { filter: brightness(1.1); } .party-planet:disabled { cursor: progress; }
+.party-planet i { width: 42px; height: 42px; border-radius: 50%; flex: none; background: radial-gradient(circle at 62% 66%, #f2dcae 0 13%, transparent 14%), radial-gradient(circle at 26% 62%, #7fd3ea 0 14%, transparent 15%), radial-gradient(circle at 35% 28%, #d6f5b8, #7fc97f 55%, #4f9f88); animation: party-planet 3s ease-in-out infinite alternate; }
+@keyframes party-planet { to { transform: translateY(-3px) rotate(14deg); } }
+.party-planet b { display: block; font-size: 15px; } .party-planet small { display: block; font-size: 12.5px; opacity: .85; margin-top: 1px; }
+
 /* Header and tabs */
 .pt-head { display: flex; align-items: center; gap: 12px; flex: none; padding: 2px 0 14px; }
 .pt-name { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 0 4px 4px; margin: -4px 0 -4px -4px; }
@@ -627,7 +661,7 @@ const css = `
 @keyframes party-rise { 0% { transform: translate(0, 20px) scale(.4); opacity: 0; } 12% { transform: translate(0, 0) scale(1.15); opacity: 1; }
   100% { transform: translate(var(--dx), -55vh) rotate(var(--rot)) scale(.9); opacity: 0; } }
 body.in-party [data-act="party"] { color: var(--accent); }
-@media (prefers-reduced-motion: reduce) { .party-live-dot, .party-dots b, .party-along, .party-orb, .party-orb .i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .party-live-dot, .party-dots b, .party-along, .party-orb, .party-orb .i, .party-planet i { animation: none; } }
 `;
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
 

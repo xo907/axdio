@@ -2858,6 +2858,62 @@ class TestParties(Social):
             self.settings(feature_party=True)
         self.assertEqual(self.c.get("/party/abc123").headers["Location"], "/?party=ABC123")
 
+    def test_planet(self):
+        """The planet of a party: where everyone is, one seat each, what happens, and avatars kept with the account."""
+        ha, hb = self.user("plan1"), self.user("plan2")
+        v = self.c.post("/api/party", json={}, headers=ha).get_json(); pid = v["id"]
+        self.assertEqual(v["planet"], [])
+        at = lambda h, **d: self.c.post(f"/api/party/{pid}/world", json=d, headers=h)
+        self.assertEqual(at(hb).status_code, 410)                                    # only for people in the party
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
+        a = at(ha, me={"d": [0, 2, 0], "f": [1, 0, 0], "m": 1, "a": "idle", "s": -1}).get_json()
+        self.assertEqual((a["who"], a["people"]), (["plan1"], {}))
+        b = at(hb, me={"d": [1, 0, 0], "f": [0, 0, 1], "a": "dance3", "s": -1}).get_json()
+        self.assertEqual(b["people"]["plan1"]["d"], [0, 1, 0])                       # directions come back at length 1
+        self.assertEqual(self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=ha).get_json()["planet"], ["plan1", "plan2"])
+        a = at(ha, since=a["n"]).get_json()
+        self.assertEqual(a["people"]["plan2"]["a"], "dance3")
+        self.assertEqual(at(ha, since=a["n"]).get_json()["people"], {})              # only who changed
+        # Nonsense leaves things as they were.
+        at(hb, me={"d": [0, 0, 0], "f": ["x", 1, 2], "a": "fly", "s": 999})
+        at(hb, me={"d": [1e400, 0, 0], "f": [True, 0, 0], "s": True})
+        w = server._parties[pid]["world"]["plan2"]
+        self.assertEqual((w["d"], w["f"], w["a"], w["s"]), ([1, 0, 0], [0, 0, 1], "dance3", -1))
+        # A seat holds one.
+        self.assertEqual(at(ha, me={"a": "sit", "s": 4}).get_json()["seat"], 4)
+        self.assertEqual(at(hb, me={"a": "sit", "s": 4}).get_json()["seat"], -1)
+        self.assertEqual(at(hb, me={"a": "sit", "s": 5}).get_json()["seat"], 5)
+        # What someone does reaches the others once, and not themselves.
+        n = at(hb, since=0).get_json()["n"]
+        mine = at(ha, since=n, events=[{"k": "five", "to": "plan2"}, {"k": "five", "to": "nobody"}, {"k": "boom"}, 7]).get_json()
+        self.assertEqual(mine["events"], [])
+        got = at(hb, since=n).get_json()
+        self.assertEqual([(e["u"], e["k"], e["to"]) for e in got["events"]], [("plan1", "five", "plan2"), ("plan1", "five", None)])
+        self.assertEqual(at(hb, since=got["n"]).get_json()["events"], [])
+        # Avatars: small numbers only, seen by the others, kept with the account.
+        look = {"kind": 2, "hat": 5, "topc": 63}
+        r = self.c.post("/api/party/look", json={"look": dict(look, skin=-1, hair=99, eyes="1", evil="x", top=True)}, headers=hb)
+        self.assertEqual(r.get_json()["look"], look)
+        self.assertEqual(at(ha, since=got["n"]).get_json()["people"]["plan2"]["look"], look)
+        self.assertEqual(server.users_data["plan2"]["look"], look)
+        self.assertEqual(self.c.post("/api/party/look", json={"look": {}}, headers=hb).status_code, 400)
+        # Looking away: dozing, then off the planet, still in the party.
+        w["seen"] -= server.PLANET_DOZE + 1
+        self.assertTrue(at(ha, since=0).get_json()["people"]["plan2"]["z"])
+        w["seen"] -= server.PLANET_GONE
+        v = self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=ha).get_json()
+        self.assertEqual((v["planet"], len(v["members"])), (["plan1"], 2))
+        self.assertTrue(at(ha, leave=True).get_json()["left"])
+        self.assertEqual(self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=ha).get_json()["planet"], [])
+        # Leaving the party leaves the planet; the admin can turn it off.
+        at(hb); self.op(pid, hb, op="leave")
+        self.assertEqual(server._parties[pid]["world"], {})
+        server.cfg_save({"party_planet": False})
+        try:
+            self.assertEqual(at(ha).status_code, 403)
+            self.assertFalse(server.planet_on())
+        finally: server.cfg_save({"party_planet": True})
+        self.assertEqual(server.app.test_client().post("/api/party/look", json={"look": look}).status_code, 401)
 
 class TestPrivateMedia(Social):
     def chat(self, a, b):

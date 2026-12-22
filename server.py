@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.61.0"
+AXDIO_VERSION = "2.62.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -6412,6 +6412,8 @@ ADMIN_SCHEMA = [
          "help": "Listeners start a party and everyone who joins (with the code or link, or as a friend) hears the same song at the same moment, with a shared queue, reactions and chat."},
         {"key": "party_external", "type": "bool", "label": "External music in listening parties", "default": True,
          "help": "Listeners who may use External music (from library sources such as the Downloader's) can play it in a party too. Everyone in the party hears it, also people who can't use External music in the player themselves."},
+        {"key": "party_planet", "type": "bool", "label": "The planet in listening parties", "default": True,
+         "help": "People in a listening party can meet on a little 3D planet: walk around, dance, sit by the fire and chat, each with an avatar they made. It all runs in the player and on this server."},
         {"key": "feature_daily", "type": "bool", "label": "Axdio Daily", "default": True,
          "help": "A daily game: everyone on the server gets the same song and names it from a 1-second clip, then longer ones. Streaks, a shareable result and friends' scores. Songs come from what's popular on this server."},
         {"key": "feature_discover", "type": "bool", "label": "Discover", "default": True,
@@ -7174,7 +7176,7 @@ def get_public_settings():
                                   "custom_logo_url", "app_version", "site_tagline", "meta_description", "public_url",
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "linked_accounts", "avatars", "social", "folders")}
-    out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(),
+    out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(), planet=party_on() and planet_on(),
                            rewind=rewind_on(), stats=stats_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
                            ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on(), radar=bool(c.get("feature_radar", True)),
                            podcasts=podcasts_on())
@@ -17475,6 +17477,7 @@ _party_cv = threading.Condition(threading.RLock())
 
 def party_on(): return bool(cfg().get("feature_party", True))
 def party_ext_on(): return bool(cfg().get("party_external", True))
+def planet_on(): return bool(cfg().get("party_planet", True))
 
 # External songs (a library source's, "@<source>/<id>") play in parties too: whoever adds one must be allowed to use
 # the source, and then everyone in the party hears it, like a shared link (the source's public() is asked when it has
@@ -17586,11 +17589,15 @@ def _party_tick(p):
     now = time.time()
     gone = [u for u, m in p["members"].items() if now - m["seen"] > 75]     # closed the app without leaving
     for u in gone: _party_leave(p, u, quiet=True)
+    away = [u for u, w in p.get("world", {}).items() if now - w["seen"] > PLANET_GONE]     # left the planet without a word
+    for u in away: del p["world"][u]
+    if away: _party_changed(p)
 
 
 def _party_leave(p, u, quiet=False):
     if u not in p["members"]: return
     del p["members"][u]
+    p.get("world", {}).pop(u, None)
     _party_of.pop(u, None)
     if not p["members"]:
         _party_end(p)
@@ -17626,6 +17633,7 @@ def party_view(p, me):
             "keyv": p.get("keyv", 0), "my_wrap": (p.get("wraps") or {}).get(p.get("keyv", 0), {}).get(me),
             "wrapped": sorted((p.get("wraps") or {}).get(p.get("keyv", 0), {})),
             "state": dict(p["state"], pos=_party_pos(p), at=time.time()),
+            "planet": sorted(w for w in p.get("world", {}) if w in p["members"]),       # who's on the planet
             "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
             # The External songs among them, as the apps show them.
             "items": {r: p["items"][r] for r in [p["state"]["rel"]] + [q["r"] for q in p["queue"][:200]] + [f.get("rel") for f in p["feed"]] if r in p.get("items", {})}}
@@ -17887,6 +17895,98 @@ def party_op(pid):
         if p.get("items"): _party_tidy(p)
         _party_changed(p)
         return jsonify(party_view(p, u))
+
+
+# ---- The planet: a little 3D world where the people of a party walk around, dance and sit together ----
+# Each app says where its own avatar is and gets back everyone who changed since it last asked: often while somebody
+# moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
+# the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
+PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep"} | {f"dance{i}" for i in range(1, 7)}
+PLANET_EVENTS = {"jump", "lantern", "five", "stars"}
+PLANET_SEATS = 24
+PLANET_DOZE = 12          # seconds without news
+PLANET_GONE = 90          # then they're taken off the planet (the party has them still)
+LOOK_KEYS = ("kind", "skin", "hair", "hairc", "eyes", "top", "topc", "legc", "hat", "hatc", "extra", "extrac")
+
+def clean_look(d):
+    """An avatar as the apps describe it: small numbers, one for each choice."""
+    if not isinstance(d, dict): return None
+    out = {k: d[k] for k in LOOK_KEYS if isinstance(d.get(k), int) and not isinstance(d[k], bool) and 0 <= d[k] < 64}
+    return out or None
+
+
+def _unit(v):
+    """A direction in space (three numbers) at length 1, or None."""
+    if not (isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) <= 100 for x in v)): return None
+    n = math.sqrt(sum(x * x for x in v))
+    return [round(x / n, 4) for x in v] if n > 1e-3 else None
+
+
+def _world_changed(p, w):
+    p["world_n"] = w["n"] = p.get("world_n", 0) + 1
+
+
+@app.route("/api/party/look", methods=["GET", "POST"])
+def party_look():
+    u = _me()
+    if request.method == "POST":
+        look = clean_look(_json().get("look"))
+        if not look: return jsonify({"error": "That avatar isn't right."}), 400
+        with users_lock:
+            users_data[u]["look"] = look
+            save_users(u)
+        with _party_cv:
+            p = _parties.get(_party_of.get(u) or "")
+            w = p and p.get("world", {}).get(u)
+            if w: _world_changed(p, w)
+    return jsonify({"look": (users_data.get(u) or {}).get("look")})
+
+
+@app.route("/api/party/<pid>/world", methods=["POST"])
+def party_world(pid):
+    u = _me()
+    d = _json()
+    if not planet_on(): return jsonify({"error": "The planet is turned off on this server.", "disabled": True}), 403
+    now = time.time()
+    with _party_cv:
+        p = _party_for(pid, u)
+        world = p.setdefault("world", {})
+        if d.get("leave"):
+            if world.pop(u, None): _party_changed(p)
+            return jsonify({"left": True})
+        w = world.get(u)
+        new = w is None
+        if new:
+            w = world[u] = {"d": [0.0, 1.0, 0.0], "f": [0.0, 0.0, 1.0], "m": 0, "a": "idle", "s": -1, "seen": now, "doze": False}
+            _party_changed(p)                                  # the panel shows who's there
+        w["seen"] = now
+        before = (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"])
+        me = d.get("me") if isinstance(d.get("me"), dict) else {}
+        w["d"], w["f"] = _unit(me.get("d")) or w["d"], _unit(me.get("f")) or w["f"]
+        w["m"] = 1 if me.get("m") else 0
+        if me.get("a") in PLANET_ACTS: w["a"] = me["a"]
+        w["doze"] = bool(me.get("z"))
+        seat = me.get("s")
+        if not isinstance(seat, int) or isinstance(seat, bool) or not 0 <= seat < PLANET_SEATS: seat = -1
+        if seat >= 0 and any(x != u and o["s"] == seat for x, o in world.items()): seat = -1       # somebody was faster
+        w["s"] = seat
+        if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"]): _world_changed(p, w)
+        for x, o in world.items():
+            if not o["doze"] and now - o["seen"] > PLANET_DOZE:
+                o.update(doze=True, m=0)
+                _world_changed(p, o)
+        events = p.setdefault("world_events", collections.deque(maxlen=60))
+        said = d.get("events")
+        for e in said[:4] if isinstance(said, list) else []:
+            if not isinstance(e, dict) or e.get("k") not in PLANET_EVENTS or not rate_ok(("party-planet", u), 12, 5): continue
+            to = e.get("to")
+            p["world_n"] = p.get("world_n", 0) + 1
+            events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None})
+        since = d.get("since") if isinstance(d.get("since"), int) else -1
+        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "look": (users_data.get(x) or {}).get("look")}
+                  for x, o in world.items() if x != u and o["n"] > since}
+        return jsonify({"n": p.get("world_n", 0), "who": sorted(world), "people": people, "seat": seat,
+                        "events": [e for e in events if e["n"] > since and e["u"] != u and now - e["at"] < 10] if since >= 0 else []})
 
 
 @app.route("/party/<code>")

@@ -3901,6 +3901,8 @@ function handleDeepLink() {
 // Plug this view into the engine.
 Object.assign(UI, {
   party(v) { document.querySelectorAll('[data-act="party"]').forEach(b => b.classList.toggle('on', !!v)); },
+  // Back leaves the planet (web/app/planet.js) like any other layer.
+  planetBack(close) { const e = { kind: 'layer', close }; H.push(e); return () => H.closeEntry(e); },
   openParty() { if (!(curPage() && curPage().view === 'party')) afterLayers(() => openPage('party')); },
   book: onBook, track: onTrackChange, queue: refreshQueue, progress: updateProgress, lyrics: renderLyrics, lyricLine,
   remote: showRemote, volume: showVolume, appOffer: onAppOffer, dirty: markDirty, refresh: refreshAll, toast, confirm: confirmDlg, pickPlaylist: playlistPicker, social: onSocial, openItem,
