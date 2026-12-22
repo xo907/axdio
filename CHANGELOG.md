@@ -1,5 +1,13 @@
 # Changelog
 
+## Axdio for Windows 1.2.2
+
+- **A sharp logo.** The app, taskbar and tray icons are made from the new vector logo.
+
+## Axdio for Android 1.18.1
+
+- **A sharp logo.** The launcher icon uses the new vector logo, also as a themed (one-colour) icon.
+
 ## 2.59.4
 
 - **A sharp logo everywhere.** The icons were made from a grainy picture and shrunk for each size. The logo is now drawn as a vector, the same design, and every size is made from it: the browser tab, the Home Screen, the player, the admin panel, shared links and the README. The Windows and Android apps get it with their next versions. An iPhone or iPad keeps the old Home Screen icon until Axdio is added to it again.
