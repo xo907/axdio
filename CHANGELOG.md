@@ -4,6 +4,10 @@
 
 - **The house is there from the start.** With a server that takes a moment to answer, the app opens on the new opening picture right away, instead of showing no window until the page arrives.
 
+## Axdio for Android 1.19.0
+
+- **A new way in.** Opening the app shows a small house in a valley, under your own time of day. Its windows light up as your music gets ready, then the door opens. Tap to go straight in. Opening the app on the player or a chat skips it.
+
 ## 2.61.0
 
 - **Opening Axdio is part of the story.** The terminal that showed while Axdio started is gone. Now there's the valley from the update screen, with a sky for your hour: northern lights and fireflies at night, sunrise, day and dusk. A window lights for each thing that's really ready, your server, your library, your account, then the door opens and you go in. It's on computers, phones, tablets and the TV page. For people who prefer less motion, it stays still.

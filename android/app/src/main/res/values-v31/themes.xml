@@ -1,0 +1,10 @@
+<resources>
+    <!-- Android 12 and newer show the icon for a moment before the app draws: on the opening picture's night sky. -->
+    <style name="Theme.Axdio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">@color/night</item>
+    </style>
+</resources>

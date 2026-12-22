@@ -90,6 +90,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var player: PlayerConnection
+    private val opening = androidx.compose.runtime.mutableStateOf(true)
     private val openPlayer = androidx.compose.runtime.mutableStateOf(false)   // opened from the widget: show the player
     private val openChat = androidx.compose.runtime.mutableStateOf("")        // opened from a chat shortcut: show that chat
 
@@ -108,12 +109,18 @@ class MainActivity : ComponentActivity() {
             openPlayer.value = intent?.getBooleanExtra(OPEN_PLAYER, false) == true
             openChat.value = chatOf(intent)
         }
+        // The opening picture: when the app really starts, not when it's opened on the player or a chat.
+        if (opened || openPlayer.value || openChat.value.isNotEmpty()) opening.value = false
+        opened = true
 
         setContent {
             val signedIn by app.repo.signedIn.collectAsState()
             AxdioTheme(parseAccent(app.prefs.accent)) {
                 Box(Modifier.fillMaxSize().background(Bg)) {
-                    if (!signedIn) SetupScreen(app.repo) else AxdioRoot(player, openPlayer, openChat)
+                    if (!signedIn) SetupScreen(app.repo) else {
+                        AxdioRoot(player, openPlayer, openChat)
+                        if (opening.value) com.xo.axdio.ui.screens.Opening(app.repo) { opening.value = false }
+                    }
                 }
             }
         }
@@ -131,6 +138,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private var opened = false                    // since the app's process started
         const val OPEN_PLAYER = "com.xo.axdio.OPEN_PLAYER"
         const val OPEN_CHAT = "com.xo.axdio.OPEN_CHAT"
         private val CID = Regex("^[A-Za-z0-9_-]{1,80}$")
