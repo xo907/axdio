@@ -308,9 +308,8 @@ const Party = {
     return text;
   },
   async say(text) {
-    if (window.AXGuest) { UI.toast('The chat is for people with an account'); return; }
     const v = this.v, raw = v && this.keys.get(this.ctx(v.keyv));
-    if (!raw) { UI.toast(AX.E2EE && AX.E2EE.state === 'ready' ? 'Getting the chat key from the party. Try again in a moment' : 'Party chat is end-to-end encrypted: turn on private messages in Messages to join in'); return; }
+    if (!raw) { UI.toast(AX.E2EE && AX.E2EE.state === 'ready' ? 'Getting the chat key from the party. Try again in a moment' : window.AXGuest ? "This browser can't do encrypted chat" : 'Party chat is end-to-end encrypted: turn on private messages in Messages to join in'); return; }
     const box = await AX.Sealer.encrypt(raw, text, this.aad(v.keyv, U.username));
     const r = await this.op('chat', { v: v.keyv, iv: box.iv, ct: box.ct });
     const mine = r && (r.feed || []).find(f => f.kind === 'chat' && f.ct === box.ct);
@@ -396,7 +395,7 @@ const Party = {
           + `<div class="pc-col">${first && !mine ? `<span class="pc-name">${esc(m.display_name)}</span>` : ''}<div class="pc-bub">${inner}</div>${last ? `<span class="pc-time">${time(f.at)}</span>` : ''}</div></div>`;
       }).join('');
       body = `<div class="party-feed"><div class="pc-e2ee">${ic('lock', 'sm')} End-to-end encrypted</div>${lines || `<div class="pc-empty">${ic('chat', 'md')}<p>No messages yet.<br>Say hi to everyone listening.</p></div>`}</div>`
-        + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>${window.AXGuest ? 'The chat is for people with an account. You can still react and wave.' : 'Turn on private messages (in Messages) to join the party chat.'}</span></div>`
+        + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>${window.AXGuest ? "This browser can't do encrypted chat. You can still react and wave." : 'Turn on private messages (in Messages) to join the party chat.'}</span></div>`
           : !key ? `<div class="pc-note"><i class="party-dots"><b></b><b></b><b></b></i><span>Getting the chat key…</span></div>`
           : `<div class="pc-reacts${this.emo ? ' on' : ''}">${(v.reactions || []).map(e => `<button type="button" data-pa="react" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
              <form class="pc-say" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions">${ic('smile', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="Message" autocomplete="off"><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);

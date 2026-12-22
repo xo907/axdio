@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.65.0"
+AXDIO_VERSION = "2.66.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -6485,7 +6485,7 @@ ADMIN_SCHEMA = [
         {"key": "party_planet", "type": "bool", "label": "The planet in listening parties", "default": True,
          "help": "People in a listening party can meet on a little 3D planet: walk around, dance, sit by the fire and chat, each with an avatar they made. It all runs in the player and on this server."},
         {"key": "party_guests", "type": "bool", "label": "Guests in listening parties", "default": True,
-         "help": "Whoever opens a party's invite link can join on the planet without an account, also when the server asks people to sign in. A guest hears what that party plays and sees who's there, until they leave or it ends, and nothing else of the server. They can't add or control music, or read the chat."},
+         "help": "Whoever opens a party's invite link can join on the planet without an account, also when the server asks people to sign in. A guest hears what that party plays and sees who's there, until they leave or it ends, and nothing else of the server. They can join the chat, which stays end-to-end encrypted: people in the party pass its key on to them. They can't add or control music."},
         {"key": "feature_daily", "type": "bool", "label": "Axdio Daily", "default": True,
          "help": "A daily game: everyone on the server gets the same song and names it from a 1-second clip, then longer ones. Streaks, a shareable result and friends' scores. Songs come from what's popular on this server."},
         {"key": "feature_discover", "type": "bool", "label": "Discover", "default": True,
@@ -17555,7 +17555,7 @@ def party_guests_on(): return party_on() and planet_on() and bool(cfg().get("par
 
 # Guests: people without an account who opened a party's invite link. They exist only as long as they're in the party, in
 # memory. Their name in it starts with "guest~", which no account's can, and their token opens only what the party plays.
-_party_guests = {}          # who -> {"name", "token" (its hash), "look"}
+_party_guests = {}          # who -> {"name", "token" (its hash), "look", "e2ee" (public keys made for this visit, for the chat)}
 _party_guest_tokens = {}    # the token's hash -> who
 
 def party_guest():
@@ -17926,7 +17926,7 @@ def party_view(p, me):
     return {"id": p["id"], "code": p["code"], "name": p["name"], "host": p["host"], "me": me, "rev": p["rev"], "now": time.time(),
             "ended": p.get("ended", False), "visible": p["visible"],
             "perm": dict(p["perm"]), "can_control": host or (p["perm"]["control"] and not guest), "can_add": host or (p["perm"]["add"] and not guest), "is_host": host,
-            "members": [dict(user_card(u), **({"display_name": _party_name(u), "guest": True} if u in _party_guests else {}), host=u == p["host"], joined=m["joined"], keys=e2ee_public(users_data.get(u) or {}))
+            "members": [dict(user_card(u), **({"display_name": _party_name(u), "guest": True} if u in _party_guests else {}), host=u == p["host"], joined=m["joined"], keys=e2ee_public(_party_guests.get(u) or users_data.get(u) or {}))
                         for u, m in sorted(p["members"].items(), key=lambda x: x[1]["joined"])],
             # Party chat is end-to-end encrypted: the chat key, sealed for each member's private-message key.
             "keyv": p.get("keyv", 0), "my_wrap": (p.get("wraps") or {}).get(p.get("keyv", 0), {}).get(me),
@@ -18087,7 +18087,7 @@ def party_op(pid):
     op = str(d.get("op") or "")
     with _party_cv:
         p = _party_for(pid, u)
-        if u in _party_guests and op not in ("react", "leave"):
+        if u in _party_guests and op not in ("react", "leave", "chat", "keys"):
             if op in ("ended", "duration"): return jsonify(party_view(p, u))       # an account's app tells
             return jsonify({"error": "Sign in to do that in the party."}), 403
         host = p["host"] == u
@@ -18334,8 +18334,12 @@ def party_guest_join():
         old = party_guest()                                      # the page was opened again: not twice in the party
         if old and _party_of.get(old) in _parties: _party_leave(_parties[_party_of[old]], old, quiet=True)
         if len(p["members"]) >= PARTY_MAX_MEMBERS: return jsonify({"error": "This party is full."}), 409
+        k = d.get("keys")                                        # for the chat: the others seal its key for them, like for any member
+        if not (chat_on() and isinstance(k, dict) and _b64(k.get("enc"), PUBKEY_LEN, PUBKEY_LEN) and _b64(k.get("sig"), PUBKEY_LEN, PUBKEY_LEN)
+                and re.fullmatch(r"[0-9a-f]{64}", str(k.get("fp") or ""))): k = None
         u, token = "guest~" + secrets.token_hex(5), "pg_" + secrets.token_urlsafe(24)
-        _party_guests[u] = {"name": f"{name} (guest)", "token": token_hash(token), "look": clean_look(d.get("look"))}
+        _party_guests[u] = {"name": f"{name} (guest)", "token": token_hash(token), "look": clean_look(d.get("look")),
+                            "e2ee": k and {x: k[x] for x in ("enc", "sig", "fp")}}
         _party_guest_tokens[token_hash(token)] = u
         _party_join(p, u)
         session["party_guest"] = token

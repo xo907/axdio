@@ -6387,7 +6387,7 @@ class TestPartyGuests(Social):
         pid, me = v["id"], v["me"]
         op = lambda **d: self.g.post(f"/api/party/{pid}", json=d, headers=h).status_code
         with server._party_cv: server._parties[pid]["perm"].update(control=True, add=True)
-        self.assertEqual([op(op=o) for o in ("pause", "next", "add", "play", "settings", "end", "keys", "chat")], [403] * 8)
+        self.assertEqual([op(op=o) for o in ("pause", "next", "add", "play", "settings", "end")], [403] * 6)
         self.assertEqual((op(op="react", emoji=server.PARTY_REACTIONS[0]), op(op="ended", item=v["state"]["item"])), (200, 200))
         host = self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=self.h).get_json()
         self.assertEqual(host["state"]["item"], v["state"]["item"])
@@ -6399,6 +6399,26 @@ class TestPartyGuests(Social):
         self.assertEqual(w["people"][me]["look"], look)
         self.assertNotIn(me, server.users_data)
         self.assertEqual(self.c.post(f"/api/party/{pid}", json={"op": "host", "user": me}, headers=self.h).status_code, 400)
+
+    def test_encrypted_chat(self):
+        """A guest brings keys for the visit; the others seal the chat key for them like for any member."""
+        keys = {"enc": "A" * server.PUBKEY_LEN, "sig": "B" * server.PUBKEY_LEN, "fp": "0" * 64}
+        join = lambda k: server.app.test_client().post("/api/party/guest", json={"code": self.v["code"], "name": "Sam", "keys": k}).get_json()
+        d = join(dict(keys, extra="x"))
+        me, h, pid = d["party"]["me"], {"X-Auth-Token": d["token"]}, self.v["id"]
+        who = lambda: {m["username"]: m["keys"] for m in self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=self.h).get_json()["members"]}
+        self.assertEqual(who()[me], dict(keys, v=1))
+        self.assertIsNone(join({"enc": "short"})["party"]["members"][-1]["keys"])
+        wrap = lambda by: {"e": "C" * server.PUBKEY_LEN, "iv": "D" * 16, "ct": "E" * 64, "sig": "F" * 86, "by": by}
+        op = lambda h, **k: self.c.post(f"/api/party/{pid}", json=k, headers=h)
+        self.assertEqual(op(self.h, op="keys", v=1, wraps={u: wrap("inviter") for u in ("inviter", me)}).status_code, 200)
+        self.assertEqual(self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=h).get_json()["my_wrap"], wrap("inviter"))
+        self.assertEqual(op(h, op="keys", v=2, wraps={me: wrap(me)}).status_code, 409)           # a new key is the host's to make
+        self.assertEqual(op(h, op="chat", v=1, iv="D" * 16, ct="E" * 40).status_code, 200)
+        self.assertEqual(op(h, op="chat", text="hello").status_code, 400)                         # never as plain text
+        self.assertEqual(self.c.get(f"/api/party/{pid}/chat", headers=h).get_json()["chat"][0]["user"], me)
+        self.assertEqual(op(self.h, op="kick", user=me).status_code, 200)
+        self.assertEqual(self.c.get(f"/api/party/{pid}/chat", headers=h).status_code, 410)
 
     def test_host_leaves_or_removes(self):
         v, h = self.enter()

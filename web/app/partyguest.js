@@ -1,6 +1,7 @@
 /* Axdio — Joining a listening party from its invite link without an account (web/party.html).
    A name is all it takes: the server lets the guest into this one party, and what it plays comes along with it. They
-   meet the others on the planet. Leaving it leaves the party. */
+   meet the others on the planet. Leaving it leaves the party. The chat is end-to-end encrypted for them too: this page
+   makes keys for the visit, and whoever has the party's chat key seals it for them like for any member. */
 (() => {
 'use strict';
 const AX = window.AX, G = window.AXGuest;
@@ -41,7 +42,10 @@ Party.left = function (msg) {
   D.els.forEach(el => el.pause());
   base.call(this, '');
   if (AX.Planet && AX.Planet.open) AX.Planet.shut();
-  out(msg || 'You left the party');
+  if (msg !== 'The party has ended') { out(msg || 'You left the party'); return; }
+  // Over for everyone, or only for this guest (removed, or away too long)?
+  U.token = ''; card(msg, 'Ask whoever invited you for a new link.');
+  api('/api/party/guest?code=' + encodeURIComponent(G.code)).then(() => { if (!Party.v) out("You're not in the party any more"); }, () => {});
 };
 function hook() {
   if (hooked) return; hooked = true;
@@ -61,8 +65,10 @@ byId('form').addEventListener('submit', async e => {
   err.textContent = ''; go.disabled = true; go.textContent = 'Taking off…'; LS.set(NAME, name);
   D.els.forEach(el => { try { el.load(); } catch (x) { /* nothing there yet */ } });       // iPhones: this tap allows sound later on
   try {
-    const t0 = Date.now(), d = await api('/api/party/guest', { code: G.code, name, look: LS.get(LOOK, null) }), t1 = Date.now();
+    const keys = await AX.E2EE.guest().catch(() => null);
+    const t0 = Date.now(), d = await api('/api/party/guest', { code: G.code, name, look: LS.get(LOOK, null), keys }), t1 = Date.now();
     U.token = d.token; U.username = d.party.me;
+    await AX.E2EE.guestReady();
     Party.admit(d.party, t0, t1);
     await Party.planet();
     if (!Party.v) return;

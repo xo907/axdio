@@ -171,6 +171,14 @@ const E2EE = {
     this.me = null;
     this.set('locked');
   },
+  // A guest of a listening party (partyguest.js) has no account: keys for this visit, kept only in this page's memory.
+  // Returns the public ones for the server, or null when this browser can't. Ready once the party has given a name.
+  async guest() {
+    if (!(window.isSecureContext && window.crypto && crypto.subtle) || !feat('social') || !feat('chat')) return null;
+    if (!this.me) this.me = await newIdentity();
+    return this.me.pub;
+  },
+  async guestReady() { if (this.me) { await this.pinSelf(); this.set('ready'); } },
   async adopt(id, rk) {
     id.rk = rk;
     await IDB.put('ids', U.username, id);
@@ -257,10 +265,12 @@ const E2EE = {
   },
 
   // Contacts' keys as this device first saw them (trust on first use). A change is recorded and shown.
+  // A party guest is somebody else every time: nothing about them is kept, nor by them.
   pinKey(user) { return U.username + '|' + user; },
+  passing: user => (U.username + '|' + user).includes('guest~'),
   async pin(user, keys) {
     let p = this.pins.get(user);
-    if (p === undefined) { p = (await IDB.get('pins', this.pinKey(user)).catch(() => null)) || null; this.pins.set(user, p); }
+    if (p === undefined) { p = this.passing(user) ? null : (await IDB.get('pins', this.pinKey(user)).catch(() => null)) || null; this.pins.set(user, p); }
     if (!keys) return p;
     if (!p) p = { fp: keys.fp, enc: keys.enc, sig: keys.sig, verified: false, t: now(), old: [] };
     else if (p.fp !== keys.fp) {
@@ -269,7 +279,7 @@ const E2EE = {
       Object.assign(p, { fp: keys.fp, enc: keys.enc, sig: keys.sig, verified: false });
     } else return p;
     this.pins.set(user, p);
-    await IDB.put('pins', this.pinKey(user), p).catch(() => {});
+    if (!this.passing(user)) await IDB.put('pins', this.pinKey(user), p).catch(() => {});
     return p;
   },
   async pinSelf() { if (this.me) await this.pin(U.username, this.me.pub); },

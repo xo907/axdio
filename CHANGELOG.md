@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.66.0
+
+- **Party guests can chat.** Opening the invite link is enough, and the chat stays end-to-end encrypted: the guest's browser makes keys for the visit, and people in the party pass the chat key on to them. The server can't read any of it. Like anyone who joins later, guests can read what was said earlier in the party. Needs HTTPS.
+- A guest who was removed from a party is told so, instead of that the party has ended.
+
 ## 2.65.0
 
 - **Party links work without an account.** Whoever opens one types a name and lands on the planet with the music playing, also on servers that ask people to sign in. Guests hear what the party plays and can walk around, dance and react. They can't browse the library, add or control music, or read the chat, and the host can remove them. When nobody with an account is left, the party ends. Turn it off with **Guests in listening parties** in the admin panel.
