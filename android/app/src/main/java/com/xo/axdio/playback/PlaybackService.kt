@@ -40,6 +40,8 @@ import com.xo.axdio.data.Api
 import com.xo.axdio.data.Prefs
 import com.xo.axdio.data.Quality
 import com.xo.axdio.data.Track
+import com.xo.axdio.party.Party
+import com.xo.axdio.party.PartyPlayer
 import java.util.concurrent.Executors
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -142,7 +144,9 @@ class PlaybackService : MediaLibraryService() {
         )
         val bitmaps = CacheBitmapLoader(DataSourceBitmapLoader(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()), upstream))
         // A library session: Android Auto, car screens and other media browsers can look through the library too (see Browse.kt).
-        session = MediaLibrarySession.Builder(this, player, object : MediaLibrarySession.Callback {
+        // In a listening party the buttons out there are the party's (see party/PartyPlayer.kt).
+        val shared = PartyPlayer(player)
+        session = MediaLibrarySession.Builder(this, shared, object : MediaLibrarySession.Callback {
                 // Every controller (the notification, lock screen, car, watch) may use the like button.
                 override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
                     MediaSession.ConnectionResult.AcceptedResultBuilder(s)
@@ -209,7 +213,8 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { app.repo.user.collect { showLike() } }
         scope.launch { app.repo.sources.likes.collect { showLike() } }
         com.xo.axdio.widget.Widget.attach(player)   // the home screen widget
-        Connect.start(player, ::resolve)          // the account's other devices see this phone, and can control it
+        Party.attach(player, ::resolve)
+        Connect.start(shared, ::resolve)          // the account's other devices see this phone, and can control it
     }
 
     // --- Podcast episodes: they play like audiobooks (their own speed, where you were kept on the server) ---
@@ -242,6 +247,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun applySpeed() {
+        if (Party.active) return                          // it nudges the speed to stay with the others
         val v = if (com.xo.axdio.data.Podcasts.isPod(player.currentMediaItem?.mediaId)) app.repo.podcasts.speed.value else 1f
         if (player.playbackParameters.speed != v) player.setPlaybackSpeed(v)
     }
@@ -326,6 +332,7 @@ class PlaybackService : MediaLibraryService() {
     private var freshList = false
 
     private fun applyShuffle() {
+        if (Party.active) return
         if (!player.shuffleModeEnabled) return
         val n = player.mediaItemCount
         if (n < 2) return
@@ -367,7 +374,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun countNext(item: MediaItem?, reason: Int) {
         val prev = countItem; val prevIndex = countIndex
-        if (prev != null && !counted && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && listened() >= 1_000
+        if (prev != null && !counted && !Party.active && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && listened() >= 1_000
             && !com.xo.axdio.data.Podcasts.isPod(prev) && prevIndex in 0 until player.mediaItemCount
             && player.currentTimeline.getNextWindowIndex(prevIndex, Player.REPEAT_MODE_ALL, player.shuffleModeEnabled) == player.currentMediaItemIndex
             && player.getMediaItemAt(prevIndex).mediaId == prev) app.repo.recordSkip(prev)
@@ -380,12 +387,13 @@ class PlaybackService : MediaLibraryService() {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val keepPosition = object : Runnable {
         override fun run() {
-            if (player.isPlaying) resume.edit().putLong("pos", player.currentPosition).putInt("index", player.currentMediaItemIndex).apply()
+            if (player.isPlaying && !Party.active) resume.edit().putLong("pos", player.currentPosition).putInt("index", player.currentMediaItemIndex).apply()
             main.postDelayed(this, 15_000)
         }
     }
 
     private fun saveQueue() {
+        if (Party.active) return                          // the party's songs aren't this phone's queue
         val n = player.mediaItemCount
         if (n == 0) { resume.edit().clear().apply(); return }
         // Up to 500 songs around the one playing.
@@ -454,6 +462,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         instance = null
+        Party.detach()
         Connect.stop()
         scope.cancel()
         com.xo.axdio.widget.Widget.detach()

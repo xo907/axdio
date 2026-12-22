@@ -36,7 +36,9 @@ class AxdioApp : Application(), SingletonImageLoader.Factory {
         repo.podcasts.keepOnly(downloads.states.value.keys)   // episodes removed from the Downloads page since last time
         chat = com.xo.axdio.chat.ChatStore(this, prefs, api)
         updater = com.xo.axdio.update.Updater(this, api)
-        repo.onSignOut = {                           // downloads, and what was playing, belong to the server they came from
+        repo.onSignOut = {
+            com.xo.axdio.party.Party.signOut()
+            // downloads, and what was playing, belong to the server they came from
             downloads.removeAll()
             chat.signOut()                           // this phone's message keys for the account, too
             getSharedPreferences("resume", MODE_PRIVATE).edit().clear().apply()

@@ -291,6 +291,16 @@ class ChatStore(private val context: Context, private val prefs: Prefs, private 
         setPin(name, mapOf("changed" to LinkedHashMap(ch).apply { put("seen", true) }))
     }
     private fun check(name: String, sig: String?, data: String): String = Pins.check(pins[name], sig, data)
+
+    /* ---- Listening parties: their chat key, sealed for each member's message key (party/Party.kt; Sealer on the web) ---- */
+    fun partyPin(name: String, keys: Map<String, Any?>?) { if (_state.value == E2State.READY) Bundle.of(keys)?.let { pin(name, it) } }
+    fun partySeal(name: String, keys: Map<String, Any?>?, raw: ByteArray, ctx: String): Map<String, Any?>? {
+        val id = me ?: return null
+        val p = pin(name, Bundle.of(keys)) ?: return null
+        return E2ee.sealFor(user, id, name, p.str("enc") ?: return null, raw, ctx)
+    }
+    /** The party's key as somebody sealed it for this account, or null when it isn't certain who did. */
+    fun partyOpen(wrap: Map<String, Any?>, ctx: String): ByteArray? = me?.let { id -> runCatching { E2ee.openSealed(user, id, wrap, ctx, ::check) }.getOrNull() }
     private fun trusted(name: String, dev: Map<String, Any?>?): Boolean =
         dev != null && dev.str("cert") != null && check(name, dev.str("cert"), E2ee.certData(name, dev)) == "ok"
     private fun dev(): DeviceKeys? = device ?: runCatching { vault?.device() }.getOrNull()?.also { device = it }

@@ -180,7 +180,7 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
     DisposableEffect(lifecycle) {
         // While it's on screen, likes and playlists changed on another device show up at once (Repository.live).
         val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_START) { scope.launch { repo.refresh() }; repo.live(true) }
+            if (e == Lifecycle.Event.ON_START) { scope.launch { repo.refresh() }; repo.live(true); scope.launch { com.xo.axdio.party.Party.refresh() } }
             if (e == Lifecycle.Event.ON_STOP) repo.live(false)
         }
         lifecycle.addObserver(obs)
@@ -209,6 +209,7 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                     composable("settings") { SettingsScreen() }
                     composable("sound") { com.xo.axdio.ui.screens.SoundScreen() }
                     composable("alarm") { com.xo.axdio.ui.screens.AlarmScreen() }
+                    composable("party") { com.xo.axdio.ui.screens.PartyScreen() }
                     composable("chats") { com.xo.axdio.ui.screens.ChatsScreen() }
                     composable("chat/{c}") { com.xo.axdio.ui.screens.ThreadScreen(it.arguments?.getString("c").orEmpty()) }
                 }
@@ -221,6 +222,7 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                             val chatSvc = com.xo.axdio.AxdioApp.instance.chat
                             val chatState by chatSvc.state.collectAsState()
                             val unread by chatSvc.unread.collectAsState()
+                            LaunchedEffect(chatState) { if (chatState == com.xo.axdio.chat.E2State.READY) com.xo.axdio.party.Party.chatReady() }
                             LaunchedEffect(Unit) { runCatching { chatSvc.init() }; while (true) { runCatching { chatSvc.pulse() }; kotlinx.coroutines.delay(30_000) } }
                             TABS.filter { it.route != "chats" || chatState != com.xo.axdio.chat.E2State.OFF }.forEach { tab ->
                                 val sel = currentTab == tab.route
@@ -265,6 +267,10 @@ private fun AxdioRoot(player: PlayerConnection, openPlayer: androidx.compose.run
                 Snackbar(it, containerColor = Color.White, contentColor = Color.Black, shape = MaterialTheme.shapes.medium)
             }
             SharedSheets()
+            // The party planet, over everything; it goes when the party does.
+            val party by com.xo.axdio.party.Party.view.collectAsState()
+            LaunchedEffect(party == null) { if (party == null) app.planetOpen = false }
+            if (app.planetOpen && party != null) com.xo.axdio.ui.screens.PlanetScreen()
             // Another of this account's devices asking for the message keys: answered from wherever the app is.
             com.xo.axdio.ui.screens.LinkRequestDialog()
         }

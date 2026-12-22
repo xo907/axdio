@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
@@ -159,7 +160,7 @@ fun HomeScreen() {
     PullToRefreshBox(refreshing, { scope.launch { refreshing = true; app.repo.refresh(force = true); refreshing = false } }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item { PageTitle(greeting) {
-                if (!app.repo.prefs.guest) MessagesButton()
+                if (!app.repo.prefs.guest) { PartyButton(); MessagesButton() }
                 IconButton(onClick = { app.go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") }
             } }
             item { HomeUpdateNote() }
@@ -723,6 +724,19 @@ private fun SettingRow(title: String, sub: String, onClick: () -> Unit) {
 }
 
 /** Messages, with the number of unread ones (the web player's chat button). Checks now and then while Home shows. */
+/** Listening parties; lit while you're in one, with a dot when friends have one going. */
+@Composable
+private fun PartyButton() {
+    val app = LocalApp.current
+    val v by com.xo.axdio.party.Party.view.collectAsState()
+    val live by com.xo.axdio.party.Party.live.collectAsState()
+    IconButton(onClick = { app.go("party") }) {
+        androidx.compose.material3.BadgedBox(badge = { if (v == null && live.isNotEmpty()) androidx.compose.material3.Badge() }) {
+            Icon(Icons.Rounded.Groups, if (v != null) "Your listening party" else "Listening party", tint = if (v != null) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current)
+        }
+    }
+}
+
 @Composable
 private fun MessagesButton() {
     val app = LocalApp.current

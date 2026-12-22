@@ -14,6 +14,11 @@
 
 - The minimise, maximise and close buttons float over the party planet's sky instead of covering its buttons.
 
+## Axdio for Android 1.20.0
+
+- **Listening parties.** Start one with what's playing, or join with a code, an invite link or from your friends' parties. Your phone stays in step with everyone else, and the notification, headphones and car buttons control the party when you're allowed to. There's the shared queue, reactions, the end-to-end encrypted chat, who's here, and the host's settings.
+- **The party planet.** Walk, dance and hang out on it from your phone, while the music keeps coming from the app (needs Axdio 2.63 on your server).
+
 ## 2.62.0
 
 - **The party planet.** A listening party now has a place: a tiny round 3D world where everyone hears the same song

@@ -112,6 +112,7 @@ object WakeUp {
     private suspend fun startMusic(c: Context, ctl: MediaController, s: AlarmSettings, snoozed: Boolean): Boolean {
         val app = AxdioApp.instance
         val repo = app.repo
+        com.xo.axdio.party.Party.leave(say = false)     // waking up isn't for everyone in the party
         raiseVolume(c)
         PlaybackService.alarmGain = if (s.rampSec > 0) 0f else 1f
         // Snoozed (or set to "what you were listening to"): the same queue, from where it was.

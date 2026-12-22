@@ -17,6 +17,7 @@ data class TrackMenuRequest(val track: Track, val playlist: String? = null)
 /** App-wide things every screen reaches for: data, the player, navigation and the shared sheets. */
 class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavHostController) {
     var playerOpen by mutableStateOf(false)
+    var planetOpen by mutableStateOf(false)                    // the party planet, over everything
     var trackMenu by mutableStateOf<TrackMenuRequest?>(null)
     var addToPlaylist by mutableStateOf<List<String>?>(null)   // song paths waiting for a playlist choice
     var createPlaylist by mutableStateOf<List<String>?>(null)  // song paths for a new playlist (may be empty)
@@ -71,7 +72,7 @@ class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavH
     }
 
     fun go(route: String) {
-        playerOpen = false
+        playerOpen = false; planetOpen = false
         nav.navigate(route) { launchSingleTop = true }
     }
 

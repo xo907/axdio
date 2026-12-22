@@ -238,7 +238,7 @@ object Connect {
         onLocal?.invoke()
         when (k) {
             "play" -> { if (p.playbackState == Player.STATE_IDLE) p.prepare(); if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play() }
-            "pause" -> { if (p.playWhenReady) { p.pause(); if (c.optString("why") == "elsewhere") app.repo.toast("Playing on ${nameOf(c.optString("from"))} now") } }
+            "pause" -> { if (p.playWhenReady) { if (c.optString("why") == "elsewhere" && com.xo.axdio.party.Party.active) com.xo.axdio.party.Party.hold() else p.pause(); if (c.optString("why") == "elsewhere") app.repo.toast("Playing on ${nameOf(c.optString("from"))} now") } }
             "toggle" -> if (p.playWhenReady) p.pause() else { if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }
             "next" -> p.seekToNext()
             "prev" -> p.seekToPrevious()

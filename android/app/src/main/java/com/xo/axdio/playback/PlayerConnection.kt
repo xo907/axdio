@@ -9,6 +9,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import com.xo.axdio.data.Api
 import com.xo.axdio.data.Track
+import com.xo.axdio.party.Party
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -210,6 +211,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         val tracks = if (hidden.isEmpty()) tracks0 else tracks0.filter { it === keep || it.rel !in hidden }.ifEmpty { tracks0 }
         val start = if (tracks === tracks0) start0 else keep?.let { k -> tracks.indexOfFirst { it === k } }?.coerceAtLeast(0) ?: 0
         if (shown != null) { playThere(tracks, start, shuffle); return }
+        if (Party.active) { (if (shuffle && start == 0) tracks.random() else tracks.getOrNull(start))?.let { Party.playRel(it.rel) }; return }
         val c = controller ?: return
         holdUntil = System.currentTimeMillis() + 5_000
         c.shuffleModeEnabled = shuffle
@@ -225,6 +227,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         val pods = com.xo.axdio.AxdioApp.instance.repo.podcasts
         val at = pods.startMs(tracks[start.coerceIn(0, tracks.size - 1)].rel)
         if (shown != null) { playThere(tracks, start, false); if (at > 0) scope.launch { delay(1500); seekTo(at) }; return }
+        if (Party.active) { AxdioApp.instance.repo.toast("Podcasts can't play in a party"); return }
         val c = controller ?: return
         holdUntil = System.currentTimeMillis() + 5_000
         c.shuffleModeEnabled = false
@@ -241,12 +244,14 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
     }
 
     fun playNext(tracks: List<Track>) {
+        if (Party.active) { Party.addRels(tracks.map { it.rel }, next = true); return }
         val c = controller ?: return
         if (c.mediaItemCount == 0) { play(tracks); return }
         c.addMediaItems(c.currentMediaItemIndex + 1, tracks.map { it.toMediaItem(api) })
     }
 
     fun addToQueue(tracks: List<Track>) {
+        if (Party.active) { Party.addRels(tracks.map { it.rel }, next = false); return }
         val c = controller ?: return
         if (c.mediaItemCount == 0) { play(tracks); return }
         c.addMediaItems(tracks.map { it.toMediaItem(api) })
@@ -269,19 +274,21 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
 
     fun toggle() {
         shown?.let { d -> remoteCmd(if (d.st.playing) "pause" else "play") { it.now(!d.st.playing) }; return }
+        if (Party.active) { Party.toggle(); return }
         controller?.let { if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0, 0); it.play() } else if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } } }
-    fun next() { if (shown != null) remoteCmd("next") else controller?.seekToNext() }
-    fun prev() { if (shown != null) remoteCmd("prev") else controller?.seekToPrevious() }
+    fun next() { if (shown != null) remoteCmd("next") else if (Party.active) Party.next() else controller?.seekToNext() }
+    fun prev() { if (shown != null) remoteCmd("prev") else if (Party.active) Party.prev() else controller?.seekToPrevious() }
     fun seekTo(ms: Long) {
         if (shown != null) { val sec = ms.coerceAtLeast(0) / 1000.0; remoteCmd("seek", JSONObject().put("pos", sec)) { it.copy(pos = sec, at = Connect.serverNow()) }; return }
-        controller?.seekTo(ms)
+        if (Party.active) Party.seek(ms / 1000.0) else controller?.seekTo(ms)
     }
     fun setShuffle(on: Boolean) {
         if (shown != null) { remoteCmd("shuffle", JSONObject().put("on", on)) { it.copy(shuffle = on) }; return }
-        controller?.shuffleModeEnabled = on
+        if (Party.active) AxdioApp.instance.repo.toast("The party plays its queue in order") else controller?.shuffleModeEnabled = on
     }
     fun cycleRepeat() {
         shown?.let { d -> val m = (d.st.repeat + 1) % 3; remoteCmd("repeat", JSONObject().put("mode", m)) { it.copy(repeat = m) }; return }
+        if (Party.active) { AxdioApp.instance.repo.toast("The party plays its queue in order"); return }
         val c = controller ?: return
         c.repeatMode = when (c.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
     }
@@ -289,6 +296,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
     /** Jump to a position in the play order shown in the queue. */
     fun jumpTo(orderPos: Int) {
         if (shown != null) return                       // the queue shown is the other device's song
+        if (Party.active) { Party.jumpAt(orderPos); return }
         val c = controller ?: return
         val t = c.currentTimeline; if (t.isEmpty) return
         var i = t.getFirstWindowIndex(c.shuffleModeEnabled); var n = 0
@@ -299,6 +307,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
     }
 
     fun removeAt(orderPos: Int) {
+        if (Party.active) { Party.removeAt(orderPos); return }
         val c = controller ?: return
         val t = c.currentTimeline; if (t.isEmpty) return
         var i = t.getFirstWindowIndex(c.shuffleModeEnabled); var n = 0
@@ -310,6 +319,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
 
     /** Move a song in the queue (positions in the play order shown; only while not shuffling, when that's the list's order). */
     fun move(from: Int, to: Int) {
+        if (Party.active) { Party.moveAt(from, to); return }
         val c = controller ?: return
         if (c.shuffleModeEnabled || from == to || from !in 0 until c.mediaItemCount || to !in 0 until c.mediaItemCount) return
         c.moveMediaItem(from, to)
@@ -317,6 +327,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
 
     /** Everything after the song that's playing leaves the queue. */
     fun clearUpcoming() {
+        if (Party.active) { AxdioApp.instance.repo.toast("The party's queue belongs to everyone"); return }
         val c = controller ?: return
         val t = c.currentTimeline; if (t.isEmpty) return
         val after = ArrayList<Int>()
@@ -325,7 +336,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         after.sortedDescending().forEach { c.removeMediaItem(it) }
     }
 
-    fun clear() { controller?.run { stop(); clearMediaItems() } }
+    fun clear() { if (Party.active) return; controller?.run { stop(); clearMediaItems() } }
 
     /** minutes > 0: pause after that long; minutes == -1: at the end of this song; 0: off. */
     fun sleep(minutes: Int) {
@@ -339,7 +350,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
                 while (true) {
                     delay(500)
                     val c = controller ?: continue
-                    if (c.currentMediaItem?.mediaId != start || c.duration > 0 && c.duration - c.currentPosition < 700) { c.pause(); break }
+                    if (c.currentMediaItem?.mediaId != start || c.duration > 0 && c.duration - c.currentPosition < 700) { if (Party.active) Party.hold() else c.pause(); break }
                 }
                 _local.value = _local.value.copy(sleepEndOfSong = false); refresh()
             }
@@ -349,7 +360,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         _local.value = _local.value.copy(sleepAt = end); refresh()
         sleepJob = scope.launch {
             while (System.currentTimeMillis() < end) delay(1000)
-            controller?.pause()
+            if (Party.active) Party.hold() else controller?.pause()      // asleep here; the others listen on
             _local.value = _local.value.copy(sleepAt = 0); refresh()
         }
     }

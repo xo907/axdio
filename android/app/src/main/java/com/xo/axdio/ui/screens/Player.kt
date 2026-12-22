@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
@@ -226,8 +227,9 @@ fun NowPlaying() {
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { app.playerOpen = false }, modifier = Modifier.offset(x = (-12).dp)) { Icon(Icons.Rounded.KeyboardArrowDown, "Close", Modifier.size(32.dp)) }
                 Column(Modifier.weight(1f).clickable { app.openTrackAlbum(t) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (ps.remote != null) "PLAYING ON" else "PLAYING FROM", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f), letterSpacing = 1.sp)
-                    Text(ps.remote ?: t.album, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    val inParty by com.xo.axdio.party.Party.view.collectAsState()
+                    Text(if (ps.remote != null) "PLAYING ON" else if (inParty != null) "LISTENING TOGETHER" else "PLAYING FROM", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f), letterSpacing = 1.sp)
+                    Text(ps.remote ?: inParty?.name ?: t.album, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = if (ps.remote != null) MaterialTheme.colorScheme.primary else Color.Unspecified)
                 }
                 IconButton(onClick = { app.trackMenu = com.xo.axdio.ui.TrackMenuRequest(t) }, modifier = Modifier.offset(x = 12.dp)) { Icon(Icons.Rounded.MoreVert, "More") }
@@ -315,6 +317,10 @@ fun NowPlaying() {
                 }
                 IconButton(onClick = { showDevices = true }) {
                     Icon(Icons.Rounded.Devices, "Connect to a device", tint = if (ps.remote != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f))
+                }
+                if (!app.repo.prefs.guest) {
+                    val party by com.xo.axdio.party.Party.view.collectAsState()
+                    IconButton(onClick = { app.go("party") }) { Icon(Icons.Rounded.Groups, "Listening party", tint = if (party != null) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f)) }
                 }
                 IconButton(onClick = { showSleep = true }) {
                     val on = ps.sleepAt > 0 || ps.sleepEndOfSong

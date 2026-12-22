@@ -77,14 +77,29 @@ class SoundProcessor(private val sound: Sound) : BaseAudioProcessor() {
     override fun onFlush() {
         val f = inputAudioFormat
         chain = if (f.sampleRate > 0) FxChain(f.sampleRate, f.channelCount) else null
+        com.xo.axdio.party.Party.flushed(f.sampleRate)
     }
 
     override fun onReset() { chain = null; work = FloatArray(0) }
+
+    /** The planet of a listening party moves to the music: it looks on here, without touching the sound. */
+    private fun look(input: ByteBuffer) {
+        val spec = com.xo.axdio.party.Party.spectrum
+        if (!spec.on) return
+        val f = inputAudioFormat; val fl = f.encoding == C.ENCODING_PCM_FLOAT; val ch = f.channelCount
+        val b = input.duplicate().order(ByteOrder.nativeOrder())
+        repeat(b.remaining() / f.bytesPerFrame) {
+            var v = 0f
+            repeat(ch) { v += if (fl) b.getFloat() else b.getShort() / 32768f }
+            spec.feed(v / ch)
+        }
+    }
 
     override fun queueInput(input: ByteBuffer) {
         val size = input.remaining()
         if (size == 0) return
         val out = replaceOutputBuffer(size)
+        look(input)
         val s = sound.now
         val ch = chain
         if (ch == null || !s.active) {
