@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Axdio</title>
+  <defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="362"><stop offset="0" stop-color="#1fe560"/><stop offset=".43" stop-color="#18d255"/><stop offset=".66" stop-color="#13c650"/><stop offset="1" stop-color="#0fc14d"/></radialGradient></defs>
+  <path fill="url(#g)" d="M0 0h512v512H0z"/>
+  <path fill="#0b0b0c" d="M105.9 384A4.2 4.2 0 0 1 102.2 377.8L230.2 142.8A28.5 28.5 0 0 1 280.2 142.8L309.2 195.9L285.2 239.9L255.25 185.3L151.4 376.2A15 15 0 0 1 138.2 384ZM230.8 384A4.2 4.2 0 0 1 227.1 377.8L359.7 135.8A15 15 0 0 1 372.9 128L405.2 128A4.2 4.2 0 0 1 408.9 134.2L342.2 256.4L408.5 377.8A4.2 4.2 0 0 1 404.8 384L372.2 384A15 15 0 0 1 359 376.2L317.75 300L276.1 376.2A15 15 0 0 1 262.9 384Z"/>
+</svg>

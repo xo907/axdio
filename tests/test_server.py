@@ -496,7 +496,9 @@ class TestLibraryAnswer(Base):
     """/api/library/cache, compressed as browsers ask for it."""
     def setUp(self):
         super().setUp()
-        self.settings(registration="open", require_login=False, min_password_length=8, library_per_listener=True)
+        # Music nobody owns is nobody's here; test_owners, which CI runs first in the same process, leaves it everyone's.
+        self.addCleanup(server.cfg_save, {"library_unowned_shared": server.cfg().get("library_unowned_shared", False)})
+        self.settings(registration="open", require_login=False, min_password_length=8, library_per_listener=True, library_unowned_shared=False)
         for u in ("gzone", "gztwo"):
             if u not in server.users_data: self.register(u)
         self.one, self.two = ({"X-Auth-Token": self.token(u), "Accept-Encoding": "gzip"} for u in ("gzone", "gztwo"))

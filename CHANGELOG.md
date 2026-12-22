@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.59.4
+
+- **A sharp logo everywhere.** The icons were made from a grainy picture and shrunk for each size. The logo is now drawn as a vector, the same design, and every size is made from it: the browser tab, the Home Screen, the player, the admin panel, shared links and the README. The Windows and Android apps get it with their next versions. An iPhone or iPad keeps the old Home Screen icon until Axdio is added to it again.
+
 ## 2.59.3
 
 - **Liked Songs shows all your songs again.** It could open with only a few of them and stay that way until the library next changed, sometimes hours later. The server kept one compressed copy of the library for every account, so a listener could get an old copy of theirs, without most of their liked songs in it. Each listener now gets their own, always up to date.

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="web/icons/icon-192.png" alt="Axdio logo" width="88" height="88" style="border-radius:20px" />
+  <img src="docs/logo.svg" alt="Axdio logo" width="112" height="112" />
   <h1>Axdio</h1>
   <p><b>A fast, self-hosted music server with lossless playback, synced lyrics, social features, and native apps.</b></p>
   <p>

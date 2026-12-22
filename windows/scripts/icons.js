@@ -5,8 +5,9 @@ const path = require('path');
 const { Resvg } = require('@resvg/resvg-js');
 
 const root = path.join(__dirname, '..');
-const LOGO = 'M5 18h1.5c.38 0 .72-.2.9-.53l4.56-8.83 1.39 2.58 1.12-2.04-1.42-2.62C12.68 5.88 11.24 5.88 10.88 6.56L4.72 17.52c-.16.28.04.48.28.48zm12.38-12c-.38 0-.72.2-.9.53L10.55 17.52c-.16.28.04.48.28.48h1.5c.38 0 .72-.2.9-.53l1.65-3.44 1.88 3.44c.18.33.52.53.9.53h1.34c.24 0 .44-.2.28-.48L16.01 12l3.14-5.52c.16-.28-.04-.48-.28-.48h-1.49z';
-const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><radialGradient id="g" cx="50%" cy="50%" r="60%"><stop offset="0%" stop-color="#22F06B"/><stop offset="100%" stop-color="#05B543"/></radialGradient></defs><circle cx="12" cy="12" r="11.5" fill="url(#g)"/><path fill="#0B0B0C" d="${LOGO}"/></svg>`;
+// The same shape and colours as web/icons/icon.svg, the logo's master (512 x 512), in a circle.
+const LOGO = 'M105.9 384A4.2 4.2 0 0 1 102.2 377.8L230.2 142.8A28.5 28.5 0 0 1 280.2 142.8L309.2 195.9L285.2 239.9L255.25 185.3L151.4 376.2A15 15 0 0 1 138.2 384ZM230.8 384A4.2 4.2 0 0 1 227.1 377.8L359.7 135.8A15 15 0 0 1 372.9 128L405.2 128A4.2 4.2 0 0 1 408.9 134.2L342.2 256.4L408.5 377.8A4.2 4.2 0 0 1 404.8 384L372.2 384A15 15 0 0 1 359 376.2L317.75 300L276.1 376.2A15 15 0 0 1 262.9 384Z';
+const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"><defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="362"><stop offset="0" stop-color="#1fe560"/><stop offset=".43" stop-color="#18d255"/><stop offset=".66" stop-color="#13c650"/><stop offset="1" stop-color="#0fc14d"/></radialGradient></defs><circle cx="256" cy="256" r="245.333" fill="url(#g)"/><path fill="#0b0b0c" d="${LOGO}"/></svg>`;
 const glyph = d => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="${d}"/></svg>`;
 const GLYPHS = {
   play: 'M7.05 3.606l13.49 7.788a.7.7 0 0 1 0 1.212L7.05 20.394A.7.7 0 0 1 6 19.788V4.212a.7.7 0 0 1 1.05-.606z',
