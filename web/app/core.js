@@ -3393,7 +3393,7 @@ const eqLabel = () => S.eqOn ? (EQ_PRESETS[S.eqPreset] ? EQ_PRESETS[S.eqPreset][
 // Both decks feed one input node so crossfades pass through the same EQ.
 // The visuals (immersive.js) set `viz` and read the analyser tapped off the end of the chain.
 const FX = {
-  ctx: null, srcs: [], input: null, eq: [], comp: null, gain: null, limit: null, analyser: null, viz: false,
+  ctx: null, srcs: [], input: null, eq: [], comp: null, gain: null, limit: null, analyser: null, viz: false, away: null, room: null,
   needed() { return this.viz || S.karaoke || S.boost > 1 || S.normalize || (S.eqOn && S.eq.some(v => v)); },
   // Sing along (web/app/karaoke.js): left minus right cancels whatever sits dead centre, usually the lead vocal;
   // the bass (also centred) comes back through a low-pass so the beat stays.
@@ -3432,7 +3432,7 @@ const FX = {
   },
   apply() {
     if (!this.ctx) { if (this.needed() && !audio.paused) this.ensure(); return; }
-    [this.input, ...this.eq, this.comp, this.gain, this.limit, this.kara && this.kara.out].forEach(n => { try { if (n) n.disconnect(); } catch (e) { /* not connected */ } });
+    [this.input, ...this.eq, this.comp, this.gain, this.limit, this.kara && this.kara.out, this.room && this.room.out].forEach(n => { try { if (n) n.disconnect(); } catch (e) { /* not connected */ } });
     let n = this.input;
     this.eq.forEach((b, i) => { b.gain.value = S.eqOn ? S.eq[i] : 0; n.connect(b); n = b; });
     if (S.karaoke) { const k = this.karaoke(); n.connect(k.up); n.connect(k.low); n = k.out; }
@@ -3440,8 +3440,37 @@ const FX = {
     this.gain.gain.value = S.boost * (S.normalize ? 1.35 : 1);
     n.connect(this.gain); n = this.gain;
     if (S.boost > 1 || S.normalize) { n.connect(this.limit); n = this.limit; }
+    if (this.analyser) n.connect(this.analyser);              // before the distance: the visuals follow the music itself
+    if (this.away != null) { const r = this.distance(); n.connect(r.near); n.connect(r.send); n = r.out; }
     n.connect(this.ctx.destination);
-    if (this.analyser) n.connect(this.analyser);
+  },
+  // How far away the music is, on the party planet: 0 at the speakers, 1 as far as one can go, null: no distance. Further
+  // away it's quieter and duller, with more echo, but never silent (android: party/Distance.kt does the same).
+  distance() {
+    if (this.room) return this.room;
+    const c = this.ctx, near = c.createBiquadFilter(), dry = c.createGain(), send = c.createBiquadFilter(), echo = c.createConvolver(), wet = c.createGain(), out = c.createGain();
+    near.type = send.type = 'lowpass'; near.Q.value = send.Q.value = .5; near.frequency.value = 20000; send.frequency.value = 3200; dry.gain.value = 1; wet.gain.value = 0;
+    const len = Math.round(c.sampleRate * 2.6), pre = Math.round(c.sampleRate * .03), b = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); for (let i = pre; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-5.2 * (i - pre) / (len - pre)); }
+    echo.buffer = b;
+    near.connect(dry); dry.connect(out); send.connect(echo); echo.connect(wet); wet.connect(out);
+    return (this.room = { near, dry, send, echo, wet, out });
+  },
+  setAway(v) {
+    if (!this.ctx) return false;
+    const was = this.away; this.away = v;
+    if (v == null) {                                          // eased back to how it was, and then out of the chain
+      if (was == null || !this.room) return true;
+      this.ease(0); clearTimeout(this.awayT); this.awayT = setTimeout(() => { if (this.away == null) this.apply(); }, 1600);
+      return true;
+    }
+    if (was == null) { clearTimeout(this.awayT); this.distance(); this.apply(); }
+    this.ease(v);
+    return true;
+  },
+  ease(v) {
+    const r = this.room, t = this.ctx.currentTime, to = (p, x) => p.setTargetAtTime(x, t, .22);
+    to(r.dry.gain, 1 - .62 * v); to(r.near.frequency, 20000 * Math.pow(.05, v)); to(r.wet.gain, .5 * v);
   },
   resume() { if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {}); },
 };

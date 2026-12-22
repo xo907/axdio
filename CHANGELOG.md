@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.65.0
+
+- **Party links work without an account.** Whoever opens one types a name and lands on the planet with the music playing, also on servers that ask people to sign in. Guests hear what the party plays and can walk around, dance and react. They can't browse the library, add or control music, or read the chat, and the host can remove them. When nobody with an account is left, the party ends. Turn it off with **Guests in listening parties** in the admin panel.
+- **A link from the planet leads to the planet,** and so does any party link while somebody is on it. The planet has an invite button at the top.
+- A link to a party that's over says so.
+- **The planet's music comes from the speakers.** Walk away and it gets quieter and duller, with more echo, but never silent. The planet's help has a switch for it. Not in browsers on iPhone and iPad.
+
 ## Axdio for Android 1.22.0
 
 - On the party planet, the music fades and echoes as you walk away from the speakers. The planet's help has a switch for it (needs Axdio 2.65 on your server).

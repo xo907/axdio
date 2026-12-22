@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.64.1"
+AXDIO_VERSION = "2.65.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -6484,6 +6484,8 @@ ADMIN_SCHEMA = [
          "help": "Listeners who may use External music (from library sources such as the Downloader's) can play it in a party too. Everyone in the party hears it, also people who can't use External music in the player themselves."},
         {"key": "party_planet", "type": "bool", "label": "The planet in listening parties", "default": True,
          "help": "People in a listening party can meet on a little 3D planet: walk around, dance, sit by the fire and chat, each with an avatar they made. It all runs in the player and on this server."},
+        {"key": "party_guests", "type": "bool", "label": "Guests in listening parties", "default": True,
+         "help": "Whoever opens a party's invite link can join on the planet without an account, also when the server asks people to sign in. A guest hears what that party plays and sees who's there, until they leave or it ends, and nothing else of the server. They can't add or control music, or read the chat."},
         {"key": "feature_daily", "type": "bool", "label": "Axdio Daily", "default": True,
          "help": "A daily game: everyone on the server gets the same song and names it from a 1-second clip, then longer ones. Streaks, a shareable result and friends' scores. Songs come from what's popular on this server."},
         {"key": "feature_discover", "type": "bool", "label": "Discover", "default": True,
@@ -7246,7 +7248,7 @@ def get_public_settings():
                                   "custom_logo_url", "app_version", "site_tagline", "meta_description", "public_url",
                                   "registration", "require_login", "min_password_length") if c.get(k) is not None}
     out["features"] = {k: bool(c.get("feature_" + k, True)) for k in ("lyrics", "offline", "connect", "sharing", "transcoding", "subsonic", "scrobbling", "linked_accounts", "avatars", "social", "folders")}
-    out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(), planet=party_on() and planet_on(),
+    out["features"].update(chat=chat_on(), collab=collab_on(), discord_login=discord_login_ready(), discord_presence=discord_presence_ready(), party=party_on(), planet=party_on() and planet_on(), party_guests=party_guests_on(),
                            rewind=rewind_on(), stats=stats_on(), smart=smart_on(), smartpl=smartpl_on(), waveform=waveform_on(), radio=radio_on(), books=books_on(), daily=daily_on(), discover=discover_on(), achievements=achievements_on(), notes=notes_on(), chart=chart_on(), capsule=capsule_on(),
                            ext_badge=bool(c.get("external_badge", False)), quick_signin=quick_signin_on(), radar=bool(c.get("feature_radar", True)),
                            podcasts=podcasts_on())
@@ -7522,7 +7524,7 @@ def admin_v2_gates():
     elif c.get("maintenance_mode"):
         if p in _PAGE_PATHS or not p.startswith("/api/"): return _maintenance_page(c)
         return jsonify({"error": "The server is under maintenance.", "maintenance": True}), 503
-    elif c.get("require_login") and p.startswith("/api/") and p != "/api/user/sync" and not get_current_user():
+    elif c.get("require_login") and p.startswith("/api/") and p != "/api/user/sync" and not get_current_user() and not party_guest_may(p):
         return jsonify({"error": "Sign in to use this server.", "login_required": True}), 401
     if not c.get("feature_lyrics", True) and p == "/api/lyrics":
         return jsonify({"synced": None, "plain": None, "disabled": True})
@@ -17549,6 +17551,39 @@ _party_cv = threading.Condition(threading.RLock())
 def party_on(): return bool(cfg().get("feature_party", True))
 def party_ext_on(): return bool(cfg().get("party_external", True))
 def planet_on(): return bool(cfg().get("party_planet", True))
+def party_guests_on(): return party_on() and planet_on() and bool(cfg().get("party_guests", True))
+
+# Guests: people without an account who opened a party's invite link. They exist only as long as they're in the party, in
+# memory. Their name in it starts with "guest~", which no account's can, and their token opens only what the party plays.
+_party_guests = {}          # who -> {"name", "token" (its hash), "look"}
+_party_guest_tokens = {}    # the token's hash -> who
+
+def party_guest():
+    """The party guest who's asking, or None. Like accounts: a header (never a cookie when it's sent empty), and the
+    session cookie for sound and pictures."""
+    token = request.headers.get("X-Auth-Token")
+    if token is None: token = session.get("party_guest")
+    if not token or not party_guests_on(): return None
+    return _party_guest_tokens.get(token_hash(token))
+
+def _party_me():
+    """Who's asking, an account or a party's guest."""
+    u = get_current_user() or party_guest()
+    if u: return u
+    if (request.headers.get("X-Auth-Token") or "").startswith("pg_"):
+        abort(Response(json.dumps({"error": "You're not in this party (it may have ended).", "gone": True}), 410, mimetype="application/json"))
+    return _me()
+
+def party_guest_may(path):
+    """What someone without an account may ask for on a server that wants people to sign in: joining a party, and then
+    that party with the songs and covers of what it plays."""
+    if path == "/api/party/guest": return party_guests_on()
+    g = party_guest()
+    if not g: return False
+    if path.startswith("/api/party/"): return True              # each checks that they're in it
+    if path in ("/api/stream_path", "/api/cover"): return not request.args.get("token") and party_lends(request.args.get("path") or "", g)
+    m = re.fullmatch(r"/api/sources/([^/]+)/art", path)
+    return bool(m) and party_sees_art(LIBRARY_SOURCES.get(m.group(1)), g)
 
 # External songs (a library source's, "@<source>/<id>") play in parties too: whoever adds one must be allowed to use
 # the source, and then everyone in the party hears it, like a shared link (the source's public() is asked when it has
@@ -17578,7 +17613,7 @@ def _party_ext_item(rel, it, usable):
 def party_hears(rel, user=None):
     """Whether a listener hears an External song because it's in their party (playing, coming up or played lately)."""
     src, _ = source_of(rel)
-    u = user or get_current_user()
+    u = user or get_current_user() or party_guest()
     if not u or not src or not party_on() or not party_ext_on() or not cfg().get(source_setting(src["id"])): return False
     with _party_cv:
         p = _parties.get(_party_of.get(u) or "")
@@ -17588,7 +17623,7 @@ def party_hears(rel, user=None):
 
 def party_sees_art(src, user=None):
     """Whether a listener's party has songs of this source (so they see the artwork the server signed for them)."""
-    u = user or get_current_user()
+    u = user or get_current_user() or party_guest()
     if not u or not src or not party_on() or not party_ext_on() or not cfg().get(source_setting(src["id"])): return False
     with _party_cv:
         p = _parties.get(_party_of.get(u) or "")
@@ -17851,37 +17886,47 @@ def _party_leave(p, u, quiet=False):
     del p["members"][u]
     p.get("world", {}).pop(u, None)
     _party_of.pop(u, None)
-    if not p["members"]:
+    guest = _party_guest_gone(u)
+    if all(x in _party_guests for x in p["members"]):           # nobody left with an account: it's over for the guests too
         _party_end(p)
         return
     if p["host"] == u:
-        p["host"] = min(p["members"], key=lambda x: p["members"][x]["joined"])
+        p["host"] = min((x for x in p["members"] if x not in _party_guests), key=lambda x: p["members"][x]["joined"])
         _party_event(p, "system", text=f"{_party_name(p['host'])} is the host now.")
-    if not quiet: _party_event(p, "leave", u)
+    if not quiet: _party_event(p, "system", text=f"{guest['name']} left.") if guest else _party_event(p, "leave", u)
     _party_changed(p)
 
 
 def _party_end(p):
     p["ended"] = True
-    for u in list(p["members"]): _party_of.pop(u, None)
+    for u in list(p["members"]):
+        _party_of.pop(u, None)
+        _party_guest_gone(u)
     _parties.pop(p["id"], None)
     _party_by_code.pop(p["code"], None)
     _party_changed(p)
 
 
+def _party_guest_gone(u):
+    g = _party_guests.pop(u, None)
+    if g: _party_guest_tokens.pop(g["token"], None)
+    return g
+
+
 def _party_name(u):
+    if u in _party_guests: return _party_guests[u]["name"]
     rec = users_data.get(u) or {}
     return rec.get("display_name") or u
 
 
 def party_view(p, me):
-    host = p["host"] == me
+    host, guest = p["host"] == me, me in _party_guests
     coming = [p["state"]["rel"]] + [q["r"] for q in p["queue"][:200]]
-    lent = {r: it for r in dict.fromkeys(coming) if r and not visible_to(r, me) and (it := _party_lent_item(r))}
+    lent = {r: it for r in dict.fromkeys(coming) if r and (guest or not visible_to(r, me)) and (it := _party_lent_item(r))}
     return {"id": p["id"], "code": p["code"], "name": p["name"], "host": p["host"], "me": me, "rev": p["rev"], "now": time.time(),
             "ended": p.get("ended", False), "visible": p["visible"],
-            "perm": dict(p["perm"]), "can_control": host or p["perm"]["control"], "can_add": host or p["perm"]["add"], "is_host": host,
-            "members": [dict(user_card(u), host=u == p["host"], joined=m["joined"], keys=e2ee_public(users_data.get(u) or {}))
+            "perm": dict(p["perm"]), "can_control": host or (p["perm"]["control"] and not guest), "can_add": host or (p["perm"]["add"] and not guest), "is_host": host,
+            "members": [dict(user_card(u), **({"display_name": _party_name(u), "guest": True} if u in _party_guests else {}), host=u == p["host"], joined=m["joined"], keys=e2ee_public(users_data.get(u) or {}))
                         for u, m in sorted(p["members"].items(), key=lambda x: x[1]["joined"])],
             # Party chat is end-to-end encrypted: the chat key, sealed for each member's private-message key.
             "keyv": p.get("keyv", 0), "my_wrap": (p.get("wraps") or {}).get(p.get("keyv", 0), {}).get(me),
@@ -17906,7 +17951,7 @@ def _party_join(p, u):
     if u not in p["members"]:
         if len(p["members"]) >= PARTY_MAX_MEMBERS: raise ValueError("This party is full.")
         p["members"][u] = {"joined": time.time(), "seen": time.time()}
-        _party_event(p, "join", u)
+        _party_event(p, "join", u, name=_party_name(u))
     _party_of[u] = p["id"]
     _party_changed(p)
 
@@ -18008,7 +18053,7 @@ def party_join():
 @app.route("/api/party/<pid>/wait")
 def party_wait(pid):
     """Long poll: answers as soon as the party changes (or after 25 s with no change)."""
-    u = _me()
+    u = _party_me()
     since = request.args.get("rev", type=int, default=-1)
     deadline = time.time() + 25
     with _party_cv:
@@ -18031,17 +18076,20 @@ def party_wait(pid):
 @app.route("/api/party/<pid>/chat")
 def party_chat(pid):
     """Everything said in the party so far, still encrypted (the updates carry only the latest)."""
-    u = _me()
+    u = _party_me()
     with _party_cv: return jsonify({"chat": list(_party_for(pid, u).get("chat", ()))})
 
 
 @app.route("/api/party/<pid>", methods=["POST"])
 def party_op(pid):
-    u = _me()
+    u = _party_me()
     d = _json()
     op = str(d.get("op") or "")
     with _party_cv:
         p = _party_for(pid, u)
+        if u in _party_guests and op not in ("react", "leave"):
+            if op in ("ended", "duration"): return jsonify(party_view(p, u))       # an account's app tells
+            return jsonify({"error": "Sign in to do that in the party."}), 403
         host = p["host"] == u
         control, add = host or p["perm"]["control"], host or p["perm"]["add"]
         st = p["state"]
@@ -18142,6 +18190,7 @@ def party_op(pid):
             _party_event(p, "system", text=f"{_party_name(who)} was removed from the party.")
         elif op == "host":
             who = str(d.get("user") or "")
+            if who in _party_guests: return jsonify({"error": "Someone without an account can't be the host."}), 400
             if not host or who not in p["members"]: return jsonify({"error": "Only the host can hand over."}), 403
             p["host"] = who
             _party_event(p, "system", text=f"{_party_name(who)} is the host now.")
@@ -18193,29 +18242,36 @@ def _unit(v):
     return [round(x / n, 4) for x in v] if n > 1e-3 else None
 
 
+def _party_look(u): return (_party_guests.get(u) or users_data.get(u) or {}).get("look")
+
+
 def _world_changed(p, w):
     p["world_n"] = w["n"] = p.get("world_n", 0) + 1
 
 
 @app.route("/api/party/look", methods=["GET", "POST"])
 def party_look():
-    u = _me()
+    u = _party_me()
     if request.method == "POST":
         look = clean_look(_json().get("look"))
         if not look: return jsonify({"error": "That avatar isn't right."}), 400
-        with users_lock:
-            users_data[u]["look"] = look
-            save_users(u)
+        if u.startswith("guest~"):
+            with _party_cv:
+                if u in _party_guests: _party_guests[u]["look"] = look
+        else:
+            with users_lock:
+                users_data[u]["look"] = look
+                save_users(u)
         with _party_cv:
             p = _parties.get(_party_of.get(u) or "")
             w = p and p.get("world", {}).get(u)
             if w: _world_changed(p, w)
-    return jsonify({"look": (users_data.get(u) or {}).get("look")})
+    return jsonify({"look": _party_look(u)})
 
 
 @app.route("/api/party/<pid>/world", methods=["POST"])
 def party_world(pid):
-    u = _me()
+    u = _party_me()
     d = _json()
     if not planet_on(): return jsonify({"error": "The planet is turned off on this server.", "disabled": True}), 403
     now = time.time()
@@ -18254,17 +18310,52 @@ def party_world(pid):
             p["world_n"] = p.get("world_n", 0) + 1
             events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None})
         since = d.get("since") if isinstance(d.get("since"), int) else -1
-        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "look": (users_data.get(x) or {}).get("look")}
+        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "look": _party_look(x)}
                   for x, o in world.items() if x != u and o["n"] > since}
         return jsonify({"n": p.get("world_n", 0), "who": sorted(world), "people": people, "seat": seat,
                         "events": [e for e in events if e["n"] > since and e["u"] != u and now - e["at"] < 10] if since >= 0 else []})
 
 
+@app.route("/api/party/guest", methods=["GET", "POST"])
+def party_guest_join():
+    """The invite link's page: what the party is (GET ?code=), and joining it without an account (POST code, name)."""
+    if not party_guests_on(): return jsonify({"error": "Sign in to join this party."}), 403
+    if not rate_ok(("party-guest", client_ip()), 40, 300): return jsonify({"error": "Too many tries. Wait a few minutes."}), 429
+    d = _json() if request.method == "POST" else request.args
+    code = re.sub(r"[^A-Z0-9]", "", str(d.get("code") or "").upper())
+    with _party_cv:
+        p = _parties.get(_party_by_code.get(code, ""))
+        if p: _party_tick(p)
+        if not p or p["ended"]: return jsonify({"error": "This party has ended.", "gone": True}), 404
+        if request.method == "GET":
+            return jsonify({"name": p["name"], "host": _party_name(p["host"]), "members": len(p["members"]), "planet": len(p.get("world", {}))})
+        name = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2066-\u2069]", " ", str(d.get("name") or ""))).strip()[:24].strip()
+        if not name: return jsonify({"error": "Type a name so the others know who you are."}), 400
+        old = party_guest()                                      # the page was opened again: not twice in the party
+        if old and _party_of.get(old) in _parties: _party_leave(_parties[_party_of[old]], old, quiet=True)
+        if len(p["members"]) >= PARTY_MAX_MEMBERS: return jsonify({"error": "This party is full."}), 409
+        u, token = "guest~" + secrets.token_hex(5), "pg_" + secrets.token_urlsafe(24)
+        _party_guests[u] = {"name": f"{name} (guest)", "token": token_hash(token), "look": clean_look(d.get("look"))}
+        _party_guest_tokens[token_hash(token)] = u
+        _party_join(p, u)
+        session["party_guest"] = token
+        return jsonify({"token": token, "party": party_view(p, u)})
+
+
 @app.route("/party/<code>")
 def party_link(code):
-    """Invitation links open the app, which joins the party."""
+    """Invitation links: someone signed in goes on to the player, which joins the party (on the planet when the link is
+    from there, or somebody is on it). Others get a page to join it on the planet without an account."""
     code = re.sub(r"[^A-Za-z0-9]", "", code).upper()[:6]
-    return redirect(f"/?party={code}")
+    with _party_cv: p = _parties.get(_party_by_code.get(code, ""))
+    planet = planet_on() and (request.args.get("planet") == "1" or bool(p and p.get("world")))
+    to = f"/?party={code}" + ("&planet=1" if planet else "")
+    if not party_guests_on(): return redirect(to + "&signin=1")
+    title = str(cfg().get("site_title") or "Axdio")
+    page = (SCRIPT_DIR / "web" / "party.html").read_text(encoding="utf-8")
+    data = json.dumps({"code": code, "to": to, "planet": planet, "title": title}).replace("<", "\\u003c")
+    page = page.replace("{{title}}", _attr(title).replace(">", "&gt;")).replace("{{data}}", data)
+    return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
 
 
 def party_stats():

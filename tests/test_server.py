@@ -2941,7 +2941,9 @@ class TestParties(Social):
             self.assertFalse(self.c.get("/api/library/cache").get_json()["settings"]["features"]["party"])
         finally:
             self.settings(feature_party=True)
-        self.assertEqual(self.c.get("/party/abc123").headers["Location"], "/?party=ABC123")
+        self.settings(party_guests=False)                        # with guests: TestPartyGuests.test_the_link
+        try: self.assertEqual(self.c.get("/party/abc123").headers["Location"], "/?party=ABC123&signin=1")
+        finally: self.settings(party_guests=True)
 
     def test_planet(self):
         """The planet of a party: where everyone is, one seat each, what happens, and avatars kept with the account."""
@@ -6332,6 +6334,105 @@ class TestPartyLendsSongs(Social):
         self.settings(library_per_listener=False)
         self.addCleanup(self.settings, library_per_listener=True)
         self.assertEqual(self.start(self.one, self.two)[1]["items"], {})
+
+
+class TestPartyGuests(Social):
+    """An invite link works without an account: into that party, and nowhere else."""
+    def setUp(self):
+        super().setUp()
+        find = unittest.mock.patch.object(server, "_party_more"); find.start(); self.addCleanup(find.stop)
+        server._rates.clear()
+        self.addCleanup(self.set, require_login=False, party_guests=True, party_planet=True)
+        self.h = self.user("inviter")
+        self.a, self.b, self.other = self.rel("Opening"), self.rel("Second Song"), self.rel("Something Else")
+        self.v = self.c.post("/api/party", json={"queue": [self.a, self.b]}, headers=self.h).get_json()
+        self.g = server.app.test_client()                        # a browser of its own, with its cookies
+
+    def tearDown(self):
+        with server._party_cv:
+            for p in list(server._parties.values()): server._party_end(p)
+        self.assertEqual((server._party_guests, server._party_guest_tokens), ({}, {}))
+
+    def set(self, **kw):
+        server.cfg_save(kw)
+
+    def enter(self, name="Sam", client=None, **kw):
+        r = (client or self.g).post("/api/party/guest", json={"code": self.v["code"], "name": name}, headers={"X-Auth-Token": ""}, **kw)
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        d = r.get_json()
+        return d["party"], {"X-Auth-Token": d["token"]}
+
+    def test_only_the_party(self):
+        self.set(require_login=True)
+        nobody = server.app.test_client()
+        song = lambda c, rel: c.get("/api/stream_path", query_string={"path": rel}).status_code
+        self.assertEqual((song(nobody, self.a), nobody.get("/api/party/look", headers={"X-Auth-Token": ""}).status_code), (401, 401))
+        d = nobody.get(f"/api/party/guest?code={self.v['code']}", headers={"X-Auth-Token": ""}).get_json()
+        self.assertEqual((d["host"], d["members"]), ("inviter", 1))
+        v, h = self.enter()
+        self.assertEqual((v["can_control"], v["can_add"], v["is_host"]), (False, False, False))
+        self.assertEqual(set(v["items"]), {self.a, self.b})      # a guest has no library: titles come along
+        self.assertEqual((song(self.g, self.a), song(self.g, self.b), song(self.g, self.other)), (200, 200, 401))
+        self.assertEqual(self.g.get("/api/cover", query_string={"path": self.a}).status_code, 200)
+        self.assertEqual(self.g.get("/api/cover", query_string={"path": self.other}).status_code, 401)
+        self.assertEqual(self.g.get("/api/stream_path", query_string={"path": self.a, "token": "x"}).status_code, 401)
+        for path in ("/api/library/cache", "/api/user/sessions", "/api/party", "/api/search?q=a"): self.assertIn(self.g.get(path, headers=h).status_code, (401, 404), path)
+        self.assertEqual(self.g.post("/api/party/join", json={"code": self.v["code"]}, headers=h).status_code, 401)
+        # Leaving takes it all away.
+        self.assertEqual(self.g.post(f"/api/party/{v['id']}", json={"op": "leave"}, headers=h).status_code, 200)
+        self.assertEqual((song(self.g, self.a), self.g.get(f"/api/party/{v['id']}/wait", headers=h).status_code), (401, 401))
+
+    def test_what_a_guest_can_do(self):
+        v, h = self.enter("  Sam \u202e <b> ")
+        pid, me = v["id"], v["me"]
+        op = lambda **d: self.g.post(f"/api/party/{pid}", json=d, headers=h).status_code
+        with server._party_cv: server._parties[pid]["perm"].update(control=True, add=True)
+        self.assertEqual([op(op=o) for o in ("pause", "next", "add", "play", "settings", "end", "keys", "chat")], [403] * 8)
+        self.assertEqual((op(op="react", emoji=server.PARTY_REACTIONS[0]), op(op="ended", item=v["state"]["item"])), (200, 200))
+        host = self.c.get(f"/api/party/{pid}/wait?rev=-1", headers=self.h).get_json()
+        self.assertEqual(host["state"]["item"], v["state"]["item"])
+        self.assertEqual([m["display_name"] for m in host["members"]], ["inviter", "Sam <b> (guest)"])
+        look = {k: 1 for k in server.LOOK_KEYS}
+        self.assertEqual(self.g.post("/api/party/look", json={"look": look}, headers=h).get_json()["look"], look)
+        self.assertEqual(self.g.post(f"/api/party/{pid}/world", json={"since": -1}, headers=h).status_code, 200)
+        w = self.c.post(f"/api/party/{pid}/world", json={"since": -1}, headers=self.h).get_json()
+        self.assertEqual(w["people"][me]["look"], look)
+        self.assertNotIn(me, server.users_data)
+        self.assertEqual(self.c.post(f"/api/party/{pid}", json={"op": "host", "user": me}, headers=self.h).status_code, 400)
+
+    def test_host_leaves_or_removes(self):
+        v, h = self.enter()
+        _, h2 = self.enter("Alex", client=server.app.test_client())
+        kick = self.c.post(f"/api/party/{v['id']}", json={"op": "kick", "user": v["me"]}, headers=self.h)
+        self.assertEqual((kick.status_code, self.g.get(f"/api/party/{v['id']}/wait", headers=h).status_code), (200, 410))
+        self.c.post(f"/api/party/{v['id']}", json={"op": "leave"}, headers=self.h)         # only a guest left: it's over
+        self.assertEqual(server.app.test_client().get(f"/api/party/{v['id']}/wait", headers=h2).status_code, 410)
+        self.assertEqual(self.g.get(f"/api/party/guest?code={self.v['code']}").status_code, 404)
+
+    def test_joining(self):
+        bad = lambda **d: self.g.post("/api/party/guest", json=d, headers={"X-Auth-Token": ""}).status_code
+        self.assertEqual((bad(code="NOPE99", name="Sam"), bad(code=self.v["code"], name="  ")), (404, 400))
+        self.enter()
+        r = self.g.post("/api/party/guest", json={"code": self.v["code"], "name": "Sam"}).get_json()      # the page again: the cookie knows
+        self.assertEqual(len(r["party"]["members"]), 2)
+        self.set(party_guests=False)
+        self.assertEqual((bad(code=self.v["code"], name="Sam"), self.g.get("/api/party/look", headers={"X-Auth-Token": r["token"]}).status_code), (403, 410))
+        self.set(party_guests=True)
+        server._rates.clear()
+        self.assertEqual([bad(code="NOPE99", name="x") for _ in range(41)][-2:], [404, 429])
+
+    def test_the_link(self):
+        r = self.g.get(f"/party/{self.v['code'].lower()}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(f'"to": "/?party={self.v["code"]}"'.encode(), r.data)
+        self.assertIn(b"/web/app/partyguest.js?v=", r.data)
+        self.assertIn(b"&planet=1", self.g.get(f"/party/{self.v['code']}?planet=1").data)
+        self.c.post(f"/api/party/{self.v['id']}/world", json={"since": -1}, headers=self.h)
+        self.assertIn(b"&planet=1", self.g.get(f"/party/{self.v['code']}").data)      # somebody's there: that's where it leads
+        self.assertNotIn(b"<script>alert", self.g.get("/party/%3Cscript%3Ealert").data)
+        self.set(party_planet=False)
+        r = self.g.get(f"/party/{self.v['code']}?planet=1")
+        self.assertEqual((r.status_code, r.headers["Location"]), (302, f"/?party={self.v['code']}&signin=1"))
 
 
 class TestPartyExternal(Social):

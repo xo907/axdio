@@ -85,14 +85,25 @@ const Party = {
       UI.toast('Your listening party is on. Share the invite link!');
     } catch (e) { UI.toast(e.message); }
   },
-  async join(code, id) {
+  /* `planet`: the invite came from there, so that's where it leads. */
+  async join(code, id, planet) {
     try {
       const t0 = Date.now(), v = await api('/api/party/join', code ? { code } : { id }), t1 = Date.now();
       Clock.add(v.now, t0, t1);
       this.enter(v);
       UI.toast(`You joined ${v.name}`);
-      if (UI.openParty) UI.openParty();
-    } catch (e) { UI.toast(e.message); }
+      if (planet && feat('planet')) await this.planet();
+      if (UI.openParty && !(AX.Planet && AX.Planet.open)) UI.openParty();
+    } catch (e) { UI.toast(e.message); if (UI.openParty) UI.openParty(); }
+  },
+  // Without an account: the invite link's page (partyguest.js) did the asking.
+  admit(v, t0, t1) { Clock.add(v.now, t0, t1); this.enter(v); },
+  // On the planet, an invitation to the planet.
+  link() { return `${SITE.public_url || location.origin}/party/${this.v.code}${AX.Planet && AX.Planet.open ? '?planet=1' : ''}`; },
+  async invite() {
+    const url = this.link();
+    try { if (navigator.share && /Android|iPhone|iPad/.test(navigator.userAgent)) await navigator.share({ title: this.v.name, text: 'Listen with me on Axdio', url }); else { await navigator.clipboard.writeText(url); UI.toast('Invite link copied'); } }
+    catch (x) { if (x.name !== 'AbortError') UI.toast(`Party code: ${this.v.code}`); }
   },
   async leave(end) {
     if (!this.v) return;
@@ -297,6 +308,7 @@ const Party = {
     return text;
   },
   async say(text) {
+    if (window.AXGuest) { UI.toast('The chat is for people with an account'); return; }
     const v = this.v, raw = v && this.keys.get(this.ctx(v.keyv));
     if (!raw) { UI.toast(AX.E2EE && AX.E2EE.state === 'ready' ? 'Getting the chat key from the party. Try again in a moment' : 'Party chat is end-to-end encrypted: turn on private messages in Messages to join in'); return; }
     const box = await AX.Sealer.encrypt(raw, text, this.aad(v.keyv, U.username));
@@ -346,7 +358,6 @@ const Party = {
   },
   inside() {
     const v = this.v, st = v.state, t = trackOf(st.rel);
-    const link = `${SITE.public_url || location.origin}/party/${v.code}`;
     if (this.tab === 'chat') this.unread = 0;
     const face = (m, cls = '') => `<span class="party-face${cls}" title="${esc(m.display_name)}">${m.avatar ? img(m.avatar) : esc((m.display_name || '?')[0].toUpperCase())}</span>`;
     const faces = v.members.slice(0, 5).map(m => face(m)).join('') + (v.members.length > 5 ? `<span class="party-face more">+${v.members.length - 5}</span>` : '');
@@ -369,7 +380,7 @@ const Party = {
       const lines = feed.map((f, i) => {
         if (f.kind !== 'chat') {
           const tr = trackOf(f.rel);
-          const text = f.kind === 'join' ? `${who(f.user)} joined` : f.kind === 'leave' ? `${who(f.user)} left`
+          const text = f.kind === 'join' ? `${f.user === U.username ? 'you' : f.name || who(f.user)} joined` : f.kind === 'leave' ? `${who(f.user)} left`
             : f.kind === 'play' ? `${who(f.user)} played ${tr ? tr.title : 'a song'}` : f.kind === 'add' ? `${who(f.user)} added ${f.count > 1 ? count(f.count, 'song') : tr ? tr.title : 'a song'}` : f.text || '';
           return `<div class="pc-sys">${esc(text)}</div>`;
         }
@@ -385,14 +396,14 @@ const Party = {
           + `<div class="pc-col">${first && !mine ? `<span class="pc-name">${esc(m.display_name)}</span>` : ''}<div class="pc-bub">${inner}</div>${last ? `<span class="pc-time">${time(f.at)}</span>` : ''}</div></div>`;
       }).join('');
       body = `<div class="party-feed"><div class="pc-e2ee">${ic('lock', 'sm')} End-to-end encrypted</div>${lines || `<div class="pc-empty">${ic('chat', 'md')}<p>No messages yet.<br>Say hi to everyone listening.</p></div>`}</div>`
-        + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>Turn on private messages (in Messages) to join the party chat.</span></div>`
+        + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>${window.AXGuest ? 'The chat is for people with an account. You can still react and wave.' : 'Turn on private messages (in Messages) to join the party chat.'}</span></div>`
           : !key ? `<div class="pc-note"><i class="party-dots"><b></b><b></b><b></b></i><span>Getting the chat key…</span></div>`
           : `<div class="pc-reacts${this.emo ? ' on' : ''}">${(v.reactions || []).map(e => `<button type="button" data-pa="react" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
              <form class="pc-say" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions">${ic('smile', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="Message" autocomplete="off"><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);
     } else if (this.tab === 'people') {
       cls = ' pp';
-      body = v.members.map(m => `<div class="pp-row">${face(m)}<div class="flex1"><b>${esc(m.display_name)}${m.username === U.username ? '<small> · you</small>' : ''}</b><span>@${esc(m.username)}${m.keys ? '' : ' · can\'t read the chat'}</span></div>${m.host ? '<span class="pp-tag">Host</span>' : ''}`
-        + (v.is_host && !m.host ? `<div class="pp-act"><button data-pa="make-host" data-u="${esc(m.username)}" title="Make host">Make host</button><button data-pa="kick" data-u="${esc(m.username)}" title="Remove" aria-label="Remove">${ic('close', 'sm')}</button></div>` : '') + `</div>`).join('')
+      body = v.members.map(m => `<div class="pp-row">${face(m)}<div class="flex1"><b>${esc(m.display_name)}${m.username === U.username ? '<small> · you</small>' : ''}</b><span>${m.guest ? 'Without an account' : '@' + esc(m.username)}${m.keys ? '' : ' · can\'t read the chat'}</span></div>${m.host ? '<span class="pp-tag">Host</span>' : ''}`
+        + (v.is_host && !m.host ? `<div class="pp-act">${m.guest ? '' : `<button data-pa="make-host" data-u="${esc(m.username)}" title="Make host">Make host</button>`}<button data-pa="kick" data-u="${esc(m.username)}" title="Remove" aria-label="Remove">${ic('close', 'sm')}</button></div>` : '') + `</div>`).join('')
         + (v.is_host ? '' : `<button class="pp-leave" data-pa="leave">Leave the party</button>`);
     } else {
       cls = ' ps';
@@ -406,7 +417,7 @@ const Party = {
     }
     return `<div class="party-ui" data-live>
       <div class="pt-head"><div class="flex1"><div class="pt-name"><span class="party-live-dot"></span>${esc(v.name)}</div><div class="pt-sub"><span class="pt-faces">${faces}</span>${count(v.members.length, 'listener')}</div></div>
-        <button class="pt-invite" data-pa="invite" data-link="${esc(link)}" title="Copy the invite link">${ic('share', 'sm')}<code>${esc(v.code)}</code></button></div>
+        <button class="pt-invite" data-pa="invite" title="Copy the invite link">${ic('share', 'sm')}<code>${esc(v.code)}</code></button></div>
       ${this.planetCard()}
       ${this.blocked ? `<button class="party-along" data-pa="along">${ic('play', 'sm')}Tap to listen along</button>` : ''}
       <nav class="pt-tabs">${tabs.map(([k, label, n, hot]) => `<button class="${this.tab === k ? 'on' : ''}${k === 'host' ? ' cog' : ''}" data-pa="tab" data-tab="${k}" ${k === 'host' ? 'aria-label="Settings" title="Settings"' : ''}>${k === 'host' ? ic('gear', 'sm') : label}${n ? `<em class="${hot ? 'hot' : ''}">${n}</em>` : ''}</button>`).join('')}</nav>
@@ -422,11 +433,7 @@ const Party = {
     else if (a === 'tab') { this.tab = b.dataset.tab; if (this.tab === 'chat') this.unread = 0; this.paint(); }
     else if (a === 'along') this.listenAlong();
     else if (a === 'emo') { this.emo = !this.emo; this.paint(); const i = el.querySelector('#party-msg'); if (i) i.focus(); }
-    else if (a === 'invite') {
-      const url = b.dataset.link;
-      try { if (navigator.share && /Android|iPhone|iPad/.test(navigator.userAgent)) await navigator.share({ title: this.v.name, text: 'Listen with me on Axdio', url }); else { await navigator.clipboard.writeText(url); UI.toast('Invite link copied'); } }
-      catch (x) { if (x.name !== 'AbortError') UI.toast(`Party code: ${this.v.code}`); }
-    }
+    else if (a === 'invite') this.invite();
     else if (a === 'react') { float(b.dataset.e, ''); this.op('react', { emoji: b.dataset.e }); }
     else if (a === 'toggle') this.op(this.v.state.playing ? 'pause' : 'resume');
     else if (a === 'next') this.op('next');
@@ -686,14 +693,28 @@ body.in-party [data-act="party"] { color: var(--accent); }
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
 
 /* ---- Start: rejoin after a reload, or join from an invite link (/party/CODE → /?party=CODE) ---- */
+// The invitation is remembered for this tab until it's used: signing in may load the page again.
+const LINK = 'axdio_party_link';
+const invited = {
+  get() { try { return JSON.parse(sessionStorage.getItem(LINK) || 'null'); } catch (e) { return null; } },
+  set(v) { try { if (v) sessionStorage.setItem(LINK, JSON.stringify(v)); else sessionStorage.removeItem(LINK); } catch (e) { /* no storage */ } },
+};
 async function start() {
-  const qs = new URLSearchParams(location.search), code = qs.get('party');
-  if (code) { qs.delete('party'); history.replaceState(null, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash); }
-  for (let i = 0; i < 60 && !(L.tracks.length && (U.token || i > 20)); i++) await sleep(250);
-  if (!U.token) { if (code) UI.toast('Log in to join the listening party'); Party.pendingCode = code; return; }
-  if (code) await Party.join(code); else await Party.refresh();
+  if (window.AXGuest) return;                              // partyguest.js joins
+  const qs = new URLSearchParams(location.search), code = qs.get('party'), planet = qs.get('planet') === '1', signin = qs.has('signin');
+  // Not signed in after all (or not any more): the invite link's page, where it works without an account.
+  const guest = () => { invited.set(null); location.replace(`/party/${encodeURIComponent(code)}?guest=1${planet ? '&planet=1' : ''}`); };
+  if (code) {
+    if (!U.token && !signin) { guest(); return; }
+    invited.set({ code, planet });
+    ['party', 'planet', 'signin'].forEach(k => qs.delete(k)); history.replaceState(history.state, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash);
+  }
+  const had = !!U.token;
+  for (let i = 0; i < 60 && !(had && !U.token) && !((L.tracks.length || L.ready) && (U.token || i > 20)); i++) await sleep(250);
+  if (!U.token) { if (code && !signin) guest(); else if (code) UI.toast('Log in to join the listening party'); return; }
+  Party.start();
 }
-Party.start = () => { if (Party.pendingCode) { const c = Party.pendingCode; Party.pendingCode = null; Party.join(c); } else Party.refresh(); };
+Party.start = () => { const w = invited.get(); invited.set(null); return w && w.code ? Party.join(w.code, '', w.planet) : Party.refresh(); };
 AX.Party = Party;
 start();
 })();

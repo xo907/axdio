@@ -548,7 +548,7 @@ async function partyInvite(cid) {
   if (!Party) return;
   if (!Party.v) await Party.create();
   if (!Party.v) return;
-  const link = `${SITE.public_url || location.origin}/party/${Party.v.code}`;
+  const link = Party.link();
   await Chat.send(cid, `🎧 Join my listening party: ${link}`).catch(e => toast(e.message));
   if (UI.openParty) UI.openParty();
 }
@@ -560,7 +560,7 @@ function partyCode(a) {
 /* ---- One set of click handlers for both apps ---- */
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href*="/party/"]');
-  if (a && AX.Party && a.closest('.msg')) { const code = partyCode(a); if (code) { e.preventDefault(); AX.Party.join(code); return; } }
+  if (a && AX.Party && a.closest('.msg')) { const code = partyCode(a); if (code) { e.preventDefault(); AX.Party.join(code, '', /[?&]planet=1/.test(a.search)); return; } }
   const w = e.target.closest('.axm-voice .axm-wave');
   if (w) { seekVoice(w.closest('.axm-voice'), e); return; }
   const b = e.target.closest('[data-cm-act]'); if (!b) return;
