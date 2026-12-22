@@ -1,5 +1,11 @@
 # Changelog
 
+## Axdio for Android 1.21.0
+
+- The party planet's buttons keep clear of the phone's status bar, navigation buttons and camera hole.
+- When a song in a listening party can't be loaded, the app tries again and comes back in where the party is by then.
+- The party's queue shows which songs are similar music, and the host can turn that off (needs Axdio 2.64 on your server).
+
 ## 2.63.1
 
 - Starting or joining another listening party while something was still being sent to the last one no longer stops the player from following the new one until it's reloaded.

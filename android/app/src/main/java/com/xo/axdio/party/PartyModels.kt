@@ -15,7 +15,8 @@ import kotlin.math.abs
 
 data class PartyMember(val user: String, val name: String, val avatar: String, val host: Boolean, val keys: Map<String, Any?>?)
 /** A song in the party's queue. [id] is the party's own: the same song can be in there twice. */
-data class PartyItem(val id: String, val rel: String, val by: String)
+/** [auto]: similar music that plays when the queue runs out; nobody picked it. */
+data class PartyItem(val id: String, val rel: String, val by: String, val auto: Boolean = false)
 /** Something that happened: join, leave, play, add, react, chat (encrypted) or system. */
 data class PartyEvent(val id: String, val kind: String, val user: String, val at: Double, val emoji: String = "", val rel: String = "", val count: Int = 1,
                       val text: String = "", val v: Long = 0, val iv: String = "", val ct: String = "")
@@ -34,6 +35,8 @@ data class PartyView(
     val planet: List<String>, val queue: List<PartyItem>, val queueLen: Int, val feed: List<PartyEvent>, val reactions: List<String>,
     /** The External songs among them, as the server describes them (JSON). */
     val items: Map<String, String>,
+    /** Similar music plays when the queue runs out; null on a server that can't (before 2.64). */
+    val keepGoing: Boolean? = null,
 ) {
     fun member(u: String) = members.firstOrNull { it.user == u }
     fun nameOf(u: String) = member(u)?.name ?: u
@@ -63,9 +66,10 @@ data class PartyView(
                 m.list("members").maps().map { PartyMember(it.str("username").orEmpty(), it.str("display_name") ?: it.str("username").orEmpty(), it.str("avatar").orEmpty(), it["host"] == true, it.map("keys")) },
                 m.long("keyv") ?: 0, m.map("my_wrap"), m.list("wrapped").strings(),
                 PartyState(s.str("rel"), s.str("item"), s.str("by").orEmpty(), s["playing"] == true, s.num("pos"), s.num("at"), s.num("dur")),
-                m.list("planet").strings(), m.list("queue").maps().map { PartyItem(it.str("id").orEmpty(), it.str("r").orEmpty(), it.str("by").orEmpty()) },
+                m.list("planet").strings(), m.list("queue").maps().map { PartyItem(it.str("id").orEmpty(), it.str("r").orEmpty(), it.str("by").orEmpty(), it["auto"] == true) },
                 m.num("queue_len").toInt(), events(m, "feed"), m.list("reactions").strings(),
-                (m.map("items") ?: emptyMap()).mapNotNull { (k, v) -> if (v is Map<*, *>) k to Json.stringify(v) else null }.toMap())
+                (m.map("items") ?: emptyMap()).mapNotNull { (k, v) -> if (v is Map<*, *>) k to Json.stringify(v) else null }.toMap(),
+                perm["auto"] as? Boolean)
         }
 
         private val LINK = Regex("/party/([A-Za-z0-9]{6})(?![A-Za-z0-9])")

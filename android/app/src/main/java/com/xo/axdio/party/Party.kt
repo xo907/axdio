@@ -85,6 +85,7 @@ object Party {
     private var ids: List<String> = emptyList()          // the party's item ids, as they are in the player's list
     private var start = 0.0                              // PartyState.start last followed: another one is a seek
     private var missing: String? = null
+    private var retriedAt = 0L
 
     private fun now() = clock.now(System.currentTimeMillis())
     private fun toast(s: String) = app.repo.toast(s)
@@ -299,6 +300,12 @@ object Party {
 
     private fun tick() {
         val p = exo ?: return; val st = _view.value?.state ?: return
+        // A song that couldn't be read (the connection dropped) stops the player: it tries again, where the party is by now.
+        if (st.playing && !_held.value && p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0 && tick0() - retriedAt > 3000) {
+            retriedAt = tick0()
+            val i = ids.indexOf(st.item)
+            if (i >= 0) { p.seekTo(i, ms(follower.aim(st.posAt(now()), tick0()))); p.prepare(); p.play() } else follow()
+        }
         if (!st.playing || !p.isPlaying) return
         val at = ids.getOrNull(p.currentMediaItemIndex)
         if (at != st.item) {

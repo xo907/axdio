@@ -30,6 +30,9 @@ class PartyTest {
         assertEquals(listOf("chat", "react"), v.feed.map { it.kind })
         assertEquals("@src/9", v.queue[0].rel); assertTrue(v.items.getValue("@src/9").contains("Nine"))
         assertTrue(v.canAdd && !v.canControl && !v.isHost)
+        assertNull(v.keepGoing); assertEquals(false, v.queue[0].auto)
+        val auto = PartyView.of(Json.obj(json.replace("\"control\":false}", "\"control\":false,\"auto\":true}").replace("\"by\":\"ben\"}]", "\"by\":\"\",\"auto\":true}]")))!!
+        assertEquals(true, auto.keepGoing); assertTrue(auto.queue[0].auto)
         assertNull(PartyView.of(Json.obj("""{"left":true}""")))
     }
 

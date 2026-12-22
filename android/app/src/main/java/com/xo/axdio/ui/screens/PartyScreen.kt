@@ -332,7 +332,7 @@ private fun QueueTab(v: PartyView) {
                 Cover(q.rel, Modifier.size(44.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(t?.title ?: "A song you can't play here", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    Text(listOfNotNull(t?.displayArtist, if (q.by == me) "you" else v.nameOf(q.by)).joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(t?.displayArtist, if (q.auto) "similar music" else if (q.by == me) "you" else v.nameOf(q.by)).joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (v.canControl && i > 0) IconButton(onClick = { Party.move(q.id, i - 1) }) { Icon(Icons.Rounded.KeyboardArrowUp, "Move up", tint = TextMid) }
                 if (v.canControl || q.by == me) IconButton(onClick = { Party.remove(q.id) }) { Icon(Icons.Rounded.Close, "Remove", tint = TextMid) }
@@ -421,6 +421,7 @@ private fun PeopleTab(v: PartyView) {
             item { Setting("Name", v.name) { naming = true } }
             item { Toggle("Guests add songs", "Anyone can add to the queue", v.guestsAdd) { Party.settings("add", it) } }
             item { Toggle("Guests control playback", "Anyone can pause, skip and seek", v.guestsControl) { Party.settings("control", it) } }
+            v.keepGoing?.let { on -> item { Toggle("Keep the music going", "Similar songs play when the queue runs out", on) { Party.settings("auto", it) } } }
             item { Toggle("Visible to friends", "Friends of people here can join", v.visible) { Party.settings("visible", it) } }
         }
         item {

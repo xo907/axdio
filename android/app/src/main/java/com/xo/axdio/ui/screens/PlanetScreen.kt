@@ -18,8 +18,14 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -63,6 +71,14 @@ fun PlanetScreen() {
     val close = { app.planetOpen = false }
     BackHandler { val w = web; if (ready && w != null) w.evaluateJavascript("window.AxNative&&AxNative.back()", null) else close() }
 
+    // The status and navigation bars (and a camera hole) lie over the page: it keeps its buttons clear of them. With the
+    // keyboard open the page ends above it, and so above the navigation bar.
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).exclude(WindowInsets.ime)
+    val density = LocalDensity.current; val dir = LocalLayoutDirection.current
+    val edges = listOf(bars.getTop(density), bars.getRight(density, dir), bars.getBottom(density), bars.getLeft(density, dir)).joinToString(",") { Math.round(it / density.density).toString() }
+    pageInsets = edges
+    LaunchedEffect(web, ready, edges) { if (ready) web?.evaluateJavascript("window.AxNative&&AxNative.insets&&AxNative.insets($edges)", null) }
+
     LaunchedEffect(web) {
         val w = web ?: return@LaunchedEffect
         tellPage(w, androidx.compose.runtime.snapshotFlow { ready })
@@ -96,6 +112,8 @@ fun PlanetScreen() {
 }
 
 private const val BRIDGE = "AxdioNative"
+/** How much of the top, right, bottom and left edge the phone's bars take, in dp (the page's CSS pixels). */
+@Volatile private var pageInsets = "0,0,0,0"
 private fun chatState(s: E2State) = when (s) { E2State.READY -> "ready"; E2State.LOCKED -> "locked"; E2State.NONE -> "none"; else -> "off" }
 
 /** Tells the page what changes here: playing or held, and the chat becoming readable. */
@@ -124,6 +142,7 @@ private fun planetView(c: android.content.Context, app: AppState, onReady: () ->
             private fun main(f: () -> Unit) { post(f) }
             @JavascriptInterface fun token(): String = app.repo.prefs.token
             @JavascriptInterface fun user(): String = app.repo.prefs.username
+            @JavascriptInterface fun insets(): String = pageInsets
             @JavascriptInterface fun chatState(): String = chatState(axdio.chat.state.value)
             @JavascriptInterface fun reveal(json: String): String {
                 val m = runCatching { Json.obj(json) }.getOrNull() ?: return "{}"
