@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.59.2
+
+- **Messages fit on an iPad.** With Friend Activity open, a chat was squeezed into a strip a letter or two wide. When the Messages panel is too narrow for the list and a chat side by side, it now shows one at a time, with a back arrow to the list. Narrow desktop windows get the same.
+- **The top of a chat and the message box stay inside the panel.** The security code button no longer covers the name, long names are cut off with "…", and the send button is always in view.
+- **Turning the iPad keeps your place.** A chat at its newest message stays there when the screen turns or a side panel opens. If you had scrolled up, it doesn't jump to the bottom.
+
 ## 2.59.1
 
 - **Start song radio for songs you haven't got.** The menu of a song from a library source, on desktop and mobile, can now start a radio from it. The song plays at once, and songs like it follow as the source's own radio finds them, mixed with the ones from your library that fit. Where you already have a song, your copy plays.

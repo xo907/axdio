@@ -3103,6 +3103,8 @@ async function updateThread() {
   const box = byId('msg-thread'); if (!box) return;
   const cid = V.route.params.c || '';
   Chat.open = cid;
+  // In a narrow panel only one of the list and the chat shows (desktop.css); a chat that's gone leaves the list.
+  box.closest('.msg-view').classList.toggle('open', !!cid && (!Chat.ready || Chat.byId.has(cid)));
   if (!cid) {
     THREAD.cid = '';
     box.innerHTML = `<div class="mt-empty">${ic('lock')}<h2>Your messages</h2><p>End-to-end encrypted chats with friends, or private notes to yourself. Only the people in a conversation can read it — not the server, and not its admins.</p><div class="btns"><button class="btn light" data-act="new-chat">New message</button><button class="btn ghost" data-act="self-chat">${ic('bookmark', 'sm')} Note to Self</button></div></div>`;
@@ -3118,11 +3120,17 @@ async function updateThread() {
       : c.kind === 'dm'
         ? `<div class="mt-who" data-act="open-user" data-u="${esc(Chat.peer(c))}">${convAvatar(c, 'mt-hav')}<div><b id="mt-title"></b><span>@${esc(Chat.peer(c))}</span></div></div><span class="flex1"></span>${E2EE.state === 'ready' ? `<button class="icon-btn" data-act="safety" data-u="${esc(Chat.peer(c))}" data-tip="Verify security code">${ic('shield', 'md')}</button>` : ''}`
         : `<div class="mt-who" data-act="group-info">${convAvatar(c, 'mt-hav')}<div><b id="mt-title"></b><span id="mt-sub"></span></div></div><span class="flex1"></span><button class="icon-btn" data-act="group-info" data-tip="Group info">${ic('group', 'md')}</button>`;
-    box.innerHTML = `<div class="mt-h">${head}<button class="icon-btn" data-act="chat-more" data-tip="More">${ic('more-h', 'md')}</button></div><div class="mt-banner" id="mt-banner"></div><div class="mt-body" id="mt-body"></div>`
+    box.innerHTML = `<div class="mt-h"><button class="icon-btn mt-back" data-act="chat-back" data-tip="All messages" aria-label="All messages">${ic('back', 'md')}</button>${head}<button class="icon-btn" data-act="chat-more" data-tip="More">${ic('more-h', 'md')}</button></div><div class="mt-banner" id="mt-banner"></div><div class="mt-body" id="mt-body"></div>`
       + `<form class="composer" id="composer"><button type="button" class="icon-btn" data-act="chat-attach" data-tip="Share what's playing" aria-label="Share what's playing">${ic('note')}</button>${window.AX.ChatMedia ? window.AX.ChatMedia.buttons('icon-btn') : ''}<textarea id="mt-input" rows="1" maxlength="4000" placeholder="Message"></textarea><button class="send" type="submit" aria-label="Send">${ic('send')}</button></form>`;
     const body = byId('mt-body'), input = byId('mt-input'), form = byId('composer');
     if (window.AX.ChatMedia) window.AX.ChatMedia.mount(form, cid, box);
+    // Turning an iPad, opening a side panel or the keyboard: stay at the newest message. A resize scrolls the list by
+    // itself too, so a scroll only counts as the reader's once the size is the one last seen.
+    let size = '';
+    const sizeNow = () => body.clientWidth + 'x' + body.clientHeight;
+    new ResizeObserver(() => { size = sizeNow(); if (THREAD.stick) body.scrollTop = body.scrollHeight; }).observe(body);
     body.addEventListener('scroll', () => {
+      if (size && size !== sizeNow()) return;
       THREAD.stick = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
       if (body.scrollTop < 60 && th.more && th.loaded) { const h0 = body.scrollHeight; Chat.older(cid).then(() => { body.scrollTop = body.scrollHeight - h0 + body.scrollTop; }); }
     }, { passive: true });
@@ -3536,6 +3544,7 @@ const ACT = {
   },
   'set-share-activity': () => Social.setting('share_activity', !(Social.me.settings || {}).share_activity).then(() => render(view.scrollTop)).catch(e => toast(e.message)),
   'set-discoverable': () => Social.setting('discoverable', !(Social.me.settings || {}).discoverable).then(() => render(view.scrollTop)).catch(e => toast(e.message)),
+  'chat-back': () => go('messages', {}, { replace: true }),
   'open-chat': b => go('messages', { c: b.dataset.c }, { replace: V.route.view === 'messages' }),
   'new-chat': () => newChatDialog(),
   'self-chat': () => openSelfChat(),

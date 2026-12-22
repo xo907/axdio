@@ -906,7 +906,7 @@ span.mt-av { width: 28px; flex-shrink: 0; }
   background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 
 /* Messages */
-#view.fixed { overflow: hidden; }
+#view.fixed { overflow: hidden; container: msgs / inline-size; }
 /* .fixed outranks `#view > :not(.vbg):not(.vhead)`, which otherwise made the chat only as tall as its content */
 #view.fixed > .msg-view { position: absolute; inset: 0; z-index: 1; }
 .msg-view { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; }
@@ -936,6 +936,11 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .mt-h { display: flex; align-items: center; gap: 8px; padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--line); min-height: 69px; }
 .mt-who { display: flex; align-items: center; gap: 12px; cursor: pointer; min-width: 0; }
 .mt-who.static { cursor: default; }
+.mt-who > .avatar, .mt-who > .mt-hav { flex-shrink: 0; }
+.mt-who > div { min-width: 0; }
+.mt-who > div > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mt-h > .icon-btn { flex-shrink: 0; }
+.icon-btn.mt-back { display: none; }
 .mt-who b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mt-who span { font-size: 12px; color: var(--text-2); }
 .mt-banner:empty { display: none; }
@@ -999,7 +1004,7 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .att.missing { cursor: default; color: var(--text-2); }
 .att.missing > .i { width: 32px; height: 32px; margin: 0 10px; color: var(--text-3); }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px 16px 16px; }
-.composer textarea { flex: 1; resize: none; max-height: 160px; background: var(--elev-2); border: 1px solid transparent; border-radius: 20px; padding: 10px 16px; color: #fff; font: 14.5px/1.4 var(--font); outline: 0; }
+.composer textarea { flex: 1; min-width: 0; resize: none; max-height: 160px; background: var(--elev-2); border: 1px solid transparent; border-radius: 20px; padding: 10px 16px; color: #fff; font: 14.5px/1.4 var(--font); outline: 0; }
 .composer textarea:focus { border-color: rgba(255,255,255,.25); }
 .composer .send { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; flex-shrink: 0; }
 .composer .send .i { width: 20px; height: 20px; }
@@ -1031,6 +1036,16 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .link-code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 40px; font-weight: 700; letter-spacing: .12em; text-align: center; padding: 12px 0 16px; color: #fff; }
 .link-wait { display: flex; align-items: center; justify-content: center; gap: 8px; }
 @media (max-width: 1100px) { .msg-view { grid-template-columns: 260px 1fr; } .gate-opts { grid-template-columns: 1fr; } }
+/* No room for the list and a chat side by side (an iPad with Friend Activity open, a narrow window): one at a time.
+   Goes by the panel's own width, since the side panels take a different share of every screen. */
+@container msgs (max-width: 620px) {
+  .msg-view { grid-template-columns: minmax(0, 1fr); }
+  .msg-list { border-right: 0; }
+  .msg-view.open .msg-list, .msg-view:not(.open):not(.none) .msg-thread { display: none; }
+  .msg-view.open .icon-btn.mt-back { display: grid; margin-left: -8px; }
+  .mt-h { padding-left: 16px; }
+  .msg-col { max-width: 84%; }
+}
 
 /* Pages plugins add (web/app/plugins.js) */
 .px-view { padding-top: 28px; padding-bottom: 40px; }
