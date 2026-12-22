@@ -6190,6 +6190,19 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   loadApps();
 }
 
+// Only the library and the account, for the planet inside Axdio for Android (planet.html): the app plays the music.
+async function bootLight(user) {
+  const kept = U.token ? LS.get(K.userCache, null) : null;
+  if (kept) applyUser(kept); else loadLocalUser();
+  U.username = user;
+  const cached = await readCachedLibrary();
+  if (cached && Array.isArray(cached.library)) useLibrary(cached, 'local cache', () => {});
+  await syncUser();
+  const v = await api('/api/library/version').catch(() => null);
+  if (!L.ready || (v && v.version !== cached.version)) await refreshLibrary();
+  Src.load();
+}
+
 window.AX = {
   UI, IOS, STANDALONE, IOS_FX_NOTE, IOS_EDGE, IOS_DL_NOTE,
   byId, $$, esc, norm, clamp, fmt, nf, count, ic, EQB, debounce, uniq, now, setUse, collator, haptic, REDUCED, smooth, holdFocus, hashStr, rng, shuffled, pick, dayKey, weekKey, monthYear,
@@ -6206,7 +6219,7 @@ window.AX = {
   SL, setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
   LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, curTime, share, shareId, trackLink, albumLink, artistLink, setOnline,
   avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itCollab, itSmart, itSearchPl, itLiked, itDownloads, itRadio, itStation, itBooks, itBook, itPodcasts, itPodcast, Browse, albumsCover, itGenre, itDecade, itFolder, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, PlCovers, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
-  boot,
+  boot, bootLight,
 };
 window.Axdio = window.AX;   // debug handle kept from the first mobile release
 })();

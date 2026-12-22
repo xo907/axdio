@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.62.0"
+AXDIO_VERSION = "2.63.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -7253,7 +7253,7 @@ _OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/
                   "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/", "/api/jukebox/", "/jukebox/",
                   "/privacy", "/terms", "/tos", "/about")
 _PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books", "/podcasts",
-               "/link", "/mobile", "/mobile.html", "/tv"}
+               "/link", "/mobile", "/mobile.html", "/tv", "/planet"}
 
 def _maintenance_page(c):
     accent = c.get("accent_color") or "#22c55e"
@@ -17467,9 +17467,10 @@ else:
 # song. The server keeps the party's clock (what's playing, from where, since when) and advances the queue when a song
 # ends; the apps play along and correct their drift continuously. Parties live in memory and end when everyone leaves.
 # Updates reach members by long polling: a request waits until something changes, so a skip or a reaction arrives
-# at once. Party chat is plain text (not end-to-end encrypted) and disappears with the party.
+# at once. Party chat is end-to-end encrypted (the server only passes it on) and disappears with the party.
 PARTY_REACTIONS = ["🔥", "❤️", "😂", "🎉", "👏", "🙌", "😭", "🤯", "💃", "🎶"]
 PARTY_MAX_MEMBERS = 50
+PARTY_CHAT_KEPT = 500      # messages of a party that can be read back (while it lasts)
 _parties = {}             # id -> party
 _party_by_code = {}       # join code -> id
 _party_of = {}            # username -> party id
@@ -17560,7 +17561,9 @@ def _party_changed(p):
 
 
 def _party_event(p, kind, user=None, **kw):
-    p["feed"].append(dict(kw, id=uuid.uuid4().hex[:10], kind=kind, user=user, at=time.time()))
+    e = dict(kw, id=uuid.uuid4().hex[:10], kind=kind, user=user, at=time.time())
+    p["feed"].append(e)
+    if kind == "chat": p.setdefault("chat", collections.deque(maxlen=PARTY_CHAT_KEPT)).append(e)     # the feed is short; this isn't
 
 
 def _party_start(p, item):
@@ -17769,6 +17772,13 @@ def party_wait(pid):
         if p["ended"] or u not in p["members"]:
             return jsonify({"error": "The party has ended.", "gone": True}), 410
         return jsonify(party_view(p, u))
+
+
+@app.route("/api/party/<pid>/chat")
+def party_chat(pid):
+    """Everything said in the party so far, still encrypted (the updates carry only the latest)."""
+    u = _me()
+    with _party_cv: return jsonify({"chat": list(_party_for(pid, u).get("chat", ()))})
 
 
 @app.route("/api/party/<pid>", methods=["POST"])
@@ -21189,6 +21199,13 @@ def _jukebox_public(room, guest_id=""):
 @app.route("/jukebox/<code>")
 def jukebox_guest_page(code):
     resp = send_file(str(SCRIPT_DIR / "web" / "jukebox.html"))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+@app.route("/planet")
+def planet_app_page():
+    """A listening party's planet, as Axdio for Android shows it (in a browser it's part of the player)."""
+    resp = send_file(str(SCRIPT_DIR / "web" / "planet.html"))
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return resp
 

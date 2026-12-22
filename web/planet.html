@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="robots" content="noindex, nofollow">
+  <title>The planet</title>
+  <link rel="stylesheet" href="/web/fonts/fonts.css">
+  <style>
+    :root { --accent: #ffd166; --text: #fff; --text-2: rgba(255,255,255,.76); --text-3: rgba(255,255,255,.6); --sab: env(safe-area-inset-bottom, 0px); }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradient(120% 90% at 50% 100%, #3b2f6b, #141433 60%, #0b0b1e); color: #fff; font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; } input { font: inherit; }
+    .i { width: 24px; height: 24px; fill: currentColor; } .i.sm { width: 18px; height: 18px; }
+    #wait { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 22px; font-weight: 700; font-size: 17px; transition: opacity .5s; }
+    #wait i { width: 74px; height: 74px; border-radius: 50%; background: radial-gradient(circle at 34% 28%, #bdf0a6, #58b47a 46%, #23626a); box-shadow: 0 0 60px rgba(150,240,190,.32); animation: bob 2.6s ease-in-out infinite; }
+    @keyframes bob { 50% { transform: translateY(-9px); } } @media (prefers-reduced-motion: reduce) { #wait i { animation: none; } }
+    #toast { position: fixed; left: 16px; right: 16px; bottom: calc(150px + var(--sab)); z-index: 12000; display: flex; justify-content: center; pointer-events: none; }
+    #toast b { background: #fffaf0; color: #2b2540; font-weight: 700; font-size: 14px; padding: 11px 16px; border-radius: 18px; max-width: 420px; animation: up .25s ease; } @keyframes up { from { transform: translateY(10px); opacity: 0; } }
+    #ask { position: fixed; inset: 0; z-index: 13000; display: grid; place-items: center; padding: 24px; background: rgba(8,8,24,.55); } #ask[hidden] { display: none; }
+    #ask > div { background: #24223f; border-radius: 24px; padding: 22px; max-width: 360px; } #ask h3 { margin: 0 0 8px; font-size: 19px; } #ask p { margin: 0 0 18px; color: var(--text-2); line-height: 1.5; }
+    #ask div div { display: flex; justify-content: flex-end; gap: 8px; } #ask button { height: 46px; padding: 0 20px; border-radius: 23px; font-weight: 700; } #ask .ok { background: #ffd166; color: #33240a; }
+  </style>
+</head>
+<body>
+  <audio id="audio"></audio><audio id="audio2"></audio>
+  <div id="wait" role="status"><i></i>Taking off…</div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="ask" role="dialog" aria-modal="true" hidden></div>
+  <script>
+    // Only inside Axdio for Android; a browser has the planet in the player.
+    if (!window.AxdioNative) location.replace('/');
+    else try { localStorage.setItem('auth_token', AxdioNative.token()); } catch (e) { /* no storage */ }
+  </script>
+  <script src="/web/app/core.js?v=1.0.0"></script>
+  <script src="/web/app/immersive.js?v=1.0.0"></script>
+  <script src="/web/app/planetapp.js?v=1.0.0"></script>
+  <script src="/web/app/party.js?v=1.0.0"></script>
+  <script src="/web/app/planetapp.js?v=1.0.0&party"></script>
+</body>
+</html>

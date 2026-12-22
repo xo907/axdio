@@ -1,3 +1,1 @@
-- **Opening Axdio is part of the story.** The house in the valley now greets you every time, under your own hour of the day: northern lights at night, sunrise, afternoon and dusk.
-- **Windows that mean something.** One lights up for each part that's ready: your server, your library, your account. Then the door opens.
-- **No more waiting in the dark.** If your server takes a moment to answer, the app opens on the valley right away.
+- **Room for the sky.** The minimise, maximise and close buttons float over the party planet instead of covering its own buttons.

@@ -54,7 +54,7 @@ const Party = {
     try {
       if (!this.v) await this.create();
       if (!this.active) return;
-      for (const [have, src] of [[() => window.THREE, '/web/app/three.js?v=1.0.0'], [() => window.AXAvatar, '/web/app/avatar.js?v=1.0.0'], [() => AX.Planet, '/web/app/planet.js?v=1.0.0']]) {
+      for (const [have, src] of [[() => window.THREE, '/web/app/three.js?v=1.0.0'], [() => window.AXStage, '/web/app/stage.js?v=1.0.0'], [() => window.AXAvatar, '/web/app/avatar.js?v=1.0.0'], [() => AX.World, '/web/app/world.js?v=1.0.0'], [() => AX.Planet, '/web/app/planet.js?v=1.0.0']]) {
         if (have()) continue;
         await new Promise((ok, no) => { const el = Object.assign(document.createElement('script'), { src }); el.onload = ok; el.onerror = () => { el.remove(); no(new Error("The planet couldn't be loaded. Check your connection and try again")); }; document.head.appendChild(el); });
       }
@@ -102,10 +102,17 @@ const Party = {
   },
   enter(v) {
     const first = !this.v || this.v.id !== v.id;
-    if (first) { this.seen = new Set((v.feed || []).map(f => f.id)); this.item = null; }
+    if (first) { this.seen = new Set((v.feed || []).map(f => f.id)); this.item = null; this.log = new Map(); this.readBack(v.id); }
     AX.setPartyHook(HOOK);
     this.apply(v);
     if (first) this.loop(v.id);
+  },
+  /* Everything said while the party lasts: the updates carry only the latest, the rest is asked for once on joining. */
+  log: new Map(),
+  keep(list) { for (const f of list || []) if (f.kind === 'chat' && !this.log.has(f.id)) this.log.set(f.id, f); },
+  get chat() { return [...this.log.values()].sort((a, b) => a.at - b.at); },
+  async readBack(id) {
+    try { const d = await api(`/api/party/${id}/chat`); if (this.v && this.v.id === id) { this.keep(d.chat); this.paint(); } } catch (e) { /* an older server: what's arrived since */ }
   },
   left(msg) {
     this.loopId++;
@@ -154,6 +161,7 @@ const Party = {
     this.v = v; this.rev = v.rev;
     document.body.classList.add('in-party');
     // Reactions and messages that arrived since last time.
+    this.keep(v.feed);
     const fresh = (v.feed || []).filter(f => !this.seen.has(f.id));
     fresh.forEach(f => this.seen.add(f.id));
     if (prevV && prevV.id === v.id) fresh.forEach(f => this.announce(f));
@@ -346,7 +354,7 @@ const Party = {
       cls = ' pc';
       const e2ee = !!(AX.E2EE && AX.E2EE.state === 'ready'), key = this.keys.get(this.ctx(v.keyv));
       const time = at => new Date(at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      const feed = (v.feed || []).filter(f => f.kind !== 'react').slice(-80);
+      const feed = [...this.chat, ...(v.feed || []).filter(f => f.kind !== 'react' && f.kind !== 'chat')].sort((a, b) => a.at - b.at).slice(-300);
       const lines = feed.map((f, i) => {
         if (f.kind !== 'chat') {
           const tr = trackOf(f.rel);

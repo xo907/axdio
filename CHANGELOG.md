@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.63.0
+
+- **The planet, rebuilt in high detail.** Real grass that parts as you walk through it, leafy trees, a stone path, rippling water with koi, wood, wool and stone you can almost feel, soft shadows, glowing lights, northern lights and ringed planets in the sky. The avatars have finer shapes, shining eyes, and shoes with laces.
+- **Easier to get around.** The camera follows you and swings round behind you by itself, and rises over things that are in the way. You speed up into a run when you keep going, walk around things on the way to where you tapped, and the thumb stick has more room and follows your thumb.
+- **Like the song that's playing** from the planet, with the heart next to it or L.
+- **The party chat, all of it.** The chat button opens everything said since the party began, with a count of what you haven't seen. The party panel shows it too, also to people who join later (as far as they have the key). Enter still says something quickly.
+- **Picture quality** is in the planet's help: Automatic, Finest, Balanced or Light.
+- Stepping stones no longer lie on top of each other in front of the house.
+- The planet's buttons keep clear of the window's own buttons in Axdio for Windows.
+
+## Axdio for Windows 1.4.1
+
+- The minimise, maximise and close buttons float over the party planet's sky instead of covering its buttons.
+
 ## 2.62.0
 
 - **The party planet.** A listening party now has a place: a tiny round 3D world where everyone hears the same song

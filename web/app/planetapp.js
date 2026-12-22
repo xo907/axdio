@@ -1,0 +1,95 @@
+/* Axdio — The planet inside Axdio for Android (web/planet.html).
+   The app plays the party's music, knows what's heard and keeps the private messages' keys; this page draws the planet
+   and asks the app (window.AxdioNative) for those. It runs before and after party.js: first the player it stands in
+   for, then the party's parts the app does. */
+(() => {
+'use strict';
+const AX = window.AX, N = window.AxdioNative;
+if (!AX || !N) return;
+const byId = id => document.getElementById(id);
+
+if (!window.AxNative) {
+  /* ---- The app's player, as this page's audio element ---- */
+  const now = { playing: false, held: false };
+  const a = AX.D.a;
+  for (const el of AX.D.els) {
+    const own = (k, d) => Object.defineProperty(el, k, Object.assign({ configurable: true }, d));
+    own('paused', { get: () => !now.playing }); own('src', { get: () => '', set() {} });
+    own('currentTime', { get: () => (AX.Party && AX.Party.v ? AX.Party.target() : 0), set() {} }); own('duration', { get: () => (AX.Party && AX.Party.v && AX.Party.v.state.dur) || NaN }); own('readyState', { get: () => 0 });
+    el.play = () => Promise.resolve(); el.pause = el.load = () => {};
+  }
+
+  /* ---- What's heard: the app sends what a browser's analyser would show ---- */
+  const E = AX.Vis.E, bins = new Uint8Array(1024);
+  E.an = { getByteFrequencyData: b => b.set(bins) }; E.bins = new Uint8Array(1024); E.tried = true;
+
+  /* ---- Notes and questions ---- */
+  let tt = 0;
+  AX.UI.toast = text => { const b = document.createElement('b'); b.textContent = text; byId('toast').replaceChildren(b); clearTimeout(tt); tt = setTimeout(() => b.remove(), 3200); };
+  AX.UI.confirm = ({ title, text = '', ok = 'OK' }) => new Promise(done => {
+    const el = byId('ask'), box = document.createElement('div'); box.innerHTML = '<h3></h3><p></p><div><button class="no">Cancel</button><button class="ok"></button></div>';
+    box.querySelector('h3').textContent = title; box.querySelector('p').textContent = text; box.querySelector('.ok').textContent = ok;
+    const end = v => { el.hidden = true; el.onclick = null; done(v); }; el.replaceChildren(box); el.hidden = false; el.onclick = e => { if (e.target.closest('.ok')) end(true); else if (e.target === el || e.target.closest('.no')) end(false); };
+    box.querySelector('.ok').focus();
+  });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: async o => { N.share(String(o.text || ''), String(o.url || '')); } });
+
+  /* ---- Private messages: their keys never leave the app ---- */
+  AX.E2EE = { state: N.chatState() };
+
+  window.AxNative = {
+    state(playing, held) { now.playing = playing; now.held = held; const P = AX.Party; if (P && P.blocked !== held) { P.blocked = held; P.paint(); } },
+    bins(b64) { const s = atob(b64); for (let i = 0; i < s.length; i++) bins[i] = s.charCodeAt(i); },
+    chat(state) { AX.E2EE.state = state; this.keys(); },
+    keys() { const P = AX.Party; if (P) P.paint(); },
+    back() { const P = AX.Planet; if (!byId('ask').hidden) byId('ask').click(); else if (P && P.open && !P.side.hidden) P.sidebar(null); else if (P && P.open && !P.pop.hidden) P.popup(null); else if (P && P.open && !P.sayEl.hidden) P.say(false); else if (P && P.open) P.hide(); else N.close(); },
+  };
+  return;
+}
+
+/* ---- After party.js: following, chat and invites are the app's ---- */
+const Party = AX.Party;
+Party.follow = () => {};
+Party.watchStart = () => {};
+Party.listenAlong = () => N.along();
+Party.syncKey = async () => {};
+Party.newKey = async () => { N.rekey(); };
+AX.Sealer = { ready: () => AX.E2EE.state === 'ready' };
+Party.reveal = async f => {
+  if (Party.plain.has(f.id)) return Party.plain.get(f.id);
+  const r = JSON.parse(N.reveal(JSON.stringify({ id: f.id, user: f.user, v: f.v, iv: f.iv, ct: f.ct })));
+  if (!('t' in r)) return undefined;                                   // the app hasn't got the key yet
+  Party.plain.set(f.id, r.t || null);
+  return r.t || null;
+};
+Party.say = async text => { N.say(text); };
+const left = Party.left;
+Party.left = function (msg) { left.call(this, msg); setTimeout(() => N.close(), 700); };
+
+// "Turn it on" is in the app's Messages; another picture quality starts the page again.
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pl="unlock"], [data-pl="picture"]'); if (!b) return;
+  e.stopPropagation();
+  if (b.dataset.pl === 'unlock') { N.open('chats'); return; }
+  localStorage.setItem('axdio_planet_wish', b.dataset.v); localStorage.setItem('axdio_planet_level', '0');
+  location.reload();
+}, true);
+
+(async () => {
+  const fail = text => { byId('wait').textContent = text; setTimeout(() => N.close(), 2600); };
+  try {
+    AX.U.username = N.user();
+    const library = AX.bootLight(N.user()).then(() => Party.paint()).catch(() => {});       // titles, covers and likes, as they come
+    await Promise.race([library, new Promise(r => setTimeout(r, 1500))]);
+    AX.U.username = AX.U.username || N.user();
+    if (!Party.v) await Party.refresh();
+    if (!Party.v) { fail('The party has ended'); return; }
+    await Party.planet();
+    if (!AX.Planet || !AX.Planet.open) { setTimeout(() => N.close(), 2600); return; }
+    const shut = AX.Planet.shut;
+    AX.Planet.shut = function () { shut.call(this); setTimeout(() => N.close(), 380); };
+    byId('wait').style.opacity = 0; setTimeout(() => byId('wait').remove(), 600);
+    N.ready();
+  } catch (e) { fail("The planet couldn't be opened. Check your connection and try again."); }
+})();
+})();

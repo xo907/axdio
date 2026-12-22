@@ -2752,6 +2752,27 @@ class TestParties(Social):
         with server._party_cv:
             for p in list(server._parties.values()): server._party_end(p)
 
+    def test_party_chat_history(self):
+        """Everything said stays readable for the party (as ciphertext), also once the feed has moved on."""
+        ha, hb, hc = self.user("talker"), self.user("latecomer"), self.user("outsider")
+        v = self.c.post("/api/party", json={}, headers=ha).get_json()
+        pid = v["id"]
+        with server._party_cv:
+            p = server._parties[pid]
+            for i in range(server.PARTY_CHAT_KEPT + 20):
+                server._party_event(p, "chat", "talker", v=1, iv="A" * 16, ct=f"message{i}")
+                server._party_event(p, "react", "talker", emoji="x")
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
+        d = self.c.get(f"/api/party/{pid}/chat", headers=hb).get_json()["chat"]
+        self.assertEqual((len(d), d[0]["ct"], d[-1]["ct"]), (server.PARTY_CHAT_KEPT, "message20", f"message{server.PARTY_CHAT_KEPT + 19}"))
+        self.assertEqual({f["kind"] for f in d}, {"chat"})
+        self.assertEqual(self.c.get(f"/api/party/{pid}/chat", headers=hc).status_code, 410)       # only for who's in the party
+
+    def test_planet_page_for_the_app(self):
+        r = self.c.get("/planet")
+        self.assertEqual((r.status_code, r.headers["Cache-Control"].split(",")[0]), (200, "no-store"))
+        self.assertIn(b"/web/app/planetapp.js", r.data)
+
     def test_party_flow(self):
         ha, hb, hc = self.user("host1"), self.user("guest1"), self.user("guest2")
         one, two, three = self.rels()

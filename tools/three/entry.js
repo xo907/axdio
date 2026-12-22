@@ -6,8 +6,11 @@
 export {
   WebGLRenderer, Scene, PerspectiveCamera, Group, Mesh, Points, Sprite, InstancedMesh, BufferGeometry, BufferAttribute,
   Float32BufferAttribute, SphereGeometry, IcosahedronGeometry, CylinderGeometry, ConeGeometry, TorusGeometry, CircleGeometry, RingGeometry,
-  BoxGeometry, CapsuleGeometry, LatheGeometry, PlaneGeometry, ExtrudeGeometry, Shape, MeshToonMaterial, MeshLambertMaterial, MeshBasicMaterial,
+  BoxGeometry, CapsuleGeometry, LatheGeometry, PlaneGeometry, ExtrudeGeometry, Shape, MeshBasicMaterial,
   PointsMaterial, SpriteMaterial, ShaderMaterial, HemisphereLight, DirectionalLight, PointLight, Fog, Color, Vector2, Vector3, Quaternion, Matrix4,
-  Object3D, Raycaster, DataTexture, CanvasTexture, TextureLoader, RedFormat, NearestFilter, LinearFilter, SRGBColorSpace, AdditiveBlending, DoubleSide,
-  BackSide, PCFShadowMap, DynamicDrawUsage, MathUtils,
+  Object3D, CanvasTexture, LinearFilter, SRGBColorSpace, AdditiveBlending, DoubleSide,
+  BackSide, PCFShadowMap, MeshStandardMaterial, PMREMGenerator, WebGLRenderTarget,
+  WebGLArrayRenderTarget, DepthTexture, HalfFloatType, UnsignedByteType, UnsignedIntType, LinearMipmapLinearFilter, RepeatWrapping,
+  InstancedBufferGeometry, InstancedBufferAttribute, Sphere, TubeGeometry, CatmullRomCurve3, Vector4, NoBlending,
+  NoToneMapping, OrthographicCamera,
 } from 'three';
