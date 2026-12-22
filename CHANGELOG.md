@@ -1,5 +1,9 @@
 # Changelog
 
+## Axdio for Android 1.22.0
+
+- On the party planet, the music fades and echoes as you walk away from the speakers. The planet's help has a switch for it (needs Axdio 2.65 on your server).
+
 ## Axdio for Windows 1.4.2
 
 - The update screen says when you're up to date. A quick answer used to be replaced by "Checking for a new version", which then stayed there.

@@ -103,7 +103,7 @@ fun PlanetScreen() {
         val win = (ctx as? Activity)?.window
         win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Party.spectrum.on = true; Party.reading = true
-        onDispose { win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); Party.spectrum.on = false; Party.reading = false }
+        onDispose { win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); Party.spectrum.on = false; Party.reading = false; Party.far = 0f }
     }
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF141433)).imePadding()) {
         AndroidView(factory = { c -> planetView(c, app, onReady = { ready = true }, onClose = close).also { web = it } }, modifier = Modifier.fillMaxSize(),
@@ -151,6 +151,7 @@ private fun planetView(c: android.content.Context, app: AppState, onReady: () ->
             }
             @JavascriptInterface fun say(text: String) = main { Party.say(text) }
             @JavascriptInterface fun rekey() = main { Party.rekey() }
+            @JavascriptInterface fun far(v: Double) { Party.far = if (v.isNaN()) 0f else v.toFloat().coerceIn(0f, 1f) }
             @JavascriptInterface fun along() = main { Party.along() }
             @JavascriptInterface fun share(text: String, url: String) = main { shareLink(c, url, text, "Invite to the party") }
             @JavascriptInterface fun open(route: String) = main { if (route == "chats") { onClose(); app.go("chats") } }

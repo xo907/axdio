@@ -67,6 +67,7 @@ class Sound(context: Context) {
 @OptIn(UnstableApi::class)
 class SoundProcessor(private val sound: Sound) : BaseAudioProcessor() {
     private var chain: FxChain? = null
+    private var distance: com.xo.axdio.party.Distance? = null      // only while someone walks about on the party planet
     private var work = FloatArray(0)
     private var wasActive = false
 
@@ -77,10 +78,11 @@ class SoundProcessor(private val sound: Sound) : BaseAudioProcessor() {
     override fun onFlush() {
         val f = inputAudioFormat
         chain = if (f.sampleRate > 0) FxChain(f.sampleRate, f.channelCount) else null
+        distance = null
         com.xo.axdio.party.Party.flushed(f.sampleRate)
     }
 
-    override fun onReset() { chain = null; work = FloatArray(0) }
+    override fun onReset() { chain = null; distance = null; work = FloatArray(0) }
 
     /** The planet of a listening party moves to the music: it looks on here, without touching the sound. */
     private fun look(input: ByteBuffer) {
@@ -102,11 +104,15 @@ class SoundProcessor(private val sound: Sound) : BaseAudioProcessor() {
         look(input)
         val s = sound.now
         val ch = chain
-        if (ch == null || !s.active) {
+        val far = com.xo.axdio.party.Party.far
+        if (far > 0f && distance == null && ch != null) distance = com.xo.axdio.party.Distance(ch.rate, ch.channels)
+        else if (far <= 0f && distance?.idle == true) distance = null
+        val dist = distance
+        if (ch == null || (!s.active && dist == null)) {
             if (wasActive) { ch?.reset(); wasActive = false }
             out.put(input); out.flip(); return
         }
-        wasActive = true
+        if (s.active) wasActive = true else if (wasActive) { ch.reset(); wasActive = false }
         val fl = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val frames = size / inputAudioFormat.bytesPerFrame
         val n = frames * ch.channels
@@ -114,7 +120,8 @@ class SoundProcessor(private val sound: Sound) : BaseAudioProcessor() {
         val inp = input.order(ByteOrder.nativeOrder())
         if (fl) for (i in 0 until n) work[i] = inp.getFloat() else for (i in 0 until n) work[i] = inp.getShort() / 32768f
         input.position(input.limit())
-        ch.process(work, frames, s)
+        if (s.active) ch.process(work, frames, s)
+        dist?.process(work, frames, far)
         if (fl) for (i in 0 until n) out.putFloat(work[i])
         else for (i in 0 until n) out.putShort((work[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort())
         out.flip()

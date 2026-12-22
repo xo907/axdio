@@ -75,6 +75,8 @@ object Party {
         set(v) { field = v; if (v) _unread.value = 0 }
 
     val spectrum = Spectrum()
+    /** How far from the speakers you are on the planet, 0 to 1 (see [Distance]); read by the audio thread. */
+    @Volatile var far = 0f
     private val clock = PartyClock()
     private val follower = PartyFollower()
     private var exo: ExoPlayer? = null
