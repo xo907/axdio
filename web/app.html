@@ -127,33 +127,9 @@
   <div id="np-say" class="sr-only" role="status" aria-live="polite"></div>
   <div class="drag-ghost" id="drag-ghost"></div>
 
-  <!-- Axdio Debian AMOLED terminal boot overlay (log lines are written as startup really happens) -->
-  <div id="axdio-loading-overlay" style="position:fixed;inset:0;background:#000;z-index:999999;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;">
-    <div style="background:#000;border:1px solid #27272a;border-radius:8px;max-width:760px;width:100%;box-shadow:0 25px 60px rgba(0,0,0,0.9);overflow:hidden;font-family:'JetBrains Mono','Fira Code','DejaVu Sans Mono',monospace;">
-      <div style="background:#121215;padding:10px 16px;border-bottom:1px solid #27272a;display:flex;align-items:center;justify-content:center;user-select:none;">
-        <div style="font-size:0.75rem;color:#a1a1aa;letter-spacing:0.02em;">user@127.0.0.1:~ (axdio-engine)</div>
-      </div>
-      <div id="axdio-term-body" style="padding:18px 20px;font-size:0.8rem;line-height:1.65;color:#e4e4e7;height:340px;overflow-y:auto;box-sizing:border-box;background:#000;">
-        <div><span style="color:#22c55e;">user@127.0.0.1</span>:<span style="color:#38bdf8;">~</span>$ ./axdio --daemon --bind 0.0.0.0:7866</div>
-        <div id="axdio-term-logs" style="margin-top:6px;"></div>
-        <div style="display:flex;align-items:center;margin-top:6px;">
-          <span style="color:#22c55e;">user@127.0.0.1</span>:<span style="color:#38bdf8;">~</span>$&nbsp;<span class="axdio-cursor"></span>
-        </div>
-      </div>
-    </div>
-  </div>
-  <style>
-    .axdio-cursor { display: inline-block; width: 8px; height: 16px; background: #22c55e; vertical-align: middle; animation: axdioBlink 1s step-end infinite; }
-    @keyframes axdioBlink { 50% { opacity: 0; } }
-    #axdio-term-body::-webkit-scrollbar { width: 6px; }
-    #axdio-term-body::-webkit-scrollbar-thumb { background: #27272a; border-radius: 3px; }
-  </style>
-  <script>
-    window.__axdioBootT0 = Date.now();
-    // Failsafe: never leave the overlay up if the app script can't load.
-    setTimeout(function () { var o = document.getElementById('axdio-loading-overlay'); if (o) o.remove(); }, 12000);
-  </script>
-  <script src="/web/app/core.js?v=3.7.0"></script>
+  <!-- What shows while Axdio starts: a picture that lights up as things are ready (it takes itself away). -->
+  <script src="/web/app/opening.js?v=1.0.0" data-show></script>
+  <script src="/web/app/core.js?v=3.8.0"></script>
   <script src="/web/app/social.js?v=1.2.0"></script>
   <script src="/web/app/party.js?v=1.0.0"></script>
   <script src="/web/app/immersive.js?v=1.0.0"></script>
@@ -172,7 +148,7 @@
   <script src="/web/app/radar.js?v=1.1.0"></script>
   <script src="/web/app/jukebox.js?v=1.0.0"></script>
   <script src="/web/app/carmode.js?v=1.0.0"></script>
-  <script src="/web/desktop/desktop.js?v=2.5.0"></script>
+  <script src="/web/desktop/desktop.js?v=2.6.0"></script>
   <noscript>
     <main style="max-width:720px;margin:40px auto;padding:24px;color:#e5e5e5;font-family:system-ui,sans-serif">
       <h1>{{ settings.site_title or 'Axdio' }}</h1>

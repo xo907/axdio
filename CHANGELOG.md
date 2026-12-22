@@ -1,5 +1,14 @@
 # Changelog
 
+## Axdio for Windows 1.4.0
+
+- **The house is there from the start.** With a server that takes a moment to answer, the app opens on the new opening picture right away, instead of showing no window until the page arrives.
+
+## 2.61.0
+
+- **Opening Axdio is part of the story.** The terminal that showed while Axdio started is gone. Now there's the valley from the update screen, with a sky for your hour: northern lights and fireflies at night, sunrise, day and dusk. A window lights for each thing that's really ready, your server, your library, your account, then the door opens and you go in. It's on computers, phones, tablets and the TV page. For people who prefer less motion, it stays still.
+- **iPhone and iPad launch pictures match.** Players added to the Home Screen from now on launch into the same valley.
+
 ## Axdio for Windows 1.3.0
 
 - **Updating feels like coming home.** A full-screen, animated update screen: it starts under the northern lights and travels to a small house, whose lights come on as the download arrives. It tells what's new along the way, dawn breaks when the update is ready, and you step inside to install it. Your music keeps playing until then, and one click picks up the same song after the restart.

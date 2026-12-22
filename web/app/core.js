@@ -327,29 +327,26 @@ function iosGuideHtml() {
 const iosGuideDue = () => { const o = appOffer(); return !!o && o.kind === 'ios' && !LS.raw(IOS_GUIDE); };
 const iosGuideSeen = () => LS.setRaw(IOS_GUIDE, String(Date.now()));
 // iOS shows a launch screen while a Home Screen app opens: white, unless the page names a picture for it, and the
-// picture must match the screen exactly. So it's drawn here for this device (the app's background with its icon in
-// the middle, both ways round) and handed over before Safari adds the player to the Home Screen.
+// picture must match the screen exactly. So it's drawn here for this device (both ways round) and handed over before
+// Safari adds the player to the Home Screen.
 function iosLaunchImages() {
   if (!IOS || STANDALONE || document.querySelector('link[rel="apple-touch-startup-image"]')) return;
-  const icon = new Image();
-  icon.onload = () => {
-    try {
-      const d = Math.min(3, window.devicePixelRatio || 1), w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height);
-      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#121212';
-      [[w, h, 'portrait'], [h, w, 'landscape']].forEach(([cw, ch, o]) => {
-        const c = document.createElement('canvas'); c.width = Math.round(cw * d); c.height = Math.round(ch * d);
-        const x = c.getContext('2d'), sz = Math.round(Math.min(cw, ch) * .28) * d, l = (c.width - sz) / 2, t = (c.height - sz) / 2, r = sz * .225;
-        x.fillStyle = bg; x.fillRect(0, 0, c.width, c.height);
-        x.save(); x.beginPath();
-        if (x.roundRect) x.roundRect(l, t, sz, sz, r); else x.rect(l, t, sz, sz);
-        x.clip(); x.drawImage(icon, l, t, sz, sz); x.restore();
+  if (!window.AXOpening || !AXOpening.picture) return;
+  // The opening picture at night, so launching from the Home Screen goes from the one into the other.
+  const d = Math.min(3, window.devicePixelRatio || 1), w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height);
+  [[w, h, 'portrait'], [h, w, 'landscape']].forEach(([cw, ch, o]) => {
+    const im = new Image(), W = Math.round(cw * d), H = Math.round(ch * d);
+    im.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        c.getContext('2d').drawImage(im, 0, 0, W, H);
         const link = document.createElement('link');
         link.rel = 'apple-touch-startup-image'; link.media = `(orientation: ${o})`; link.href = c.toDataURL('image/png');
         document.head.appendChild(link);
-      });
-    } catch (e) { /* no launch picture: iOS shows a plain screen */ }
-  };
-  icon.src = '/api/app-icon?s=512';
+      } catch (e) { /* no launch picture: iOS shows a plain screen */ }
+    };
+    im.src = 'data:image/svg+xml,' + encodeURIComponent(AXOpening.picture(W, H, 'night', true));
+  });
 }
 async function loadApps() {
   try { APPS.info = await api('/api/apps'); } catch (e) { APPS.info = {}; }
@@ -5958,7 +5955,7 @@ function authGate() {
   };
   draw();
   document.body.appendChild(gate);
-  const ov = byId('axdio-loading-overlay'); if (ov) ov.remove();
+  if (window.AXOpening) AXOpening.done(); else { const ov = byId('axdio-loading-overlay'); if (ov) ov.remove(); }
 }
 async function fetchSite() {
   try {
@@ -6106,6 +6103,9 @@ function remapPlayer(old) {
 }
 // Load user, offline cache and library (cache first, then the server), then restore the session.
 async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} } = {}) {
+  // The opening picture (opening.js) lights a window for each part that's ready: this device and the server, the
+  // library, the account. The door opens when the player is (Boot in the views).
+  const lit = n => { if (window.AXOpening) window.AXOpening.step(n); }, tell = t => { if (window.AXOpening) window.AXOpening.say(t); };
   Connect.platform = platform;
   // The service worker (sw.js): the player opens at once from what's kept on this device, and without a connection.
   // Browsers allow it on HTTPS (and on this computer).
@@ -6138,9 +6138,11 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
     return;
   }
   await offReady;
+  lit(1);
+  if (!site && !navigator.onLine) tell('You\u2019re offline. Opening the music saved here.');
   log('OK', `Offline audio cache mounted — ${count(Off.set.size, 'song')} on this device`);
   const cached = await cachedLib;
-  if (cached && Array.isArray(cached.library)) { useLibrary(cached, 'local cache', log); onLibrary(); }
+  if (cached && Array.isArray(cached.library)) { useLibrary(cached, 'local cache', log); onLibrary(); lit(2); }
   else log('INFO', 'No local library cache — fetching manifest from server…');
 
   let fresh = null, missed = false;
@@ -6156,6 +6158,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
     log('WARN', navigator.onLine ? `Library sync failed: ${e.message}` : 'Offline — using cached library');
   }
   if (fresh && Array.isArray(fresh.library)) useLibrary(fresh, 'server', log);
+  lit(2);
   if (!L.ready) {
     log('WARN', 'Library unavailable. Reload once you are back online.');
     buildLibrary([]);
@@ -6168,6 +6171,7 @@ async function boot({ platform = 'mobile', log = () => {}, onLibrary = () => {} 
   // Never another account's library: when the one shown isn't this account's (a saved copy, or the account changed
   // meanwhile), it's read again.
   if (L.viewer !== undefined && L.viewer !== libViewer() && navigator.onLine) { log('INFO', 'Library is another account\'s — reading yours…'); await refreshLibrary().catch(() => {}); }
+  lit(3);
   Src.likeArrived();
   Radio.register();
   Pod.register();

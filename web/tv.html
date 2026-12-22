@@ -48,6 +48,7 @@
   </style>
 </head>
 <body>
+  <script src="/web/app/opening.js?v=1.0.0" data-show></script>
   <audio id="audio" preload="auto"></audio>
   <audio id="audio2" preload="auto"></audio>
   <div class="bg" id="tv-bg"></div>
@@ -81,7 +82,7 @@
       <div class="shelf" id="tv-shelf"></div>
     </div>
   </div>
-  <script src="/web/app/core.js?v=3.5.0"></script>
+  <script src="/web/app/core.js?v=3.8.0"></script>
   <script src="/web/app/jukebox.js?v=1.0.0"></script>
   <script>
   (async () => {
@@ -145,6 +146,7 @@
     Object.assign(UI, { lyrics: drawLyrics, lyricLine: sync, track: sync, progress: sync, refresh: drawShelf, toast: () => {} });
     await AX.boot({ platform: 'desktop', log: () => {}, onLibrary: drawShelf });
     drawShelf(); sync();
+    if (window.AXOpening) AXOpening.done();
     setInterval(sync, 400);
     document.getElementById('tv-pp').onclick = togglePlay;
     document.getElementById('tv-prev').onclick = prev;

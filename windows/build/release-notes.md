@@ -1,3 +1,3 @@
-- **Updates feel like coming home.** A new version now arrives as a small story over the player, from a night sky to a door with the light on. Your music keeps playing until the very last moment.
-- **Look for one whenever you like.** Press Ctrl+Shift+U, or find Check for updates in Settings, your account menu or the tray.
-- **It picks up where you left off.** When Axdio comes back, one click carries on with the song that was playing.
+- **Opening Axdio is part of the story.** The house in the valley now greets you every time, under your own hour of the day: northern lights at night, sunrise, afternoon and dusk.
+- **Windows that mean something.** One lights up for each part that's ready: your server, your library, your account. Then the door opens.
+- **No more waiting in the dark.** If your server takes a moment to answer, the app opens on the valley right away.

@@ -4,7 +4,7 @@
 // jump list, a mini player that stays on top, Discord status, a tray icon (it keeps playing when the window is
 // closed), starting with Windows, updating itself, and remembering where its windows were.
 // Media keys and the Windows media overlay come from the player itself (it tells the system what's playing).
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, session, net, screen } = require('electron');
+const { app, BrowserWindow, WebContentsView, Tray, Menu, nativeImage, ipcMain, shell, session, net, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Presence } = require('./discord');
@@ -149,7 +149,32 @@ function createWindow() {
   });
   wc.on('before-input-event', (e, input) => keys(e, input, wc));
 
-  if (settings.server) win.loadURL(settings.server); else showLocal('setup.html');
+  if (settings.server) { win.loadURL(settings.server); waitForServer(); } else showLocal('setup.html');
+}
+// A server that takes a while to answer: the opening picture (the same one the player starts with) shows meanwhile,
+// instead of no window at all. It goes once the page has something to show.
+function waitForServer() {
+  const wc = win.webContents, w = win;
+  let view = null, timer = 0;
+  const end = () => {
+    clearTimeout(timer); wc.off('dom-ready', shown); wc.off('did-fail-load', failed);
+    const v = view; view = null;
+    if (!v || w.isDestroyed()) return;
+    v.webContents.executeJavaScript('document.body.style.opacity = 0').catch(() => {});      // the page has the same picture beneath
+    setTimeout(() => { if (!w.isDestroyed()) w.contentView.removeChildView(v); if (!v.webContents.isDestroyed()) v.webContents.close(); }, 450);
+  };
+  const shown = () => setTimeout(end, 150), failed = (e, code, d, url, main) => { if (main && code !== -3) setTimeout(end, 300); };
+  wc.once('dom-ready', shown); wc.on('did-fail-load', failed);
+  timer = setTimeout(() => {
+    if (w.isDestroyed() || updates.showing()) return;
+    const v = view = new WebContentsView({ webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+    v.setBackgroundColor('#00000000');
+    const fit = () => { if (view === v) { const { width, height } = w.getContentBounds(); v.setBounds({ x: 0, y: 0, width, height }); } };
+    w.contentView.addChildView(v); fit(); w.on('resize', fit);
+    v.webContents.once('destroyed', () => { if (!w.isDestroyed()) w.removeListener('resize', fit); });
+    v.webContents.loadFile(path.join(__dirname, 'opening.html'));
+    v.webContents.once('did-finish-load', () => { if (view !== v) return; captionPaint('clear'); if (!process.argv.includes('--hidden')) w.show(); });
+  }, 400);
 }
 
 function keys(e, input, wc) {
@@ -191,13 +216,16 @@ const PAGE_CSS = `
 // runs to the window's edge; their glyphs turn dark on light themes.
 let captionBg = '#000000';
 function setCaption(color) {
-  if (!win || win.isDestroyed() || !/^#[0-9a-f]{6}$/i.test(String(color)) || color === captionBg) return;
+  if (!win || win.isDestroyed()) return;
+  if (color === 'clear') { captionBg = color; captionPaint('#000000', true); return; }
+  if (!/^#[0-9a-f]{6}$/i.test(String(color)) || color === captionBg) return;
   captionBg = color;
   captionPaint(color);
 }
-function captionPaint(color) {
+function captionPaint(color, clear = color === 'clear') {
+  if (clear) color = '#000000';
   const n = parseInt(color.slice(1), 16), lum = (.299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255)) / 255;
-  try { win.setTitleBarOverlay({ color, symbolColor: lum > .55 ? '#000000' : '#ffffff', height: TOP }); } catch (e) { /* not supported here */ }
+  try { win.setTitleBarOverlay({ color: clear ? '#00000000' : color, symbolColor: lum > .55 ? '#000000' : '#ffffff', height: TOP }); } catch (e) { /* not supported here */ }
 }
 ipcMain.on('axdio:caption', (e, color) => { if (win && !win.isDestroyed() && e.sender === win.webContents) setCaption(String(color)); });
 
@@ -352,7 +380,7 @@ const updates = createUpdates({
   quitting: on => { quitting = on; },
   changed: info => { refreshTray(); if (win && !win.isDestroyed() && isServer(win.webContents.getURL())) win.webContents.send('axdio:update-info', info); },
   // While the update screen is up, the Windows buttons float over its picture; then back on the player's colour.
-  covered: on => { if (win && !win.isDestroyed()) { if (on) { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#ffffff', height: TOP }); } catch (e) { /* not supported here */ } } else captionPaint(captionBg); } },
+  covered: on => { if (win && !win.isDestroyed()) { captionPaint(on ? 'clear' : captionBg); } },
   announce: v => {
     if (!tray) return;
     tray.displayBalloon({ title: `Axdio ${v} is here`, content: 'Click to see what\'s new and update. Or do nothing: it installs when you quit Axdio.', icon: asset('icon.png'), noSound: true });

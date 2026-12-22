@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'">
+<title>Axdio</title>
+<style>
+  @font-face { font-family: 'Plus Jakarta Sans'; src: url('../assets/fonts/plus-jakarta-sans-latin.woff2') format('woff2'); font-weight: 200 800; font-display: block; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
+  body { transition: opacity .4s; }
+  .drag { position: fixed; z-index: 9999999; inset: 0 140px auto 0; height: 64px; -webkit-app-region: drag; }
+</style>
+</head>
+<body>
+<div class="drag"></div>
+<script src="opening.js" data-show data-wait></script>
+</body>
+</html>

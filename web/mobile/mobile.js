@@ -3476,31 +3476,25 @@ swipeSkip(el.fpArt, el.fpArt);
 
 /* Boot */
 const Boot = {
-  box: byId('axdio-term-logs'), overlay: byId('axdio-loading-overlay'), t0: window.__axdioBootT0 || now(),
-  log(type, text) {
-    if (!this.box) return;
-    const tag = type === 'OK' ? '<span style="color:#22c55e;font-weight:700">[&nbsp;&nbsp;OK&nbsp;&nbsp;]</span> ' : type === 'INFO' ? '<span style="color:#38bdf8;font-weight:700">[&nbsp;INFO&nbsp;]</span> ' : type === 'WARN' ? '<span style="color:#f59e0b;font-weight:700">[&nbsp;WARN&nbsp;]</span> ' : '';
-    this.box.insertAdjacentHTML('beforeend', `<div style="margin:2px 0">${tag}${type === 'SYS' ? `<span style="color:#a1a1aa">${esc(text)}</span>` : esc(text)}</div>`);
-    const body = byId('axdio-term-body'); if (body) body.scrollTop = body.scrollHeight;
-  },
-  // Drawing the library while the loading screen still covers the page is wasted (start-up draws it again at the
-  // end): it waits until the screen is tapped away, the failsafe in the page removes it, or start-up finishes.
-  covered() { const o = this.overlay; return !!(o && o.isConnected && !o.dataset.closing); },
+  op: window.AXOpening || { step() {}, say() {}, done(then) { const o = byId('axdio-loading-overlay'); if (o) o.remove(); if (then) then(); } }, t0: (window.AXOpening || {}).t0 || Date.now(),
+  log(type, text) { console[type === 'WARN' ? 'warn' : 'debug']('[Axdio] ' + text); },
+  // Drawing the library while the opening picture still covers the page is wasted (start-up draws it again at the
+  // end): it waits until the picture is tapped away, takes itself away, or start-up finishes.
+  covered() { return !this.closing && !!this.op.element; },
   later(fn) {
     if (!this.covered()) return fn();
     this.pending = fn;
-    clearTimeout(this.lt); this.lt = setTimeout(() => this.flush(), Math.max(0, 12100 - (now() - this.t0)));
+    clearTimeout(this.lt); this.lt = setTimeout(() => this.flush(), Math.max(0, 11900 - (Date.now() - this.t0)));
   },
   flush() { const fn = this.pending; this.pending = null; clearTimeout(this.lt); if (fn) fn(); },
   done() {
-    const o = this.overlay;
     this.flush();
-    if (!o || o.dataset.closing) return;
-    o.dataset.closing = '1';
-    setTimeout(() => { o.style.transition = 'opacity .35s ease'; o.style.opacity = '0'; setTimeout(() => o.remove(), 360); }, Math.max(0, 1100 - (now() - this.t0)));
+    if (this.closing) return;
+    this.closing = true;
+    setTimeout(() => this.op.done(), Math.max(0, 1000 - (Date.now() - this.t0)));   // long enough to be seen
   },
 };
-if (Boot.overlay) Boot.overlay.addEventListener('click', () => Boot.done());
+if (Boot.op.element) Boot.op.element.addEventListener('click', () => Boot.done());
 
 async function boot() {
   Boot.log('SYS', `Axdio mobile engine 3.1 — ${IOS ? 'iOS' : /Android/.test(navigator.userAgent) ? 'Android' : 'mobile'} session, ${D.els.length === 2 ? 'gapless' : 'single-deck'} audio`);
@@ -3522,7 +3516,7 @@ async function boot() {
   handleDeepLink();
   approvePending();
   if (pendingInvite() && !U.token && SITE.registration !== 'closed' && !document.getElementById('ax-gate')) openPage('profile', { mode: 'register' });
-  Boot.log('OK', 'Startup complete. Tap anywhere to continue.');
+  Boot.log('OK', 'Startup complete.');
   Boot.done();
   if (Taste.needsOnboarding() && !document.getElementById('ax-gate')) {
     setTimeout(() => { if (!byId('layers').children.length) tasteSheet({ onboarding: true }); }, 1300);

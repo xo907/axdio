@@ -89,7 +89,8 @@ if (location.protocol === 'file:') {
   let lastCaption = '', captionTimer = 0;
   const caption = () => {
     if (!document.body) return;
-    const c = captionColor();
+    const o = document.getElementById('axdio-loading-overlay');
+    const c = o && !o.classList.contains('out') ? 'clear' : captionColor();                // over the opening picture
     if (c !== lastCaption) { lastCaption = c; ipcRenderer.send('axdio:caption', c); }
   };
   // Themes swap stylesheets and classes; colours may also transition, so look again once that has settled.

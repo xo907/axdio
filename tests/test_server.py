@@ -2686,6 +2686,16 @@ class TestAssetVersions(Base):
             server.SCRIPT_DIR = orig
 
 
+class TestOpening(unittest.TestCase):
+    def test_the_same_everywhere(self):
+        """The opening picture: every player page shows it, and the Windows app's copy is the website's."""
+        root = os.path.join(os.path.dirname(__file__), "..")
+        read = lambda *p: open(os.path.join(root, *p), encoding="utf-8").read()
+        self.assertEqual(read("web", "app", "opening.js"), read("windows", "src", "opening.js"))
+        for page in ("app.html", "mobile.html", "tv.html"):
+            self.assertRegex(read("web", page), r'<script src="/web/app/opening\.js\?v=[\d.]+" data-show>')
+
+
 class TestUpdates(Base):
     def test_versions_and_setup(self):
         self.assertEqual(server._split_ref("ghcr.io/xo907/axdio:2.4"), ("ghcr.io/xo907/axdio", "2.4"))
