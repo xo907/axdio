@@ -30,6 +30,9 @@ class PartyTest {
         assertEquals(listOf("chat", "react"), v.feed.map { it.kind })
         assertEquals("@src/9", v.queue[0].rel); assertTrue(v.items.getValue("@src/9").contains("Nine"))
         assertTrue(v.canAdd && !v.canControl && !v.isHost)
+        // A library song this listener doesn't have comes along the same way.
+        val lent = PartyView.of(Json.obj(json.replace("\"items\":{", "\"items\":{\"a/b.flac\":{\"src\":\"_party\",\"lib\":true,\"path\":\"a/b.flac\",\"title\":\"Bee\"},")))!!
+        assertEquals(setOf("a/b.flac", "@src/9"), lent.items.keys); assertTrue(lent.items.getValue(lent.state.rel!!).contains("Bee"))
         assertNull(v.keepGoing); assertEquals(false, v.queue[0].auto)
         val auto = PartyView.of(Json.obj(json.replace("\"control\":false}", "\"control\":false,\"auto\":true}").replace("\"by\":\"ben\"}]", "\"by\":\"\",\"auto\":true}]")))!!
         assertEquals(true, auto.keepGoing); assertTrue(auto.queue[0].auto)

@@ -1,5 +1,9 @@
 # Changelog
 
+## Axdio for Android 1.21.1
+
+- In a listening party you now hear songs that aren't in your own library, instead of silence. They're yours to hear while you're in the party, and join your library only when you like them (needs Axdio 2.64.1 on your server).
+
 ## 2.64.0
 
 - **Listening parties keep going.** When the queue runs out, songs like the ones people picked last play on. They're songs everyone in the party has in their library, and External songs when those are allowed in parties. What people add plays first, and the host can turn it off with **Keep the music going**.

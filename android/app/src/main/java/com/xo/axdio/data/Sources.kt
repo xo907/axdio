@@ -47,6 +47,8 @@ class Sources(private val repo: Repository) {
     private val api get() = repo.api
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    companion object { const val LENT = "_party" }
+
     private val _list = MutableStateFlow<List<Source>>(emptyList())
     val list: StateFlow<List<Source>> = _list.asStateFlow()
     val on get() = _list.value.isNotEmpty()
@@ -115,8 +117,8 @@ class Sources(private val repo: Repository) {
     // --- Parsing what sources say ---
 
     private fun song(o: JSONObject): Track {
-        libSong(o)?.let { return it }
         val path = o.optString("path")
+        (if (o.optString("src") == LENT) repo.library.value.byRel[path] else libSong(o))?.let { return it }
         tracks[path]?.let { return it }
         val arts = o.optJSONArray("artists")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } }.orEmpty()
         val cover = o.optString("cover").takeIf { it.isNotEmpty() }
@@ -148,7 +150,14 @@ class Sources(private val repo: Repository) {
     private fun JSONArray?.objs(): List<JSONObject> = this?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
     /** A source's song as another device described it (Connect): the same as one from a search here. */
-    fun fromItem(o: JSONObject): Track? = if (o.optString("path").startsWith("@")) song(o) else null
+    fun fromItem(o: JSONObject): Track? = if (o.optString("path").startsWith("@") || (o.optString("src") == LENT && o.optString("path").isNotEmpty())) song(o) else null
+
+    /** Whether a song is one of this server's library that a listening party lends: this listener doesn't have it, and
+     *  hears it while they're in the party (PARTY_LENT in server.py). */
+    fun isLent(rel: String) = tracks[rel]?.src == LENT && rel !in repo.library.value.byRel
+
+    /** Out of the party: its songs aren't this listener's any more. */
+    fun unlend() { if (tracks.values.removeAll { it.src == LENT }) _version.value++ }
 
     /** A song registered from the player's own record of it (after the app restarts mid-queue). */
     fun remember(rel: String, title: String, artist: String, album: String) {

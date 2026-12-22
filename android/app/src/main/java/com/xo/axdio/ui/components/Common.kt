@@ -352,7 +352,7 @@ fun rememberLiked(t: Track): Boolean {
     val app = LocalApp.current
     val user by app.repo.user.collectAsState()
     val ext by app.repo.sources.likes.collectAsState()
-    return if (t.isExt) t.rel in ext else t.rel in user.likedSet
+    return if (t.isExt && t.src != com.xo.axdio.data.Sources.LENT) t.rel in ext else t.rel in user.likedSet
 }
 
 /** A source's album as a card; opens its page. */

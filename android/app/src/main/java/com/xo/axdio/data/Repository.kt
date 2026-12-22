@@ -306,7 +306,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     }
 
     /** Whether a song can have a rating: library songs only (not External songs or podcast episodes), signed in. */
-    fun canRate(rel: String) = !prefs.guest && !rel.startsWith("@") && !Podcasts.isPod(rel)
+    fun canRate(rel: String) = !prefs.guest && !rel.startsWith("@") && !Podcasts.isPod(rel) && !sources.isLent(rel)
 
     fun rating(rel: String) = _user.value.ratings[rel] ?: 0
 
@@ -394,7 +394,7 @@ class Repository(private val context: Context, val prefs: Prefs, val api: Api) {
     }
 
     fun recordPlay(rel: String) {
-        if (prefs.guest || prefs.token.isEmpty() || rel.startsWith("@")) return   // songs of sources aren't in the library
+        if (prefs.guest || prefs.token.isEmpty() || rel.startsWith("@") || sources.isLent(rel)) return   // songs of sources, or lent by a party, aren't in the library
         _user.update { u ->
             val now = java.time.LocalDateTime.now().toString()
             val prev = u.history.firstOrNull { it.rel == rel }

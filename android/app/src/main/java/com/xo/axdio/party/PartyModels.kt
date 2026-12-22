@@ -33,7 +33,7 @@ data class PartyView(
     val guestsAdd: Boolean, val guestsControl: Boolean, val canControl: Boolean, val canAdd: Boolean, val isHost: Boolean,
     val members: List<PartyMember>, val keyv: Long, val myWrap: Map<String, Any?>?, val wrapped: List<String>, val state: PartyState,
     val planet: List<String>, val queue: List<PartyItem>, val queueLen: Int, val feed: List<PartyEvent>, val reactions: List<String>,
-    /** The External songs among them, as the server describes them (JSON). */
+    /** The External songs among them, and the library's that this listener doesn't have, as the server describes them (JSON). */
     val items: Map<String, String>,
     /** Similar music plays when the queue runs out; null on a server that can't (before 2.64). */
     val keepGoing: Boolean? = null,

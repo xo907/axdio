@@ -189,7 +189,15 @@ object Party {
         loopJob?.cancel(); tickJob?.cancel()
         _view.value = null; _held.value = false; _unread.value = 0; _chat.value = emptyList()
         ids = emptyList(); keys.clear(); plain.clear(); start = 0.0; missing = null; follower.reset()
-        exo?.let { if (it.playbackParameters.speed != 1f) it.setPlaybackSpeed(1f) }
+        exo?.let { p ->
+            if (p.playbackParameters.speed != 1f) p.setPlaybackSpeed(1f)
+            // Library songs this listener doesn't have were theirs to hear in the party only.
+            for (i in p.mediaItemCount - 1 downTo 0) if (app.repo.sources.isLent(p.getMediaItemAt(i).mediaId)) {
+                if (i == p.currentMediaItemIndex) p.pause()
+                p.removeMediaItem(i)
+            }
+        }
+        app.repo.sources.unlend()
         if (msg.isNotEmpty()) toast(msg)
     }
 
@@ -235,7 +243,7 @@ object Party {
 
     // --- Following ---
 
-    /** A party's song: the library's, or an External song the party sent along. */
+    /** A party's song: the library's, or one the party sent along (an External song, or one this library doesn't have). */
     fun trackOf(rel: String?): Track? {
         if (rel.isNullOrEmpty()) return null
         app.repo.trackFor(rel)?.let { return it }

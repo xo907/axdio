@@ -143,7 +143,7 @@ private fun TrackMenuSheet() {
             MenuItem(Icons.Rounded.Share, "Share") {
                 close()
                 // An External song's link works once the server knows it was shared (its id is a hash of the path).
-                if (t.isExt) app.repo.sharedExternal(t.src!!, "song", t.rel.substringAfter('/'))
+                if (t.isExt && t.src != com.xo.axdio.data.Sources.LENT) app.repo.sharedExternal(t.src!!, "song", t.rel.substringAfter('/'))
                 val link = app.api.url("/track/" + com.xo.axdio.data.shareId("t", t.rel))
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(android.content.Intent.EXTRA_TEXT, "${t.title} · ${t.displayArtist}\n$link")
