@@ -112,7 +112,7 @@ function cards(blobs, per, size, seed, fir) {
 const LEVELS = { 3: { blades: 78, reach: 1, shadow: 4096, ratio: 2, ground: 44 }, 2: { blades: 44, reach: .8, shadow: 2048, ratio: 1.75, ground: 40 }, 1: { blades: 20, reach: .6, shadow: 1024, ratio: 1.35, ground: 32 } };
 class World {
   constructor(canvas, hour, seed, sound, wish) {
-    this.hour = HOURS[hour]; this.name = hour; this.sound = sound; this.mobile = matchMedia('(pointer: coarse)').matches;
+    this.hour = HOURS[hour]; this.name = hour; this.seed = seed; this.sound = sound; this.mobile = matchMedia('(pointer: coarse)').matches;
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
     this.level = wish || this.guess(); this.L = { ...LEVELS[this.level] }; r.toneMapping = T.NoToneMapping; r.info.autoReset = false;
     this.ratio = min(devicePixelRatio || 1, this.L.ratio); r.setPixelRatio(this.ratio); r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap;

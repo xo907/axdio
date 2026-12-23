@@ -2,6 +2,7 @@
 
 ## Next
 
+- **Presents on the party planet.** Every day of winter, six presents are hidden around the planet, in the same places for everyone in the party. Listen for the bells as you get close, and press E to open one. Some hold a winter hat for your avatar: a bobble hat, a Santa hat, earmuffs and antlers with a glowing nose. The others hold fireworks, flowers, glitter or a tune.
 - **Winter on the party planet.** Until the sixth of January, snow falls and lies on the roofs, the trees and the grass. Lights hang on the house and in the big tree, with a star on top, and a snowman stands by the record. Press G, or the snowball button, to throw a snowball: it finds whoever you face, and everyone sees it land. Help (?) turns the snow off.
 - **Fishing on the party planet.** A wooden jetty reaches into the pond. Press E there, on a stone or anywhere on the bank to cast, and reel in when the float goes under (on the beat, while music plays). Twelve kinds to catch, some only in the morning, the evening, at night or while music plays, and one very rare. Everyone sees what you pull out, and your fish book (B) keeps what you've caught and the biggest of each.
 

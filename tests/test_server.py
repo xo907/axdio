@@ -2988,6 +2988,10 @@ class TestParties(Social):
         at(ha, events=[{"k": "snow", "to": "plan2"}, {"k": "snow"}, {"k": "snow", "to": "nobody"}])
         got = at(hb, since=got["n"]).get_json()
         self.assertEqual([(e["k"], e["to"]) for e in got["events"]], [("snow", "plan2"), ("snow", None), ("snow", None)])
+        # A present opened: which one of the day's, a small number.
+        at(ha, events=[{"k": "gift", "g": 2}, {"k": "gift", "g": 16}])
+        got = at(hb, since=got["n"]).get_json()
+        self.assertEqual([(e["k"], e["g"]) for e in got["events"]], [("gift", 2)])
         # Avatars: small numbers only, seen by the others, kept with the account.
         look = {"kind": 2, "hat": 5, "topc": 63}
         r = self.c.post("/api/party/look", json={"look": dict(look, skin=-1, hair=99, eyes="1", evil="x", top=True)}, headers=hb)

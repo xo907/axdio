@@ -21,7 +21,7 @@ const CHOICES = [
   { key: 'top', label: 'Outfit', names: ['T-shirt', 'Hoodie', 'Dungarees', 'Dress', 'Striped jumper', 'Raincoat', 'Pyjamas'] },
   { key: 'topc', label: 'Outfit colour', colors: () => COLORS },
   { key: 'legc', label: 'Shoes and trousers', colors: () => COLORS },
-  { key: 'hat', label: 'On your head', names: ['Nothing', 'Headphones', 'Beanie', 'Crown', 'Flowers', 'Mushroom', 'Wizard hat', 'Bow', 'Halo', 'Party hat'] },
+  { key: 'hat', label: 'On your head', names: ['Nothing', 'Headphones', 'Beanie', 'Crown', 'Flowers', 'Mushroom', 'Wizard hat', 'Bow', 'Halo', 'Party hat', 'Bobble hat', 'Santa hat', 'Antlers', 'Earmuffs'], free: 10 },      // past `free`: found in presents (winter.js)
   { key: 'hatc', label: 'Its colour', colors: () => COLORS },
   { key: 'extra', label: 'Something extra', names: ['Nothing', 'Glasses', 'Star shades', 'Scarf', 'Backpack', 'Wings', 'Cape', 'Guitar'] },
   { key: 'extrac', label: 'Its colour', colors: () => COLORS },
@@ -42,7 +42,7 @@ function fromName(name) {
 }
 function random(r = Math.random) {
   const l = {};
-  for (const c of CHOICES) l[c.key] = Math.floor(r() * size(c, l));
+  for (const c of CHOICES) l[c.key] = Math.floor(r() * (c.free || size(c, l)));
   if (l.kind && r() < .7) l.hair = 0;
   if (!l.kind && !l.hair) l.hair = 1 + Math.floor(r() * 8);
   if (l.kind) l.skin = [0, 1, 0, 3, 2, 8, 7, 11][l.kind];
@@ -61,7 +61,7 @@ const dome = (c, r, theta, x, y, z, sx, sy, sz, rx) => put(new T.SphereGeometry(
 const shade = (c, k) => { const x = new T.Color(c); return k < 1 ? x.multiplyScalar(k) : x.lerp(new T.Color('#fff'), k - 1); };
 function star(r, d) { const s = new T.Shape(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 + Math.PI / 2, k = i % 2 ? r * .5 : r; s[i ? 'lineTo' : 'moveTo'](Math.cos(a) * k, Math.sin(a) * k); } return new T.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelSize: r * .12, bevelThickness: d * .5, bevelSegments: 3 }); }
 // What each choice is made of.
-const CLOTH = [S.WEAVE, S.KNIT, S.WEAVE, S.WEAVE, S.KNIT, S.GLOSS, S.WEAVE], HATS = [0, S.GLOSS, S.KNIT, S.METAL, S.SKIN, S.GLOSS, S.WEAVE, S.WEAVE, S.GLOW, S.MATTE], EXTRAS = [0, S.GLOSS, S.GLOSS, S.KNIT, S.WEAVE, S.SKIN, S.WEAVE, S.GLOSS];
+const CLOTH = [S.WEAVE, S.KNIT, S.WEAVE, S.WEAVE, S.KNIT, S.GLOSS, S.WEAVE], HATS = [0, S.GLOSS, S.KNIT, S.METAL, S.SKIN, S.GLOSS, S.WEAVE, S.WEAVE, S.GLOW, S.MATTE, S.KNIT, S.WEAVE, S.BARK, S.FUR], EXTRAS = [0, S.GLOSS, S.GLOSS, S.KNIT, S.WEAVE, S.SKIN, S.WEAVE, S.GLOSS];
 const body = l => (!l.kind ? S.SKIN : l.kind === 5 || l.kind === 6 ? S.SKIN : S.FUR);
 const made = (p, s, f) => { const n = p.length; f(); for (let i = n; i < p.length; i++) if (p[i].s == null) p[i].s = s; };
 
@@ -125,6 +125,14 @@ function hat(p, l, c) {
   if (n === 7) { for (const x of [-1, 1]) p.push(put(new T.SphereGeometry(1, 24, 18), h, x * .13 + .17, .43, .1, .14, .1, .065, 0, 0, x * .3)); p.push(small(d, .17, .43, .11, .05, .055, .06)); }
   if (n === 8) p.push(ring('#ffe9a0', .26, .032, 0, .68, 0, Math.PI / 2 - .12, 0, 0));
   if (n === 9) p.push(cone(h, .21, .5, 0, .63, 0, 0, 0, -.08), ball('#fff6e6', .02, .89, 0, .07, .07, .07), ...[0, 1, 2, 3, 4].map(i => small(['#ffd166', '#fff', '#4ecdc4'][i % 3], Math.cos(i * 2.4) * (.165 - i * .02), .5 + i * .06, Math.sin(i * 2.4) * (.165 - i * .02), .03)));
+  // Found in presents in winter: a bobble hat, a Santa hat, antlers with a glowing nose, earmuffs.
+  if (n === 10) { const wool = '#fff6e6'; p.push(dome(h, .5, 1.42, 0, .05, -.03, 1.07, 1.12, 1.02, -.2), put(new T.TorusGeometry(.48, .075, 14, 44), d, 0, .14, -.05, 1.07, 1, 1, Math.PI / 2 - .2, 0, 0)); for (const [y, r] of [[.33, .43], [.46, .33]]) p.push(put(new T.TorusGeometry(r, .03, 10, 40), wool, 0, y, -.02 - (y - .14) * .2, 1.07, 1, 1, Math.PI / 2 - .2, 0, 0)); p.push(as(S.FUR, ball(wool, 0, .68, -.15, .15, .14, .15))[0]); }
+  if (n === 11) p.push(as(S.FUR, put(new T.TorusGeometry(.46, .085, 14, 44), '#fff6e6', 0, .17, -.04, 1.07, 1, 1, Math.PI / 2 - .2, 0, 0))[0], dome(h, .49, 1.3, 0, .1, -.04, 1.06, .9, 1, -.2), cone(h, .3, .46, .02, .56, -.16, -.6, 0, -.08, 24), cone(h, .13, .3, .06, .62, -.45, -1.75, 0, -.2, 16), as(S.FUR, ball('#fff6e6', .08, .55, -.62, .1, .1, .1))[0]);
+  if (n === 12) {
+    const bark = '#9a6a45'; for (const x of [-1, 1]) p.push(as(S.BARK, tube(bark, .022, .036, .34, x * .22, .5, -.06, 0, 0, -x * .42, 10), tube(bark, .018, .022, .2, x * .36, .72, -.06, 0, 0, -x * .95, 9), tube(bark, .016, .022, .2, x * .27, .76, -.08, 0, 0, x * .2, 9), tube(bark, .016, .02, .16, x * .18, .52, -.06, 0, 0, x * .9, 9), small(bark, x * .45, .76, -.06, .022), small(bark, x * .25, .86, -.08, .02), small(bark, x * .11, .55, -.06, .02)));
+    p.push(as(S.GLOW, ball(h, 0, -.08, l.kind === 3 || l.kind === 4 ? .49 : .45, .07, .065, .065))[0]);
+  }
+  if (n === 13) { p.push(as(S.GLOSS, ring(d, .49, .026, 0, .03, -.02, 0, 0, 0, Math.PI))[0]); for (const x of [-1, 1]) p.push(ball(h, x * .47, -.02, -.02, .11, .15, .14), ball(shade(h, 1.4), x * .5, -.01, .03, .06, .08, .07)); }
 }
 const IRIS = ['#7a4a35', '#4f7d5a', '#4a78b0', '#8a6238', '#7a5aa8', '#3f8f92'];
 function eyes(l) {

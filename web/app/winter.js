@@ -2,16 +2,31 @@
    From the first of December to the sixth of January snow falls, and lies on the roofs, the trees and the grass. Lights
    hang along the house and in the big tree, with a star on top, and a snowman stands by the record. G (or the snowball
    button) throws a snowball: at whoever is in front, if anyone is. The others see it through an event of
-   /api/party/<id>/world ("snow", and whom it's for). Turned off in the help panel, it's an ordinary planet again. */
+   /api/party/<id>/world ("snow", and whom it's for). Six presents are hidden every day, in the same places for the whole
+   party; they jingle when you're near. Opened ones are kept in this browser, and some hold a winter hat for the avatar. Turned off in the help panel, it's an ordinary planet again. */
 (() => {
 'use strict';
 const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Party;
 if (!Party || !T || !G || !AX.World || AX.Winter) return;
-const { REDUCED, haptic } = AX, { S, share, merge, put, as, rbox } = G;
+const { REDUCED, haptic, esc } = AX, { S, share, merge, put, as, rbox } = G;
 const { near, toward, tangent, dist, height, away, Beat, P, R, POLE } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, random } = Math;
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 const BULBS = ['#ff4f5e', '#ffd166', '#4fd08a', '#5fa8ff', '#ff8fd0', '#fff2c8'];
 const V = new V3(), V2 = new V3(), BOX = 22;
+const GIFTS = 6, WRAP = [['#d8322f', '#ffd45a'], ['#2458c8', '#f4f7fc'], ['#1d8a50', '#ff5a6e'], ['#8a4fd8', '#ffd45a'], ['#f5b921', '#d8322f'], ['#f4f7fc', '#2fae7a'], ['#ff7fbf', '#ffffff']];
+// Presents opened in all → the hat (avatar.js's number) inside. Past these, a surprise.
+const HATS = [[1, 10, 'Bobble hat'], [3, 11, 'Santa hat'], [6, 13, 'Earmuffs'], [10, 12, 'Antlers']];
+const TREATS = ['Fireworks!', 'A bunch of flowers', 'Golden glitter', 'A little tune'];
+// What's been opened: today's presents (days in UTC, so the whole party shares them), how many ever, the hats found.
+const Gifts = {
+  day: () => floor(Date.now() / 864e5),
+  get() {
+    let g = null; try { g = JSON.parse(store.get('axdio_planet_gifts')); } catch (e) { /* none yet */ } g = g && typeof g === 'object' ? g : {};
+    if (g.d !== this.day() || !Array.isArray(g.got)) { g.d = this.day(); g.got = []; } g.n = Number.isInteger(g.n) ? g.n : 0; if (!Array.isArray(g.hats)) g.hats = []; return g;
+  },
+  put(g) { store.set('axdio_planet_gifts', JSON.stringify(g)); },
+};
+const giftPic = (a = '#d8322f', b = '#ffd45a') => `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="7" y="19" width="34" height="24" rx="3" fill="${a}"/><rect x="4" y="13" width="40" height="9" rx="2.5" fill="${a}"/><path d="M4 18h40v4H4z" fill="#000" opacity=".12"/><rect x="21" y="13" width="6" height="30" fill="${b}"/><path d="M24 13c-4-9-15-8-12-2 2 3 8 3 12 2zm0 0c4-9 15-8 12-2-2 3-8 3-12 2z" fill="none" stroke="${b}" stroke-width="3.2" stroke-linejoin="round"/></svg>`;
 
 const Winter = {
   // Is it the season? window.AXSeason ('winter' or '') stands in for the calendar in tests.
@@ -22,7 +37,29 @@ const Winter = {
   /* ---- The world in winter (world.js calls this while it builds) ---- */
   build(w) {
     share.snow.value = 1; w.trash.push({ dispose: () => { share.snow.value = 0; } }); w.winter = true;
-    this.fall(w); this.lights(w); this.snowman(w);
+    this.fall(w); this.lights(w); this.snowman(w); this.gifts(w);
+  },
+  // Today's presents: away from paths' middles, the pond and each other; the same for everyone in the party.
+  gifts(w) {
+    let s = ((w.seed || 7) * 7919 + Gifts.day() * 104729) % 2147483646 + 1; const r = () => (s = s * 16807 % 2147483647) / 2147483647, got = Gifts.get().got;
+    w.gifts = []; const glow = w.hour.glow;
+    for (let i = 0; i < 600 && w.gifts.length < GIFTS; i++) {
+      const d = new V3(r() - .5, r() - .5, r() - .5).normalize(), n = w.gifts.length, [a, b] = WRAP[floor(r() * WRAP.length)], k = .8 + r() * .38, turn = r() * PI * 2;
+      if (dist(d, POLE) < 7 || dist(d, P.pond) < 4.6 || w.solids.some(([c, x]) => dist(c, d) < x + 1.4) || w.gifts.some(e => dist(e.d, d) < 6.5) || (w.snowman && dist(w.snowman, d) < 2)) continue;
+      const g = w.spot(d, tangent(new V3(cos(turn), sin(turn), cos(turn * 3)), d)), box = new T.Group(), lid = new T.Group(); g.add(box); box.add(lid); box.scale.setScalar(k); lid.position.y = .34;
+      w.solid(box, [as(S.WEAVE, put(rbox(.44, .32, .44, .035), a, 0, .16, 0)), as(S.GLOSS, put(rbox(.1, .325, .446, .02), b, 0, .16, 0), put(rbox(.446, .325, .1, .02), b, 0, .16, 0))], { clean: true });
+      w.solid(lid, [as(S.WEAVE, put(rbox(.48, .1, .48, .035), a, 0, 0, 0)), as(S.GLOSS, put(rbox(.11, .106, .486, .02), b, 0, 0, 0), put(rbox(.486, .106, .11, .02), b, 0, 0, 0), [-1, 1].map(x => put(new T.TorusGeometry(.075, .026, 10, 22), b, x * .08, .1, 0, 1, 1, .55, 0, 0, x * .5)), put(new T.SphereGeometry(.04, 14, 10), b, 0, .07, 0), [-1, 1].map(x => put(rbox(.05, .012, .17, .005), b, x * .06, .056, .08, 1, 1, 1, 0, x * .5, 0)))], { clean: true });
+      const h = w.halo(b === '#ffffff' || b === '#f4f7fc' ? a : b, 1.5, .18 + glow * .5); h.position.y = .3; g.add(h);
+      const e = { i: n, d, g, box, lid, h, a, b, k, got: got.includes(n), t0: 0 }; g.visible = !e.got; w.gifts.push(e); w.solids.push([d, .3]);
+      const ph = r() * 9;
+      w.ticks.push(t => {
+        if (!g.visible) return;
+        if (e.t0) { const u = min(1, (performance.now() - e.t0) / 900); lid.position.y = .34 + u * 1.3; lid.rotation.set(u * 2.2, u * 4, u * .6); lid.scale.setScalar(1 - u * u); box.scale.setScalar(k * (1 - max(0, u - .5) * 2)); if (u >= 1) g.visible = false; return; }
+        // Something inside wants out: a wiggle every few seconds, more when someone's near.
+        const q = (t + ph) % (e.near ? 1.6 : 4.5), on = !REDUCED.matches && q < .5, x = on ? sin(q * PI * 2 / .5 * 2) * (e.near ? .14 : .08) : 0;
+        box.rotation.set(0, 0, x); box.position.y = on ? abs(sin(q * PI / .5)) * (e.near ? .09 : .04) : 0; lid.position.y = .34 + (on ? abs(x) * .3 : 0); h.material.opacity = (.1 + glow * .3) * (1 + (e.near ? .6 : 0)) + Beat.hit * Beat.level * .08;
+      });
+    }
   },
   // Snowflakes in a box around the camera that moves with it: each flake keeps its place in the world while it falls.
   fall(w) {
@@ -80,8 +117,8 @@ const Winter = {
   },
 
   /* ---- Snowballs (planet.js passes keys, buttons and others' throws on) ---- */
-  open(pl) { this.pl = pl; this.balls = []; this.hits = 0; this.next = 0; this.geo = null; },
-  shut() { clearTimeout(this.splatT); clearTimeout(this.hitsT); if (this.geo) this.geo.dispose(); this.geo = null; this.balls = []; this.pl = null; },
+  open(pl) { this.pl = pl; this.balls = []; this.hits = 0; this.next = 0; this.geo = null; this.bell = 0; const n = Gifts.get().got.length; if (n && pl.w && pl.w.winter) this.chip(n); },
+  shut() { clearTimeout(this.splatT); clearTimeout(this.hitsT); clearTimeout(this.cardT); if (this.geo) this.geo.dispose(); this.geo = null; this.balls = []; this.pl = null; },
   // Whoever's ahead (within reach and roughly where one faces) gets it; otherwise it lands a few steps away.
   target(m) { let to = null, best = .62; for (const p of this.pl.people.values()) { if (p.mine) continue; const k = dist(p.d, m.d); if (k > 12 || k < .4) continue; const a = Math.acos(Math.max(-1, Math.min(1, m.f.dot(toward(m.d, p.d))))) + k * .01; if (a < best) { best = a; to = p; } } return to; },
   throw() {
@@ -100,10 +137,61 @@ const Winter = {
     const far = q ? dist(p.d, q.d) : 6.5; this.balls.push({ o, p, to: q ? to : null, from, land, t0: performance.now(), long: (.3 + far / 15) * 1000, high: .5 + far * .09 });
     pl.Sound.play(520, .16, .3 * pl.loud(p.d), 'sine', 260);
   },
+  /* ---- Presents ---- */
+  Gifts, HATS,
+  // Is a winter hat found here? (The avatar maker shows only those, and whatever one wears.)
+  has(key, i) { return key === 'hat' && Gifts.get().hats.includes(i); },
+  locked(key) { return key === 'hat' ? HATS.filter(([, h]) => !Gifts.get().hats.includes(h)).length : 0; },
+  // For planet.js's prompt: the nearest present in reach.
+  ask(m) {
+    const w = this.pl && this.pl.w; if (!w || !w.gifts || m.seat >= 0 || m.z > .6) return null; let a = null;
+    for (const e of w.gifts) { const k = dist(e.d, m.d); if (!e.got && k < 1.35 && (!a || k < a.k)) a = { gift: e, k, label: 'Open the present' }; } return a;
+  },
+  unwrap(e) {
+    const pl = this.pl, w = pl && pl.w, m = pl && pl.me; if (!w || !m || e.got) return; const g = Gifts.get(); e.got = true; e.t0 = performance.now();
+    if (!g.got.includes(e.i)) { g.got.push(e.i); g.n++; } const hat = HATS.find(([n, h]) => g.n >= n && !g.hats.includes(h)); if (hat) g.hats.push(hat[1]); Gifts.put(g);
+    m.f.copy(toward(m.d, e.d)); if (m.gf) m.gf.copy(m.f); m.cf.copy(m.f).applyAxisAngle(m.d, -.75); tangent(m.cf, m.d); pl.view.yaw = 0; pl.view.pitch = max(pl.view.pitch, .45); pl.act('cheer'); pl.events.push({ k: 'gift', g: e.i }); pl.poke(); haptic(hat ? 45 : 25);
+    const at = e.g.position.clone().addScaledVector(e.d, .5), S2 = pl.Sound; w.burst(at, 46, [e.a, e.b, '#ffffff', '#ffd45a'], 3.4, 1.1, 3); S2.chord([783.99, 987.77, 1174.66, 1567.98], .06, .5);
+    const all = g.got.length >= GIFTS, n = g.got.length; let what;
+    if (hat) what = { title: `A ${hat[2]}!`, note: 'Wear it', hat: hat[1] };
+    else { const i = floor(random() * TREATS.length); what = { title: TREATS[i] }; setTimeout(() => this.treat(i, e), 500); }
+    if (all) { what.note = what.hat ? what.note : 'All six found today. More tomorrow'; setTimeout(() => { if (this.pl === pl && pl.w) pl.w.fireworks(m.d); }, 900); }
+    this.card(what, e, n); this.chip(n); pl.live(`You opened a present: ${what.title.replace(/!$/, '')}. ${n} of ${GIFTS} today`);
+  },
+  treat(i, e) {
+    const pl = this.pl, w = pl && pl.w, m = pl && pl.me; if (!w || !m) return; const at = m.av.group.position.clone().addScaledVector(m.d, 1.4);
+    if (i === 0) w.fireworks(m.d);
+    else if (i === 1) for (let k = 0; k < 14; k++) setTimeout(() => this.pl === pl && pl.w && w.bloom(m.d), k * 70);
+    else if (i === 2) { w.burst(at, 90, ['#ffd45a', '#fff3c0', '#ffb43a'], 4.2, 1.6, 1.2); pl.Sound.chord([1046.5, 1318.5, 1568, 2093], .05, .3); }
+    else [659.25, 659.25, 659.25, 0, 659.25, 659.25, 659.25, 0, 659.25, 783.99, 523.25, 587.33, 659.25].forEach((f, k) => f && setTimeout(() => this.pl === pl && pl.Sound.play(f, .45, .32, 'triangle'), k * 170));
+  },
+  // Somebody else opened one: their present bursts, wherever it was for them.
+  seen(p, e) { if (!p || p.mine || !this.pl) return; const w = this.pl.w, q = w && w.gifts && w.gifts[e.g], c = q ? [q.a, q.b] : WRAP[e.g % WRAP.length]; if (!w) return; w.burst(p.av.group.position.clone().addScaledVector(p.d, 1), 34, [...c, '#ffffff'], 3, 1, 3); this.pl.Sound.chord([783.99, 987.77, 1174.66], .06, .4 * this.pl.loud(p.d)); this.pl.live(`${Party.nameOf(p.user)} opened a present`); },
+  // A bell tinkles now and then from a present close by; it's louder the nearer it is.
+  listen(now) {
+    const pl = this.pl, w = pl.w, m = pl.me; if (!w.gifts || !m) return; let best = null, k = 99;
+    for (const e of w.gifts) { const d = e.got ? 99 : dist(e.d, m.d); e.near = d < 4; if (d < k) { k = d; best = e; } }
+    if (!best || k > 8 || now < this.bell) return; this.bell = now + 2300 + k * 250; const v = .05 + .2 * (1 - k / 8);
+    [2093, 2637, 2349.3].forEach((f, i) => setTimeout(() => this.pl === pl && pl.Sound.play(f, .35, v, 'sine'), i * 90));
+  },
+  chip(n) {
+    const el = this.pl.el; if (!el) return; let c = el.querySelector('.pl-gifts'); if (!c) { c = document.createElement('span'); c.className = 'pl-gold pl-gifts'; el.querySelector('.pl-gold').after(c); }
+    c.hidden = false; c.textContent = `🎁 ${n}/${GIFTS}`; c.setAttribute('aria-label', `Presents today: ${n} of ${GIFTS}`); c.classList.remove('on'); void c.offsetWidth; c.classList.add('on');
+  },
+  card(what, e, n) {
+    const el = this.pl.el; if (!el) return; let c = el.querySelector('.pl-gift'); if (!c) { c = document.createElement('button'); c.type = 'button'; c.className = 'pl-catch pl-gift'; el.appendChild(c); c.addEventListener('click', () => { const h = +c.dataset.hat; c.hidden = true; if (h) this.wear(h); }); }
+    c.dataset.hat = what.hat || ''; c.setAttribute('aria-label', what.hat ? `${what.title} Wear it` : what.title);
+    c.innerHTML = `${giftPic(e.a, e.b)}<span><b>${esc(what.title)}</b><small>${what.note ? `<em>${esc(what.note)}</em>` : `${n} of ${GIFTS} today`}</small></span>`;
+    c.hidden = false; c.classList.remove('on'); void c.offsetWidth; c.classList.add('on'); clearTimeout(this.cardT); this.cardT = setTimeout(() => { c.hidden = true; }, what.hat ? 9000 : 4200);
+  },
+  wear(h) {
+    const pl = this.pl, AV = window.AXAvatar; if (!pl || !pl.me || !AV) return;
+    pl.look = AV.clean({ ...pl.look, hat: h, ...(h === 11 || h === 12 ? { hatc: 1 } : h === 10 && !pl.look.hatc ? { hatc: 8 } : {}) }); pl.wear('hat'); pl.live('You put it on. Change it in Your avatar');
+  },
   // No snow in Splat Arena, which is drawn with the same paint.
   hush() { share.snow.value = 0; },
   tick(dt, now) {
-    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (!this.balls.length) return;
+    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (w.gifts) this.listen(now); if (!this.balls.length) return;
     this.balls = this.balls.filter(b => {
       const u = min(1, (now - b.t0) / b.long), q = b.to && pl.people.get(b.to), end = q ? V2.copy(q.av.group.position).addScaledVector(q.d, .95) : V2.copy(b.land).multiplyScalar(R + height(b.land) + .06);
       // The thrower's arm swings over.
@@ -132,8 +220,10 @@ const css = `
 #planet .pl-splat { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 3; background: radial-gradient(circle at calc(var(--x) + 9%) calc(var(--y) - 7%), #f8fbff 0 3%, rgba(248,251,255,0) 4.2%), radial-gradient(circle at calc(var(--x) - 8%) calc(var(--y) + 6%), #f8fbff 0 2.2%, rgba(248,251,255,0) 3.3%), radial-gradient(circle at calc(var(--x) + 4%) calc(var(--y) + 10%), #f4f8ff 0 1.4%, rgba(248,251,255,0) 2.4%), radial-gradient(ellipse 13% 11% at var(--x) var(--y), #fbfdff 0 62%, rgba(232,241,255,.9) 80%, rgba(225,236,255,0) 100%); }
 #planet .pl-splat.on { animation: pl-splat 1.7s ease-in forwards; }
 @keyframes pl-splat { 0% { opacity: 0; transform: scale(.7); } 8% { opacity: 1; transform: scale(1); } 55% { opacity: .9; transform: translateY(1.5%); } 100% { opacity: 0; transform: translateY(5%); } }
+#planet .pl-gifts { background: #d8322f; color: #fff; } #planet .pl-gifts.on { animation: pl-pop .34s cubic-bezier(.3,1.6,.5,1); }
+#planet .pl-mk .pl-lock { margin: 8px 2px 0; font-size: 13px; opacity: .78; } #planet .pl-gift svg { width: 44px; height: 44px; } #planet .pl-gift em { color: #b91c1c; }
 #planet .pl-snowhits { background: #e8f2ff; color: #23406e; } #planet .pl-snowhits.on { animation: pl-pop .34s cubic-bezier(.3,1.6,.5,1); }
-@media (prefers-reduced-motion: reduce) { #planet .pl-splat.on { animation: pl-splat-still 1.7s step-end forwards; } @keyframes pl-splat-still { 0% { opacity: .9; } 100% { opacity: 0; } } #planet .pl-snowhits.on { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #planet .pl-splat.on { animation: pl-splat-still 1.7s step-end forwards; } @keyframes pl-splat-still { 0% { opacity: .9; } 100% { opacity: 0; } } #planet .pl-snowhits.on, #planet .pl-gifts.on { animation: none; } }
 `;
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
 AX.Winter = Winter;

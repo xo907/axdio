@@ -18236,7 +18236,8 @@ def party_op(pid):
 # moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
 # the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
 PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish"} | {f"dance{i}" for i in range(1, 7)}
-PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow"}     # "snow": a snowball (web/app/winter.js), at "to" if anyone
+PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow", "gift"}     # "snow": a snowball (web/app/winter.js), at "to" if anyone; "gift": present "g" opened
+PLANET_GIFTS = 16         # presents a "gift" may name
 PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js has the list)
 PLANET_SEATS = 24
 PLANET_DOZE = 12          # seconds without news
@@ -18329,6 +18330,10 @@ def party_world(pid):
                 f, cm = e.get("f"), e.get("cm")
                 if not all(isinstance(x, int) and not isinstance(x, bool) for x in (f, cm)) or not (0 <= f < PLANET_FISH and 1 <= cm <= 500): continue
                 more = {"f": f, "cm": cm}
+            if e["k"] == "gift":                                   # which of today's presents
+                g = e.get("g")
+                if not isinstance(g, int) or isinstance(g, bool) or not 0 <= g < PLANET_GIFTS: continue
+                more = {"g": g}
             p["world_n"] = p.get("world_n", 0) + 1
             events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None, **more})
         since = d.get("since") if isinstance(d.get("since"), int) else -1
