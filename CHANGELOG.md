@@ -3,6 +3,8 @@
 ## Next
 
 - **Four in a row on the party planet.** A new frame stands behind the pool table. Sit down on either side, tap a column (or use the arrow keys and Enter) and the disc drops and bounces into place. Four of yours in a line, across, up or slanting, wins. When a new game starts, the old discs fall out of the bottom.
+- **Shooting stars on the party planet.** From dusk to dawn they cross the sky now and then, and every so often there's a meteor shower. Everyone at the party sees them at the same moment.
+- Sometimes one falls all the way down, close to you, and lies there glowing. Catch it (E) and it flies back up to become a star of your own: it stays in your sky, and your stars close together join up into a shape.
 
 ## 2.88.0
 
