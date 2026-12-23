@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.73.1
+
+- **Nothing floats on the party planet any more.** The stepping stones to the house door no longer hover over the ground with a dark edge underneath. The same was true, a little less, for the corners of the house and its foundation stones, the front of the tent at the camp, and the arch, workbench, targets and paint splats at the Splat Arena: they all sit on the ground now.
+
 ## 2.73.0
 
 - **Footprints in the snow.** On the winter planet everyone leaves a trail as they walk, and two prints where they land from a jump. The falling snow fills them in again after a while. Your own steps crunch softly.
