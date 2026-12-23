@@ -3033,6 +3033,15 @@ class TestParties(Social):
         for k in ("yes", 7, [1], None):
             at(ha, me={"k": k})
             self.assertEqual(server._parties[pid]["world"]["plan1"]["k"], 0)
+        # Writing with it (photo.js): the arm's two angles and whether it draws, small whole numbers, only with a lit one.
+        at(ha, me={"k": 1, "q": [-130, 95, 1]})
+        got = at(hb, since=got["n"]).get_json()
+        self.assertEqual(got["people"]["plan1"]["q"], [-130, 95, 1])
+        for q in ([-130, 95], [1.5, 2, 1], [400, 0, 1], [0, 0, 2], [True, 0, 1], "1,2,1", 7, None):
+            at(ha, me={"k": 1, "q": q})
+            self.assertEqual(server._parties[pid]["world"]["plan1"]["q"], 0, q)
+        at(ha, me={"k": 0, "q": [0, 0, 1]})
+        self.assertEqual(server._parties[pid]["world"]["plan1"]["q"], 0)
         # Snow: the ball one rolls is seen by the others; left lying, three stacked make a snowman, kept with the party.
         at(ha, me={"b": 31})
         got = at(hb, since=got["n"]).get_json()
@@ -6560,7 +6569,7 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks")):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             names = re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)
             # A second method of the same name quietly replaces the first (winter.js had two seen(): others' snowballs never flew).

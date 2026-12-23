@@ -220,6 +220,8 @@ const POSES = {
   angel: (o, t, b, v, bop, w) => { const k = .5 - .5 * cos(w); o.y = -.1; o.lean = -1.52; o.alz = -.3 - k * 1.95; o.arz = .3 + k * 1.95; o.alx = .12; o.arx = .12; o.llz = -.04 - k * .5; o.lrz = .04 + k * .5; o.hx = -.12 + sin(t * .9) * .04; },
   // Holding a sparkler up (fireworks.js), drawing loops in the air: on the beat when there's music.
   spark: (o, t, b, v, bop) => { const q = bop > .25 ? b * PI * .5 : t * 2.6; o.y = sin(t * 2.2) * .008 + bop * abs(sin(b * PI)) * .03; o.arx = -.55 + sin(q * 2) * .45; o.arz = 1.85 + sin(q) * .4; o.alz = -.18; o.hx = -.1 + sin(q * 2) * .05; o.hz = -.06; o.sway = sin(q) * .03; },
+  // Writing with it (photo.js): the arm goes where the pen is (a.pen: the arm's two angles, worked out there).
+  draw: (o, t, b, v, bop, w, a) => { const q = a.pen || { x: -1, z: 1 }; o.arx = q.x; o.arz = q.z; o.alz = -.2; o.y = sin(t * 2.2) * .006; o.hx = -.06; },
   sparkto: (o, t) => { o.y = sin(t * 2.2) * .008; o.arx = -1.45 + sin(t * 5) * .06; o.arz = .22 + sin(t * 3.1) * .05; o.alz = -.2; o.lean = .07; o.hx = .06; },     // holding it out to a friend's
   sleep: (o, t) => { o.y = -.12; o.llx = -1.45; o.lrx = -1.45; o.alz = -.1; o.arz = .1; o.alx = -.3; o.arx = -.3; o.hx = .32 + sin(t * 1.5) * .05; o.hz = .2; o.lean = .06; },
   // The bop
@@ -238,8 +240,8 @@ const POSES = {
 const goal = {};
 function pose(a, name, dt, t, beat, bop = 1, speed = 0, stride = 0) {
   for (const k of JOINTS) goal[k] = 0;
-  (POSES[name] || POSES.idle)(goal, t, beat, speed, bop, stride);
-  const j = a.j, fast = 1 - Math.exp(-dt * (name === 'walk' || name === 'dance4' ? 24 : 15));
+  (POSES[name] || POSES.idle)(goal, t, beat, speed, bop, stride, a);
+  const j = a.j, fast = 1 - Math.exp(-dt * (name === 'draw' ? 30 : name === 'walk' || name === 'dance4' ? 24 : 15));
   // A twirl ends where it began: no unwinding.
   if (abs(goal.turn - j.turn) > PI) j.turn += goal.turn > j.turn ? PI * 2 : -PI * 2;
   for (const k of JOINTS) j[k] += (goal[k] - j[k]) * fast;

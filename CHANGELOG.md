@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.84.0
+
+- **A camera on the party planet.** Press P, or the camera button at the top. Light a sparkler and drag across the picture to write with light. The sparkler goes where your finger or mouse is, and your avatar turns to face the camera. What you write stays in the air while the camera is out, and friends on the planet see you writing.
+- The round button (or Enter) takes the picture. Save it, or share it from a phone. Clear wipes what you wrote. In the Android app you can write, but not save the picture yet.
+
 ## 2.83.0
 
 - **The jukebox QR code works.** It had been showing as a plain black square, so guests couldn't scan it.

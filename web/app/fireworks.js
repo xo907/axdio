@@ -40,6 +40,10 @@ const Fireworks = {
     // Each spark draws a streak behind it: a few fainter, smaller copies along the way it came.
     const TL = this.TL = w.level > 1 ? 4 : 2, lg = new T.BufferGeometry(), lp = new Float32Array(n * TL * 3), lc = new Float32Array(n * TL * 3), ls = new Float32Array(n * TL); lg.setAttribute('position', new T.BufferAttribute(lp, 3)); lg.setAttribute('color', new T.BufferAttribute(lc, 3)); lg.setAttribute('aSize', new T.BufferAttribute(ls, 1));
     const lines = new T.Points(lg, m); lines.frustumCulled = false; lines.renderOrder = 49; lines.visible = false; w.scene.add(lines); w.trash.push(lg);
+    // Light written with a sparkler (photo.js): it hangs in the air for a few seconds, and for as long as someone here has the camera out.
+    const IN = this.IN = w.level > 2 ? 6000 : w.level > 1 ? 4000 : 1800, ig = new T.BufferGeometry(); for (const [k, n] of [['position', 3], ['color', 3], ['aSize', 1]]) ig.setAttribute(k, new T.BufferAttribute(new Float32Array(IN * n), n));
+    const ink = new T.Points(ig, m); ink.frustumCulled = false; ink.renderOrder = 48; ink.visible = false; w.scene.add(ink); w.trash.push(ig);
+    this.ink = { g: ig, pts: ink, born: new Float32Array(IN), end: new Float32Array(IN), next: 0, n: 0, keep: false };
     // Each spark: speed, life, colours from and to, drag, how much it falls, what else it does.
     this.s = { g, pos, col, size, pts, scale, lg, lp, lc, ls, lines, vel: new Float32Array(n * 3), life: new Float32Array(n), full: new Float32Array(n), c1: new Float32Array(n * 3), c2: new Float32Array(n * 3), drag: new Float32Array(n), fall: new Float32Array(n), flag: new Uint8Array(n), sz: new Float32Array(n), next: 0, alive: 0 };
     // A glow in the sky where a shell bursts, which also lights the ground for a moment.
@@ -107,7 +111,7 @@ const Fireworks = {
       if (u >= 1) { this.rockets.splice(i, 1); this.burst(r); }
     }
     this.wands(dt, t, w);
-    this.sparks(dt, t, w);
+    this.sparks(dt, t, w); this.inks(t);
     // The glow of a burst and the light it throws.
     const H = this.hemi; if (H && w.hemi) { H.flash *= exp(-dt * 5.5); w.hemi.intensity = H.k + H.flash * (this.night > .5 ? 1.5 : .45); w.hemi.color.copy(H.c).lerp(H.tint, clamp01(H.flash * .8)); }
     for (const e of this.flashes || []) { if (e.t > 3) continue; e.t += dt; const k = max(0, 1 - e.t / .55); e.s.material.opacity = k * k * e.k; e.s.scale.setScalar(e.r * (1 + e.t * .6)); if (k <= 0) { e.s.visible = false; e.t = 9; } }
@@ -140,6 +144,26 @@ const Fireworks = {
     if (alive || s.was) { s.g.attributes.position.needsUpdate = s.g.attributes.color.needsUpdate = s.g.attributes.aSize.needsUpdate = s.lg.attributes.position.needsUpdate = s.lg.attributes.color.needsUpdate = s.lg.attributes.aSize.needsUpdate = true; s.scale.value = (w.post && w.post.h ? w.post.h : innerHeight) * .7 / Math.tan(w.cam.fov * PI / 360); }
     s.was = alive > 0;
   },
+
+  // A dot of written light, and every frame: white-hot where it's new, then gold; gone 2 s after its end (which the camera keeps pushing on).
+  INK: 7,
+  inkAt(at, t) {
+    const k = this.ink, i = k.next, a = k.g.attributes.position.array; k.next = (i + 1) % this.IN; k.n = min(this.IN, k.n + 1);
+    a[i * 3] = at.x; a[i * 3 + 1] = at.y; a[i * 3 + 2] = at.z; k.born[i] = t; k.end[i] = t + this.INK; k.g.attributes.position.needsUpdate = true;
+  },
+  inks(t) {
+    const k = this.ink; if (!k || !k.n) return; const col = k.g.attributes.color.array, size = k.g.attributes.aSize.array, { born, end } = k, keep = k.keep, day = this.night < .5; let alive = 0;
+    for (let i = 0; i < k.n; i++) {
+      if (keep && end[i] < t + 2) end[i] = t + 2; const f = clamp01((end[i] - t) / 2); if (f <= 0) { if (size[i]) size[i] = col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = 0; continue; }
+      alive++; const hot = clamp01(1 - (t - born[i]) / .4), b = (1.25 + hot * .7) * f * f;
+      // By day, against the bright sky and the snow, a deeper orange that still shows.
+      col[i * 3] = b; col[i * 3 + 1] = (day ? .5 + hot * .3 : .72 + hot * .26) * b; col[i * 3 + 2] = (day ? .08 + hot * .3 : .34 + hot * .58) * b; size[i] = (day ? .105 : .085) + hot * .03;
+    }
+    k.g.attributes.color.needsUpdate = k.g.attributes.aSize.needsUpdate = true; k.pts.visible = alive > 0; if (!alive) k.n = k.next = 0;
+    const w = this.pl && this.pl.w; if (alive && w && this.s) this.s.scale.value = (w.post && w.post.h ? w.post.h : innerHeight) * .7 / Math.tan(w.cam.fov * PI / 360);     // (sizes follow the window, as the sparks do)
+  },
+  // Wipe what was written (the camera's "Clear").
+  wipe() { const k = this.ink; if (!k) return; k.g.attributes.aSize.array.fill(0); k.g.attributes.aSize.needsUpdate = true; k.n = k.next = 0; k.pts.visible = false; },
 
   /* ---- The bursts ---- */
   burst(r) {
@@ -219,7 +243,8 @@ const Fireworks = {
       k.halo.material.opacity = fl * (this.night > .5 ? .75 : .45); k.halo.scale.setScalar((this.night > .5 ? .95 : .6) * (.8 + fl * .3));
       // The line of light, from where the tip was to where it is.
       if (!k.last) { k.last = at.clone(); if (k.from && k.from.spk && k.from.spk.last) this.puff(V4.copy(at).lerp(k.from.spk.last, .5), p, k.from); k.from = null; }
-      const d = at.distanceTo(k.last); if (d > 2) k.last.copy(at); else if (d >= step) { const n = min(36, floor(d / step)); for (let i = 1; i <= n; i++) { V4.copy(k.last).lerp(at, i / n); if (this.spark(V4, 0, 0, 0, life, '#fff3c8', '#ff8a2a', 0, 0, .075, 4) < 0) break; } k.last.copy(at); }
+      // Writing (photo.js says when): the line stays in the air.
+      const d = at.distanceTo(k.last), inked = !!(p.pen && p.pen.ink); if (d > 2) k.last.copy(at); else if (d >= step) { const n = min(36, floor(d / step)); for (let i = 1; i <= n; i++) { V4.copy(k.last).lerp(at, i / n); if (inked) this.inkAt(V4, t); else if (this.spark(V4, 0, 0, 0, life, '#fff3c8', '#ff8a2a', 0, 0, .075, 4) < 0) break; } k.last.copy(at); }
       // Sparks flying off it.
       k.emit += dt * rate * (dying ? .4 : 1); while (k.emit >= 1) { k.emit--; const z = random() * 2 - 1, a = random() * PI * 2, q = sqrt(1 - z * z), sp = 1.4 + random() * 2.6; if (this.spark(at, q * cos(a) * sp, q * sin(a) * sp, z * sp, .16 + random() * .32, '#ffffff', random() < .5 ? '#ffb347' : '#ffe08a', 3.2, 2.2, .045, this.still ? 0 : 1) < 0) break; }
       loud = max(loud, p.mine ? 1 : this.loud(p.d) * clamp01(1.4 - dist(p.d, m.d) / 7)); lit.push(p);
