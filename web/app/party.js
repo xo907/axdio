@@ -27,6 +27,8 @@ const itemsOf = tracks => {
 };
 const rowCover = t => img(coverUrl(t.rel, 96));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Web addresses in a chat message become links (the text is escaped first).
+const linkify = s => s.replace(/(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 const agoText = AX.agoText || (() => '');
 
 /* ---- Server clock: the smallest-delay samples are the most accurate ---- */
@@ -178,7 +180,7 @@ const Party = {
     const fresh = (v.feed || []).filter(f => !this.seen.has(f.id));
     fresh.forEach(f => this.seen.add(f.id));
     if (prevV && prevV.id === v.id) fresh.forEach(f => this.announce(f));
-    if (prevV && prevV.id === v.id && this.tab !== 'chat') this.unread += fresh.filter(f => f.kind === 'chat' && f.user !== U.username).length;
+    if (prevV && prevV.id === v.id && (this.tab !== 'chat' || !this.panelOpen())) this.unread += fresh.filter(f => f.kind === 'chat' && f.user !== U.username).length;
     this.follow();
     Src.unlend(v.items);                                  // songs that played or were taken off the queue
     this.syncKey();
@@ -323,6 +325,7 @@ const Party = {
     el.classList.add('party-host');
     if (!el._partyBound) { el._partyBound = true; el.addEventListener('click', e => this.click(e, el)); el.addEventListener('submit', e => this.submit(e)); el.addEventListener('input', e => this.input(e)); }
     this.draw(el);
+    if (UI.party) UI.party(this.v);                       // the unread count on the party buttons
   },
   paint() {
     for (const el of this.mounts) { if (!el.isConnected) this.mounts.delete(el); else this.draw(el); }
@@ -389,7 +392,7 @@ const Party = {
         const first = !prev || prev.kind !== 'chat' || prev.user !== f.user || f.at - prev.at > 300;
         const last = !next || next.kind !== 'chat' || next.user !== f.user || next.at - f.at > 300;
         const m = v.members.find(x => x.username === f.user) || { display_name: f.user };
-        const inner = text === undefined ? '<i class="party-dots"><b></b><b></b><b></b></i>' : text === null ? `<em>${ic('lock', 'sm')} Sent before you had the key</em>` : esc(text);
+        const inner = text === undefined ? '<i class="party-dots"><b></b><b></b><b></b></i>' : text === null ? `<em>${ic('lock', 'sm')} Sent before you had the key</em>` : linkify(esc(text));
         return `<div class="pc-msg${mine ? ' mine' : ''}${first ? ' first' : ''}${last ? ' last' : ''}">`
           + (!mine ? `<span class="pc-av">${last ? face(m) : ''}</span>` : '')
           + `<div class="pc-col">${first && !mine ? `<span class="pc-name">${esc(m.display_name)}</span>` : ''}<div class="pc-bub">${inner}</div>${last ? `<span class="pc-time">${time(f.at)}</span>` : ''}</div></div>`;
@@ -631,6 +634,7 @@ const css = `
 .pc-msg.mine .pc-bub { background: color-mix(in srgb, var(--pc) 22%, rgba(255,255,255,.04)); color: #fff; }
 .pc-msg.mine:not(.first) .pc-bub { border-top-right-radius: 6px; }
 .pc-msg.mine:not(.last) .pc-bub { border-bottom-right-radius: 6px; }
+.pc-bub a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .pc-bub em { font-style: normal; font-size: 12.5px; color: var(--text-3, #999); display: inline-flex; align-items: center; gap: 4px; }
 .pc-time { font-size: 10.5px; color: var(--text-3, #777); margin: 3px 6px 0; }
 .pc-reacts { display: none; gap: 4px; padding: 6px 0 2px; overflow-x: auto; scrollbar-width: none; flex: none; }

@@ -2845,6 +2845,7 @@ const firstName = s => String(s || '').split(' ')[0];
 
 function renderSocialButtons() {
   const f = byId('btn-friends'), m = byId('btn-msgs');
+  const pt = byId('btn-party-top'); if (pt) pt.hidden = !U.token || !feat('party') || !window.AX.Party;
   if (f) {
     f.hidden = !socialOn();
     f.classList.toggle('on', RP.mode === 'friends');
@@ -4238,7 +4239,16 @@ function attachPlugins() {
 }
 
 Object.assign(UI, {
-  party(v) { const b = byId('btn-party'); if (b) b.classList.toggle('on', !!v); if (RP.mode === 'party') layout(); },
+  party(v) {
+    const n = v && window.AX.Party ? window.AX.Party.unread : 0, badge = n > 99 ? '99+' : n || '';
+    for (const b of [byId('btn-party'), byId('btn-party-top')]) {
+      if (!b) continue;
+      b.classList.toggle('on', !!v);
+      const e = b.querySelector('.badge'); if (e) e.textContent = badge;
+      b.setAttribute('aria-label', n ? `Listening party, ${n} new message${n === 1 ? '' : 's'}` : 'Listening party');
+    }
+    if (RP.mode === 'party') layout();
+  },
   openParty() { if (RP.mode !== 'party') setPanel('party'); },
   book: onBook, track: onTrack, playState: onPlayState, queue: onQueue, progress: onProgress, volume: onVolume, lyrics: onLyrics, lyricLine: onLyricLine,
   remote: onRemote, appOffer: onAppOffer, dirty: markDirty, refresh: refreshAll, toast, confirm: confirmDlg, online: () => { if (V.route) render(view.scrollTop); }, social: onSocial,
