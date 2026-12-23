@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.87.0
 
 - **The listening party is back on laptops.** In desktop windows up to 1440 pixels wide, the party button was hidden, so there was no way to start a party, open its chat or get to the party planet. It now sits in the top bar, next to Friend Activity.
 - The party button shows how many new chat messages you have while the party panel is closed.
