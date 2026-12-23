@@ -2992,6 +2992,28 @@ class TestParties(Social):
         at(ha, events=[{"k": "gift", "g": 2}, {"k": "gift", "g": 16}])
         got = at(hb, since=got["n"]).get_json()
         self.assertEqual([(e["k"], e["g"]) for e in got["events"]], [("gift", 2)])
+        # Snow: the ball one rolls is seen by the others; left lying, three stacked make a snowman, kept with the party.
+        at(ha, me={"b": 31})
+        got = at(hb, since=got["n"]).get_json()
+        self.assertEqual(got["people"]["plan1"]["b"], 31)
+        self.assertEqual(at(hb, pn=-1).get_json()["piles"], [])
+        at(ha, me={"b": 0}, pile={"d": [0, 1, 0], "f": [1, 0, 0], "r": .5})
+        at(ha, pile={"d": [0, 1, 0.001], "r": .3})                                   # right on top of another: no
+        self.assertNotIn("piles", at(ha).get_json())                                 # not asked for (older apps)
+        at(ha, pile={"d": [1, 0, 0], "r": 3}); at(ha, pile={"d": "x", "r": .3}); at(ha, pile=[1])      # nonsense
+        sn = at(hb, pn=-1).get_json(); [pile] = sn["piles"]
+        self.assertEqual((pile["b"], pile["by"], got["people"]["plan1"]["b"]), ([.5], ["plan1"], 31))
+        self.assertNotIn("piles", at(hb, pn=sn["pn"]).get_json())                     # only when they changed
+        at(hb, pile={"d": [0, 1, 0], "r": .6, "on": pile["i"]})                       # bigger than the one below: no
+        at(hb, pile={"d": [0, 1, 0], "f": [0, 0, 1], "r": .36, "on": pile["i"]})
+        at(ha, pile={"d": [0, 1, 0], "f": [-1, 0, 0], "r": .25, "on": pile["i"]})
+        at(ha, pile={"d": [0, 1, 0], "r": .2, "on": pile["i"]})                       # three is a snowman: full
+        [pile] = at(hb, pn=sn["pn"]).get_json()["piles"]
+        self.assertEqual((pile["b"], pile["by"], pile["f"]), ([.5, .36, .25], ["plan1", "plan2"], [-1, 0, 0]))
+        for i in range(server.PLANET_PILES + 2):                                     # the oldest loose balls melt first
+            server._snow_pile(server._parties[pid], "plan1", {"d": [math.cos(i * .2), 0, math.sin(i * .2)], "r": .2}, 1e12 + i)
+        piles = server._parties[pid]["piles"]
+        self.assertEqual((len(piles), piles[0]["i"], piles[1]["b"]), (server.PLANET_PILES, pile["i"], [.2]))
         # Avatars: small numbers only, seen by the others, kept with the account.
         look = {"kind": 2, "hat": 5, "topc": 63}
         r = self.c.post("/api/party/look", json={"look": dict(look, skin=-1, hair=99, eyes="1", evil="x", top=True)}, headers=hb)

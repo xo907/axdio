@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.74.0"
+AXDIO_VERSION = "2.75.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -18242,6 +18242,8 @@ PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js
 PLANET_SEATS = 24
 PLANET_DOZE = 12          # seconds without news
 PLANET_GONE = 90          # then they're taken off the planet (the party has them still)
+PLANET_PILES = 12         # snowballs left lying and snowmen built (web/app/winter.js), kept with the party; the oldest melt
+PLANET_BALL = (.1, .62)   # how small and how big a rolled snowball can be (radius)
 LOOK_KEYS = ("kind", "skin", "hair", "hairc", "eyes", "top", "topc", "legc", "hat", "hatc", "extra", "extrac")
 
 def clean_look(d):
@@ -18303,20 +18305,23 @@ def party_world(pid):
         w = world.get(u)
         new = w is None
         if new:
-            w = world[u] = {"d": [0.0, 1.0, 0.0], "f": [0.0, 0.0, 1.0], "m": 0, "a": "idle", "s": -1, "seen": now, "doze": False}
+            w = world[u] = {"d": [0.0, 1.0, 0.0], "f": [0.0, 0.0, 1.0], "m": 0, "a": "idle", "s": -1, "seen": now, "doze": False, "b": 0}
             _party_changed(p)                                  # the panel shows who's there
         w["seen"] = now
-        before = (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"])
+        before = (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w.get("b", 0))
         me = d.get("me") if isinstance(d.get("me"), dict) else {}
         w["d"], w["f"] = _unit(me.get("d")) or w["d"], _unit(me.get("f")) or w["f"]
         w["m"] = 1 if me.get("m") else 0
         if me.get("a") in PLANET_ACTS: w["a"] = me["a"]
         w["doze"] = bool(me.get("z"))
+        b = me.get("b")                                        # the snowball one is rolling, its radius in cm (0: none)
+        w["b"] = b if isinstance(b, int) and not isinstance(b, bool) and 0 < b <= PLANET_BALL[1] * 100 else 0
         seat = me.get("s")
         if not isinstance(seat, int) or isinstance(seat, bool) or not 0 <= seat < PLANET_SEATS: seat = -1
         if seat >= 0 and any(x != u and o["s"] == seat for x, o in world.items()): seat = -1       # somebody was faster
         w["s"] = seat
-        if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"]): _world_changed(p, w)
+        if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w["b"]): _world_changed(p, w)
+        if isinstance(d.get("pile"), dict) and rate_ok(("party-pile", u), 8, 10): _snow_pile(p, u, d["pile"], now)
         for x, o in world.items():
             if not o["doze"] and now - o["seen"] > PLANET_DOZE:
                 o.update(doze=True, m=0)
@@ -18337,10 +18342,35 @@ def party_world(pid):
             p["world_n"] = p.get("world_n", 0) + 1
             events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None, **more})
         since = d.get("since") if isinstance(d.get("since"), int) else -1
-        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "look": _party_look(x)}
+        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "b": o.get("b", 0), "look": _party_look(x)}
                   for x, o in world.items() if x != u and o["n"] > since}
-        return jsonify({"n": p.get("world_n", 0), "who": sorted(world), "people": people, "seat": seat,
-                        "events": [e for e in events if e["n"] > since and e["u"] != u and now - e["at"] < 10] if since >= 0 else []})
+        out = {"n": p.get("world_n", 0), "who": sorted(world), "people": people, "seat": seat,
+               "events": [e for e in events if e["n"] > since and e["u"] != u and now - e["at"] < 10] if since >= 0 else []}
+        if "pn" in d and (d["pn"] != p.get("piles_n", 0) or "pile" in d):    # the snow piles, when they changed since the last look
+            out["pn"], out["piles"] = p.get("piles_n", 0), [{k: x[k] for k in ("i", "d", "f", "b", "by")} for x in p.get("piles", [])]
+        return jsonify(out)
+
+
+def _snow_pile(p, u, q, now):
+    """A rolled snowball left on the ground: on top of pile "on" if that pile is there, has room (three balls make a
+    snowman) and the new ball is no bigger than its top one; otherwise a pile of its own, where nothing else lies."""
+    d, f, r = _unit(q.get("d")), _unit(q.get("f")), q.get("r")
+    if not d or not isinstance(r, (int, float)) or isinstance(r, bool) or not PLANET_BALL[0] <= r <= PLANET_BALL[1]: return
+    r, piles = round(r, 3), p.setdefault("piles", [])
+    on = next((x for x in piles if x["i"] == q.get("on")), None)
+    if on:
+        if len(on["b"]) >= 3 or r > on["b"][-1] * 1.08 or sum(a * b for a, b in zip(on["d"], d)) < .985: return
+        on["b"].append(r)
+        if u not in on["by"]: on["by"].append(u)
+        if len(on["b"]) == 3 and f: on["f"] = f                 # the face looks where the one who put the head on wanted
+        on["at"] = now
+    else:
+        if any(sum(a * b for a, b in zip(x["d"], d)) > .9995 for x in piles): return      # about 0.4 apart on the planet
+        p["pile_i"] = p.get("pile_i", 0) + 1
+        piles.append({"i": p["pile_i"], "d": d, "f": f or [0.0, 0.0, 1.0], "b": [r], "by": [u], "at": now})
+        while len(piles) > PLANET_PILES:                       # loose balls melt before snowmen do, the oldest first
+            piles.remove(min(piles, key=lambda x: (len(x["b"]) == 3, x["at"])))
+    p["piles_n"] = p.get("piles_n", 0) + 1
 
 
 # ---- Games on the planet: tables where two people of a party play (web/app/games.js draws them) ----

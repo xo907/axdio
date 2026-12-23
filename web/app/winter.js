@@ -4,7 +4,7 @@
    button) throws a snowball: at whoever is in front, if anyone is. The others see it through an event of
    /api/party/<id>/world ("snow", and whom it's for). Six presents are hidden every day, in the same places for the whole
    party; they jingle when you're near. Opened ones are kept in this browser, and some hold a winter hat for the avatar. Everyone leaves footprints that the
-   snow fills in again, and a white hare hops about (each browser has its own): pet it and it follows you. Turned off in the help panel, it's an ordinary planet again. */
+   snow fills in again, and a white hare hops about (each browser has its own): pet it and it follows you. R rolls a snowball that grows as you walk; three stacked make a snowman, kept with the party. Turned off in the help panel, it's an ordinary planet again. */
 (() => {
 'use strict';
 const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Party;
@@ -13,7 +13,7 @@ const { REDUCED, haptic, esc } = AX, { S, share, merge, put, as, rbox } = G;
 const { near, toward, tangent, dist, height, away, face, Beat, P, R, POLE, DISC } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, random } = Math;
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 const BULBS = ['#ff4f5e', '#ffd166', '#4fd08a', '#5fa8ff', '#ff8fd0', '#fff2c8'];
-const V = new V3(), V2 = new V3(), BOX = 22;
+const V = new V3(), V2 = new V3(), Q = new T.Quaternion(), BOX = 22, POND_SNOW = 4.3, clamp01 = x => min(1, max(0, x));
 // three.js's MultiplyBlending (the copy here leaves the name out).
 const MULTIPLY = T.MultiplyBlending || 4, PRINT_LIFE = 40, GIFTS = 6, WRAP = [['#d8322f', '#ffd45a'], ['#2458c8', '#f4f7fc'], ['#1d8a50', '#ff5a6e'], ['#8a4fd8', '#ffd45a'], ['#f5b921', '#d8322f'], ['#f4f7fc', '#2fae7a'], ['#ff7fbf', '#ffffff']];
 // Presents opened in all → the hat (avatar.js's number) inside. Past these, a surprise.
@@ -201,9 +201,120 @@ const Winter = {
     const body = g.children[g.children.length - 1]; w.ticks.push(() => { const k = Beat.hit * Beat.level * (REDUCED.matches ? 0 : .035); body.scale.set(1 + k * .4, 1 - k, 1 + k * .4); });
   },
 
+  /* ---- Rolling snowballs, and snowmen built together ----
+     R (or the snowman button) puts a small ball of snow in front of you; walk and it rolls along, growing and leaving a
+     track, and slows you down when it's big. E leaves it there, or on top of another that's at least as big: three make
+     a snowman, with a face, a scarf and maybe a hat. Everyone sees whose ball is rolling (planet.js sends its size), and
+     the piles are kept with the party by the server (pile and piles in /api/party/<id>/world), the oldest melting. */
+  BALL: [.12, .62],
+  // One lumpy ball for all of them, so it's plain to see it roll; a little darker in the dips.
+  lump() {
+    if (this.lumpG) return this.lumpG; const n = (x, y, z) => sin(x * 4.1 + 1.3) * sin(y * 3.7 + .4) * sin(z * 4.3 + 2.1) + .5 * sin(x * 9.3 + y * 7.1 + 3) * sin(z * 8.7 - y * 2);
+    const g = this.lumpRaw = new T.SphereGeometry(1, 26, 18), p = g.attributes.position; for (let i = 0; i < p.count; i++) { V.fromBufferAttribute(p, i); V.multiplyScalar(1 + n(V.x, V.y, V.z) * .045); p.setXYZ(i, V.x, V.y, V.z); } g.computeVertexNormals();
+    return (this.lumpG = merge([this.ball(g.clone(), 0, 1, 0, 1)], S.MATTE));
+  },
+  // A lumpy ball at height y, radius r, a little darker in its dips.
+  ball(g, y, r, turn = 0, sq = .94) { const p = put(g, '#f3f7ff', 0, y, 0, r, r * sq, r, 0, turn, 0); p.s = S.MATTE; p.d = (a, b, c) => .84 + .16 * clamp01((Math.hypot(a, (b - y) / sq, c) / r - .96) * 12); return p; },
+  can(m) { const w = this.pl.w; return w.winter && m.seat < 0 && m.act !== 'fish' && dist(m.d, POLE) > DISC + .4 && dist(m.d, P.pond) > 4.5 && !(AX.Games && AX.Games.at); },
+  roll() {
+    const pl = this.pl, m = pl && pl.me; if (!m || !pl.w || !pl.w.winter) return;
+    if (this.rolling) { this.leave(); return; }
+    if (m.seat >= 0 || m.act === 'sit') pl.stand();
+    if (!this.can(m)) { pl.live(dist(m.d, POLE) < DISC + .4 ? 'No snow on the record. Step off it first' : 'Find open snow first'); return; }
+    this.rolling = { r: this.BALL[0], at: null, track: 0 }; pl.Sound.play(240, .2, .3, 'sine', 160); pl.poke();
+    if (!store.get('axdio_planet_rolled')) { store.set('axdio_planet_rolled', '1'); pl.live('Walk and it grows. Three on top of each other make a snowman'); } else pl.live('Rolling a snowball');
+  },
+  cm() { return this.rolling ? Math.round(this.rolling.r * 100) : 0; },
+  // How much slower one walks behind a big one.
+  drag() { return this.rolling ? 1 - (this.rolling.r - this.BALL[0]) * .9 : 1; },
+  // Where a ball of radius r in front of p is, on the ground.
+  ahead(p, r) { return near(p.d, p.f, 0, r + .34); },
+  // The pile a ball at d of radius r would go onto (one that takes it, or the one in the way).
+  pileAt(d, r) { let best = null, k = 99; for (const q of this.piles.values()) { const x = dist(q.d, d); if (x < q.b[0] + r + .25 && x < k) { k = x; best = q; } } return best; },
+  // What E does while rolling (planet.js's prompt shows it).
+  rollAsk() {
+    const o = this.rolling; if (!o || !o.at) return null; const q = this.pileAt(o.at, o.r), w = this.pl.w;
+    if (!q) return dist(o.at, POLE) < DISC + .3 + o.r || dist(o.at, P.pond) < POND_SNOW + o.r || w.solids.some(e => !e.pile && dist(e[0], o.at) < e[1] + o.r * .6) ? { roll: 'no', k: 0, label: 'No room for it here' } : { roll: 'leave', k: 0, label: 'Leave the snowball here' };
+    if (q.b.length >= 3) return { roll: 'full', k: 0, label: 'That snowman is done' };
+    if (o.r > q.b[q.b.length - 1] * 1.08) return { roll: 'big', k: 0, label: 'Too big to go on top' };
+    return { roll: 'stack', pile: q, k: 0, hot: true, label: q.b.length === 2 ? 'Put the head on' : 'Put it on top' };
+  },
+  leave(a = this.rollAsk()) {
+    const pl = this.pl, o = this.rolling, m = pl && pl.me; if (!o || !m) return;
+    if (!a || a.roll === 'leave' && !o.at) { this.drop(); return; }
+    if (a.roll !== 'leave' && a.roll !== 'stack') { pl.live(a.roll === 'big' ? 'Roll a smaller one for the top' : a.roll === 'no' ? 'Find a free spot in the snow' : 'Start a new one somewhere else'); pl.Sound.play(180, .15, .25); return; }
+    const f = toward(o.at, m.d), r = +o.r.toFixed(3);
+    if (a.roll === 'stack') { const q = a.pile; this.out.push({ d: [q.d.x, q.d.y, q.d.z], f: [f.x, f.y, f.z], r, on: q.i }); q.b = [...q.b, r]; if (!q.by.includes(m.user)) q.by = [...q.by, m.user]; if (q.b.length === 3) q.f = f; this.show(q, true); }
+    else { const d = o.at.clone(); this.out.push({ d: [d.x, d.y, d.z], f: [f.x, f.y, f.z], r }); this.show({ i: `~${++this.tmpN}`, d, f, b: [r], by: [m.user], tmp: true }); }
+    pl.Sound.play(150, .25, .45, 'triangle', 90); this.drop(true); pl.poke();
+  },
+  drop(kept) { const o = this.rolling; if (!o) return; this.rolling = null; if (!kept && o.at) this.pl.w.burst(V.copy(o.at).multiplyScalar(R + height(o.at) + o.r), 22, ['#ffffff', '#e4f0ff'], 1.6, .7, 5); this.pl.poke(); },
+  // What planet.js sends, and what came back.
+  outgoing() { const q = this.out && this.out.shift() || null; this.sending = q; return q; },
+  failed() { if (this.sending) this.out.unshift(this.sending); this.sending = null; },
+  heard(list, n) {
+    this.sending = null; if (!Array.isArray(list)) return; const first = this.pn < 0; this.pn = n; const keep = new Set();
+    for (const x of list) {
+      if (!x || !Array.isArray(x.b) || !Array.isArray(x.d)) continue; keep.add(x.i); const was = this.piles.get(x.i), q = { i: x.i, d: new V3(...x.d).normalize(), f: new V3(...(x.f || [0, 0, 1])), b: x.b.slice(0, 3), by: x.by || [] };
+      if (was && was.b.join() === q.b.join() && was.f.distanceTo(q.f) < .01) continue;
+      this.show(q, !first && (!was || was.b.length < 3) && q.b.length === 3 && !(was && was.done));
+    }
+    for (const [i, q] of this.piles) if (!keep.has(i) && !(q.tmp && this.out.length)) this.melt(q);
+  },
+  melt(q) { const w = this.pl.w; this.piles.delete(q.i); if (q.g) { q.g.traverse(o => { if (o.geometry && o.geometry !== this.lumpG) o.geometry.dispose(); }); q.g.removeFromParent(); } const k = w.solids.indexOf(q.solid); if (k >= 0) w.solids.splice(k, 1); },
+  // Draws a pile (again), and cheers when it has just become a snowman.
+  show(q, done) {
+    const w = this.pl.w; if (!w || !w.winter) return; const was = this.piles.get(q.i); if (was) this.melt(was);
+    const g = w.spot(q.d, tangent(q.f.clone(), q.d.clone())), b = q.b, ys = []; let y = 0;
+    b.forEach((r, i) => { y = i ? y + b[i - 1] * .8 + r * .8 : r * .82; ys.push(y); });
+    let h = (q.i.length ? [...String(q.i)].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) : q.i * 2654435761) >>> 0; const rnd = () => ((h = (h * 1103515245 + 12345) >>> 0) / 4294967296);
+    this.lump(); const parts = b.map((r, i) => this.ball(this.lumpRaw.clone(), ys[i], r, rnd() * 6));
+    const look = [];
+    if (b.length === 3) {
+      const [, mid, top] = b, ym = ys[1], yt = ys[2], on = (r, yc, x, yy, out = 1) => { const z = Math.sqrt(max(0, 1 - x * x - yy * yy)) * r * out; return [x * r, yc + yy * r, z]; };
+      const SCARF = ['#d8322f', '#2458c8', '#1d8a50', '#f5b921', '#8a4fd8', '#ff7fbf'], sc = SCARF[floor(rnd() * SCARF.length)], hat = floor(rnd() * 3), smile = rnd() < .8;
+      look.push(as(S.GLOSS, [-1, 1].map(s => put(new T.SphereGeometry(top * .1, 12, 10), '#1d1c22', ...on(top, yt, s * .34, .26))),
+        (smile ? [-2, -1, 0, 1, 2] : [-1, 0, 1]).map(i => put(new T.SphereGeometry(top * .065, 10, 8), '#1d1c22', ...on(top, yt, i * .17, -.3 + i * i * .035))),
+        [0, 1, 2].map(j => put(new T.SphereGeometry(mid * .09, 12, 10), '#1d1c22', ...on(mid, ym, 0, .45 - j * .38)))));
+      look.push(as(S.MATTE, put(new T.ConeGeometry(top * .15, top * 1.05, 14), '#f0762a', 0, yt, top * 1.4, 1, 1, 1, PI / 2 + (rnd() - .5) * .3)));
+      look.push(as(S.KNIT, put(new T.TorusGeometry(top * .86, top * .22, 12, 32), sc, 0, yt - top * .78, 0, 1, 1, 1, PI / 2), put(rbox(top * .45, mid * .9, top * .14, .02), sc, top * .5, ym + mid * .25, mid * .78, 1, 1, 1, .2, 0, .15)));
+      look.push(as(S.BARK, [-1, 1].map(s => { const up = (rnd() - .3) * 1.1, l = mid * 1.9; return put(new T.CylinderGeometry(.016, .028, l, 8), '#6a4430', s * (mid * .9 + l * .42 * cos(up)), ym + mid * .15 + l * .42 * sin(up), 0, 1, 1, 1, 0, 0, -s * (PI / 2 - up)); })));
+      if (hat === 0) look.push(as(S.GLOSS, put(new T.CylinderGeometry(top * .95, top * .95, top * .1, 32), '#2c2a3c', 0, yt + top * .82, 0), put(new T.CylinderGeometry(top * .62, top * .66, top * 1.05, 32), '#2c2a3c', 0, yt + top * 1.35, 0), put(new T.CylinderGeometry(top * .67, top * .67, top * .2, 32), sc, 0, yt + top * 1, 0)));
+      else if (hat === 1) look.push(as(S.KNIT, put(new T.SphereGeometry(top * .78, 24, 12, 0, PI * 2, 0, PI / 2), sc, 0, yt + top * .45, 0, 1, 1.1, 1), put(new T.CylinderGeometry(top * .8, top * .8, top * .22, 24), '#f4f7fc', 0, yt + top * .5, 0), put(new T.SphereGeometry(top * .24, 14, 10), '#f4f7fc', 0, yt + top * 1.35, 0)));
+    }
+    const mesh = w.solid(g, [...parts, ...look], { feet: true }); mesh.castShadow = true; q.g = g; q.solid = [q.d, b[0] * .95]; q.solid.pile = true; w.solids.push(q.solid); this.piles.set(q.i, q);
+    if (b.length === 3) {
+      q.done = true;
+      const body = mesh; let t0 = done ? performance.now() : 0; w.ticks.push(() => { if (!q.g || q.g !== g) return; let k = Beat.hit * Beat.level * (REDUCED.matches ? 0 : .03); if (t0) { const u = (performance.now() - t0) / 700; if (u > 1) t0 = 0; else if (!REDUCED.matches) k += sin(u * PI * 3) * .12 * (1 - u); } body.scale.set(1 + k * .4, 1 - k, 1 + k * .4); });
+    } else if (b.length > 1 || !q.tmp) { /* a loose ball or two */ }
+    if (done) this.built(q, ys[2] + b[2]);
+  },
+  built(q, top) {
+    const pl = this.pl, w = pl.w, m = pl.me, at = V.copy(q.d).multiplyScalar(R + height(q.d) + top + .2).clone(), v = pl.loud(q.d), mine = q.by.includes(m.user);
+    w.burst(at, 50, ['#ffffff', '#d8eaff', '#ffd45a', '#ff8fb8'], 3, 1.2, 2); pl.Sound.chord([523.25, 659.25, 783.99, 1046.5], .07, .45 * max(v, mine ? .6 : 0));
+    const names = q.by.map(u => u === m.user ? 'You' : Party.nameOf(u)), who = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1].replace(/^You$/, 'you')}` : names[0] || 'Someone';
+    if (mine || v > .1) pl.live(`${who} built a snowman`);
+    if (mine) { haptic(40); const n = (+store.get('axdio_planet_snowmen') || 0) + 1; store.set('axdio_planet_snowmen', String(n)); if (dist(q.d, m.d) < 3) pl.act('cheer'); if (q.by.length > 1 && w.fireworks && !REDUCED.matches) setTimeout(() => this.pl === pl && pl.w && w.bloom && w.bloom(q.d), 400); }
+  },
+  // Each frame: the balls being rolled (one's own grows), and their tracks.
+  rollTick(w) {
+    const pl = this.pl, m = pl.me, o = this.rolling;
+    if (o && (m.seat >= 0 || m.act === 'sit' || m.act === 'fish' || AX.Games && AX.Games.at)) { const a = this.rollAsk(); if (a && (a.roll === 'leave' || a.roll === 'stack')) this.leave(a); else this.drop(); }
+    for (const p of pl.people.values()) {
+      const mine = p === m, want = mine ? (this.rolling ? this.rolling.r : 0) : (p.b || 0) / 100;
+      if (!want) { if (p.ball) { p.ball.removeFromParent(); p.ball = null; p.bd = null; } continue; }
+      if (!p.ball) { p.ball = new T.Mesh(this.lump(), G.mat); p.ball.castShadow = true; p.ball.receiveShadow = true; w.scene.add(p.ball); p.br = mine ? want : want * .6; }
+      p.br += (want - p.br) * (mine ? 1 : .15); const r = p.br, at = this.ahead(p, r), was = p.bd || at.clone(), moved = dist(was, at); p.bd = at;
+      const snow = dist(at, POLE) > DISC + .1 && dist(at, P.pond) > POND_SNOW; if (mine) o.at = at;
+      if (mine && snow && moved < .5) { o.r = min(this.BALL[1], o.r + moved * .028 * (1 - (o.r - this.BALL[0]) * 1.1)); }
+      const ground = dist(at, POLE) < DISC ? R + .12 : R + height(at); p.ball.position.copy(at).multiplyScalar(ground + r * .9); p.ball.scale.setScalar(r);
+      if (moved > 1e-4 && moved < .5) { const axis = V2.crossVectors(at, p.f).normalize(); p.ball.quaternion.premultiply(Q.setFromAxisAngle(axis, moved / r)); }
+      if (snow && w.prints && (p.track = (p.track || 0) + moved) > max(.16, r * 1.1)) { p.track = 0; w.prints.add(at, p.f, 2, ground, 0, r * 11); }
+    }
+  },
   /* ---- Snowballs (planet.js passes keys, buttons and others' throws on) ---- */
-  open(pl) { this.pl = pl; this.balls = []; this.hits = 0; this.next = 0; this.geo = null; this.bell = 0; const n = Gifts.get().got.length; if (n && pl.w && pl.w.winter) this.chip(n); },
-  shut() { clearTimeout(this.splatT); clearTimeout(this.hitsT); clearTimeout(this.cardT); if (this.geo) this.geo.dispose(); this.geo = null; this.balls = []; this.pl = null; },
+  open(pl) { this.pl = pl; this.piles = new Map(); this.pn = -1; this.out = []; this.sending = null; this.rolling = null; this.tmpN = 0; this.balls = []; this.hits = 0; this.next = 0; this.geo = null; this.bell = 0; const n = Gifts.get().got.length; if (n && pl.w && pl.w.winter) this.chip(n); },
+  shut() { this.piles = new Map(); this.rolling = null; this.out = []; if (this.lumpG) { this.lumpG.dispose(); this.lumpRaw.dispose(); } this.lumpG = this.lumpRaw = null; clearTimeout(this.splatT); clearTimeout(this.hitsT); clearTimeout(this.cardT); if (this.geo) this.geo.dispose(); this.geo = null; this.balls = []; this.pl = null; },
   // Whoever's ahead (within reach and roughly where one faces) gets it; otherwise it lands a few steps away.
   target(m) { let to = null, best = .62; for (const p of this.pl.people.values()) { if (p.mine) continue; const k = dist(p.d, m.d); if (k > 12 || k < .4) continue; const a = Math.acos(Math.max(-1, Math.min(1, m.f.dot(toward(m.d, p.d))))) + k * .01; if (a < best) { best = a; to = p; } } return to; },
   throw() {
@@ -230,6 +341,7 @@ const Winter = {
   // For planet.js's prompt: the nearest present in reach.
   ask(m) {
     const w = this.pl && this.pl.w; if (!w || !w.gifts || m.seat >= 0 || m.z > .6) return null; let a = null;
+    const roll = this.rollAsk(); if (roll) return roll;
     for (const e of w.gifts) { const k = dist(e.d, m.d); if (!e.got && k < 1.35 && (!a || k < a.k)) a = { gift: e, k, label: 'Open the present' }; }
     const H = w.hare, k = H ? dist(H.d, m.d) : 99; if (k < 1.5 && !H.hop && !H.friend && H.st !== 'flee' && (!a || k < a.k)) a = { hare: true, k, label: 'Pet the hare' }; return a;
   },
@@ -278,7 +390,7 @@ const Winter = {
   // No snow in Splat Arena, which is drawn with the same paint.
   hush() { share.snow.value = 0; },
   tick(dt, now) {
-    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (w.gifts) this.listen(now); if (w.prints) this.steps(w); if (!this.balls.length) return;
+    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (w.gifts) this.listen(now); if (w.prints) this.steps(w); if (w.winter) this.rollTick(w); if (!this.balls.length) return;
     this.balls = this.balls.filter(b => {
       const u = min(1, (now - b.t0) / b.long), q = b.to && pl.people.get(b.to), end = q ? V2.copy(q.av.group.position).addScaledVector(q.d, .95) : V2.copy(b.land).multiplyScalar(R + height(b.land) + .06);
       // The thrower's arm swings over.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.75.0
+
+- **Build snowmen together on the party planet.** In winter, press R (or the new snowman button) and a little snowball appears in front of you. Walk and it rolls along, growing and leaving a track in the snow; a big one slows you down. Press E to leave it, or to put it on top of another one that's at least as big. Three on top of each other make a snowman, with a face, a scarf and sometimes a hat. Everyone at the party sees the balls being rolled and the snowmen built, and they stay for as long as the party does.
+
 ## 2.74.0
 
 - **The phone player works with a keyboard.** On a tablet or phone with a keyboard, Tab now reaches the album cards, the tiles at the top of Home, the cards under them, song rows and settings rows, and Enter or Space opens or plays them. A page you open this way puts you on its title, and going back puts you where you were. Screen readers hear them as links and buttons, and the settings switches say whether they're on.
