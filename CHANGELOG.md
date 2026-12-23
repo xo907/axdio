@@ -1,13 +1,13 @@
 # Changelog
 
-## Next
+## 2.88.0
 
+- **A radar in Splat Arena.** A round map in the corner turns with you and shows the walls around you, where your teammates are and which way they look, and a red dot where a foe just fired. In search and destroy it shows A, B and the glitter bomb, and in zombies the sleepyheads close by. It can be turned off in the match menu.
 - **Sing along on laptops.** On windows 1440 px wide or narrower the Sing along button had no room in the player bar, so karaoke couldn't be opened at all. It's now in the lyrics view, in full screen, and on Alt K.
 
 ## 2.87.1
 
 - **Faster with big libraries.** On a server with 50,000 songs, Release Radar, similar artists, Vibe Radio and Discover answer 2 to 6 times faster after the library changes. Saving the library is 4 times quicker, and other requests no longer wait up to 3 seconds while it is saved and sorted.
-- **A radar in Splat Arena.** A round map in the corner turns with you and shows the walls around you, where your teammates are and which way they look, and a red dot where a foe just fired. In search and destroy it shows A, B and the glitter bomb, and in zombies the sleepyheads close by. It can be turned off in the match menu.
 
 ## 2.87.0
 
