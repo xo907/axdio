@@ -257,6 +257,16 @@ library_cache_data = {}
 cached_prebuilt_tree = []
 cached_prebuilt_count = 0
 library_version = int(time.time())
+_version_lock = threading.Lock()
+_version_last = 0
+
+def next_version():
+    """The time in ms, but always higher than the last one given. The library and who owns what in it share these
+    (a listener's version is the higher of the two), so two changes in the same millisecond still count as two."""
+    global _version_last
+    with _version_lock:
+        _version_last = max(int(time.time() * 1000), _version_last + 1)
+        return _version_last
 
 def _track_int(v, missing=999):
     """A track number as a number: "4/12" (track 4 of 12) is 4; nothing or no digits sorts last."""
@@ -309,7 +319,7 @@ def rebuild_in_memory_tree():
         if pic: entry["pic"] = pic.get("v") or pic.get("at") or 1          # the app asks /api/artist-picture for it
         tree.append(entry)
     cached_prebuilt_tree = tree
-    library_version = int(time.time() * 1000)
+    library_version = next_version()
 
 def persist_library_cache():
     with library_cache_lock:
@@ -788,7 +798,7 @@ def _owners_map():
 def _owners_changed(users=None):
     """Owners changed: libraries are made again, and the players of the listeners concerned (`users`; "*" or None:
     everyone) read theirs again at once, so songs given to someone show up without a reload."""
-    _owners["rev"] = max(int(time.time() * 1000), _owners["rev"] + 1)
+    _owners["rev"] = next_version()
     _scoped_cache.clear()
     who = set(users or ())
     if not who or EVERYONE in who:

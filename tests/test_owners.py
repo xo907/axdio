@@ -2,6 +2,7 @@
 in server.py). Uses test_server's throwaway music folder and config."""
 import shutil, unittest
 from datetime import date
+from unittest import mock
 
 from test_server import Base, server, MUSIC
 
@@ -75,6 +76,18 @@ class TestOwnLibraries(_Owners):
         self.assertEqual(server.track_owners(rel), {"rapfan", "countryfan"})
         self.assertIn(rel, self.library_rels(self.country))
         self.assertNotEqual(self.c.get("/api/library/version", headers=self.country).get_json()["version"], before)
+
+    def test_changes_in_the_same_millisecond_each_get_a_version(self):
+        """Players fetch the library again only when its version differs, however fast two changes follow each other."""
+        rel = "Rap Star/Big Album/01 - Loud.flac"
+        self.download_as("rapfan", rel)
+        seen, now = [], server.time.time() + 5
+        with mock.patch.object(server.time, "time", return_value=now):         # the clock stands still
+            for change in (server.rebuild_in_memory_tree, server._owners_changed, server._owners_changed,
+                           server.rebuild_in_memory_tree, server.rebuild_in_memory_tree):
+                change()
+                seen.append(server._scoped_library("countryfan")[2])
+        self.assertEqual(seen, sorted(set(seen)))
 
     def test_liked_songs_the_library_lacks_join_it(self):
         """Likes kept without a sync (from before libraries were each listener's, a Subsonic star, an import) show
