@@ -1,11 +1,14 @@
 # Changelog
 
+## Next
+
+- **Faster with big libraries.** On a server with 50,000 songs, Release Radar, similar artists, Vibe Radio and Discover answer 2 to 6 times faster after the library changes. Saving the library is 4 times quicker, and other requests no longer wait up to 3 seconds while it is saved and sorted.
+
 ## 2.87.0
 
 - **The listening party is back on laptops.** In desktop windows up to 1440 pixels wide, the party button was hidden, so there was no way to start a party, open its chat or get to the party planet. It now sits in the top bar, next to Friend Activity.
 - The party button shows how many new chat messages you have while the party panel is closed.
 - Web addresses in the party chat are links now.
-- **Faster with big libraries.** On a server with 50,000 songs, Release Radar, similar artists, Vibe Radio and Discover answer 2 to 6 times faster after the library changes. Saving the library is 4 times quicker, and other requests no longer wait up to 3 seconds while it is saved and sorted.
 
 ## 2.86.0
 
