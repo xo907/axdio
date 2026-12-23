@@ -3044,6 +3044,11 @@ class TestParties(Social):
         at(ha, events=[{"k": "rocket", "f": True, "c": [1, 2]}, {"k": "rocket", "f": 0, "c": "12"}])
         got = at(hb, since=got["n"]).get_json()
         self.assertEqual([(e["k"], e["f"], e["c"]) for e in got["events"]], [("rocket", 3, [0, 8])])
+        # A group picture on a self-timer (photo.js): seconds to go (0 calls it off) and which way the camera is.
+        at(hb, events=[{"k": "photo", "s": 5, "v": [0, 0, 2]}, {"k": "photo", "s": 0}, {"k": "photo", "s": 11, "v": [0, 1, 0]}, {"k": "photo", "s": 3}])
+        at(hb, events=[{"k": "photo", "s": True, "v": [1, 0, 0]}, {"k": "photo", "s": 2, "v": [0, 0, 0]}, {"k": "photo", "s": "5", "v": [1, 0, 0]}])
+        got = at(ha, since=got["n"]).get_json()
+        self.assertEqual([(e["k"], e["s"], e["v"]) for e in got["events"] if e["u"] == "plan2"], [("photo", 5, [0.0, 0.0, 1.0]), ("photo", 0, [0.0, 0.0, 1.0])])
         # A sparkler in the hand: lit or not, nothing else.
         at(ha, me={"k": 1})
         got = at(hb, since=got["n"]).get_json()

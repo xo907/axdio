@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.85.0
+
+- **Group pictures on the party planet.** The camera has a self-timer: press the clock (or T) and it takes the picture in five seconds. Everyone close by gets the countdown too, turns to your camera and cheers as it goes off.
+- Friends further away see a note to join your picture. Tap it and you walk over to stand next to the photographer.
+
 ## 2.84.1
 
 - **Sturdier server.** About 25 places, among them signing in, signing up, syncing and the jukebox, answered with a server error when an app or script sent a request in an unexpected shape. They now give a plain answer instead.
