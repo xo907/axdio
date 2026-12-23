@@ -7,6 +7,7 @@
 ## 2.87.1
 
 - **Faster with big libraries.** On a server with 50,000 songs, Release Radar, similar artists, Vibe Radio and Discover answer 2 to 6 times faster after the library changes. Saving the library is 4 times quicker, and other requests no longer wait up to 3 seconds while it is saved and sorted.
+- **A radar in Splat Arena.** A round map in the corner turns with you and shows the walls around you, where your teammates are and which way they look, and a red dot where a foe just fired. In search and destroy it shows A, B and the glitter bomb, and in zombies the sleepyheads close by. It can be turned off in the match menu.
 
 ## 2.87.0
 
