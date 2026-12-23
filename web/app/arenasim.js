@@ -11,11 +11,11 @@ function rng(s) { return () => { s = (s * 16807) % 2147483647; return s / 214748
 
 /* ---- Weapons ---- */
 const WEAPONS = {
-  rifle: { name: 'Assault rifle', dmg: 14, rate: 9, mag: 30, reload: 2, spread: .012, bloom: .04, speed: 62, g: 2, life: 1, pel: 1, auto: true, kick: .012, zoom: 1.45, move: 1, tight: .35, near: 1.2, far: 60, low: .7, fit: 10 },
-  smg: { name: 'Submachine gun', dmg: 10, rate: 13.5, mag: 32, reload: 1.6, spread: .024, bloom: .045, speed: 52, g: 3, life: .9, pel: 1, auto: true, kick: .009, zoom: 1.25, move: 1.07, tight: .55, near: 1.25, far: 30, low: .45, fit: 6.5 },
-  shotgun: { name: 'Pump shotgun', dmg: 10, rate: 1.2, mag: 6, reload: 2.6, spread: .075, bloom: 0, speed: 46, g: 5, life: .4, pel: 8, kick: .055, zoom: 1.15, move: 1, tight: .8, near: 1.35, far: 13, low: .2, fit: 4.2 },
-  sniper: { name: 'Sniper rifle', dmg: 72, rate: .85, mag: 5, reload: 2.7, spread: .05, bloom: 0, speed: 110, g: 0, life: .6, pel: 1, kick: .05, zoom: 3.4, move: .92, tight: .012, near: 1, far: 0, low: 1, fit: 15 },
-  pistol: { name: 'Pistol', dmg: 24, rate: 4.6, mag: 12, reload: 1.3, spread: .012, bloom: .05, speed: 55, g: 2, life: .9, pel: 1, kick: .02, zoom: 1.3, move: 1.1, tight: .4, near: 1.2, far: 40, low: .55, fit: 9 },
+  rifle: { name: 'Assault rifle', dmg: 13, rate: 12, mag: 30, reload: 1.75, spread: .012, bloom: .034, speed: 62, g: 2, life: 1, pel: 1, auto: true, kick: .012, zoom: 1.45, move: 1, tight: .35, near: 1.2, far: 60, low: .7, fit: 10 },
+  smg: { name: 'Submachine gun', dmg: 10, rate: 13.5, mag: 32, reload: 1.4, spread: .024, bloom: .045, speed: 52, g: 3, life: .9, pel: 1, auto: true, kick: .009, zoom: 1.25, move: 1.07, tight: .55, near: 1.25, far: 30, low: .45, fit: 6.5 },
+  shotgun: { name: 'Pump shotgun', dmg: 10, rate: 1.2, mag: 6, reload: 2.3, spread: .075, bloom: 0, speed: 46, g: 5, life: .4, pel: 8, kick: .055, zoom: 1.15, move: 1, tight: .8, near: 1.35, far: 13, low: .2, fit: 4.2 },
+  sniper: { name: 'Sniper rifle', dmg: 72, rate: .85, mag: 5, reload: 2.4, spread: .05, bloom: 0, speed: 110, g: 0, life: .6, pel: 1, kick: .05, zoom: 3.4, move: .92, tight: .012, near: 1, far: 0, low: 1, fit: 15 },
+  pistol: { name: 'Pistol', dmg: 24, rate: 4.6, mag: 12, reload: 1.15, spread: .012, bloom: .05, speed: 55, g: 2, life: .9, pel: 1, kick: .02, zoom: 1.3, move: 1.1, tight: .4, near: 1.2, far: 40, low: .55, fit: 9 },
 };
 const GUNS = Object.keys(WEAPONS), HAMMER = { reach: 1.9, rate: 1.6, dmg: 55 }, BALLOON = { max: 2, fill: 9, speed: 13.5, g: 15, fuse: 2.2, reach: 2.7, dmg: 75 };
 // What somebody carries: rounds left, how long until the next one, balloons.
@@ -28,7 +28,7 @@ class Arms {
     if (this.load > 0) { this.load -= dt; if (this.load <= 0) { this.load = 0; this.ammo[this.w] = this.gun.mag; this.loaded = true; } }
     if (this.balloons < BALLOON.max) { this.balloonT += dt; if (this.balloonT > BALLOON.fill) { this.balloonT = 0; this.balloons++; } }
   }
-  take(w) { if (w === this.w || w < 0 || w >= GUNS.length) return false; this.w = w; this.load = 0; this.swap = w === 4 ? .22 : .42; this.cool = 0; this.heat = 0; return true; }
+  take(w) { if (w === this.w || w < 0 || w >= GUNS.length) return false; this.w = w; this.load = 0; this.swap = w === 4 ? .18 : .3; this.cool = 0; this.heat = 0; return true; }
   reload() { if (this.load || this.ammo[this.w] >= this.gun.mag) return false; this.load = this.gun.reload; return true; }
   ready() { return !this.cool && !this.swap && !this.load && !this.hit && this.ammo[this.w] > 0; }
   // Spends a round; how far shots may stray right now.
@@ -38,7 +38,7 @@ class Arms {
 }
 
 /* ---- The place ---- */
-const BODY = .3, STEP = .5, JUMP = 6.2, FALL = 17, CELL = .5, EYE = 1.1;
+const BODY = .3, STEP = .5, JUMP = 7.06, FALL = 22, CELL = .5, EYE = 1.1;
 class Place {
   constructor(map) {
     this.map = map; [this.w, this.d] = map.size; this.boxes = [];
@@ -65,7 +65,7 @@ class Place {
   floor(x, z, y, r = .16) { let f = 0; for (const b of this.boxes) if (b.h > f && b.h <= y + .02 && x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r) f = b.h; return f; }
   // One step of somebody: wx, wz is where they want to go (up to 1), speed how fast.
   move(e, wx, wz, speed, jump, dt) {
-    const land = e.y <= this.floor(e.x, e.z, e.y) + .005 && e.vy <= 0, k = 1 - exp(-dt * (land ? 13 : 3.2)); e.vx += (wx * speed - e.vx) * k; e.vz += (wz * speed - e.vz) * k; e.air = !land; if (land) { e.vy = 0; if (jump) { e.vy = JUMP; e.air = true; } }
+    const land = e.y <= this.floor(e.x, e.z, e.y) + .005 && e.vy <= 0, k = 1 - exp(-dt * (land ? 16 : 3.4)); e.vx += (wx * speed - e.vx) * k; e.vz += (wz * speed - e.vz) * k; e.air = !land; if (land) { e.vy = 0; if (jump) { e.vy = JUMP; e.air = true; } }
     const X = this.w / 2 - BODY, Z = this.d / 2 - BODY; let up = 0;
     const block = (x, z) => { let worst = null; for (const b of this.boxes) if (e.y < b.h - .02 && x > b.x0 - BODY && x < b.x1 + BODY && z > b.z0 - BODY && z < b.z1 + BODY) { if (b.h - e.y <= STEP && (land || e.vy < 2)) { up = max(up, b.h); continue; } worst = b; } return worst; };
     let b, x = clamp(e.x + e.vx * dt, -X, X); if ((b = block(x, e.z)) && abs(x - b.x) < abs(e.x - b.x) + 1e-9) { x = e.x; e.vx = 0; } e.x = x;
@@ -104,7 +104,7 @@ class Place {
   // Somewhere close where those at `foes` can't see one.
   cover(e, foes, r, far = 9) { let best = null, low = 1e9; for (let k = 0; k < 26; k++) { const a = r() * TAU, l = 1 + r() * far, i = this.closest(e.x + cos(a) * l, e.z + sin(a) * l), [x, z] = this.at(i), y = this.gh[i]; let bad = hypot(x - e.x, z - e.z); for (const f of foes) { const q = hypot(x - f.x, z - f.z); if (this.clear(f.x, (f.y || 0) + EYE, f.z, x, y + 1, z)) bad += 14; if (q < 5) bad += (5 - q) * 2; } if (bad < low) { low = bad; best = [x, z]; } } return best; }
 }
-const eye = e => (e.crouch ? .78 : EYE) * (e.big || 1), head = e => ({ y: e.y + (e.crouch ? .76 : 1.05) * (e.big || 1), r: .43 * (e.big || 1) });
+const eye = e => (e.slide > 0 ? .62 : e.crouch ? .78 : EYE) * (e.big || 1), head = e => ({ y: e.y + (e.crouch ? .76 : 1.05) * (e.big || 1), r: .43 * (e.big || 1) });
 
 /* ---- Paint in the air ---- */
 // Where on a line somebody is met: [how far, whether it's the head], or null.
@@ -138,9 +138,9 @@ function lob(dx, dy, far) { const v = BALLOON.speed, g = BALLOON.g, q = v ** 4 -
 // Easy, normal, hard: how fast they notice and turn, how far off they aim at first and once settled, how well they lead,
 // how long they pause between bursts, how many balloons they throw.
 const LEVELS = [
-  { react: .62, off0: .21, off1: .072, settle: .75, turn: 3.6, lead: .25, rest: [.45, .9], balloon: .1, flee: 22, head: .05, strafe: .55, speed: 4.3 },
-  { react: .4, off0: .13, off1: .043, settle: .55, turn: 5.6, lead: .6, rest: [.25, .6], balloon: .3, flee: 34, head: .15, strafe: .8, speed: 4.7 },
-  { react: .27, off0: .085, off1: .027, settle: .42, turn: 8, lead: .85, rest: [.14, .36], balloon: .5, flee: 42, head: .28, strafe: 1, speed: 4.95 },
+  { react: .62, off0: .21, off1: .072, settle: .75, turn: 3.6, lead: .25, rest: [.45, .9], balloon: .1, flee: 22, head: .05, strafe: .55, speed: 5.1 },
+  { react: .4, off0: .13, off1: .043, settle: .55, turn: 5.6, lead: .6, rest: [.25, .6], balloon: .3, flee: 34, head: .15, strafe: .8, speed: 5.8 },
+  { react: .27, off0: .085, off1: .027, settle: .42, turn: 8, lead: .85, rest: [.14, .36], balloon: .5, flee: 42, head: .28, strafe: 1, speed: 6.3 },
 ];
 class Bot {
   constructor(id, level, seed) { this.id = id; this.r = rng(1 + abs(seed) % 2147483000); for (let i = 0; i < 5; i++) this.r(); this.L = LEVELS[level]; this.like = [0, 0, 0, 1, 1, 2, 3][floor(this.r() * 7)]; this.arms = new Arms(this.like); this.ph = this.r() * 9; this.nerve = .75 + this.r() * .5; this.mem = new Map(); this.reset(); }
@@ -248,13 +248,13 @@ class Zombie {
     l = hypot(dx, dz); if (l > 1) { dx /= l; dz /= l; } o.x = dx; o.z = dz; if (l > .1) e.yaw = wrap(e.yaw + clamp(wrap(atan2(dx, dz) - e.yaw), -5 * dt, 5 * dt)); e.pitch = 0;
     if ((this.stuckT += dt) > .8) { this.stuckT = 0; if (this.x != null && l > .3 && hypot(e.x - this.x, e.z - this.zz) < .25) { o.jump = true; this.t = 0; this.path = []; } this.x = e.x; this.zz = e.z; } return o;
   }
-  speed(wave) { return { nap: 2.3 + min(2.1, wave * .23), fast: 4.3 + min(.8, wave * .07), big: 2.3 + min(1.3, wave * .11) }[this.kind]; }
+  speed(wave) { return { nap: 2.8 + min(2.6, wave * .28), fast: 5.4 + min(1.1, wave * .1), big: 2.8 + min(1.6, wave * .14) }[this.kind]; }
 }
 
 /* ---- A fight, as one browser runs it: moves its own player (and the bots, when it's the one asked to), flies the
         paint, says what was hit, and takes in what the server and the others say. ---- */
 const near0 = (a, b) => { const d = (a - b) % 1e8; return d > 5e7 ? d - 1e8 : d < -5e7 ? d + 1e8 : d; };
-const BIG = { nap: 1, fast: .86, big: 1.45 }, RUN = 4.9, F = { crouch: 1, air: 2, aim: 4, load: 8, busy: 16, up: 32 };
+const BIG = { nap: 1, fast: .86, big: 1.45 }, RUN = 5.7, SPRINT = 7.9, SLIDE = { from: 11.6, to: 5, long: .72, rest: .3 }, F = { crouch: 1, air: 2, aim: 4, load: 8, busy: 16, up: 32, slide: 64 };
 class Fight {
   constructor(me, on) { this.me = me; this.on = on || (() => {}); this.ents = new Map(); this.st = null; this.since = -1; this.out = []; this.brains = new Map(); this.place = null; this.shots = null; this.sounds = []; this.intel = new Map(); this.arms = new Arms(); this.now = 0; this.shift = null; this.t0 = null; this.fx = [0, 0, 0, 0]; this.tab = {}; this.seed = 1 + (Math.random() * 1e9 | 0); this.maps = null; this.using = {}; }
   get mine() { return this.ents.get(this.me); }
@@ -265,7 +265,7 @@ class Fight {
   // How long until the clock on the server gets there.
   get left() { return this.st && this.st.ends ? max(0, this.secs(this.st.ends) - this.now - this.shift) : 0; }
   /* what goes out */
-  row(e) { return { l: e.life, p: [e.x, e.y, e.z].map(v => Math.round(v * 100) / 100), r: [Math.round(e.yaw * 1000) / 1000, Math.round(e.pitch * 1000) / 1000], f: (e.crouch ? F.crouch : 0) | (e.air ? F.air : 0) | (e.aim ? F.aim : 0) | (e.load ? F.load : 0) | (e.useOn ? F.busy : 0) | (e.up ? F.up : 0), w: e.w, u: e.useOn || null }; }
+  row(e) { return { l: e.life, p: [e.x, e.y, e.z].map(v => Math.round(v * 100) / 100), r: [Math.round(e.yaw * 1000) / 1000, Math.round(e.pitch * 1000) / 1000], f: (e.crouch ? F.crouch : 0) | (e.air ? F.air : 0) | (e.aim ? F.aim : 0) | (e.load ? F.load : 0) | (e.useOn ? F.busy : 0) | (e.up ? F.up : 0) | (e.slide > 0 ? F.slide : 0), w: e.w, u: e.useOn || null }; }
   send(hidden) { const e = this.mine, b = { op: 'sync', since: this.since, sv: this.st ? this.st.sv : 0, hidden: !!hidden, ev: this.out.splice(0, 60) }; if (e && e.life) b.me = this.row(e); if (this.runner) { b.bots = {}; for (const x of this.ents.values()) if (x.bot && x.alive) b.bots[x.id] = this.row(x); } return b; }
   say(x) { if (x.k === 'h' && x.w === 'shotgun') { const o = this.out.find(y => y.k === 'h' && y.w === x.w && y.to === x.to && y.by === x.by); if (o) { o.f = min(1, o.f + x.f); return; } } this.out.push(x); }
   /* what comes in; `took` is how long the answer was on its way */
@@ -273,8 +273,8 @@ class Fight {
     if (this.t0 == null) this.t0 = v.t; const s = this.secs(v.t) + took / 2 - now; this.shift = this.shift == null || abs(s - this.shift) > .5 ? s : this.shift + (s - this.shift) * .1;
     if (v.st) this.state(v.st); this.tab = v.tab; this.fx = v.fx; this.fxAt = now;
     for (const [id, r] of Object.entries(v.rows)) {
-      const e = this.ents.get(id); if (!e) continue; const [hp, life, x, y, z, yaw, pitch, f, w, at, bits, use] = r, fresh = life !== e.life; e.alive = hp >= 0; e.hp = max(0, hp); e.down = !!(bits & 2); e.safe = !!(bits & 4); e.used = use; if (fresh) { e.life = life; Object.assign(e, { x, y, z, yaw, pitch, vx: 0, vy: 0, vz: 0, buf: [], hurtBy: null, useOn: null, air: false, crouch: false }); if (id === this.me) this.arms.fill(); const b = this.brains.get(id); if (b) b.reset(); }
-      if (this.owns(e)) continue; e.w = w; e.crouch = !!(f & F.crouch); e.air = !!(f & F.air); e.aim = !!(f & F.aim); e.load = !!(f & F.load); e.busy = !!(f & F.busy); e.up = !!(f & F.up); const t = this.secs(at), last = e.buf[e.buf.length - 1]; if (!last || t > last[0] + .001) { e.buf.push([t, x, y, z, yaw, pitch]); if (e.buf.length > 12) e.buf.shift(); }
+      const e = this.ents.get(id); if (!e) continue; const [hp, life, x, y, z, yaw, pitch, f, w, at, bits, use] = r, fresh = life !== e.life; e.alive = hp >= 0; e.hp = max(0, hp); e.down = !!(bits & 2); e.safe = !!(bits & 4); e.used = use; if (fresh) { e.life = life; Object.assign(e, { x, y, z, yaw, pitch, vx: 0, vy: 0, vz: 0, buf: [], hurtBy: null, useOn: null, air: false, crouch: false, slide: 0, sprint: false }); if (id === this.me) this.arms.fill(); const b = this.brains.get(id); if (b) b.reset(); }
+      if (this.owns(e)) continue; e.w = w; e.crouch = !!(f & F.crouch); e.air = !!(f & F.air); e.aim = !!(f & F.aim); e.load = !!(f & F.load); e.busy = !!(f & F.busy); e.up = !!(f & F.up); e.slide = f & F.slide ? 1 : 0; const t = this.secs(at), last = e.buf[e.buf.length - 1]; if (!last || t > last[0] + .001) { e.buf.push([t, x, y, z, yaw, pitch]); if (e.buf.length > 12) e.buf.shift(); }
     }
     for (const [n, , x] of v.ev) { if (n > this.since) this.heard(x, now); } this.since = v.en;
   }
@@ -320,17 +320,26 @@ class Fight {
   }
   pop(s) { this.on('pop', { s }); const by = this.ents.get(s.by); if (by) for (const e of this.ents.values()) if (e.alive && !e.down && this.foes(by, e)) { const k = splash(s, e, this.place); if (k) this.judge(s.by, e, 'balloon', k, false); } }
   act(e, arms, o, dt, hold, speed) {
-    e.w = arms.w; e.load = arms.load > 0; e.crouch = o.crouch && !e.air; e.aim = o.fire; e.useOn = hold ? null : o.use; if (e.down) { e.vx = e.vz = 0; e.useOn = null; return; } this.place.move(e, hold ? 0 : o.x, hold ? 0 : o.z, speed * arms.gun.move * (e.crouch ? .5 : 1), o.jump && !hold, dt); if (hold || e.useOn) return;
+    e.rest = max(0, (e.rest || 0) - dt); if (e.slide > 0) { e.slide = e.air || e.down || hold ? 0 : max(0, e.slide - dt); if (!e.slide) e.rest = 3; }
+    else if (!e.rest && !e.air && !e.down && !hold && !o.use && !o.crouch && hypot(e.vx, e.vz) > speed * .9 && (e.rest = .5, this.brains.get(e.id).r() < (speed > 5.5 ? .16 : .06))) { const l = hypot(o.x, o.z) || 1; e.slide = SLIDE.long; e.sx = o.x / l; e.sz = o.z / l; if (!this.place.clear(e.x, e.y + .4, e.z, e.x + e.sx * 4, e.y + .4, e.z + e.sz * 4)) e.slide = 0; else this.on('slide', { by: e.id }); }
+    e.w = arms.w; e.load = arms.load > 0; e.crouch = (o.crouch || e.slide > 0) && !e.air; e.aim = o.fire; e.useOn = hold ? null : o.use; if (e.down) { e.vx = e.vz = 0; e.useOn = null; return; } this.place.move(e, hold ? 0 : o.x, hold ? 0 : o.z, e.slide > 0 ? 8.6 : speed * arms.gun.move * (e.crouch ? .55 : 1), o.jump && !hold, dt); if (hold || e.useOn) return;
     if (o.hammer && arms.swing()) this.swing(e, 'hammer'); else if (o.balloon && arms.throws()) this.throw(e, ...o.balloon); else if (o.fire && arms.ready()) this.fire(e, arms, false);
   }
   auto(e, b, c, dt) { b.arms = this.arms; const o = b.step(e, c, 0.0001 + dt); return { ...o, yaw: e.yaw, pitch: e.pitch, brainy: true, speed: b.L.speed }; }
+  // Running on without shooting turns into a sprint by itself; crouching out of one is a slide. A jump keeps its speed.
+  dash(e, o, dt, hold) {
+    const ahead = o.x * sin(e.yaw) + o.z * cos(e.yaw), go = !hold && !o.speed && !e.useOn && ahead > .55 && !o.aim && !o.fire && !(o.crouch && !o.slid && !(e.slide > 0)); if (!o.crouch) o.slid = false; e.rest = max(0, (e.rest || 0) - dt); e.go = go ? (e.go || 0) + dt : 0; const press = o.crouch && !e.pressed; e.pressed = !!o.crouch;
+    if (press && !e.air && !(e.slide > 0) && !e.rest && !hold && !e.useOn && !o.speed && hypot(e.vx, e.vz) > RUN * .85 && hypot(o.x, o.z) > .5) { const l = hypot(o.x, o.z); e.slide = SLIDE.long; e.sx = o.x / l; e.sz = o.z / l; e.sprint = false; this.on('slide', {}); return; }
+    if (e.slide > 0) { e.slide -= dt; const l = hypot(o.x, o.z); if (l > .3) { const k = min(1, dt * 1.6); e.sx += (o.x / l - e.sx) * k; e.sz += (o.z / l - e.sz) * k; const n = hypot(e.sx, e.sz) || 1; e.sx /= n; e.sz /= n; } if (e.slide <= 0 || hypot(e.vx, e.vz) < 2.5 && e.slide < SLIDE.long - .15 || (!o.crouch && e.slide < SLIDE.long - .3)) { e.slide = 0; e.rest = SLIDE.rest; o.slid = !!o.crouch && l > .3; e.go = 1; } return; }
+    e.sprint = e.go > .14 && (!e.air || e.sprint);
+  }
   own(e, o, dt, hold) {
-    const A = this.arms; e.yaw = o.yaw; e.pitch = o.pitch; e.w = A.w; e.load = A.load > 0; if (e.down) { e.vx = e.vz = 0; e.useOn = null; e.crouch = false; return; } e.crouch = !!o.crouch && (!e.air || e.crouch); e.aim = !!o.aim; e.useOn = hold ? null : o.use || null; if (o.swap != null) { if (A.take(o.swap)) this.on('swap', {}); o.swap = null; } if (o.reload) { if (A.reload()) this.on('load', {}); o.reload = false; }
-    const v = (o.speed || RUN) * A.gun.move * (e.crouch ? .5 : 1) * (e.aim ? .65 : 1); this.place.move(e, hold || e.useOn ? 0 : o.x, hold || e.useOn ? 0 : o.z, v, o.jump && !hold, dt); if (o.jump && !o.held) o.jump = false; if (hold || e.useOn) return;
+    const A = this.arms; e.yaw = o.yaw; e.pitch = o.pitch; e.w = A.w; e.load = A.load > 0; if (e.down) { e.vx = e.vz = 0; e.useOn = null; e.crouch = e.sprint = false; e.slide = 0; return; } e.aim = !!o.aim; this.dash(e, o, dt, hold); e.crouch = e.slide > 0 || (!!o.crouch && !o.slid && (!e.air || e.crouch)); e.useOn = hold ? null : o.use || null; if (o.swap != null) { if (A.take(o.swap)) this.on('swap', {}); o.swap = null; } if (o.reload) { if (A.reload()) this.on('load', {}); o.reload = false; }
+    const s = e.slide > 0, still = hold || e.useOn, q = 1 - e.slide / SLIDE.long, v = s ? SLIDE.from + (SLIDE.to - SLIDE.from) * q * q : (o.speed || (e.sprint ? SPRINT : RUN)) * A.gun.move * (e.crouch ? .55 : 1) * (e.aim ? .78 : 1); this.place.move(e, still ? 0 : s ? e.sx : o.x, still ? 0 : s ? e.sz : o.z, v, o.jump && !hold, dt); if (s && e.air && o.jump) { e.slide = 0; e.rest = SLIDE.rest; } if (o.jump && !o.held) o.jump = false; if (hold || e.useOn) return;
     if (o.hammer) { if (A.swing()) this.swing(e, 'hammer'); o.hammer = false; } else if (o.balloon) { if (A.throws()) this.throw(e, ...(o.brainy ? o.balloon : [e.yaw, min(1.4, e.pitch + .28)])); o.balloon = null; } else if (o.fire) { if (A.ready()) { this.fire(e, A, e.aim); this.on('kick', {}); } else if (!A.ammo[A.w] && !A.load && !A.swap && !A.hit && A.reload()) this.on('load', {}); }
     if (!A.ammo[A.w] && !A.load && !A.cool && !A.hit && A.reload()) this.on('load', {});
   }
 }
 
-root.AXArenaSim = { Fight, RUN, WEAPONS, GUNS, HAMMER, BALLOON, Arms, Place, Shots, Bot, Zombie, LEVELS, meets, fades, splash, lob, eye, head, wrap, rng, EYE };
+root.AXArenaSim = { Fight, RUN, SPRINT, SLIDE, WEAPONS, GUNS, HAMMER, BALLOON, Arms, Place, Shots, Bot, Zombie, LEVELS, meets, fades, splash, lob, eye, head, wrap, rng, EYE };
 })();

@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.69.0"
+AXDIO_VERSION = "2.70.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -7697,13 +7697,13 @@ _gzip_assets = collections.OrderedDict()   # (path, ETag) -> gzipped body of a /
 
 def _cache_assets(resp):
     """A script or stylesheet asked for at its current version (?v=<stamp>) never changes at that address: browsers keep
-    it for a year without asking again. Fonts and images are kept a week."""
+    it for a year without asking again. Fonts, images and sounds are kept a week."""
     p = request.path
     if resp.status_code not in (200, 304) or not p.startswith("/web/"): return resp
     v = request.args.get("v")
     if v and p.endswith((".js", ".css")) and v == (_asset_stamp(p) or AXDIO_VERSION):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif p.endswith((".woff2", ".woff", ".ttf", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico")):
+    elif p.endswith((".woff2", ".woff", ".ttf", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".mp3")):
         resp.headers["Cache-Control"] = "public, max-age=604800"
     return resp
 
@@ -18734,8 +18734,8 @@ def party_game(pid):
 # takes over from where the bots last were. All of it lives in memory, like the party.
 ARENA_MODES = ("tdm", "ffa", "snd", "zombies")
 # most damage of one hit, how far it reaches
-ARENA_WEAPONS = {"rifle": (14, 70), "smg": (10, 60), "shotgun": (80, 20), "sniper": (72, 80), "pistol": (24, 60), "hammer": (55, 3), "balloon": (75, 60), "bite": (26, 3), "bigbite": (42, 3.4)}
-ARENA_BUDGET = 330                                            # damage anyone may do at once (more against zombies); it refills in two seconds
+ARENA_WEAPONS = {"rifle": (13, 70), "smg": (10, 60), "shotgun": (80, 20), "sniper": (72, 80), "pistol": (24, 60), "hammer": (55, 3), "balloon": (75, 60), "bite": (26, 3), "bigbite": (42, 3.4)}
+ARENA_BUDGET = 480                                            # damage anyone may do at once (more against zombies); it refills in two seconds
 ARENA_NAMES = ("Biscuit", "Pickle", "Mochi", "Waffles", "Noodle", "Pudding", "Sprout", "Bubbles", "Peanut", "Tofu", "Muffin", "Jellybean", "Pancake", "Dumpling", "Cocoa", "Nugget")
 ARENA_ROUND, ARENA_FUSE, ARENA_PLANT, ARENA_DEFUSE, ARENA_REVIVE, ARENA_DOWN = 100, 35, 3.2, 5.0, 3.0, 25
 ARENA_ZOMBIES = 13                                            # at once
@@ -18838,7 +18838,7 @@ def arena_begin(a, now):
             big = 0 if len(t[0]) > len(t[1]) else 1
             t[big][-1]["team"] = 1 - big
     arena_fill(a)
-    a["goal"] = {"tdm": 10 + 5 * a["size"], "ffa": 12, "snd": 4, "zombies": 0}[a["mode"]]
+    a["goal"] = {"tdm": 15 + 8 * a["size"], "ffa": 20, "snd": 4, "zombies": 0}[a["mode"]]
     if a["mode"] in ("tdm", "ffa"):
         taken = []
         for e in a["ents"].values(): arena_spawn(a, e, now, taken)
@@ -18907,7 +18907,7 @@ def arena_ko(a, e, by, w, head, now):
             b.update(by=None, p=[e["p"][0], e["p"][2]])
             a["sv"] += 1
         return
-    e["back"] = now + 3
+    e["back"] = now + 2
     if by and a["phase"] == "live":
         if a["mode"] == "tdm":
             a["score"][by["team"]] += 1

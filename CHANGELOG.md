@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.70.0
+
+- **Splat Arena is fast now.** Running straight on becomes a sprint, and crouching out of a sprint is a slide. Jump out of the slide to keep the speed. The view widens and leans along. Aiming, reloading, changing guns and coming back are quicker, the rifle fires faster, and bots and zombies keep up. Matches go to more splats to make up for it.
+- **Real gun sounds.** Every gun is a recording of a real one, close up and from farther off with its echo: an AR-15, a 9 mm Carl Gustav, a Benelli Nova, a Tikka T3 and a Walther PPQ. Bolts, magazines, shells and casings are recordings too. Where they come from is in `web/app/sounds/CREDITS.md`.
+- Fixed: aiming down the sights fell back to the hip as soon as the mouse moved.
+
 ## 2.69.0
 
 - **Splat Arena keeps the mouse.** It's caught when a match starts and again after the menu. If the browser says no for a moment, as Chrome does right after Esc, the game asks again and shows "Click to aim with the mouse". One refusal used to leave you turning at the edge of the screen for the rest of the visit. In the Windows app this needs Axdio for Windows 1.4.3.

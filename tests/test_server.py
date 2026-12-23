@@ -6552,14 +6552,14 @@ class TestSplatArena(Social):
 
     def test_deathmatch(self):
         self.play(bots=False, size=1)
-        self.assertEqual(self.a["goal"], 15)
+        self.assertEqual(self.a["goal"], 23)
         self.op(self.k, "sync", me=self.me("gamer_two", 0, 11))
         self.op(self.h, "sync", me=self.me("gamer_one", 0, 6), ev=[self.hit("gamer_two")])
         self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 28)
         self.op(self.h, "sync", ev=[self.hit("gamer_two", w="rifle", f=50)])
-        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 14)              # never more than the gun can do
+        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 15)              # never more than the gun can do
         for bad in ({"w": "cannon"}, {"life": 99}, {"to": "nobody"}, {"to": "gamer_one"}, {"w": "bite"}, {"by": "gamer_two"}, {"f": "x" * 9, "w": "hammer"}): self.op(self.h, "sync", ev=[dict(self.hit("gamer_two"), **bad)])
-        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 14)              # (and the hammer doesn't reach that far)
+        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 15)              # (and the hammer doesn't reach that far)
         v = self.op(self.h, "sync", ev=[self.hit("gamer_two", h=1)])
         self.assertEqual((v["st"]["score"], v["tab"]["gamer_one"][:2], v["rows"]["gamer_two"][0]), ([1, 0], [1, 0], -1))
         self.op(self.h, "sync", ev=[self.hit("gamer_two")])                  # out already
@@ -6570,7 +6570,7 @@ class TestSplatArena(Social):
         self.assertEqual((self.a["ents"]["gamer_two"]["life"], self.a["ents"]["gamer_two"]["hp"]), (life + 1, 100))
         self.op(self.h, "sync", ev=[self.hit("gamer_two")])                  # nobody is hit the moment they come back
         self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 100)
-        self.a["score"][0] = 14; self.a["ents"]["gamer_two"]["safe"] = 0; self.a["ents"]["gamer_one"]["purse"] = 330
+        self.a["score"][0] = 22; self.a["ents"]["gamer_two"]["safe"] = 0; self.a["ents"]["gamer_one"]["purse"] = 330
         self.op(self.h, "sync", me=self.me("gamer_one", 0, 6))
         self.op(self.k, "sync", me=self.me("gamer_two", 0, 11))
         self.op(self.h, "sync", ev=[self.hit("gamer_two", h=1)])
@@ -6599,7 +6599,7 @@ class TestSplatArena(Social):
         self.op(self.k, "sync", ev=[self.hit(victim, by=foe)])               # others can't say a bot hit somebody
         self.assertEqual(self.a["ents"][victim]["hp"], 100)
         self.op(self.h, "sync", ev=[self.hit(victim, w="rifle", by=foe)])
-        self.assertEqual(self.a["ents"][victim]["hp"], 86)
+        self.assertEqual(self.a["ents"][victim]["hp"], 87)
         self.op(self.h, "leave")
         v = self.op(self.k, "sync")
         self.assertEqual((v["st"]["runner"], v["st"]["captain"], len(v["rows"])), ("gamer_two", "gamer_two", 6))      # a bot takes the empty place
@@ -6661,16 +6661,20 @@ class TestSplatArena(Social):
           for (const [x, z] of all) if (!p.ok[p.cell(x, z)] || (Math.hypot(x - s[0], z - s[1]) > 1 && !p.way(s[0], s[1], x, z).length)) bad.push([k, x, z]); }} console.log(JSON.stringify(bad));"""
         self.assertEqual(json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=60).stdout), [])
 
-    def test_guns_sound_like_shots(self):
-        """arenasnd.js works the sounds out itself: loud at once, then falling away, and never a broken sample."""
+    def test_every_gun_has_its_recordings(self):
         node = shutil.which("node")
         if not node: self.skipTest("no node")
         app = os.path.join(ROOT, "web", "app").replace(os.sep, "/")
-        js = f"""globalThis.window = {{}}; require('{app}/arenasnd.js'); const G = window.AXGunSound, R = 44100, bad = [], sum = (d, a, b) => d.slice(a * R, b * R).reduce((s, x) => s + x * x, 0) / (b - a), fine = d => d.length > 100 && d.every(x => Math.abs(x) <= 1);
-          for (const w in G.GUN) {{ for (let n = 0; n < G.SHOTS; n++) {{ const d = G.shot(w, R, n); if (!fine(d) || sum(d, 0, .02) < 4 * sum(d, .1, .2)) bad.push([w, n]); }} if (!G.tail(w, 22050).every(fine)) bad.push([w, 'tail']); }}
-          for (const k of G.PARTS) if (!fine(G.part(k, R))) bad.push(k); console.log(JSON.stringify([Object.keys(G.GUN), bad]));"""
-        self.assertEqual(json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=60).stdout),
-                         [["rifle", "smg", "shotgun", "sniper", "pistol"], []])
+        clips = json.loads(subprocess.run([node, "-e", f"globalThis.window = {{}}; require('{app}/arenasnd.js'); console.log(JSON.stringify(window.AXGunSound.CLIPS))"],
+                                          capture_output=True, text=True, timeout=60).stdout)
+        self.assertEqual(set(clips), {"rifle", "smg", "shotgun", "sniper", "pistol", "hands"})
+        for name, parts in clips.items():
+            r = self.c.get(f"/web/app/sounds/{name}.mp3")
+            self.assertEqual((r.status_code, r.mimetype), (200, "audio/mpeg"))
+            if name != "hands": self.assertEqual(set(parts), {"near", "far"})
+            if shutil.which("ffprobe"):
+                long = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f"{app}/sounds/{name}.mp3"], capture_output=True, text=True).stdout)
+                self.assertTrue(all(at + n <= long for l in parts.values() for at, n in l), name)
 
 
 class TestPartyGuests(Social):
