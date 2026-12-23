@@ -1282,8 +1282,9 @@ VIEWS.lyrics = el => {
   const t = curTrack();
   view.style.setProperty('--lc', getComputedStyle(document.documentElement).getPropertyValue('--lc') || '90, 90, 90');
   if (!t) { el.innerHTML = `<div class="lyr-view"><div class="lyr-msg">Play a song to see its lyrics.</div></div>`; return; }
-  const edit = LyrSync.ok(t) && LY.state !== 'loading' ? `<button class="pill-btn lyr-edit" data-act="lyr-sync">${LY.state === 'ok' ? (LY.synced ? 'Sync lyrics' : 'Time these lyrics') : 'Add lyrics'}</button>` : '';
-  el.innerHTML = `<div class="lyr-view${LY.synced ? '' : ' plain'}" id="lyr-view">${edit}${LY.state === 'ok' ? LY.lines.map((l, i) => `<div class="ll" data-ly="${i}">${esc(l.text) || '&nbsp;'}</div>`).join('') : `<div class="lyr-msg">${esc(lyMsg())}</div>`}</div>`;
+  const edit = LyrSync.ok(t) && LY.state !== 'loading' ? `<button class="pill-btn" data-act="lyr-sync">${LY.state === 'ok' ? (LY.synced ? 'Sync lyrics' : 'Time these lyrics') : 'Add lyrics'}</button>` : '';
+  const sing = LY.state === 'ok' && !Book.is(t) ? `<button class="pill-btn with-ic" data-act="karaoke">${ic('karaoke', 'sm')}Sing along</button>` : '';
+  el.innerHTML = `<div class="lyr-view${LY.synced ? '' : ' plain'}" id="lyr-view">${edit || sing ? `<div class="lyr-edit">${sing}${edit}</div>` : ''}${LY.state === 'ok' ? LY.lines.map((l, i) => `<div class="ll" data-ly="${i}">${esc(l.text) || '&nbsp;'}</div>`).join('') : `<div class="lyr-msg">${esc(lyMsg())}</div>`}</div>`;
   LY.idx = -1; syncLyrics(true);
 };
 
@@ -2349,7 +2350,7 @@ if (DESKTOP && DESKTOP.update) { DESKTOP.update.on(appUpdate); DESKTOP.update.ge
 function shortcutsDialog() {
   const mod = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const rows = [['Play / pause', 'Space'], ['Next song', `${mod} →`], ['Previous song', `${mod} ←`], ['Volume up / down', `${mod} ↑ / ↓`], ['Search', `${mod} K  or  /`], ['Like the current song', 'Alt Shift B'],
-    ['Shuffle', 'Alt S'], ['Repeat', 'Alt R'], ['Queue', 'Alt Q'], ['Lyrics', 'Alt L'], ['Full screen', 'Alt F'], ['Visuals in full screen', 'Alt V'], ['New playlist', 'Alt N'], ['Select all songs in a list', `${mod} A`], ['Remove selected from playlist', 'Delete'], ['Go back / forward', 'Alt ← / →'],
+    ['Shuffle', 'Alt S'], ['Repeat', 'Alt R'], ['Queue', 'Alt Q'], ['Lyrics', 'Alt L'], ['Sing along', 'Alt K'], ['Full screen', 'Alt F'], ['Visuals in full screen', 'Alt V'], ['New playlist', 'Alt N'], ['Select all songs in a list', `${mod} A`], ['Remove selected from playlist', 'Delete'], ['Go back / forward', 'Alt ← / →'],
     ...(DESKTOP && DESKTOP.switchServer ? [['Mini player', 'Ctrl Shift M'], ['Switch server', 'Ctrl Shift S']] : []), ...(DESKTOP && DESKTOP.update ? [['Check for updates', 'Ctrl Shift U']] : []), ['Show this list', '?']];
   modal({ title: 'Keyboard shortcuts', ok: 'Done', cancel: null, body: `<div class="kbd-grid">${rows.map(([a, b]) => `<span>${a}</span><span>${b.split('  or  ').map(k => k.split(' ').map(x => `<kbd>${esc(x)}</kbd>`).join('')).join(' or ')}</span>`).join('')}</div>` });
 }
@@ -3771,6 +3772,7 @@ document.addEventListener('keydown', e => {
   else if (e.altKey && e.code === 'KeyR') { e.preventDefault(); cycleRepeat(); }
   else if (e.altKey && e.code === 'KeyQ') { e.preventDefault(); setPanel('queue'); }
   else if (e.altKey && e.code === 'KeyL') { e.preventDefault(); ACT.lyrics(); }
+  else if (e.altKey && e.code === 'KeyK' && !document.body.classList.contains('book')) { e.preventDefault(); ACT.karaoke(); }
   else if (e.altKey && e.code === 'KeyF') { e.preventDefault(); ACT.fullscreen(); }
   else if (e.altKey && e.code === 'KeyV' && FS.open) { e.preventDefault(); ACT['fs-viz'](); }
   else if (FS.open && !mod && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); fsWake(); nudgeVolume(e.key === 'ArrowUp' ? .05 : -.05); }

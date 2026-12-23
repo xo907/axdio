@@ -1213,7 +1213,7 @@ body.live #pb-range::-moz-range-thumb, body.live #fs-range::-moz-range-thumb { o
 .pod-art { background: linear-gradient(135deg, #3d2a5c, #8f6cc4); color: #fff; }
 .book-only { display: none; }
 body.book .book-only { display: inline-flex; }
-body.book [data-shuf], body.book [data-rep], body.book #btn-karaoke, body.book #btn-lyrics, body.book #fs-lyr-btn { display: none; }
+body.book [data-shuf], body.book [data-rep], body.book #btn-karaoke, body.book #fs-kk-btn, body.book #btn-lyrics, body.book #fs-lyr-btn { display: none; }
 body.book .seek .wv { opacity: 0; }
 #btn-chapters.none { display: none; }
 .speed-btn { width: auto; min-width: 32px; padding: 0 6px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-2); }
@@ -1274,7 +1274,9 @@ body.book .seek .wv { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .te-over { transition: none; } }
 /* Lyrics sync (admins): lyrics typed in, then each line timed while the song plays */
 .lyr-view { position: relative; }
-.lyr-edit { position: absolute; top: 20px; right: 48px; background: rgba(0,0,0,.25); color: #fff; }
+.lyr-edit { position: absolute; top: 20px; right: 48px; display: flex; gap: 8px; }
+.lyr-edit .pill-btn { background: rgba(0,0,0,.25); color: #fff; }
+.lyr-edit .pill-btn:hover { background: rgba(0,0,0,.4); }
 .modal:has(.ls) { width: min(640px, 100%); }
 .ls-sub { margin: -12px 0 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ls-sub span { color: var(--text-2); font-weight: 500; }

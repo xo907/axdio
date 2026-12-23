@@ -2,6 +2,7 @@
 
 ## 2.87.1
 
+- **Sing along on laptops.** On windows 1440 px wide or narrower the Sing along button had no room in the player bar, so karaoke couldn't be opened at all. It's now in the lyrics view, in full screen, and on Alt K.
 - **Faster with big libraries.** On a server with 50,000 songs, Release Radar, similar artists, Vibe Radio and Discover answer 2 to 6 times faster after the library changes. Saving the library is 4 times quicker, and other requests no longer wait up to 3 seconds while it is saved and sorted.
 
 ## 2.87.0
