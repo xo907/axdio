@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.68.0
+
+- **Splat Arena, a first-person paint shooter on the party planet.** Go through the balloon arch and pick team deathmatch, free for all, search and destroy or zombies, in Candy Court, the Toy Room or the Snow Fort. Play against each other, against bots, or together against bots, up to five a side. Guests can play too.
+- An assault rifle, a submachine gun, a pump shotgun, a sniper rifle and a pistol, modeled down to the moving bolt and the engraving. They shoot paint. There are water balloons and a toy hammer as well.
+- Bots take cover, reload, throw balloons and go for the glitter bomb, on easy, normal or hard. Zombie waves get harder, and teammates can help each other up.
+- It works with mouse and keyboard, the keyboard alone, a gamepad, or two thumbs on a phone with optional auto-fire. In the Windows app the mouse isn't captured: moving it looks around, and at the edge of the screen you keep turning.
+
 ## 2.67.0
 
 - **Games on the party planet.** Three tables stand in a clearing of their own: tic-tac-toe, chess and pool. Walk up and press E, or tap a table, and the camera goes over the board. Two people play, guests too, and everyone else on the planet sees it live or watches from close up. Alone, you move for both sides until someone sits down opposite. The server checks every move.

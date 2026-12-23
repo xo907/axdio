@@ -51,7 +51,7 @@ if (!window.AxNative) {
     bins(b64) { const s = atob(b64); for (let i = 0; i < s.length; i++) bins[i] = s.charCodeAt(i); },
     chat(state) { AX.E2EE.state = state; this.keys(); },
     keys() { const P = AX.Party; if (P) P.paint(); },
-    back() { const P = AX.Planet; if (!byId('ask').hidden) byId('ask').click(); else if (P && P.open && !P.side.hidden) P.sidebar(null); else if (P && P.open && !P.pop.hidden) P.popup(null); else if (P && P.open && !P.sayEl.hidden) P.say(false); else if (P && P.open) P.hide(); else N.close(); },
+    back() { const P = AX.Planet; if (!byId('ask').hidden) byId('ask').click(); else if (AX.Arena && AX.Arena.on) AX.Arena.goBack(); else if (P && P.open && !P.side.hidden) P.sidebar(null); else if (P && P.open && !P.pop.hidden) P.popup(null); else if (P && P.open && !P.sayEl.hidden) P.say(false); else if (P && P.open) P.hide(); else N.close(); },
   };
   return;
 }

@@ -6482,10 +6482,184 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name in ("planet.js", "games.js"):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             for f in set(re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)) - {"open"}:
-                self.assertNotRegex(src, r"\b(this|Games|Planet|pl)\.%s = (?!=)" % f, name)
+                self.assertNotRegex(src, r"\b(%s)\.%s = (?!=)" % (mine, f), name)
+
+
+class TestSplatArena(Social):
+    """The paint fight on the planet: the server keeps health, rounds, the glitter bomb and the waves."""
+    def setUp(self):
+        super().setUp()
+        find = unittest.mock.patch.object(server, "_party_more"); find.start(); self.addCleanup(find.stop)
+        server._rates.clear()
+        self.addCleanup(server.cfg_save, {"require_login": False, "party_guests": True, "party_planet": True})
+        self.h, self.k = self.user("gamer_one"), self.user("gamer_two")
+        self.v = self.c.post("/api/party", json={"queue": [self.rel("Opening")]}, headers=self.h).get_json()
+        self.c.post("/api/party/join", json={"code": self.v["code"]}, headers=self.k)
+
+    def tearDown(self):
+        with server._party_cv:
+            for p in list(server._parties.values()): server._party_end(p)
+
+    def land(self, h, **kw):
+        me = {"d": [0, 1, 0], "f": [0, 0, 1], "m": 0, "a": "idle", "s": -1, "z": False}
+        return self.c.post(f"/api/party/{self.v['id']}/world", json=dict({"since": -1, "events": [], "me": me}, **kw), headers=h)
+
+    def op(self, h, op, want=200, **kw):
+        server._rates.clear()
+        r = self.c.post(f"/api/party/{self.v['id']}/arena", json=dict({"since": -1}, op=op, **kw), headers=h)
+        self.assertEqual(r.status_code, want, r.get_data(as_text=True))
+        return r.get_json() if want == 200 else r.get_json()["error"]
+
+    @property
+    def a(self): return server._parties[self.v["id"]]["arena"]
+
+    def play(self, both=True, **kw):
+        """Everyone goes in, and the match is on."""
+        self.land(self.h); self.op(self.h, "enter")
+        if both: self.land(self.k); self.op(self.k, "enter")
+        if kw: self.op(self.h, "set", **kw)
+        self.op(self.h, "start")
+        self.a["until"] = 1
+        self.op(self.h, "sync")
+        self.assertEqual(self.a["phase"], "live")
+        for e in self.a["ents"].values(): e["safe"] = 0
+
+    def me(self, who, x, z, **kw): return dict({"l": self.a["ents"][who]["life"], "p": [x, 0, z], "r": [0, 0], "f": 0, "w": 0}, **kw)
+    def hit(self, to, w="sniper", **kw): return dict({"k": "h", "to": to, "w": w, "life": self.a["ents"][to]["life"], "f": 1}, **kw)
+
+    def test_who_goes_in_and_who_chooses(self):
+        self.op(self.h, "enter", 409)                          # only from the planet
+        self.op(self.h, "sync", 409)
+        self.land(self.h); self.land(self.k)
+        v = self.op(self.h, "enter")
+        self.assertEqual((v["st"]["phase"], v["st"]["captain"]), ("lobby", "gamer_one"))
+        self.op(self.k, "enter")
+        self.assertEqual({e["team"] for e in self.a["ents"].values()}, {0, 1})
+        self.assertIn("gamer_one", self.op(self.k, "set", 403, mode="ffa").lower())
+        self.op(self.k, "start", 403)
+        for bad in ({"mode": "duck"}, {"map": "../x"}, {"size": 99}, {"size": True}, {"level": 7}, {"bots": "yes"}, {"map": "nope"}, {"map": ["candy"]}, {"mode": {}}): self.op(self.h, "set", **bad)
+        self.assertEqual((self.a["mode"], self.a["map"], self.a["size"], self.a["level"], self.a["bots"]), ("tdm", "candy", 3, 1, True))
+        self.assertEqual(self.c.get("/api/party", headers=self.k).get_json()["party"]["arena"]["who"], ["gamer_one", "gamer_two"])
+        self.op(self.h, "leave")
+        self.op(self.k, "set", 200, mode="snd")                # whoever stays chooses
+        self.land(self.k, leave=True)                          # leaving the planet is leaving the arena
+        self.assertEqual(server.arena_humans(self.a), [])
+        self.assertEqual(self.a["mode"], "snd")
+        self.op(self.k, "dance", 409)
+
+    def test_deathmatch(self):
+        self.play(bots=False, size=1)
+        self.assertEqual(self.a["goal"], 15)
+        self.op(self.k, "sync", me=self.me("gamer_two", 0, 11))
+        self.op(self.h, "sync", me=self.me("gamer_one", 0, 6), ev=[self.hit("gamer_two")])
+        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 28)
+        self.op(self.h, "sync", ev=[self.hit("gamer_two", w="rifle", f=50)])
+        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 14)              # never more than the gun can do
+        for bad in ({"w": "cannon"}, {"life": 99}, {"to": "nobody"}, {"to": "gamer_one"}, {"w": "bite"}, {"by": "gamer_two"}, {"f": "x" * 9, "w": "hammer"}): self.op(self.h, "sync", ev=[dict(self.hit("gamer_two"), **bad)])
+        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 14)              # (and the hammer doesn't reach that far)
+        v = self.op(self.h, "sync", ev=[self.hit("gamer_two", h=1)])
+        self.assertEqual((v["st"]["score"], v["tab"]["gamer_one"][:2], v["rows"]["gamer_two"][0]), ([1, 0], [1, 0], -1))
+        self.op(self.h, "sync", ev=[self.hit("gamer_two")])                  # out already
+        self.assertEqual(self.a["score"], [1, 0])
+        life = self.a["ents"]["gamer_two"]["life"]
+        self.a["ents"]["gamer_two"]["back"] = 1
+        self.op(self.k, "sync")
+        self.assertEqual((self.a["ents"]["gamer_two"]["life"], self.a["ents"]["gamer_two"]["hp"]), (life + 1, 100))
+        self.op(self.h, "sync", ev=[self.hit("gamer_two")])                  # nobody is hit the moment they come back
+        self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 100)
+        self.a["score"][0] = 14; self.a["ents"]["gamer_two"]["safe"] = 0; self.a["ents"]["gamer_one"]["purse"] = 330
+        self.op(self.h, "sync", me=self.me("gamer_one", 0, 6))
+        self.op(self.k, "sync", me=self.me("gamer_two", 0, 11))
+        self.op(self.h, "sync", ev=[self.hit("gamer_two", h=1)])
+        self.assertEqual((self.a["phase"], self.a["won"]), ("over", 0))
+
+    def test_damage_has_a_limit(self):
+        """However fast somebody says they shoot, only so much gets through."""
+        self.play(both=False, mode="ffa", size=5)
+        for e in self.a["ents"].values(): e["p"] = [0, 0, 0]
+        self.op(self.h, "sync", ev=[self.hit(k, h=1) for k in list(self.a["ents"]) if k != "gamer_one"] * 6)
+        self.assertLess(self.a["ents"]["gamer_one"]["k"], 5)
+
+    def test_bots(self):
+        self.play(mode="tdm", size=3)
+        bots = [k for k, e in self.a["ents"].items() if e["bot"]]
+        self.assertEqual(len(bots), 4)
+        run = self.a["runner"]; self.assertEqual(run, "gamer_one")
+        row = lambda k, x: {k: {"l": self.a["ents"][k]["life"], "p": [x, 0, 0], "r": [0, 0], "f": 0, "w": 1}}
+        self.op(self.k, "sync", bots=row(bots[0], 3))                        # only the runner moves them
+        self.assertNotEqual(self.a["ents"][bots[0]]["p"][0], 3)
+        self.op(self.h, "sync", bots=row(bots[0], 4))
+        self.assertEqual(self.a["ents"][bots[0]]["p"][0], 4)
+        foe = next(k for k in bots if self.a["ents"][k]["team"] != self.a["ents"]["gamer_one"]["team"])
+        victim = "gamer_one"
+        for e in self.a["ents"].values(): e["p"] = [0, 0, 6]
+        self.op(self.k, "sync", ev=[self.hit(victim, by=foe)])               # others can't say a bot hit somebody
+        self.assertEqual(self.a["ents"][victim]["hp"], 100)
+        self.op(self.h, "sync", ev=[self.hit(victim, w="rifle", by=foe)])
+        self.assertEqual(self.a["ents"][victim]["hp"], 86)
+        self.op(self.h, "leave")
+        v = self.op(self.k, "sync")
+        self.assertEqual((v["st"]["runner"], v["st"]["captain"], len(v["rows"])), ("gamer_two", "gamer_two", 6))      # a bot takes the empty place
+        self.assertEqual(self.op(self.k, "sync", since=v["en"], sv=v["st"]["sv"]).get("st"), None)
+
+    def test_search_and_destroy(self):
+        self.play(mode="snd", bots=False, size=1, map="snow")
+        att = next(k for k, e in self.a["ents"].items() if e["team"] == 0); dfn = "gamer_two" if att == "gamer_one" else "gamer_one"
+        H = {"gamer_one": self.h, "gamer_two": self.k}
+        self.assertEqual(self.a["bomb"]["by"], att)
+        self.op(H[att], "sync", me=self.me(att, 5, 0, u="plant"))             # not here
+        self.assertIsNone(self.a["ents"][att]["use"])
+        self.op(H[att], "sync", me=self.me(att, 0, 9.8, u="plant"))
+        self.a["ents"][att]["use"][1] -= 2
+        self.op(H[att], "sync", me=self.me(att, 0, 9.8, u="plant")); self.assertEqual(self.a["bomb"]["site"], -1)      # not yet
+        self.a["ents"][att]["use"][1] -= 2
+        self.op(H[att], "sync", me=self.me(att, 0, 9.8, u="plant")); self.assertEqual(self.a["bomb"]["site"], 1)
+        self.op(H[dfn], "sync", me=self.me(dfn, 1, 9.8, u="defuse"))
+        self.a["ents"][dfn]["use"][1] -= 6
+        self.op(H[dfn], "sync", me=self.me(dfn, 1, 9.8, u="defuse"))
+        self.assertEqual((self.a["score"], self.a["phase"]), ([0, 1], "between"))
+        self.a["until"] = 1; self.op(self.h, "sync"); self.a["until"] = 1; self.op(self.h, "sync")
+        self.assertEqual((self.a["round"], self.a["phase"]), (2, "live"))
+        self.a["until"] = 1; self.op(self.h, "sync")                         # time runs out: the defenders' round
+        self.assertEqual(self.a["score"], [0, 2])
+        self.a.update(round=3); self.a["until"] = 1; self.op(self.h, "sync")
+        self.assertEqual(server.arena_attack(self.a), 1)                     # sides change
+
+    def test_zombies(self):
+        self.play(mode="zombies", size=2, bots=False)
+        z = next(k for k, e in self.a["ents"].items() if e["z"])
+        self.a["ents"][z]["p"] = [0, 0, 6]
+        self.op(self.h, "sync", me=self.me("gamer_one", 1, 6), ev=[self.hit(z), self.hit(z)])
+        self.assertNotIn(z, self.a["ents"]); self.assertGreater(self.a["ents"]["gamer_one"]["pts"], 90)
+        self.a["next"] = 0; self.op(self.h, "sync")
+        z = next(k for k, e in self.a["ents"].items() if e["z"])
+        self.op(self.h, "sync", ev=[self.hit("gamer_two")]); self.assertEqual(self.a["ents"]["gamer_two"]["hp"], 100)        # friends can't be hit
+        self.a["ents"][z]["p"] = [0, 0, 6]; self.a["ents"]["gamer_two"]["hp"] = 5
+        self.op(self.k, "sync", me=self.me("gamer_two", 1, 6), ev=[self.hit("gamer_two", w="bite", by=z)])
+        self.assertTrue(self.a["ents"]["gamer_two"]["down"])
+        self.op(self.h, "sync", me=self.me("gamer_one", 2, 6, u="gamer_two")); self.a["ents"]["gamer_one"]["use"][1] -= 4
+        self.op(self.h, "sync", me=self.me("gamer_one", 2, 6, u="gamer_two"))
+        self.assertEqual((self.a["ents"]["gamer_two"]["down"], self.a["ents"]["gamer_two"]["hp"]), (0, 100))
+        for e in self.a["ents"].values():
+            if not e["z"]: e["down"] = server.time.time() + 9
+        self.op(self.h, "sync"); self.assertEqual(self.a["phase"], "over")
+        self.assertEqual(self.a["best"], 1)
+
+    def test_strange_messages(self):
+        self.play(both=False, mode="zombies")
+        for kw in ({"ev": "x"}, {"ev": [1, None, {}, {"k": "h"}, {"k": "h", "to": [], "w": []}, {"k": "s", "d": "x" * 999}]}, {"me": 5}, {"me": {"l": 1, "p": ["a", None, {}], "r": [float("inf"), 1], "f": "x", "u": 7}}, {"bots": [1]}, {"bots": {"z1": 4}}, {"since": "a"}): self.op(self.h, "sync", **kw)
+
+    def test_every_place_can_be_played(self):
+        """Nobody starts inside a wall, and every place leads to every other one (as arenasim.js finds its way)."""
+        node = shutil.which("node")
+        if not node: self.skipTest("no node")
+        app = os.path.join(ROOT, "web", "app").replace(os.sep, "/")
+        js = f"""require('{app}/arenasim.js'); const m = require('{app}/arena.json'), bad = []; for (const k in m) {{ const p = new globalThis.AXArenaSim.Place(m[k]), s = m[k].spawns[0], all = [...m[k].spawns.flatMap(([x, z]) => [[x, z], [-x, -z]]), ...m[k].sites, ...m[k].zombies, ...m[k].middle];
+          for (const [x, z] of all) if (!p.ok[p.cell(x, z)] || (Math.hypot(x - s[0], z - s[1]) > 1 && !p.way(s[0], s[1], x, z).length)) bad.push([k, x, z]); }} console.log(JSON.stringify(bad));"""
+        self.assertEqual(json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=60).stdout), [])
 
 
 class TestPartyGuests(Social):

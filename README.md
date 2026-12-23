@@ -63,7 +63,7 @@ Point Axdio at your music folder and stream your library to every device — des
 - **More than music:** Built-in **Podcasts** (search, RSS follow, OPML import/export, synced progress), **Audiobooks** (chapters & bookmarks), and **Internet Radio**.
 
 ### Social & Private Messaging
-- **Friends & shared listening:** Friend Activity, **Blend** taste mixes, **Collaborative playlists**, synced **Listening Parties** (with a little 3D planet to walk, dance, hang out and play chess or pool on together, in the browser and in the Windows and Android apps), **Friends Chart**, **Music Notes**, and shareable track/album/artist links with rich previews.
+- **Friends & shared listening:** Friend Activity, **Blend** taste mixes, **Collaborative playlists**, synced **Listening Parties** (with a little 3D planet to walk, dance, hang out and play chess, pool or a paint shooter on together, in the browser and in the Windows and Android apps), **Friends Chart**, **Music Notes**, and shareable track/album/artist links with rich previews.
 - **End-to-end encrypted chat:** Direct messages, group chats, secret single-device chats, and **Note to Self** (encrypted self-messages) with E2EE photos, videos, voice notes, disappearing messages, and reactions.
 
 ### Self-Hosted & Extensible

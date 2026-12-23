@@ -9,7 +9,7 @@ const AX = window.AX, T = window.THREE, AV = window.AXAvatar, Party = AX && AX.P
 if (!Party || !T || !AV || !AX.World || AX.Planet) return;
 const { UI, U, L, S, D, IOS, REDUCED, esc, img, coverUrl, clamp, norm, haptic, api, fmt } = AX;
 const V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, sqrt, exp } = Math;
-const { World, Beat, HOURS, hourName, at, tangent, toward, dist, near, face, height, P, POLE, R, POND, DISC } = AX.World, Games = AX.Games;
+const { World, Beat, HOURS, hourName, at, tangent, toward, dist, near, face, height, P, POLE, R, POND, DISC } = AX.World, Games = AX.Games, Arena = AX.Arena;
 const WALK = 4.7, RUN = 7.4, xa = new V3(), V = new V3(), V2 = new V3(), Q2 = new T.Quaternion(), SC = new V3();
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 
@@ -65,18 +65,18 @@ const Planet = {
     this.view = { yaw: 0, pitch: .46, far: 7.6, fly: REDUCED.matches ? 1 : 0, shift: 0, up: 0 };
     if (AX.Vis) AX.Vis.E.attach(); Sound.open();
     this.last = performance.now(); this.t0 = this.last; this.slow = 0; this.frames = 0;
-    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this);
+    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this);
     this.el.classList.add('ready');
-    if (this.first) setTimeout(() => this.open && !Games.at && this.panel !== 'maker' && this.maker(), REDUCED.matches ? 200 : 2700); else if (store.get('axdio_planet_seen') !== '1') this.help(true);
+    if (this.first) setTimeout(() => this.open && !Games.at && !Arena.on && this.panel !== 'maker' && this.maker(), REDUCED.matches ? 200 : 2700); else if (store.get('axdio_planet_seen') !== '1') this.help(true);
   },
-  hide() { if (!this.open) return; if (this.back) { const b = this.back; this.back = null; b(); } else this.shut(); },
+  hide() { if (!this.open) return; if (Arena.on) Arena.leave(); if (this.back) { const b = this.back; this.back = null; b(); } else this.shut(); },
   shut() {
     if (!this.open) return;
     this.open = false; this.back = null; cancelAnimationFrame(this.raf); clearTimeout(this.net); clearInterval(this.nowT); clearTimeout(this.saveT); if (this.dirty) this.saveLook();
     if (Party.active && Party.v.id === this.id) api(`/api/party/${this.id}/world`, { leave: true }).catch(() => {});
     this.off.forEach(f => f()); this.away(null); this.awayAt = -1; Sound.close(); document.body.classList.remove('on-planet');
     for (const p of this.people.values()) AV.dispose(p.av); this.people.clear(); this.keys.clear();
-    Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
+    Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
     if (this.lastFocus && this.lastFocus.isConnected) this.lastFocus.focus({ preventScroll: true });
     Party.paint();
   },
@@ -102,7 +102,8 @@ const Planet = {
     on(window, 'resize', () => this.w && this.w.resize()); on(document, 'visibilitychange', () => { this.keys.clear(); this.last = performance.now(); this.poke(); });
     on(this.canvas, 'webglcontextlost', e => { e.preventDefault(); if (this.open) { this.hide(); UI.toast('The 3D picture stopped. Open the planet again to go back'); } });
     this.fingers(on);
-    if (UI.planetBack) this.back = UI.planetBack(() => { this.back = null; this.shut(); });
+    // Back leaves the arena first, then the planet.
+    const grab = () => { this.back = UI.planetBack(() => { this.back = null; if (Arena.on) { Arena.goBack(); setTimeout(() => this.open && !this.back && grab(), 60); } else this.shut(); }); }; if (UI.planetBack) grab();
     this.nowT = setInterval(() => this.now(), 500); this.canvas.focus({ preventScroll: true });
   },
   click(e) {
@@ -127,6 +128,7 @@ const Planet = {
     if (document.querySelector('.modal-wrap, #layers .dialog, #layers .sheet')) return;
     const t = e.target, typing = t && t.closest && t.closest('input, textarea, select, [contenteditable]');
     if (typing) { if (down && e.key === 'Escape') { e.stopPropagation(); t.blur(); if (this.sayEl.contains(t)) this.say(false); } this.keys.clear(); return; }
+    if (Arena.on) { Arena.key(e, down); return; }
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab' || /^(F\d|Media)/.test(e.key)) return;
     e.stopPropagation(); const c = e.code || '', focused = t && t.closest && t.closest('#planet button');
     if (!down) { this.keys.delete(c); if (Games.at) Games.key(e, false); return; }
@@ -141,8 +143,9 @@ const Planet = {
   // One finger low on the left walks, any other looks around, two zoom; a tap (or click) goes there.
   fingers(on) {
     const c = this.canvas, live = new Map(); let pinch = 0;
-    on(c, 'pointerdown', e => { if (!this.w) return; c.setPointerCapture(e.pointerId); if (Games.at) { Games.down(e); return; } const walk = e.pointerType !== 'mouse' && e.clientX < innerWidth * .55 && e.clientY > innerHeight * .28 && ![...live.values()].some(p => p.walk); live.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, walk, far: 0 }); pinch = 0; if (document.activeElement && this.sayEl.contains(document.activeElement)) this.say(false); });
+    on(c, 'pointerdown', e => { if (!this.w) return; if (Arena.on) { if (e.pointerType !== 'mouse') c.setPointerCapture(e.pointerId); Arena.down(e); return; } c.setPointerCapture(e.pointerId); if (Games.at) { Games.down(e); return; } const walk = e.pointerType !== 'mouse' && e.clientX < innerWidth * .55 && e.clientY > innerHeight * .28 && ![...live.values()].some(p => p.walk); live.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, walk, far: 0 }); pinch = 0; if (document.activeElement && this.sayEl.contains(document.activeElement)) this.say(false); });
     on(c, 'pointermove', e => {
+      if (Arena.on) { Arena.drags(e); return; }
       if (Games.at && this.w) { Games.drags(e); return; }
       const p = live.get(e.pointerId); if (!p || !this.view) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; p.far = max(p.far, Math.hypot(p.x - p.x0, p.y - p.y0));
       if (p.walk) { if (p.far < 6) return; let x = p.x - p.x0, y = p.y - p.y0; const l = Math.hypot(x, y), over = max(0, l - 60) / max(l, 1); p.x0 += x * over; p.y0 += y * over; x = p.x - p.x0; y = p.y - p.y0; const k = min(1, 52 / max(1, Math.hypot(x, y))); this.thumb = [x * k / 52, -y * k / 52]; this.go = null; this.stick.hidden = false; this.stick.style.transform = `translate(${p.x0}px,${p.y0}px)`; this.stick.firstChild.style.transform = `translate(${x * k}px,${y * k}px)`; return; }
@@ -150,8 +153,8 @@ const Planet = {
       if (look.length > 1) { const s = Math.hypot(look[0].x - look[1].x, look[0].y - look[1].y); if (pinch) this.view.far = clamp(this.view.far * pinch / s, 3.2, 17); pinch = s; return; }
       if (p.far > 6) { this.view.yaw -= dx * .0062; this.view.pitch = clamp(this.view.pitch + dy * .0045, .06, 1.25); this.view.held = performance.now(); }
     });
-    const up = e => { if (Games.at && this.w && !live.has(e.pointerId)) { Games.up(e); return; } const p = live.get(e.pointerId); if (!p) return; live.delete(e.pointerId); pinch = 0; if (p.walk) { this.thumb = null; this.stick.hidden = true; } if (e.type === 'pointerup' && p.far < 9 && e.timeStamp - p.t < 400) this.tap(e.clientX, e.clientY); };
-    on(c, 'pointerup', up); on(c, 'pointercancel', up); on(c, 'wheel', e => { e.preventDefault(); if (Games.at) Games.wheel(e); else if (this.view) this.view.far = clamp(this.view.far * exp(e.deltaY * .0011), 3.2, 17); }, { passive: false });
+    const up = e => { if (Arena.on) { Arena.up(e); live.delete(e.pointerId); return; } if (Games.at && this.w && !live.has(e.pointerId)) { Games.up(e); return; } const p = live.get(e.pointerId); if (!p) return; live.delete(e.pointerId); pinch = 0; if (p.walk) { this.thumb = null; this.stick.hidden = true; } if (e.type === 'pointerup' && p.far < 9 && e.timeStamp - p.t < 400) this.tap(e.clientX, e.clientY); };
+    on(c, 'pointerup', up); on(c, 'pointercancel', up); on(c, 'wheel', e => { e.preventDefault(); if (Arena.on) Arena.wheel(e); else if (Games.at) Games.wheel(e); else if (this.view) this.view.far = clamp(this.view.far * exp(e.deltaY * .0011), 3.2, 17); }, { passive: false });
   },
   tap(x, y) {
     if (!this.me) return; const cam = this.w.cam, dir = V.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2, .5).unproject(cam).sub(cam.position).normalize().clone(), o = cam.position;
@@ -174,7 +177,7 @@ const Planet = {
   },
   jump() { const m = this.me; if (!m) return; if (m.seat >= 0 || m.act === 'sit') this.stand(); if (m.z > .02) { this.jumpSoon = this.last + 240; return; } this.jumpSoon = 0; m.vz = 6.4; m.air = true; Sound.play(300, .22, .35, 'sine', 560); this.events.push({ k: 'jump' }); this.poke(); },
   use() {
-    const a = this.ask; if (!a) return; if (a.game) Games.enter(a.game); else if (a.seat) this.sit(a.seat); else if (a.act === 'songs') this.songs(); else if (a.act === 'stand') { this.stand(); this.poke(); }
+    const a = this.ask; if (!a) return; if (a.act === 'arena') { this.thumb = null; this.stick.hidden = true; Arena.enter(); } else if (a.game) Games.enter(a.game); else if (a.seat) this.sit(a.seat); else if (a.act === 'songs') this.songs(); else if (a.act === 'stand') { this.stand(); this.poke(); }
     else if (a.act === 'lantern') { if (performance.now() < (this.wishAt || 0)) return; this.wishAt = performance.now() + 1500; this.happens('lantern', this.me); this.events.push({ k: 'lantern' }); this.poke(); }
     else if (a.person) { this.events.push({ k: 'five', to: a.person }); this.happens('five', this.me, a.person); this.poke(); }
   },
@@ -263,6 +266,7 @@ const Planet = {
   loop(now) {
     if (!this.open || !this.w) return; this.raf = requestAnimationFrame(n => this.loop(n));
     const real = (now - this.last) / 1000, dt = clamp(real, .001, .05), t = (now - this.t0) / 1000, w = this.w, m = this.me; this.last = now;
+    if (Arena.on) { Beat.tick(dt, now / 1000); this.hear(now); Arena.frame(clamp(real, .001, .1), now, real); return; }
     if (t > 4 && real < .5 && !+store.get('axdio_planet_wish')) { this.frames++; this.slow += real; if (this.frames === 90) { if (this.slow / 90 > .0235 && !this.steady) this.steady = !w.slower(); this.frames = this.slow = 0; } }
     Beat.tick(dt, now / 1000); this.own(dt, now);
     const bloom = floor(Beat.n / 2) !== this.bar; this.bar = floor(Beat.n / 2);
@@ -282,7 +286,7 @@ const Planet = {
   canFade: () => !!(window.AxdioNative ? window.AxdioNative.far : AX.FX.ctx),
   hear(now) {
     if (now - this.heardAt < 90) return; this.heardAt = now;
-    const k = clamp((dist(this.me.d, POLE) - 6) / 34, 0, 1), v = this.near ? k * k * (3 - 2 * k) : 0; this.far = v;
+    const k = Arena.on ? 0 : clamp((dist(this.me.d, POLE) - 6) / 34, 0, 1), v = this.near ? k * k * (3 - 2 * k) : 0; this.far = v;
     if (Math.abs(v - this.awayAt) < .004 && (v || !this.awayAt)) return; this.awayAt = v; this.away(v);
   },
   away(v) { if (window.AxdioNative) { if (window.AxdioNative.far) window.AxdioNative.far(v || 0); } else AX.FX.setAway(v); },
@@ -346,7 +350,7 @@ const Planet = {
     this.flying = false; if (this.open) this.net = setTimeout(() => this.exchange(), this.again || this.events.length ? 60 : wait);
   },
   // The party changed (party.js tells): someone came or went, another song, or it's over.
-  partyChanged(v) { if (!this.open) return; if (!v || v.id !== this.id) { this.hide(); return; } const n = (v.planet || []).join(); if (n !== this.who) { this.who = n; this.poke(); } Games.update(v); this.now(); },
+  partyChanged(v) { if (!this.open) return; if (!v || v.id !== this.id) { this.hide(); return; } const n = (v.planet || []).join(); if (n !== this.who) { this.who = n; this.poke(); } Games.update(v); Arena.update(v); this.now(); },
   now() {
     const v = Party.v, el = this.el; if (!v || !el) return; const t = Party.track(), st = v.state, src = t ? coverUrl(t.cover || t.rel, 640) : ''; if (this.w) this.w.cover(t ? src : '');
     const set = (q, s) => { const e = el.querySelector(q); if (e.textContent !== s) e.textContent = s; }; set('.pl-party b', v.name); set('.pl-party small', `${this.people.size || 1} here${v.members.length > this.people.size ? ` · ${v.members.length} listening` : ''}`);
@@ -360,7 +364,7 @@ const Planet = {
   /* ---- Panels ---- */
   sidebar(kind, title, html) { const s = this.side; if (this.panel === 'maker' && kind !== 'maker') { this.maker.on = false; if (this.dirty) this.saveLook(); if (this.first) { this.first = false; if (!this.saved) this.saveLook(); if (store.get('axdio_planet_seen') !== '1' && !kind) setTimeout(() => this.open && this.help(true), 500); } } this.panel = kind; s.hidden = !kind; s.className = `pl-side ${kind || ''}`; if (!kind) { s.innerHTML = ''; this.canvas.focus({ preventScroll: true }); return null; } this.popup(null); s.innerHTML = `<div class="pl-h"><b>${title}</b><button type="button" data-pl="side-close" aria-label="Close">${IC.close}</button></div><div class="pl-in">${html}</div>`; return s.querySelector('.pl-in'); },
   party() { if (this.panel === 'party') { this.sidebar(null); return; } const p = this.sidebar('party', 'The party', '<div class="pl-mount"></div>'); Party.render(p.firstChild); },
-  help(first) { if (this.panel === 'help') { this.sidebar(null); return; } store.set('axdio_planet_seen', '1'); const k = matchMedia('(pointer: coarse)').matches, r = (a, b) => `<li><span>${a}</span>${b}</li>`; this.sidebar('help', first ? 'Welcome to the planet' : 'How it works', `<p>Everyone here hears the same song at the same moment. Walk all the way round and see what you find.</p><ul>${k ? r('Walk', 'Drag on the left, or tap where to go. The camera follows') + r('Look around', 'Drag anywhere else, pinch to zoom') : r('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Walk. The camera follows, and you run after a moment (or hold Shift)') + r('<kbd>Space</kbd>', 'Jump') + r('<kbd>E</kbd>', 'Sit, play, high five, send a wish') + r('<kbd>1</kbd>–<kbd>6</kbd>', 'Dance') + r('<kbd>F</kbd> <kbd>C</kbd> <kbd>X</kbd>', 'Wave, cheer, sit down') + r('<kbd>Q</kbd> <kbd>L</kbd>', 'React, like the song') + r('<kbd>Enter</kbd> <kbd>H</kbd>', 'Say something, see the chat') + r('Mouse', 'Drag to look, scroll to zoom, click to go there')}</ul><p>There are ten golden notes hidden around the planet. The stones in the pond play a scale, and the mushrooms are bouncy. In a clearing there are tables for chess, tic-tac-toe and pool: sit down, or watch.</p>${this.canFade() ? `<h4>Music</h4><div class="pl-ch">${[['1', 'Fades as you walk away'], ['0', 'Same everywhere']].map(([v, n]) => `<button type="button" data-pl="near" data-v="${v}" aria-pressed="${(v === '1') === this.near}">${n}</button>`).join('')}</div>` : ''}<h4>Picture</h4><div class="pl-ch">${[['0', 'Automatic'], ['3', 'Finest'], ['2', 'Balanced'], ['1', 'Light']].map(([v, n]) => `<button type="button" data-pl="picture" data-v="${v}" aria-pressed="${(store.get('axdio_planet_wish') || '0') === v}">${n}</button>`).join('')}</div>`); },
+  help(first) { if (this.panel === 'help') { this.sidebar(null); return; } store.set('axdio_planet_seen', '1'); const k = matchMedia('(pointer: coarse)').matches, r = (a, b) => `<li><span>${a}</span>${b}</li>`; this.sidebar('help', first ? 'Welcome to the planet' : 'How it works', `<p>Everyone here hears the same song at the same moment. Walk all the way round and see what you find.</p><ul>${k ? r('Walk', 'Drag on the left, or tap where to go. The camera follows') + r('Look around', 'Drag anywhere else, pinch to zoom') : r('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Walk. The camera follows, and you run after a moment (or hold Shift)') + r('<kbd>Space</kbd>', 'Jump') + r('<kbd>E</kbd>', 'Sit, play, high five, send a wish') + r('<kbd>1</kbd>–<kbd>6</kbd>', 'Dance') + r('<kbd>F</kbd> <kbd>C</kbd> <kbd>X</kbd>', 'Wave, cheer, sit down') + r('<kbd>Q</kbd> <kbd>L</kbd>', 'React, like the song') + r('<kbd>Enter</kbd> <kbd>H</kbd>', 'Say something, see the chat') + r('Mouse', 'Drag to look, scroll to zoom, click to go there')}</ul><p>There are ten golden notes hidden around the planet. The stones in the pond play a scale, and the mushrooms are bouncy. In a clearing there are tables for chess, tic-tac-toe and pool: sit down, or watch. Under the balloon arch is Splat Arena, a paint fight with friends, bots or zombies.</p>${this.canFade() ? `<h4>Music</h4><div class="pl-ch">${[['1', 'Fades as you walk away'], ['0', 'Same everywhere']].map(([v, n]) => `<button type="button" data-pl="near" data-v="${v}" aria-pressed="${(v === '1') === this.near}">${n}</button>`).join('')}</div>` : ''}<h4>Picture</h4><div class="pl-ch">${[['0', 'Automatic'], ['3', 'Finest'], ['2', 'Balanced'], ['1', 'Light']].map(([v, n]) => `<button type="button" data-pl="picture" data-v="${v}" aria-pressed="${(store.get('axdio_planet_wish') || '0') === v}">${n}</button>`).join('')}</div>`); },
   maker() { if (this.panel === 'maker') { this.sidebar(null); return; } Games.leave(); if (this.me.seat >= 0 || this.me.act !== 'idle') { this.stand(); this.poke(); } this.saved = false; this.sidebar('maker', this.first ? 'Make yourself' : 'Your avatar', '<div class="pl-mk"></div>'); this.view.yaw = 0; this.maker.on = true; this.tab = this.tab || 'you'; this.drawMaker(); },
   drawMaker(keep) {
     const tabs = { you: ['You', ['kind', 'skin', 'eyes']], hair: ['Hair', ['hair', 'hairc']], outfit: ['Outfit', ['top', 'topc', 'legc']], extras: ['Extras', ['hat', 'hatc', 'extra', 'extrac']] }, l = this.look, el = this.side.querySelector('.pl-mk'); if (!el) return; const y = this.side.querySelector('.pl-in').scrollTop;

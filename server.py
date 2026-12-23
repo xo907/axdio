@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.67.0"
+AXDIO_VERSION = "2.68.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -7629,7 +7629,7 @@ def _gzip_library_for(resp, user, tree, version):
 
 _request_counts = collections.Counter()
 
-_ASSET_RE = re.compile(r"""(/web/[A-Za-z0-9_./-]+\.(?:js|css))(?:\?v=[^"'&\s)]*)?""")
+_ASSET_RE = re.compile(r"""(/web/[A-Za-z0-9_./-]+\.(?:js|css)\b)(?:\?v=[^"'&\s)]*)?""")
 _asset_stamps = {}
 
 def _asset_stamp(path):
@@ -17936,7 +17936,7 @@ def party_view(p, me):
             "wrapped": sorted((p.get("wraps") or {}).get(p.get("keyv", 0), {})),
             "state": dict(p["state"], pos=_party_pos(p), at=time.time()),
             "planet": sorted(w for w in p.get("world", {}) if w in p["members"]),       # who's on the planet
-            "games": {k: game_view(k, g) for k, g in p.get("games", {}).items()},
+            "games": {k: game_view(k, g) for k, g in p.get("games", {}).items()}, "arena": arena_sign(p),
             "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
             # The External songs among them, and the library's that this member doesn't have, as the apps show them.
             "items": {**{r: p["items"][r] for r in coming + [f.get("rel") for f in p["feed"]] if r in p.get("items", {})}, **lent}}
@@ -18595,8 +18595,8 @@ def game_tables(p):
     return p["games"]
 
 def game_leave(p, u, kind=None):
-    """Get up from the tables (or one of them)."""
-    out = False
+    """Get up from the tables (or one of them), or out of the arena."""
+    out = kind is None and arena_leave(p, u)
     for k, g in p.get("games", {}).items():
         if kind in (None, k) and u in g["u"]:
             g["u"] = [None if x == u else x for x in g["u"]]
@@ -18716,6 +18716,467 @@ def party_game(pid):
             else: return jsonify({"error": "Unknown move."}), 400
         _party_changed(p)
         return jsonify(party_view(p, u))
+
+
+# ---- Splat Arena: the paint fight on the planet (web/app/arena.js draws it, arenasim.js moves it) ----
+# Everyone's browser moves its own player and says where paint landed; health, knock-outs, rounds, the glitter bomb and
+# the waves of zombies are kept here. The bots think in one player's browser (the "runner"); if that one goes, another
+# takes over from where the bots last were. All of it lives in memory, like the party.
+ARENA_MODES = ("tdm", "ffa", "snd", "zombies")
+# most damage of one hit, how far it reaches
+ARENA_WEAPONS = {"rifle": (14, 70), "smg": (10, 60), "shotgun": (80, 20), "sniper": (72, 80), "pistol": (24, 60), "hammer": (55, 3), "balloon": (75, 60), "bite": (26, 3), "bigbite": (42, 3.4)}
+ARENA_BUDGET = 330                                            # damage anyone may do at once (more against zombies); it refills in two seconds
+ARENA_NAMES = ("Biscuit", "Pickle", "Mochi", "Waffles", "Noodle", "Pudding", "Sprout", "Bubbles", "Peanut", "Tofu", "Muffin", "Jellybean", "Pancake", "Dumpling", "Cocoa", "Nugget")
+ARENA_ROUND, ARENA_FUSE, ARENA_PLANT, ARENA_DEFUSE, ARENA_REVIVE, ARENA_DOWN = 100, 35, 3.2, 5.0, 3.0, 25
+ARENA_ZOMBIES = 13                                            # at once
+_arena_maps = None
+
+def arena_maps():
+    global _arena_maps
+    if _arena_maps is None:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "app", "arena.json"), encoding="utf-8") as f: _arena_maps = json.load(f)
+    return _arena_maps
+
+def arena_of(p):
+    if "arena" not in p:
+        p["arena"] = {"mode": "tdm", "map": "candy", "size": 3, "bots": True, "sides": "mix", "level": 1, "phase": "lobby", "until": 0, "ents": {}, "runner": None, "captain": None,
+                      "ev": collections.deque(maxlen=400), "en": 0, "sv": 1, "score": [0, 0], "round": 0, "goal": 0, "bomb": None, "wave": 0, "left": 0, "drops": [], "won": None, "why": "", "n": 0,
+                      "ids": 0, "ticked": time.time(), "boost": 0, "freeze": 0, "best": 0}
+    return p["arena"]
+
+def arena_say(a, k, **kw):
+    a["en"] += 1
+    a["ev"].append((a["en"], None, dict(kw, k=k)))
+
+def arena_humans(a): return [e for e in a["ents"].values() if not e["bot"]]
+def arena_foes(a, x, y): return x is not y and (a["mode"] == "ffa" or x["team"] != y["team"])
+
+def arena_ent(a, eid, name, team, bot=False, kind=""):
+    e = {"id": eid, "name": name, "team": team, "bot": bot, "z": kind, "hp": 0.0, "max": 100.0, "alive": False, "down": 0, "back": 0, "life": 0, "k": 0, "d": 0, "a": 0, "pts": 0, "by": {}, "hurt": 0, "safe": 0,
+         "p": [0.0, 0.0, 0.0], "r": [0.0, 0.0], "f": 0, "w": 0, "at": time.time(), "seen": time.time(), "hidden": False, "use": None, "purse": float(ARENA_BUDGET), "off": 0}
+    a["ents"][eid] = e
+    a["sv"] += 1
+    return e
+
+def arena_gone(a, eid):
+    e = a["ents"].pop(eid, None)
+    if e and a["bomb"] and a["bomb"]["by"] == eid: a["bomb"].update(by=None, p=[e["p"][0], e["p"][2]])
+    a["sv"] += 1
+
+def arena_fill(a):
+    """As many bots as the teams have room for."""
+    want = {0: a["size"], 1: a["size"]} if a["mode"] in ("tdm", "snd") else {0: a["size"] * 2} if a["mode"] == "ffa" else {0: a["size"]}
+    for team, size in want.items():
+        mine = [e for e in a["ents"].values() if e["team"] == team and not e["z"]]
+        bots = [e for e in mine if e["bot"]]
+        room = size - (len(mine) - len(bots)) if a["bots"] else 0
+        for e in bots[max(0, room):]: arena_gone(a, e["id"])
+        for _ in range(room - len(bots)):
+            a["ids"] += 1
+            used = {e["name"] for e in a["ents"].values()}
+            e = arena_ent(a, f"b{a['ids']}", random.choice([n for n in ARENA_NAMES if n not in used] or ["Crumb"]), team, True)
+            if a["phase"] == "live" and a["mode"] in ("tdm", "ffa"): e["back"] = time.time() + 1
+
+def arena_side(a):
+    """The team for somebody new."""
+    if a["mode"] in ("ffa", "zombies") or a["sides"] == "coop": return 0
+    n = [sum(1 for e in arena_humans(a) if e["team"] == t) for t in (0, 1)]
+    return 1 if n[1] < n[0] else 0
+
+def arena_spawns(a, e):
+    m = arena_maps()[a["map"]]
+    if e["z"]: return m["zombies"]
+    own = [tuple(s) for s in m["spawns"]]
+    other = [(-x, -z) for x, z in own]
+    if a["mode"] == "ffa": return own + other
+    if a["mode"] == "zombies": return [tuple(s) for s in m["middle"]]
+    side = e["team"] if a["mode"] != "snd" else (0 if e["team"] == arena_attack(a) else 1)
+    return own if side == 0 else other
+
+def arena_attack(a): return 0 if (a["round"] - 1) // 3 % 2 == 0 else 1       # sides change every three rounds
+
+def arena_spawn(a, e, now, taken=None):
+    spots = arena_spawns(a, e)
+    foes = [o["p"] for o in a["ents"].values() if o["alive"] and arena_foes(a, o, e)]
+    mates = [o["p"] for o in a["ents"].values() if o["alive"] and o is not e]
+    def good(s):
+        far = min((math.hypot(s[0] - f[0], s[1] - f[2]) for f in foes), default=20)
+        near = min((math.hypot(s[0] - f[0], s[1] - f[2]) for f in mates), default=9)
+        if e["z"]: return random.random() * 8 + min(far, 9)
+        return min(far, 16) - (8 if near < 1 else 0) + random.random() * 3
+    x, z = max((s for s in spots if not taken or s not in taken), key=good, default=random.choice(spots))
+    if taken is not None: taken.append((x, z))
+    if e["z"]: x, z = x + random.uniform(-.4, .4), z + random.uniform(-.4, .4)
+    e.update(alive=True, hp=e["max"], down=0, back=0, life=e["life"] + 1, p=[float(x), 0.0, float(z)], r=[math.atan2(-x, -z), 0.0], by={}, hurt=0, safe=0 if e["z"] else now + 1.5, use=None, at=now, purse=float(ARENA_BUDGET))
+    arena_say(a, "spawn", id=e["id"], life=e["life"], p=e["p"], r=e["r"])
+
+def arena_phase(a, phase, secs=0):
+    a["phase"], a["until"] = phase, time.time() + secs if secs else 0
+    a["sv"] += 1
+
+def arena_begin(a, now):
+    """A fresh match with whoever is here."""
+    for eid in [k for k, e in a["ents"].items() if e["bot"]]: arena_gone(a, eid)
+    a.update(score=[0, 0], round=0, won=None, why="", bomb=None, wave=0, left=0, drops=[], boost=0, freeze=0, n=a["n"] + 1)
+    for e in arena_humans(a):
+        e.update(k=0, d=0, a=0, pts=0, alive=False, down=0, back=0)
+        if a["mode"] in ("ffa", "zombies") or a["sides"] == "coop": e["team"] = 0
+    if a["mode"] in ("tdm", "snd") and a["sides"] == "mix":
+        while True:                                          # even teams
+            t = [[e for e in arena_humans(a) if e["team"] == i] for i in (0, 1)]
+            if abs(len(t[0]) - len(t[1])) < 2: break
+            big = 0 if len(t[0]) > len(t[1]) else 1
+            t[big][-1]["team"] = 1 - big
+    arena_fill(a)
+    a["goal"] = {"tdm": 10 + 5 * a["size"], "ffa": 12, "snd": 4, "zombies": 0}[a["mode"]]
+    if a["mode"] in ("tdm", "ffa"):
+        taken = []
+        for e in a["ents"].values(): arena_spawn(a, e, now, taken)
+        arena_phase(a, "count", 4)
+    elif a["mode"] == "snd": arena_round(a, now)
+    else: arena_wave(a, now)
+
+def arena_round(a, now):
+    a["round"] += 1
+    taken = []
+    for e in a["ents"].values():
+        e.update(alive=False)
+    for e in a["ents"].values(): arena_spawn(a, e, now, taken)
+    mine = [e for e in a["ents"].values() if e["team"] == arena_attack(a)]
+    who = random.choice([e for e in mine if not e["bot"]] or mine) if mine else None
+    a["bomb"] = {"by": who and who["id"], "p": [0.0, 0.0], "site": -1, "t": 0, "plan": random.randrange(2)}
+    arena_phase(a, "count", 6)
+
+def arena_wave(a, now):
+    a["wave"] += 1
+    n = len([e for e in a["ents"].values() if not e["z"]])
+    a["left"] = int((5 + a["wave"] * 3) * (.55 + .4 * n))
+    for e in list(a["ents"].values()):
+        if e["z"]: arena_gone(a, e["id"])
+        elif not e["alive"] or e["down"]: arena_spawn(a, e, now)
+        else: e["hp"] = e["max"]
+    arena_phase(a, "count", 5 if a["wave"] == 1 else 8)
+
+def arena_win(a, team, why):
+    """A round of search and destroy is over."""
+    a["score"][team] += 1
+    a["won"], a["why"] = team, why
+    arena_say(a, "round", team=team, why=why)
+    arena_phase(a, "over" if a["score"][team] >= a["goal"] else "between", 15 if a["score"][team] >= a["goal"] else 5)
+
+def arena_over(a, won, why):
+    a["won"], a["why"] = won, why
+    arena_say(a, "over", won=won)
+    arena_phase(a, "over", 20)
+
+def arena_near(e, p, far): return math.hypot(e["p"][0] - p[0], e["p"][2] - p[1]) <= far
+
+def arena_ko(a, e, by, w, head, now):
+    e.update(hp=0.0, use=None, off=now)
+    helpers = [x for x, dmg in e["by"].items() if dmg >= 30 and (not by or x != by["id"])]
+    if by and not by["z"]: by["k"] += 1
+    for x in helpers:
+        if x in a["ents"]: a["ents"][x]["a"] += 1
+    arena_say(a, "ko", id=e["id"], by=by and by["id"], w=w, head=head)
+    if e["z"]:
+        if by: by["pts"] += 100 if not head else 130
+        a["sv"] += 1
+        if len(a["drops"]) < 3 and random.random() < .08:
+            a["ids"] += 1
+            a["drops"].append({"id": a["ids"], "k": random.choice(("cake", "sugar", "freeze", "balloon")), "p": [round(e["p"][0], 2), round(e["p"][2], 2)], "t": now + 20})
+        a["ents"].pop(e["id"], None)
+        return
+    e["d"] += 1
+    if a["mode"] == "zombies":
+        e["down"] = now + ARENA_DOWN
+        return
+    e["alive"] = False
+    if a["mode"] == "snd":
+        b = a["bomb"]
+        if b and b["by"] == e["id"]:
+            b.update(by=None, p=[e["p"][0], e["p"][2]])
+            a["sv"] += 1
+        return
+    e["back"] = now + 3
+    if by and a["phase"] == "live":
+        if a["mode"] == "tdm":
+            a["score"][by["team"]] += 1
+            a["sv"] += 1
+            if a["score"][by["team"]] >= a["goal"]: arena_over(a, by["team"], "")
+        elif by["k"] >= a["goal"]: arena_over(a, by["id"], "")
+
+def arena_hit(a, u, d, now):
+    """Paint landed. Said by the shooter, by the runner for bots, or by whoever a bot hit."""
+    by, e = a["ents"].get(d.get("by") or u), a["ents"].get(d.get("to"))
+    w = ARENA_WEAPONS.get(d.get("w"))
+    if not by or not e or not w or a["phase"] not in ("live", "between") or (a["phase"] == "between" and a["mode"] == "snd"): return
+    if by["id"] != u and not (by["bot"] and u in (a["runner"], e["id"])): return
+    if e["bot"] is False and by["bot"] and u != e["id"]: return                # a player says so themself
+    if not e["alive"] or e["down"] or now < e["safe"] or d.get("life") != e["life"] or not arena_foes(a, by, e): return
+    if (not by["alive"] or by["down"]) and now - by["off"] > 1.2: return
+    if (d["w"] in ("bite", "bigbite")) != bool(by["z"]): return
+    if math.dist(by["p"], e["p"]) > w[1] + (1.5 if d["w"] == "hammer" else 4): return
+    f = _arena_num(d.get("f"), 0, 1, 1)
+    head = bool(d.get("h")) and d["w"] not in ("balloon", "hammer", "shotgun")
+    dmg = w[0] * f * (1.5 if head else 1)
+    dmg = min(dmg, by["purse"]) if not by["z"] else dmg
+    by["purse"] -= dmg
+    if by["z"] == "" and now < a["boost"]: dmg *= 2
+    if dmg <= 0: return
+    e["hp"] -= dmg
+    e["hurt"] = now
+    e["by"][by["id"]] = e["by"].get(by["id"], 0) + dmg
+    if not by["z"] and e["z"]: by["pts"] += 10
+    arena_say(a, "hurt", id=e["id"], by=by["id"], n=round(dmg))
+    if e["hp"] <= 0: arena_ko(a, e, by, d["w"], head, now)
+
+def _arena_num(v, lo, hi, other=0.0):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v: return other
+    return float(min(hi, max(lo, v)))
+
+def arena_place(a, e, d, now):
+    """Where somebody is, as their browser says."""
+    if not isinstance(d, dict) or d.get("l") != e["life"]: return
+    size = arena_maps()[a["map"]]["size"]
+    p, r = d.get("p"), d.get("r")
+    if isinstance(p, list) and len(p) == 3 and isinstance(r, list) and len(r) == 2 and e["alive"]:
+        e["p"] = [round(_arena_num(p[0], -size[0] / 2, size[0] / 2), 3), round(_arena_num(p[1], 0, 12), 3), round(_arena_num(p[2], -size[1] / 2, size[1] / 2), 3)]
+        e["r"] = [round(_arena_num(r[0], -7, 7), 3), round(_arena_num(r[1], -1.6, 1.6), 3)]
+        e["at"] = now
+    e["f"], e["w"] = int(_arena_num(d.get("f"), 0, 255)), int(_arena_num(d.get("w"), 0, 9))
+    what = d.get("u") if isinstance(d.get("u"), str) else None
+    if not what or not e["alive"] or e["down"]: e["use"] = None
+    elif not e["use"] or e["use"][0] != what: e["use"] = [what, now, now]
+    else: e["use"][2] = now
+
+def arena_uses(a, now):
+    """Planting, making safe, and helping someone up: hold on long enough, close enough."""
+    b = a["bomb"]
+    for e in list(a["ents"].values()):
+        if not e["use"]: continue
+        what, since, last = e["use"]
+        need = {"plant": ARENA_PLANT, "defuse": ARENA_DEFUSE}.get(what, ARENA_REVIVE)
+        ok = now - last < 1 and e["alive"] and not e["down"] and a["phase"] == "live"
+        if what == "plant": ok = ok and a["mode"] == "snd" and b["by"] == e["id"] and b["site"] < 0 and any(arena_near(e, s, 2.4) for s in arena_maps()[a["map"]]["sites"])
+        elif what == "defuse": ok = ok and a["mode"] == "snd" and b["site"] >= 0 and e["team"] != arena_attack(a) and arena_near(e, b["p"], 2.2)
+        else:
+            o = a["ents"].get(what)
+            ok = ok and a["mode"] == "zombies" and o and o["alive"] and o["down"] and o is not e and arena_near(e, [o["p"][0], o["p"][2]], 2.4)
+        if not ok: e["use"] = None
+        elif now - since >= need:
+            e["use"] = None
+            if what == "plant":
+                sites = arena_maps()[a["map"]]["sites"]
+                b.update(by=None, p=[e["p"][0], e["p"][2]], site=min(range(len(sites)), key=lambda i: math.dist(sites[i], (e["p"][0], e["p"][2]))), t=now + ARENA_FUSE)
+                e["pts"] += 200
+                a["until"] = b["t"]
+                a["sv"] += 1
+                arena_say(a, "planted", id=e["id"], site=b["site"])
+            elif what == "defuse":
+                e["pts"] += 300
+                arena_say(a, "defused", id=e["id"])
+                arena_win(a, e["team"], "The glitter bomb is safe")
+                return
+            else:
+                o.update(down=0, hp=o["max"], hurt=now, safe=now + 1.5)
+                e["pts"] += 150
+                arena_say(a, "up", id=o["id"], by=e["id"])
+
+def arena_tick(p, now):
+    a = p["arena"]
+    dt, a["ticked"] = min(1.0, max(0.0, now - a["ticked"])), now
+    for e in arena_humans(a):
+        if now - e["seen"] > 12: arena_leave(p, e["id"])
+    humans = arena_humans(a)
+    if not humans: return
+    r = a["ents"].get(a["runner"])
+    if not r or r["hidden"] or now - r["seen"] > 1.5:
+        best = min(humans, key=lambda e: (e["hidden"], now - e["seen"]))
+        if best["id"] != a["runner"]: a["runner"] = best["id"]; a["sv"] += 1
+    if a["captain"] not in a["ents"]: a["captain"] = humans[0]["id"]; a["sv"] += 1
+    purse = ARENA_BUDGET * (3.0 if a["mode"] == "zombies" else 1.0)
+    for e in a["ents"].values():
+        e["purse"] = min(purse, e["purse"] + dt * purse / 2)
+        if e["alive"] and not e["down"] and not e["z"] and e["hp"] < e["max"] and now - e["hurt"] > 4.5: e["hp"] = min(e["max"], e["hp"] + 28 * dt)
+    phase = a["phase"]
+    if phase == "count" and now >= a["until"]:
+        arena_phase(a, "live", {"snd": ARENA_ROUND, "zombies": 0}.get(a["mode"], 480))
+        arena_say(a, "go")
+    elif phase == "between" and now >= a["until"]:
+        if a["mode"] == "snd": arena_fill(a); arena_round(a, now)
+        else: arena_wave(a, now)
+    elif phase == "over" and now >= a["until"]: arena_lobby(a)
+    if a["phase"] in ("count", "live") and a["mode"] in ("tdm", "ffa"):
+        for e in list(a["ents"].values()):
+            if not e["alive"] and now >= e["back"]: arena_spawn(a, e, now)
+    if a["phase"] in ("count", "live") and a["mode"] == "snd":
+        b = a["bomb"]
+        if b["site"] < 0 and not b["by"]:
+            for e in a["ents"].values():
+                if e["alive"] and e["team"] == arena_attack(a) and arena_near(e, b["p"], 1.1):
+                    b["by"] = e["id"]; a["sv"] += 1
+                    arena_say(a, "bomb", id=e["id"])
+                    break
+    if a["phase"] != "live": return
+    arena_uses(a, now)
+    if a["phase"] != "live": return
+    if a["mode"] == "tdm" and now >= a["until"]: arena_over(a, 0 if a["score"][0] > a["score"][1] else 1 if a["score"][1] > a["score"][0] else -1, "Time's up")
+    elif a["mode"] == "ffa" and now >= a["until"]: arena_over(a, max(a["ents"].values(), key=lambda e: e["k"])["id"], "Time's up")
+    elif a["mode"] == "snd":
+        t, b = arena_attack(a), a["bomb"]
+        left = [sum(1 for e in a["ents"].values() if e["alive"] and e["team"] == i) for i in (0, 1)]
+        if b["site"] >= 0:
+            if now >= b["t"]:
+                arena_say(a, "boom", p=b["p"])
+                arena_win(a, t, "The glitter bomb went off")
+            elif not left[1 - t]: arena_win(a, t, "Everybody is out")
+        elif not left[1 - t]: arena_win(a, t, "Everybody is out")
+        elif not left[t]: arena_win(a, 1 - t, "Everybody is out")
+        elif now >= a["until"]: arena_win(a, 1 - t, "Time ran out")
+    elif a["mode"] == "zombies":
+        team = [e for e in a["ents"].values() if not e["z"]]
+        for e in team:
+            if e["down"] and now > e["down"]: e.update(alive=False, down=0); arena_say(a, "out", id=e["id"])
+            if e["alive"] and not e["down"]:
+                for x in list(a["drops"]):
+                    if arena_near(e, x["p"], 1.2):
+                        a["drops"].remove(x); a["sv"] += 1
+                        if x["k"] == "cake":
+                            for o in team:
+                                if o["alive"] and not o["down"]: o["hp"] = o["max"]
+                        elif x["k"] == "sugar": a["boost"] = now + 12
+                        elif x["k"] == "freeze": a["freeze"] = now + 7
+                        arena_say(a, "drop", id=e["id"], what=x["k"])
+        if any(now > x["t"] for x in a["drops"]): a["drops"] = [x for x in a["drops"] if now <= x["t"]]; a["sv"] += 1
+        if not any(e["alive"] and not e["down"] for e in team):
+            a["best"] = max(a["best"], a["wave"])
+            arena_over(a, None, f"You made it to wave {a['wave']}")
+            return
+        there = sum(1 for e in a["ents"].values() if e["z"])
+        if a["left"] and there < min(ARENA_ZOMBIES, 5 + a["wave"]) and now >= a.get("next", 0):
+            a["next"] = now + max(.25, 1.3 - a["wave"] * .1)
+            a["left"] -= 1
+            a["ids"] += 1
+            kind = "big" if a["wave"] > 4 and random.random() < .12 else "fast" if a["wave"] > 2 and random.random() < .3 else "nap"
+            z = arena_ent(a, f"z{a['ids']}", "Sleepyhead", 1, True, kind)
+            z["max"] = {"big": 260, "fast": 45, "nap": 60}[kind] + min(a["wave"], 16) * (30 if kind == "big" else 13)
+            arena_spawn(a, z, now)
+        elif not a["left"] and not there:
+            a["best"] = max(a["best"], a["wave"])
+            for e in team: e["pts"] += 100 * a["wave"]
+            arena_say(a, "wave", n=a["wave"])
+            arena_wave(a, now)
+
+def arena_lobby(a):
+    for eid in [k for k, e in a["ents"].items() if e["bot"]]: arena_gone(a, eid)
+    for e in arena_humans(a): e.update(alive=False, down=0, back=0)
+    a.update(bomb=None, drops=[])
+    arena_phase(a, "lobby")
+
+def arena_leave(p, u):
+    a = p.get("arena")
+    if not a or u not in a["ents"]: return False
+    arena_gone(a, u)
+    if not arena_humans(a):
+        best = a["best"]
+        keep = {k: a[k] for k in ("mode", "map", "size", "bots", "sides", "level", "n")}
+        del p["arena"]
+        arena_of(p).update(keep, best=best)
+    elif a["phase"] != "lobby" and a["mode"] != "snd": arena_fill(a)
+    _party_changed(p)
+    return True
+
+def arena_sign(p):
+    """What the sign on the planet says."""
+    a = p.get("arena")
+    return {"who": [e["id"] for e in arena_humans(a)], "mode": a["mode"], "phase": a["phase"]} if a else None
+
+def arena_view(a, u, since, sv, now):
+    rows = {k: [round(e["hp"]) if e["alive"] else -1, e["life"], *e["p"], *e["r"], e["f"], e["w"], round(e["at"] * 1000 % 1e8), (2 if e["down"] else 0) | (4 if now < e["safe"] else 0),
+                round(min(1, (now - e["use"][1]) / {"plant": ARENA_PLANT, "defuse": ARENA_DEFUSE}.get(e["use"][0], ARENA_REVIVE)), 2) if e["use"] else 0] for k, e in a["ents"].items()}
+    out = {"t": round(now * 1000 % 1e8), "rows": rows, "en": a["en"], "ev": [[n, by, e] for n, by, e in a["ev"] if n > since and by != u] if since >= 0 else []}
+    if sv != a["sv"] or since < 0:
+        b = a["bomb"]
+        out["st"] = {"sv": a["sv"], **{k: a[k] for k in ("mode", "map", "size", "bots", "sides", "level", "phase", "runner", "captain", "score", "round", "goal", "wave", "left", "drops", "won", "why", "n", "best")},
+                     "ends": round(a["until"] * 1000 % 1e8) if a["until"] else 0, "attack": arena_attack(a) if a["mode"] == "snd" and a["round"] else -1, "bomb": b and {"by": b["by"], "p": b["p"], "site": b["site"], "plan": b["plan"]},
+                     "who": {k: {"name": e["name"], "team": e["team"], "bot": e["bot"], "z": e["z"], "max": e["max"], "look": None if e["bot"] else _party_look(k)} for k, e in a["ents"].items()}}
+    out["tab"] = {k: [e["k"], e["d"], e["a"], e["pts"]] for k, e in a["ents"].items() if not e["z"]}
+    out["fx"] = [round(max(0, a["boost"] - now), 1), round(max(0, a["freeze"] - now), 1), round(max(0, a["ents"][u]["back"] - now), 1) if u in a["ents"] else 0, round(max(0, a["ents"][u]["down"] - now), 1) if u in a["ents"] and a["ents"][u]["down"] else 0]
+    return out
+
+
+@app.route("/api/party/<pid>/arena", methods=["POST"])
+def party_arena(pid):
+    """Splat Arena: "enter", "leave", choose ("set", "team"), "start", "stop", and "sync", many times a second while playing."""
+    u = _party_me()
+    d = _json()
+    op, now = d.get("op"), time.time()
+    if not planet_on(): return jsonify({"error": "The planet is turned off on this server."}), 403
+    if op != "sync" and not rate_ok(("party-arena", u), 40, 10): return jsonify({"error": "Slow down a little."}), 429
+    with _party_cv:
+        p = _party_for(pid, u)
+        a = arena_of(p)
+        if op == "leave":
+            arena_leave(p, u)
+            return jsonify({"left": True})
+        if op == "enter":
+            if u not in p.get("world", {}): return jsonify({"error": "Go to the planet first."}), 409
+            if u not in a["ents"]:
+                game_leave(p, u)
+                a = arena_of(p)
+                e = arena_ent(a, u, (_party_guests.get(u) or {}).get("name") or user_card(u).get("display_name") or u, arena_side(a))
+                if a["phase"] not in ("lobby", "over"):
+                    arena_fill(a) if a["mode"] != "snd" else None
+                    e["back"] = now if a["mode"] in ("tdm", "ffa") else 0
+                _party_changed(p)
+        e = a["ents"].get(u)
+        if not e: return jsonify({"error": "You're not in the arena any more.", "out": True}), 409
+        e["seen"], before = now, a["phase"]
+        if op in ("set", "start", "stop") and a["captain"] != u and a["captain"] in a["ents"]: return jsonify({"error": f"{a['ents'][a['captain']]['name']} is choosing the game."}), 403
+        if op == "set":
+            if a["phase"] != "lobby": return jsonify({"error": "Finish this game first."}), 409
+            if isinstance(d.get("mode"), str) and d["mode"] in ARENA_MODES: a["mode"] = d["mode"]
+            if isinstance(d.get("map"), str) and d["map"] in arena_maps(): a["map"] = d["map"]
+            if d.get("sides") in ("mix", "coop"): a["sides"] = d["sides"]
+            if d.get("size") in (1, 2, 3, 4, 5) and not isinstance(d["size"], bool): a["size"] = int(d["size"])
+            if d.get("level") in (0, 1, 2) and not isinstance(d["level"], bool): a["level"] = int(d["level"])
+            if isinstance(d.get("bots"), bool): a["bots"] = d["bots"]
+            a["sv"] += 1
+        elif op == "team":
+            if a["mode"] not in ("tdm", "snd") or a["sides"] == "coop" or a["phase"] not in ("lobby", "count", "live"): return jsonify({"error": "There's only one side to be on."}), 409
+            if a["phase"] != "lobby" and a["mode"] == "snd": return jsonify({"error": "Change sides before the match."}), 409
+            e["team"] = 1 - e["team"]
+            if a["phase"] != "lobby": e.update(alive=False, back=now + 3); arena_fill(a)
+            a["sv"] += 1
+        elif op == "start":
+            if a["phase"] not in ("lobby", "over"): return jsonify({"error": "The game is on already."}), 409
+            foes = a["bots"] or a["mode"] == "zombies" or (len(arena_humans(a)) > 1 and (a["sides"] == "mix" or a["mode"] == "ffa"))
+            if not foes: return jsonify({"error": "There's nobody to play against. Turn on bots, or wait for someone to come in."}), 409
+            arena_begin(a, now)
+        elif op == "stop": arena_lobby(a)
+        elif op == "sync":
+            e["hidden"] = bool(d.get("hidden"))
+            arena_place(a, e, d.get("me"), now)
+            bots = d.get("bots")
+            if u == a["runner"] and isinstance(bots, dict):
+                for k, row in list(bots.items())[:40]:
+                    o = a["ents"].get(k)
+                    if o and o["bot"]: arena_place(a, o, row, now)
+            for x in (d.get("ev") if isinstance(d.get("ev"), list) else [])[:60]:
+                if not isinstance(x, dict) or any(x.get(k) is not None and not isinstance(x[k], str) for k in ("k", "to", "by", "w")): continue
+                if x.get("k") == "h": arena_hit(a, u, x, now)
+                elif x.get("k") in ("s", "g", "m") and len(json.dumps(x)) < 260:      # a shot, a balloon, a hammer: the others draw it
+                    who = a["ents"].get(x.get("by") or u)
+                    if who and (who["id"] == u or (who["bot"] and u == a["runner"])):
+                        who["safe"] = 0
+                        a["en"] += 1
+                        a["ev"].append((a["en"], u, dict(x, by=who["id"])))
+        elif op != "enter": return jsonify({"error": "Unknown move."}), 400
+        arena_tick(p, now)
+        a = p["arena"]
+        if a["phase"] != before: _party_changed(p)
+        since = d.get("since") if isinstance(d.get("since"), int) else -1
+        return jsonify(arena_view(a, u, since, d.get("sv"), now))
 
 
 @app.route("/api/party/guest", methods=["GET", "POST"])
