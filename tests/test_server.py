@@ -6494,7 +6494,9 @@ class TestPlanetGames(Social):
         server._rates.clear()
         r = self.c.post(f"/api/party/{self.v['id']}/game", json=dict(kw, t=t, op=op), headers=h)
         self.assertEqual(r.status_code, want, r.get_data(as_text=True))
-        return r.get_json()["games"][t] if want == 200 else r.get_json()["error"]
+        v = r.get_json()
+        if want == 200: self.assertEqual(t in v["games"], t != "four")              # older pages only know the first three
+        return {**v["games"], **v["games_more"]}[t] if want == 200 else v["error"]
 
     def move(self, h, t, want=200, **kw):
         with server._party_cv: g = server._parties[self.v["id"]]["games"][t]

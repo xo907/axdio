@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Party planet: a page left open from before an update no longer stops working on the planet when it meets a game table it doesn't know, like the new four in a row.
+
 ## 2.90.0
 
 - **React to party chat messages.** Tap a message (or the smiley beside it on a computer) and pick a reaction; double-tap for a heart. Everyone sees who reacted, and pressing the same reaction again takes it back.

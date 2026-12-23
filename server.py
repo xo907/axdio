@@ -18064,7 +18064,8 @@ def party_view(p, me):
             "wrapped": sorted((p.get("wraps") or {}).get(p.get("keyv", 0), {})),
             "state": dict(p["state"], pos=_party_pos(p), at=time.time()),
             "planet": sorted(w for w in p.get("world", {}) if w in p["members"]),       # who's on the planet
-            "games": {k: game_view(k, g) for k, g in p.get("games", {}).items()}, "arena": arena_sign(p),
+            "games": {k: game_view(k, g) for k, g in p.get("games", {}).items() if k in GAME_FIRST},
+            "games_more": {k: game_view(k, g) for k, g in p.get("games", {}).items() if k not in GAME_FIRST}, "arena": arena_sign(p),
             "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
             # Reactions on chat messages, by message (the feed is short and the chat isn't sent each time).
             "rx": {e["id"]: e["re"] for e in p.get("chat", ()) if e.get("re")},
@@ -18520,6 +18521,7 @@ def _snow_pile(p, u, q, now):
 # The rules are kept here, so nobody can make a move that isn't one. A table has two sides; whoever sits alone moves for
 # both, so one can practise, and somebody else can take the empty side any time. Everybody in the party sees the boards.
 GAME_SIDES = {"ttt": 2, "chess": 2, "pool": 2, "four": 2}
+GAME_FIRST = ("ttt", "chess", "pool")                     # pages before 2.89 break on a table they don't know: newer ones go in "games_more"
 TTT_LINES = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6))
 # -- Four in a row: 7 columns, 6 rows, as 42 letters from the top left ("." is empty). A disc drops to the lowest free hole.
 FOUR_W, FOUR_H = 7, 6

@@ -218,7 +218,7 @@ const Games = {
   alone() { const g = this.g[this.at]; return this.side >= 0 && !g.u[1 - this.side]; },
   // What it says when someone comes near: play with whoever waits there, or look on.
   label(k) { const g = this.latest[k]; if (!g || !g.u.includes(null)) return `Watch the ${NAMES[k]}`; const who = g.u.find(u => u); return who ? `Play ${NAMES[k]} with ${Party.nameOf(who)}` : `Play ${NAMES[k]}`; },
-  async op(k, body) { const v = await api(`/api/party/${this.pl.id}/game`, { t: k, ...body }); if (this.pl && Party.active) { Party.v.games = v.games; this.update(v); } return v; },
+  async op(k, body) { const v = await api(`/api/party/${this.pl.id}/game`, { t: k, ...body }); if (this.pl && Party.active) { Party.v.games = v.games; Party.v.games_more = v.games_more; this.update(v); } return v; },
   async enter(k, side) {
     if (this.at || this.entering) return; this.entering = true; const pl = this.pl, g = this.latest[k]; let watch = !!g && !g.u.includes(null);
     try { if (!watch) await this.op(k, g && side != null && g.u[side] === null ? { op: 'join', side } : { op: 'join' }); }
@@ -234,7 +234,7 @@ const Games = {
   },
   // The boards as the server has them now (with every change in the party).
   update(v, first) {
-    if (!this.pl || !v || !this.pl.w) return; const all = v.games || {};
+    if (!this.pl || !v || !this.pl.w) return; const all = { ...v.games, ...v.games_more };
     for (const [k, g] of Object.entries(all)) {
       const was = this.latest[k]; if (was && !first && this.g[k] && (g.n < was.n || (g.n === was.n && g.moves < was.moves))) continue; this.latest[k] = g; const t = this.pl.w.tables[k]; if (!t) continue;
       if (first && g.u.includes(U.username)) this.op(k, { op: 'leave' }).catch(() => {});
