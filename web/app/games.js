@@ -6,7 +6,7 @@
 'use strict';
 const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Party;
 if (!Party || !T || !G || !AX.World || AX.Games) return;
-const { U, UI, REDUCED, esc, clamp, haptic, api } = AX, { S, mat, merge, put, as, rbox, lump } = G;
+const { U, UI, REDUCED, esc, clamp, haptic, api } = AX, { S, clean: mat, merge, put, as, rbox, lump } = G;
 const { near, toward, P, POLE } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, sqrt, exp, hypot } = Math;
 const NAMES = { ttt: 'tic-tac-toe', chess: 'chess', pool: 'pool' }, COL = ['#ff6f8f', '#3fa9d8'];
 const COLORS = ['#fffaf0', '#f5b921', '#2458c8', '#d8322f', '#6a3aa0', '#f0762a', '#1d8a50', '#8c2434', '#1d1c22'], colorOf = n => COLORS[n > 8 ? n - 8 : n];
@@ -84,7 +84,7 @@ const plate = (geo, color, op) => { const m = new T.Mesh(geo.rotateX(-PI / 2), f
 const turned = (pts, n = 28) => new T.LatheGeometry(pts.map(([a, b]) => new T.Vector2(a, b)), n);
 function build(w) {
   const d = P.games, f = toward(d, POLE), tables = w.tables = {};
-  const place = (k, x, z, high, half) => { const c = near(d, f, x, z), g = w.spot(c, f), top = new T.Group(); top.position.y = high; g.add(top); g.updateMatrixWorld(true); return tables[k] = { k, d: c, g, top, high, half, w }; };
+  const place = (k, x, z, high, half) => { const c = near(d, f, x, z), g = w.spot(c, f), top = new T.Group(); top.userData.clean = true; top.position.y = high; g.add(top); g.updateMatrixWorld(true); return tables[k] = { k, d: c, g, top, high, half, w }; };
   // Two round tables with stools.
   for (const [k, x, edge, seat] of [['chess', -1.75, '#7a4e34', '#8f6fd8'], ['ttt', 1.75, '#8a5a3c', '#f2a03d']]) {
     const t = place(k, x, 1.75, .62, k === 'chess' ? [.47, .47] : [.42, .42]); w.solids.push([t.d, .6]);
@@ -170,7 +170,7 @@ function poolTable(t, w) {
   const geo = new T.SphereGeometry(BR, 28, 20); t.balls = Array.from({ length: 16 }, (_, n) => { const map = ballSkin(n), m = new T.Mesh(geo, new T.MeshStandardMaterial({ map, roughness: .22, metalness: 0, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: .16 })); w.trash.push(map); m.castShadow = true; m.receiveShadow = true; m.visible = false; t.top.add(m); m.rotation.set(n * 2.1, n * 1.3, n * .7); return m; });
   t.shade = t.balls.map(() => { const m = plate(new T.CircleGeometry(BR * 1.1, 20), '#06231a', .4); t.top.add(m); return m; });
   t.put = list => { const seen = new Set(); for (const [n, x, y] of list) { const m = t.balls[n]; seen.add(n); if (m.visible && t.ready) { const dx = x - m.position.x, dy = y - m.position.z, l = hypot(dx, dy); if (l > 1e-6 && l < .3) m.quaternion.premultiply(Q.setFromAxisAngle(V.set(dy / l, 0, -dx / l), l / BR)); } m.visible = true; m.scale.setScalar(1); m.position.set(x, BR, y); t.shade[n].visible = true; t.shade[n].position.set(x + .006, .0015, y + .006); } t.balls.forEach((m, n) => { if (!seen.has(n)) { m.visible = t.shade[n].visible = false; } }); };
-  t.cue = new T.Group(); w.solid(t.cue, [as(S.WOOD, put(new T.CylinderGeometry(.0065, .0115, .85, 16), '#eccb92', 0, -.425, 0), put(new T.CylinderGeometry(.0115, .016, .5, 16), '#5a2438', 0, -1.1, 0)), as(S.GLOSS, put(new T.CylinderGeometry(.0065, .0065, .022, 16), '#fff6e6', 0, .008, 0), put(new T.CylinderGeometry(.006, .0065, .009, 16), '#3f7fd0', 0, .023, 0))]); t.cue.rotation.order = 'YXZ'; t.cue.visible = false; t.top.add(t.cue);
+  t.cue = new T.Group(); t.cue.userData.clean = true; w.solid(t.cue, [as(S.WOOD, put(new T.CylinderGeometry(.0065, .0115, .85, 16), '#eccb92', 0, -.425, 0), put(new T.CylinderGeometry(.0115, .016, .5, 16), '#5a2438', 0, -1.1, 0)), as(S.GLOSS, put(new T.CylinderGeometry(.0065, .0065, .022, 16), '#fff6e6', 0, .008, 0), put(new T.CylinderGeometry(.006, .0065, .009, 16), '#3f7fd0', 0, .023, 0))]); t.cue.rotation.order = 'YXZ'; t.cue.visible = false; t.top.add(t.cue);
   const bar = (color, op, wide) => { const m = plate(new T.PlaneGeometry(1, 1), color, op); m.wide = wide; m.set = (x1, y1, x2, y2) => { const l = hypot(x2 - x1, y2 - y1); m.visible = l > .002; m.position.set((x1 + x2) / 2, .004, (y1 + y2) / 2); m.scale.set(l, 1, m.wide); m.rotation.y = -Math.atan2(y2 - y1, x2 - x1); }; t.top.add(m); return m; };
   t.aim = bar('#ffffff', .9, .0075); t.hit = bar('#ffd166', .95, .0085); t.off = bar('#ffffff', .45, .006); t.ghost = plate(new T.RingGeometry(BR * .8, BR, 36), '#ffffff', .95); t.grip = plate(new T.RingGeometry(BR * 1.5, BR * 1.95, 40), '#ffd166', .95); t.top.add(t.ghost, t.grip);
 }

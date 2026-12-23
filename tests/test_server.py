@@ -2984,6 +2984,10 @@ class TestParties(Social):
         at(ha, events=[{"k": "catch", "f": 3, "cm": 41}, {"k": "catch", "f": 99, "cm": 2}, {"k": "catch", "f": 1, "cm": True}, {"k": "catch"}])
         got = at(hb, since=n["n"]).get_json()
         self.assertEqual([(e["k"], e["f"], e["cm"]) for e in got["events"]], [("catch", 3, 41)])
+        # A snowball, at somebody or at nobody in particular.
+        at(ha, events=[{"k": "snow", "to": "plan2"}, {"k": "snow"}, {"k": "snow", "to": "nobody"}])
+        got = at(hb, since=got["n"]).get_json()
+        self.assertEqual([(e["k"], e["to"]) for e in got["events"]], [("snow", "plan2"), ("snow", None), ("snow", None)])
         # Avatars: small numbers only, seen by the others, kept with the account.
         look = {"kind": 2, "hat": 5, "topc": 63}
         r = self.c.post("/api/party/look", json={"look": dict(look, skin=-1, hair=99, eyes="1", evil="x", top=True)}, headers=hb)
@@ -6489,7 +6493,7 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing")):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             for f in set(re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)) - {"open"}:
                 self.assertNotRegex(src, r"\b(%s)\.%s = (?!=)" % (mine, f), name)

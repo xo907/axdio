@@ -53,8 +53,8 @@ function hook() {
   P.shut = function () { shut.call(this); if (!switching && Party.v) { bye(); Party.left('You left the party'); } };
   P.saveLook = function () { LS.set(LOOK, this.look); save.call(this); };
 }
-// Another picture quality opens the planet again, and isn't leaving.
-document.addEventListener('click', e => { if (e.target.closest('[data-pl="picture"]')) { switching = true; setTimeout(() => { switching = false; }, 1500); } }, true);
+// Another picture quality, or snow turned on or off, opens the planet again, and isn't leaving.
+document.addEventListener('click', e => { if (e.target.closest('[data-pl="picture"], [data-pl="snow"]')) { switching = true; setTimeout(() => { switching = false; }, 1500); } }, true);
 window.addEventListener('pagehide', bye);
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 

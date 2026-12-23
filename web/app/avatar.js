@@ -5,7 +5,7 @@
 (() => {
 'use strict';
 if (window.AXAvatar) return;
-const T = window.THREE, { S, mat, merge, put, as, rbox } = window.AXStage;
+const T = window.THREE, { S, clean: mat, merge, put, as, rbox } = window.AXStage;
 
 const COLORS = ['#ff8fa3', '#ff6b6b', '#ff9f5a', '#ffd166', '#b8de6f', '#5fc98b', '#4ecdc4', '#6cb8f6', '#5a7de0', '#9b7bea', '#d98be8', '#fff6e6', '#b9c0cf', '#5b5f77', '#2f3148', '#8a5a44'];
 const SKINS = ['#ffe3cf', '#ffd3b0', '#f2b88c', '#d99a6c', '#b57548', '#8a5433', '#5f3a26', '#f7c6d4', '#bfe3c0', '#bcd7f5', '#d9c8f5', '#fff1c9'];

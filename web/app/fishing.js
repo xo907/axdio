@@ -7,7 +7,7 @@
 'use strict';
 const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Party;
 if (!Party || !T || !G || !AX.World || AX.Fishing) return;
-const { UI, REDUCED, esc, clamp, haptic } = AX, { S, mat, merge, put, as, rbox } = G;
+const { UI, REDUCED, esc, clamp, haptic } = AX, { S, clean: mat, merge, put, as, rbox } = G;
 const { near, toward, tangent, dist, hourName, Beat, P, R, POND } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, random, sqrt } = Math;
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 

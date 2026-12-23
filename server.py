@@ -18236,7 +18236,7 @@ def party_op(pid):
 # moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
 # the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
 PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish"} | {f"dance{i}" for i in range(1, 7)}
-PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch"}
+PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow"}     # "snow": a snowball (web/app/winter.js), at "to" if anyone
 PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js has the list)
 PLANET_SEATS = 24
 PLANET_DOZE = 12          # seconds without news

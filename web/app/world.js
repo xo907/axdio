@@ -121,7 +121,7 @@ class World {
     this.glow = glowTex(); this.leaves = [0, 1, 2].map(k => leafTex(k, this.level > 1 ? 512 : 256)); this.trash.push(this.glow, ...this.leaves);
     this.scene.fog = new T.Fog(this.hour.haze, 20, 70); this.post = new G.Post(r, this.level); this.post.exposure = this.hour.exposure; this.post.last.mesh.material.uniforms.tint.value.set(this.hour.shade).multiplyScalar(1.6);
     share.rim.value.set(this.hour.rim).multiplyScalar(.75);
-    this.light0(); this.sky(); this.ground(); this.plaza(); this.fire(); this.house(); this.pond(); this.mushrooms(); this.swings(); this.wishes(); this.moonseat(); this.camp(); this.tables = {}; if (AX.Games) AX.Games.build(this); if (AX.Arena) AX.Arena.build(this); this.nature(); this.meadow(); this.air(); this.effects(); this.notes(seed);
+    this.light0(); this.sky(); this.ground(); this.plaza(); this.fire(); this.house(); this.pond(); this.mushrooms(); this.swings(); this.wishes(); this.moonseat(); this.camp(); this.tables = {}; if (AX.Games) AX.Games.build(this); if (AX.Arena) AX.Arena.build(this); this.nature(); this.meadow(); this.air(); this.effects(); if (AX.Winter && AX.Winter.on()) AX.Winter.build(this); this.notes(seed);
     this.resize();
   }
   // What this device can probably draw smoothly; slower() corrects it.
@@ -143,12 +143,12 @@ class World {
   draw() { { const far = max(0, this.cam.position.length() - R - 5), f = this.scene.fog; f.near = 20 + far * 1.6; f.far = 70 + far * 3; }        // from afar the air is clear
     this.r.info.reset(); this.post.run(this.scene, this.cam); }
   dispose() {
-    this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); for (const m of [o.material].flat()) if (m && m !== mat) m.dispose(); if (o.isInstancedMesh) o.dispose(); if (o.shadow && o.shadow.map) o.shadow.dispose(); });
-    for (const t of this.trash) t.dispose(); this.post.dispose(); mat.dispose(); this.r.dispose(); this.r.forceContextLoss();
+    this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); for (const m of [o.material].flat()) if (m && m !== mat && m !== G.clean) m.dispose(); if (o.isInstancedMesh) o.dispose(); if (o.shadow && o.shadow.map) o.shadow.dispose(); });
+    for (const t of this.trash) t.dispose(); this.post.dispose(); mat.dispose(); G.clean.dispose(); this.r.dispose(); this.r.forceContextLoss();
   }
   // Things standing on the ground: a group whose y is up and whose z looks ahead.
   spot(d, f, y = 0) { const g = new T.Group(); g.position.copy(d).multiplyScalar(R + height(d) + y); face(g.quaternion, d, tangent(f.clone(), d)); this.scene.add(g); return g; }
-  solid(g, parts, o = {}) { const m = new T.Mesh(merge(parts, o.lit ? S.GLOW : o.s), mat); m.castShadow = !o.lit && o.shadow !== false; m.receiveShadow = !o.lit; g.add(m); return m; }
+  solid(g, parts, o = {}) { const m = new T.Mesh(merge(parts, o.lit ? S.GLOW : o.s), o.clean || g.userData.clean ? G.clean : mat); m.castShadow = !o.lit && o.shadow !== false; m.receiveShadow = !o.lit; g.add(m); return m; }
   halo(color, size, op = 1) { const s = new T.Sprite(new T.SpriteMaterial({ map: this.glow, color, transparent: true, opacity: op * .6, depthWrite: false, blending: T.AdditiveBlending, fog: false })); s.scale.setScalar(size); return s; }
   lampLight(color, power, reach) { if (this.lights3.length >= (this.level > 2 ? 4 : this.level > 1 ? 2 : 1)) return null; const l = new T.PointLight(color, power, reach, 1.7); this.lights3.push(l); return l; }
   // A place to sit: `o` carries it, x/y/z in its frame, turned by `turn`.
@@ -163,7 +163,7 @@ class World {
         o += instanceMatrix[3].xyz;
 #endif
         transformed += normal * sin(axTime * 1.9 + dot(o, vec3(2.1, 1.3, 2.7))) * .022 + vec3(sin(axTime * 1.2 + o.z * 1.7 + o.y), 0., cos(axTime * 1.05 + o.x * 1.9)) * .02 * uv.y; }`]]);
-      sh.fragmentShader = G.swap(sh.fragmentShader, [['#include <common>', '#include <common>\nuniform vec3 axRim; const float axEdge = .95;'], ['#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'], ['#include <emissivemap_fragment>', G.RIM]]); };
+      sh.fragmentShader = G.swap(sh.fragmentShader, [['#include <common>', '#include <common>\nuniform vec3 axRim; uniform float axSnow; const float axEdge = .95;'], ['#include <color_fragment>', '#include <color_fragment>\n  if (axSnow > 0.) { vec3 u = normalize(-vViewPosition - viewMatrix[3].xyz); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.86, .91, .98), axSnow * (.2 + .55 * smoothstep(.1, .8, abs(dot(normalize(vNormal), u))))); }'], ['#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'], ['#include <emissivemap_fragment>', G.RIM]]); };
     m.customProgramCacheKey = () => 'ax-leaves'; return m;
   }
   // Many of the same thing around the planet: only those on this side of it are drawn.
@@ -247,8 +247,11 @@ class World {
   float edge = vA + (sand.a - .5) * .34 + (big.a - .5) * .5, on = smoothstep(.07, -.07, edge), lip = smoothstep(.34, .0, abs(edge - .1)), wet = smoothstep(${(POND + .62).toFixed(2)}, ${(POND + .1).toFixed(2)}, acos(clamp(dot(normalize(vP), uPond), -1., 1.)) * ${R}.);
   vec3 grass = diffuseColor.rgb * (.55 + turf.b * .85) * (.72 + big.b * .6); grass = mix(grass, vec3(.2, .13, .07), lip * .45 * (1. - on));
   vec3 dirt = uPath * (.42 + sand.b * 1.18) * (.8 + big.b * .42); dirt = mix(dirt, dirt * vec3(.42, .45, .5), wet);
-  diffuseColor.rgb = mix(grass, dirt, on); vec4 axT = mix(turf, sand, on); vec3 axLean = mix(l2 * .8, l1 * .85, on) + l3 * .25;`],
-        ['#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.96, .28, wet * on);'], ['#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(vM * (axN + axLean));'], ['#include <emissivemap_fragment>', G.RIM]]);
+  diffuseColor.rgb = mix(grass, dirt, on); vec4 axT = mix(turf, sand, on); vec3 axLean = mix(l2 * .8, l1 * .85, on) + l3 * .25; float axSpark = 0.;
+  if (axSnow > 0.) { diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .55, .15))) * vec3(.86, .88, .96), on * .55 * axSnow); float drift = big.a * .6 + turf.a * .4, sn = axSnow * mix(smoothstep(.16, .4, drift), .6 * smoothstep(.5, .62, drift), on) * (1. - wet) * smoothstep(.55, .85, dot(axN, normalize(vP)));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.86, .91, 1.) * (.84 + sand.b * .26), sn); axLean *= 1. - sn * .6;
+    float h = fract(sin(dot(floor(vP * 36.), vec3(12.9898, 78.233, 37.719))) * 43758.5453); axSpark = sn * step(.94, h) * (.5 + .5 * sin(axTime * 2.6 + h * 60.)); }`],
+        ['#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.96, .28, wet * on);'], ['#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal = normalize(vM * (axN + axLean));'], ['#include <emissivemap_fragment>', G.RIM + '\n  totalEmissiveRadiance += vec3(.8, .88, 1.) * axSpark;']]);
     };
     const mesh = new T.Mesh(g, m); mesh.receiveShadow = true; this.scene.add(mesh);
   }
@@ -262,16 +265,16 @@ class World {
     m.onBeforeCompile = sh => {
       G.bind(sh, { uWho: { value: who }, uTip: tip, uWave: wave, uPower: power, uFar: far });
       sh.vertexShader = G.swap(sh.vertexShader, [['#include <common>', `#include <common>
-uniform float axTime, uPower, uFar; uniform vec4 uWho[8], uWave; attribute vec3 aAt, aC; attribute vec4 aP; varying vec3 vC; varying float vH, vK;`], ['#include <beginnormal_vertex>', `
+uniform float axTime, uPower, uFar, axSnow; uniform vec4 uWho[8], uWave; attribute vec3 aAt, aC; attribute vec4 aP; varying vec3 vC; varying float vH, vK;`], ['#include <beginnormal_vertex>', `
   vec3 gU = normalize(aAt), gX = normalize(cross(gU, vec3(.31, .2, .93))), gZ = cross(gU, gX); float gB = position.z, gA = aP.x + gB * 2.1, y = position.y; vec3 gS = gX * cos(gA) + gZ * sin(gA), gF = cross(gS, gU);
   float rnd = fract(aP.w * 7.31 + gB * .37), away = distance(cameraPosition, aAt), tallness = aP.y * (.72 + .55 * rnd) * (1. - smoothstep(uFar * 17., uFar * 25., away));
   vec3 root = aAt + (gX * cos(gA * 1.7) + gZ * sin(gA * 1.7)) * .055 * gB; float gust = sin(dot(aAt, vec3(.8, .5, .7)) - axTime * 1.5) * .5 + sin(dot(aAt, vec3(-.5, 1.1, 1.3)) * 1.7 - axTime * 2.3) * .3;
   vec3 lean = gF * (aP.z + rnd * .25) + (gX * .8 + gZ * .5) * gust * .22; float press = 0.;
   for (int i = 0; i < 8; i++) { vec3 q = aAt - uWho[i].xyz; float k = (1. - smoothstep(.12, .72, length(q))) * uWho[i].w; lean += normalize(q + gU * .001) * k * 1.3; press = max(press, k); }
-  float ring = acos(clamp(dot(gU, uWave.xyz), -1., 1.)) * ${R}. - uWave.w; vK = exp(-ring * ring * .7) * uPower; tallness *= (1. - press * .55) * (1. + vK * .22);
+  float ring = acos(clamp(dot(gU, uWave.xyz), -1., 1.)) * ${R}. - uWave.w; vK = exp(-ring * ring * .7) * uPower; tallness *= (1. - press * .55) * (1. + vK * .22) * (1. - axSnow * .45);
   vec3 objectNormal = normalize(gU * 1.25 + gS * position.x * .42 + gF * .3 + lean * .25);`],
         ['#include <begin_vertex>', `float w = mix(.0165, .003, y * y) * (1. + away * .055) * (.8 + aP.y); vec3 transformed = root + gS * position.x * w + gU * tallness * y * (1. - .28 * dot(lean, lean) * y) + lean * tallness * y * y; vC = aC; vH = y;`]]);
-      sh.fragmentShader = G.swap(sh.fragmentShader, [['#include <common>', '#include <common>\nvarying vec3 vC; varying float vH, vK; uniform vec3 uTip, axRim; const float axEdge = .5;'], ['#include <color_fragment>', 'diffuseColor.rgb = mix(vC * .5, mix(vC * 1.15, uTip, .42), vH * vH * .85 + vH * .15);'], ['#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'], ['#include <emissivemap_fragment>', 'totalEmissiveRadiance += uTip * vH * vH * (.05 + vK * .55);']]);
+      sh.fragmentShader = G.swap(sh.fragmentShader, [['#include <common>', '#include <common>\nvarying vec3 vC; varying float vH, vK; uniform vec3 uTip, axRim; uniform float axSnow; const float axEdge = .5;'], ['#include <color_fragment>', 'diffuseColor.rgb = mix(vC * .5, mix(vC * 1.15, uTip, .42), vH * vH * .85 + vH * .15); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.84, .9, .98), axSnow * (.3 + vH * .5));'], ['#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'], ['#include <emissivemap_fragment>', 'totalEmissiveRadiance += uTip * vH * vH * (.05 + vK * .55);']]);
     };
     // The planet in 320 three-sided patches.
     const patches = new T.IcosahedronGeometry(1, 3).attributes.position, list = []; for (let i = 0; i < patches.count; i += 3) { const c = [0, 1, 2].map(j => new V3().fromBufferAttribute(patches, i + j).normalize()), mid = c[0].clone().add(c[1]).add(c[2]).normalize(); list.push({ c, mid, r: max(...c.map(q => dist(q, mid))), n: 0 }); }

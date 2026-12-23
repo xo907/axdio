@@ -9,7 +9,7 @@ const AX = window.AX, T = window.THREE, AV = window.AXAvatar, Party = AX && AX.P
 if (!Party || !T || !AV || !AX.World || AX.Planet) return;
 const { UI, U, L, S, D, IOS, REDUCED, esc, img, coverUrl, clamp, norm, haptic, api, fmt } = AX;
 const V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, sqrt, exp } = Math;
-const { World, Beat, HOURS, hourName, at, tangent, toward, dist, near, face, height, P, POLE, R, POND, DISC } = AX.World, Games = AX.Games, Arena = AX.Arena, Fishing = AX.Fishing;
+const { World, Beat, HOURS, hourName, at, tangent, toward, dist, near, face, height, P, POLE, R, POND, DISC } = AX.World, Games = AX.Games, Arena = AX.Arena, Fishing = AX.Fishing, Winter = AX.Winter;
 const WALK = 4.7, RUN = 7.4, xa = new V3(), V = new V3(), V2 = new V3(), Q2 = new T.Quaternion(), SC = new V3();
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 
@@ -40,7 +40,7 @@ const I = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const IC = {
   heart: I('<path d="M12 19.5S4.5 15 4.5 9.6A4.1 4.1 0 0 1 12 7.3a4.1 4.1 0 0 1 7.5 2.3C19.5 15 12 19.5 12 19.5z"/>'),
   dance: I('<circle cx="13" cy="4.5" r="2"/><path d="M5 9l4.5-1.5L14 9l4-3M10 8l-.5 6 4 2-.5 5M9.5 14 6 20"/>'), wave: I('<path d="M7 12V6.5a1.5 1.5 0 0 1 3 0V11m0-1V4.5a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V13m0-3a1.5 1.5 0 0 1 3 0v4.5a7 7 0 0 1-12.3 4.5L4 15a1.6 1.6 0 0 1 2.5-2L8 14.5"/>'),
-  cheer: I('<path d="M12 3v3M4.5 6 6.5 8M19.5 6l-2 2M5 20l3.5-9 6 6L5 20zM17 12l3-.5M15 14.5l3 2.5"/>'), sit: I('<path d="M6 4v9h9l1 7M6 20v-7M6 9h6"/>'), jump: I('<path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/>'), chat: I('<path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.6A7.5 7.5 0 1 1 20 12z"/>'),
+  cheer: I('<path d="M12 3v3M4.5 6 6.5 8M19.5 6l-2 2M5 20l3.5-9 6 6L5 20zM17 12l3-.5M15 14.5l3 2.5"/>'), sit: I('<path d="M6 4v9h9l1 7M6 20v-7M6 9h6"/>'), jump: I('<path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/>'), snow: I('<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5M3.8 11l3.4 1-1 3.3M20.2 13l-3.4-1 1-3.3M6.2 5.7l1 3.3-3.4 1M17.8 18.3l-1-3.3 3.4-1"/>'), chat: I('<path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.6A7.5 7.5 0 1 1 20 12z"/>'),
   smile: I('<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>'), shirt: I('<path d="M9 4 4 7l1.8 3.5L8 9.5V20h8V9.5l2.2 1L20 7l-5-3a3 3 0 0 1-6 0z"/>'), queue: I('<path d="M4 7h10M4 12h10M4 17h6M18 7v9.5"/><circle cx="16" cy="17" r="2.2"/>'), song: I('<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>'),
   close: I('<path d="M6 6l12 12M18 6 6 18"/>'), invite: I('<circle cx="9.5" cy="8" r="3.5"/><path d="M3 20a6.5 6.5 0 0 1 13 0M18.5 7v6M15.5 10h6"/>'), help: I('<circle cx="12" cy="12" r="8.5"/><path d="M9.8 9.5a2.3 2.3 0 1 1 3.2 2.2c-.7.3-1 .800-1 1.6M12 16.5h.01"/>'), sound: I('<path d="M4 10v4h3l5 4V6l-5 4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>'), quiet: I('<path d="M4 10v4h3l5 4V6l-5 4zM16.5 10l4 4M20.5 10l-4 4"/>'), send: I('<path d="M5 12h13M12.5 6.5 18 12l-5.5 5.5"/>'), pause: I('<path d="M9 6v12M15 6v12"/>'), play: I('<path d="M8 5.5v13l10-6.5z"/>'), next: I('<path d="M6 6v12l9-6zM18 6v12"/>'),
 };
@@ -70,7 +70,7 @@ const Planet = {
     this.view = { yaw: 0, pitch: .46, far: 7.6, fly: REDUCED.matches ? 1 : 0, shift: 0, up: 0 };
     if (AX.Vis) AX.Vis.E.attach(); Sound.open();
     this.last = performance.now(); this.t0 = this.last; this.slow = 0; this.frames = 0;
-    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this);
+    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this);
     this.el.classList.add('ready');
     if (this.first) setTimeout(() => this.open && !Games.at && !Arena.on && this.panel !== 'maker' && this.maker(), REDUCED.matches ? 200 : 2700); else if (store.get('axdio_planet_seen') !== '1') this.help(true);
   },
@@ -81,7 +81,7 @@ const Planet = {
     if (Party.active && Party.v.id === this.id) api(`/api/party/${this.id}/world`, { leave: true }).catch(() => {});
     this.off.forEach(f => f()); this.away(null); this.awayAt = -1; Sound.close(); document.body.classList.remove('on-planet');
     for (const p of this.people.values()) AV.dispose(p.av); this.people.clear(); this.keys.clear();
-    Fishing.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
+    Fishing.shut(); Winter.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
     if (this.lastFocus && this.lastFocus.isConnected) this.lastFocus.focus({ preventScroll: true });
     Party.paint();
   },
@@ -95,7 +95,7 @@ const Planet = {
       <button type="button" class="pl-ask" hidden></button><button type="button" class="pl-along" data-pl="along" hidden>Tap to hear the music</button><div class="pl-stick" hidden><i></i></div>
       <footer class="pl-bot"><div class="pl-now"><button type="button" class="pl-cover" data-pl="party" aria-label="The party"></button><div><b></b><small></small><span><i></i></span></div>${b('like', 'heart', 'Like this song', 'aria-pressed="false" hidden')}${b('toggle', 'pause', 'Pause')}${b('next', 'next', 'Next song')}</div>
         <div class="pl-pop" hidden></div>
-        <div class="pl-acts">${b('dances', 'dance', 'Dance')}${b('faces', 'smile', 'React')}${b('wave', 'wave', 'Wave')}${b('cheer', 'cheer', 'Cheer')}${b('sit', 'sit', 'Sit down')}${b('jump', 'jump', 'Jump')}${b('chat', 'chat', 'Chat')}${b('songs', 'song', 'Add a song')}</div>
+        <div class="pl-acts">${b('dances', 'dance', 'Dance')}${b('faces', 'smile', 'React')}${b('wave', 'wave', 'Wave')}${b('cheer', 'cheer', 'Cheer')}${b('sit', 'sit', 'Sit down')}${b('jump', 'jump', 'Jump')}${Winter.on() ? b('snowball', 'snow', 'Throw a snowball') : ''}${b('chat', 'chat', 'Chat')}${b('songs', 'song', 'Add a song')}</div>
         <form class="pl-say" hidden><input maxlength="300" placeholder="Say something" autocomplete="off" aria-label="Say something to the party"><button aria-label="Send">${IC.send}</button></form></footer>
       <aside class="pl-side" hidden></aside><div class="pl-vol" hidden></div><div class="pl-live" aria-live="polite"></div>`;
     document.body.appendChild(el); document.body.classList.add('on-planet');
@@ -115,7 +115,7 @@ const Planet = {
     const b = e.target.closest('[data-pl]'); if (!b || !this.w && b.dataset.pl !== 'close') return;
     const a = b.dataset.pl; haptic(8); if (a !== 'chat' && !this.side.contains(b)) this.canvas.focus({ preventScroll: true });
     if (a === 'close') this.hide(); else if (a === 'invite') Party.invite(); else if (a === 'side-close') this.sidebar(null); else if (a === 'maker') this.maker(); else if (a === 'party') this.party(); else if (a === 'songs') this.songs(); else if (a === 'help') this.help();
-    else if (a === 'sound') this.sounds(); else if (a === 'fishbook') Fishing.book();
+    else if (a === 'sound') this.sounds(); else if (a === 'fishbook') Fishing.book(); else if (a === 'snowball') Winter.throw(); else if (a === 'snow') { Winter.set(b.dataset.v === '1'); this.hide(); setTimeout(() => Party.planet(), 750); }
     else if (a === 'dances' || a === 'faces') this.popup(a); else if (a === 'act') { this.act(b.dataset.a); } else if (a === 'react') { Party.op('react', { emoji: b.dataset.e }); this.popup(null); }
     else if (a === 'wave' || a === 'cheer') this.act(a); else if (a === 'sit') this.sit(); else if (a === 'jump') this.jump(); else if (a === 'chat') this.chat(); else if (a === 'like') this.like(); else if (a === 'unlock') { Party.tab = 'chat'; this.sidebar(null); this.party(); }
     else if (a === 'near') { this.near = b.dataset.v === '1'; store.set('axdio_planet_near', b.dataset.v); this.awayAt = -1; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); }
@@ -142,7 +142,7 @@ const Planet = {
     if (Games.at && Games.key(e, true)) return;
     if (/^(Key[WASD]|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(c)) { this.keys.add(c); if (!c.startsWith('Shift')) this.go = null; return; }
     if (e.repeat) return;
-    if (c === 'Space') this.jump(); else if (c === 'KeyE') this.use(); else if (c === 'Enter' || c === 'KeyT') { e.preventDefault(); this.say(true); } else if (/^(Digit|Numpad)[1-6]$/.test(c)) this.act('dance' + c.slice(-1)); else if (c === 'KeyF') this.act('wave'); else if (c === 'KeyC') this.act('cheer'); else if (c === 'KeyX') this.sit(); else if (c === 'KeyQ') this.popup('faces'); else if (c === 'KeyL') this.like(); else if (c === 'KeyH') this.chat(); else if (c === 'KeyB') Fishing.book();
+    if (c === 'Space') this.jump(); else if (c === 'KeyE') this.use(); else if (c === 'Enter' || c === 'KeyT') { e.preventDefault(); this.say(true); } else if (/^(Digit|Numpad)[1-6]$/.test(c)) this.act('dance' + c.slice(-1)); else if (c === 'KeyF') this.act('wave'); else if (c === 'KeyC') this.act('cheer'); else if (c === 'KeyX') this.sit(); else if (c === 'KeyQ') this.popup('faces'); else if (c === 'KeyL') this.like(); else if (c === 'KeyH') this.chat(); else if (c === 'KeyB') Fishing.book(); else if (c === 'KeyG') Winter.throw();
     else if (c === 'Escape') { if (!this.side.hidden) this.sidebar(null); else if (!this.pop.hidden) this.popup(null); else this.hide(); }
   },
   // One finger low on the left walks, any other looks around, two zoom; a tap (or click) goes there.
@@ -192,6 +192,7 @@ const Planet = {
     if (k === 'lantern') { this.w.lantern(p.d, p.f, floor(Math.random() * 5)); Sound.chord([523.25, 659.25, 783.99], .09, .4 * vol); }
     if (k === 'five') { const q = this.people.get(to); if (!q) return; for (const [x, y] of [[p, q], [q, p]]) { if (x.seat < 0) { x.f = toward(x.d, y.d); if (x.gf) x.gf.copy(x.f); } x.five = performance.now() + 650; } pos.lerp(q.av.group.position.clone().addScaledVector(q.d, 1.2), .5); this.w.burst(pos, 26, ['#ffd166', '#ff8fa3', '#8fe3d0'], 3, .8); Sound.play(900, .12, .6 * vol, 'square', 300); if (to === U.username) { haptic(30); this.live(`${Party.nameOf(p.user)} gave you a high five`); } }
     if (k === 'catch' && e && !p.mine) Fishing.seen(p, e);
+    if (k === 'snow' && e) Winter.seen(p, e);
     if (k === 'stars') { this.w.fireworks(this.me.d); if (!p.mine) UI.toast(`${Party.nameOf(p.user)} found every golden note!`); }
   },
   live(t) { const l = this.el && this.el.querySelector('.pl-live'); if (l) l.textContent = t; },
@@ -273,7 +274,7 @@ const Planet = {
   loop(now) {
     if (!this.open || !this.w) return; this.raf = requestAnimationFrame(n => this.loop(n));
     const real = (now - this.last) / 1000, dt = clamp(real, .001, .05), t = (now - this.t0) / 1000, w = this.w, m = this.me; this.last = now;
-    if (Arena.on) { Beat.tick(dt, now / 1000); this.hear(now); Arena.frame(clamp(real, .001, .1), now, real); return; }
+    if (Arena.on) { Winter.hush(); Beat.tick(dt, now / 1000); this.hear(now); Arena.frame(clamp(real, .001, .1), now, real); return; }
     if (t > 4 && real < .5 && !+store.get('axdio_planet_wish')) { this.frames++; this.slow += real; if (this.frames === 90) { if (this.slow / 90 > .0235 && !this.steady) this.steady = !w.slower(); this.frames = this.slow = 0; } }
     Beat.tick(dt, now / 1000); this.own(dt, now);
     const bloom = floor(Beat.n / 2) !== this.bar; this.bar = floor(Beat.n / 2);
@@ -285,7 +286,7 @@ const Planet = {
       AV.pose(p.av, pose, dt, t + (p.off || 0), Beat.n, Beat.level * (REDUCED.matches ? .3 : 1), clamp(p.speed / WALK, 0, 1.25), p.stride);
       if (bloom && pose.startsWith('dance')) w.bloom(p.d); if (p.wet && p.speed > 1 && Math.random() < dt * 9) { w.burst(V.copy(p.d).multiplyScalar(R), 2, '#bfeaff', 1.6, .5, 4); if (Math.random() < .3) w.ripple(p.av.group.position); }
     }
-    Fishing.tick(dt, now, t); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); this.labels(now);
+    Fishing.tick(dt, now, t); Winter.tick(dt, now); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); this.labels(now);
   },
   // The music comes from the speakers by the record: walking away it fades and echoes, on the far side it's a party in the
   // distance. In the Android app, the app does that to its own sound.
@@ -372,7 +373,7 @@ const Planet = {
   /* ---- Panels ---- */
   sidebar(kind, title, html) { const s = this.side; if (this.panel === 'maker' && kind !== 'maker') { this.maker.on = false; if (this.dirty) this.saveLook(); if (this.first) { this.first = false; if (!this.saved) this.saveLook(); if (store.get('axdio_planet_seen') !== '1' && !kind) setTimeout(() => this.open && this.help(true), 500); } } this.panel = kind; s.hidden = !kind; s.className = `pl-side ${kind || ''}`; if (!kind) { s.innerHTML = ''; this.canvas.focus({ preventScroll: true }); if (Arena.on) Arena.aside(); return null; } this.popup(null); s.innerHTML = `<div class="pl-h"><b>${title}</b><button type="button" data-pl="side-close" aria-label="Close">${IC.close}</button></div><div class="pl-in">${html}</div>`; return s.querySelector('.pl-in'); },
   party() { if (this.panel === 'party') { this.sidebar(null); return; } const p = this.sidebar('party', 'The party', '<div class="pl-mount"></div>'); Party.render(p.firstChild); },
-  help(first) { if (this.panel === 'help') { this.sidebar(null); return; } store.set('axdio_planet_seen', '1'); const k = matchMedia('(pointer: coarse)').matches, r = (a, b) => `<li><span>${a}</span>${b}</li>`; this.sidebar('help', first ? 'Welcome to the planet' : 'How it works', `<p>Everyone here hears the same song at the same moment. Walk all the way round and see what you find.</p><ul>${k ? r('Walk', 'Drag on the left, or tap where to go. The camera follows') + r('Look around', 'Drag anywhere else, pinch to zoom') : r('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Walk. The camera follows, and you run after a moment (or hold Shift)') + r('<kbd>Space</kbd>', 'Jump') + r('<kbd>E</kbd>', 'Sit, play, high five, send a wish') + r('<kbd>1</kbd>–<kbd>6</kbd>', 'Dance') + r('<kbd>F</kbd> <kbd>C</kbd> <kbd>X</kbd>', 'Wave, cheer, sit down') + r('<kbd>Q</kbd> <kbd>L</kbd>', 'React, like the song') + r('<kbd>B</kbd>', 'Your fish book') + r('<kbd>Enter</kbd> <kbd>H</kbd>', 'Say something, see the chat') + (this.canVol() ? r('<kbd>−</kbd> <kbd>+</kbd>', 'Music volume') : '') + r('Mouse', 'Drag to look, scroll to zoom, click to go there')}</ul><p>There are ten golden notes hidden around the planet. The stones in the pond play a scale, the mushrooms are bouncy, and from the jetty you can fish: different fish bite at different hours. In a clearing there are tables for chess, tic-tac-toe and pool: sit down, or watch. Under the balloon arch is Splat Arena, a paint fight with friends, bots or zombies.</p><div class="pl-ch"><button type="button" data-pl="fishbook">Your fish book</button></div><h4>Picture</h4><div class="pl-ch">${[['0', 'Automatic'], ['3', 'Finest'], ['2', 'Balanced'], ['1', 'Light']].map(([v, n]) => `<button type="button" data-pl="picture" data-v="${v}" aria-pressed="${(store.get('axdio_planet_wish') || '0') === v}">${n}</button>`).join('')}</div>`); },
+  help(first) { if (this.panel === 'help') { this.sidebar(null); return; } store.set('axdio_planet_seen', '1'); const k = matchMedia('(pointer: coarse)').matches, r = (a, b) => `<li><span>${a}</span>${b}</li>`; this.sidebar('help', first ? 'Welcome to the planet' : 'How it works', `<p>Everyone here hears the same song at the same moment. Walk all the way round and see what you find.</p><ul>${k ? r('Walk', 'Drag on the left, or tap where to go. The camera follows') + r('Look around', 'Drag anywhere else, pinch to zoom') : r('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Walk. The camera follows, and you run after a moment (or hold Shift)') + r('<kbd>Space</kbd>', 'Jump') + r('<kbd>E</kbd>', 'Sit, play, high five, send a wish') + r('<kbd>1</kbd>–<kbd>6</kbd>', 'Dance') + r('<kbd>F</kbd> <kbd>C</kbd> <kbd>X</kbd>', 'Wave, cheer, sit down') + r('<kbd>Q</kbd> <kbd>L</kbd>', 'React, like the song') + r('<kbd>B</kbd>', 'Your fish book') + (this.w.winter ? r('<kbd>G</kbd>', 'Throw a snowball, at whoever you face') : '') + r('<kbd>Enter</kbd> <kbd>H</kbd>', 'Say something, see the chat') + (this.canVol() ? r('<kbd>−</kbd> <kbd>+</kbd>', 'Music volume') : '') + r('Mouse', 'Drag to look, scroll to zoom, click to go there')}</ul><p>There are ten golden notes hidden around the planet. The stones in the pond play a scale, the mushrooms are bouncy, and from the jetty you can fish: different fish bite at different hours. In a clearing there are tables for chess, tic-tac-toe and pool: sit down, or watch. Under the balloon arch is Splat Arena, a paint fight with friends, bots or zombies.${this.w.winter ? ` It's winter: throw snowballs${k ? ' with the snowball button' : ''}, find the snowman, and see the tree lit up at night.` : ''}</p><div class="pl-ch"><button type="button" data-pl="fishbook">Your fish book</button></div><h4>Picture</h4><div class="pl-ch">${[['0', 'Automatic'], ['3', 'Finest'], ['2', 'Balanced'], ['1', 'Light']].map(([v, n]) => `<button type="button" data-pl="picture" data-v="${v}" aria-pressed="${(store.get('axdio_planet_wish') || '0') === v}">${n}</button>`).join('')}</div>${Winter.season() ? `<h4>Snow</h4><div class="pl-ch">${[['1', 'Winter'], ['0', 'No snow']].map(([v, n]) => `<button type="button" data-pl="snow" data-v="${v}" aria-pressed="${(v === '1') === !!this.w.winter}">${n}</button>`).join('')}</div>` : ''}`); },
   /* How loud things are: here, and in the arena's menu. Where a page may not set the music's volume (the Android app, iPhones), the device's buttons do. */
   canVol() { if (this.volOk == null) { const a = document.createElement('audio'); a.volume = .5; this.volOk = !window.AxdioNative && a.volume === .5 && !!AX.setVolume; } return this.volOk; },
   mixer() { const s = (k, n, v) => `<label>${n}<input type="range" min="0" max="100" step="1" value="${Math.round(v * 100)}" data-vol="${k}" style="--v:${Math.round(v * 100)}%"><output>${Math.round(v * 100)}</output></label>`; return `<div class="pl-mix">${this.canVol() ? s('music', 'Music', AX.volNow()) : '<p>The volume buttons on your device set the music.</p>'}${s('planet', 'Planet sounds', Sound.level('planet'))}${s('game', 'Arena sounds', Sound.level('game'))}${s('guns', 'Guns', Sound.level('guns'))}</div>`; },

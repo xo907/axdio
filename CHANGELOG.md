@@ -2,6 +2,7 @@
 
 ## Next
 
+- **Winter on the party planet.** Until the sixth of January, snow falls and lies on the roofs, the trees and the grass. Lights hang on the house and in the big tree, with a star on top, and a snowman stands by the record. Press G, or the snowball button, to throw a snowball: it finds whoever you face, and everyone sees it land. Help (?) turns the snow off.
 - **Fishing on the party planet.** A wooden jetty reaches into the pond. Press E there, on a stone or anywhere on the bank to cast, and reel in when the float goes under (on the beat, while music plays). Twelve kinds to catch, some only in the morning, the evening, at night or while music plays, and one very rare. Everyone sees what you pull out, and your fish book (B) keeps what you've caught and the biggest of each.
 
 ## 2.71.0

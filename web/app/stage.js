@@ -18,7 +18,7 @@ const SURF = {
   GLOW: [[0, 1, 0, 0], [1, 0, 2.6, 0]], FUR: [[10, 3.4, .34, .3], [.94, 0, 0, 1]], MATTE: [[0, 2.4, .3, .12], [.68, 0, 0, .25]], LEAF: [[4, 1.2, .35, .35], [.55, 0, 0, .5]],
 };
 const names = Object.keys(SURF), S = Object.fromEntries(names.map((n, i) => [n, i])), LAYERS = 11;
-const share = { tex: { value: null }, sa: { value: names.map(n => new T.Vector4(...SURF[n][0])) }, sb: { value: names.map(n => new T.Vector4(...SURF[n][1])) }, rim: { value: new T.Color('#fff') }, time: { value: 0 }, beat: { value: 0 }, up: { value: new T.Vector3(0, 1, 0) } };
+const share = { tex: { value: null }, sa: { value: names.map(n => new T.Vector4(...SURF[n][0])) }, sb: { value: names.map(n => new T.Vector4(...SURF[n][1])) }, rim: { value: new T.Color('#fff') }, time: { value: 0 }, beat: { value: 0 }, up: { value: new T.Vector3(0, 1, 0) }, snow: { value: 0 } };
 
 const NOISE = `
 float h1(vec2 p, vec2 per){ p = mod(p, per); vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -63,7 +63,7 @@ function textures(r, size) {
 
 // Reads a surface from three sides at once, so any shape can wear it without being unwrapped first.
 const SIDES = `
-uniform mediump sampler2DArray axTex; uniform vec4 axA[${names.length}], axB[${names.length}]; uniform vec3 axRim; uniform float axTime, axBeat; uniform vec3 axUp;
+uniform mediump sampler2DArray axTex; uniform vec4 axA[${names.length}], axB[${names.length}]; uniform vec3 axRim; uniform float axTime, axBeat, axSnow; uniform vec3 axUp;
 varying vec3 vP, vNo; varying float vS; flat varying mat3 vM;
 vec4 axSides(vec3 p, vec3 n, float layer, out vec3 lean){ vec3 w = pow(abs(n), vec3(5.)); w /= w.x + w.y + w.z; vec4 a = texture(axTex, vec3(p.zy, layer)), b = texture(axTex, vec3(p.xz, layer)), c = texture(axTex, vec3(p.xy, layer)); vec2 x = a.xy * 2. - 1., y = b.xy * 2. - 1., z = c.xy * 2. - 1.; lean = w.x * vec3(0., x.y, x.x) + w.y * vec3(y.x, 0., y.y) + w.z * vec3(z.x, z.y, 0.); return a * w.x + b * w.y + c * w.z; }`;
 const V_IN = `attribute float surf; varying vec3 vP, vNo; varying float vS; flat varying mat3 vM;`;
@@ -73,7 +73,7 @@ const V_SET = `vP = position; vNo = normal; vS = surf; mat3 axI = mat3(1.);
 #endif
   vM = mat3(normalize(normalMatrix * axI[0]), normalize(normalMatrix * axI[1]), normalize(normalMatrix * axI[2]));`;
 const swap = (s, list) => { for (const [a, b] of list) { if (!s.includes(a)) console.warn('stage: no ' + a); s = s.replace(a, b); } return s; };
-function bind(sh, more = {}) { Object.assign(sh.uniforms, { axTex: share.tex, axA: share.sa, axB: share.sb, axRim: share.rim, axTime: share.time, axBeat: share.beat, axUp: share.up }, more); }
+function bind(sh, more = {}) { Object.assign(sh.uniforms, { axTex: share.tex, axA: share.sa, axB: share.sb, axRim: share.rim, axTime: share.time, axBeat: share.beat, axUp: share.up, axSnow: share.snow }, more); }
 const RIM = `{ float nv = saturate(dot(normal, normalize(vViewPosition))); totalEmissiveRadiance += diffuseColor.rgb * axRim * axEdge * pow(1. - nv, 2.6) * .55; }`;
 // The one material everything built from shapes is drawn with.
 function surfaces(o = {}) {
@@ -85,7 +85,11 @@ function surfaces(o = {}) {
       ['#include <color_fragment>', `#include <color_fragment>
   int axS = int(vS + .5); vec4 axK = axA[axS], axL = axB[axS]; vec3 axN = normalize(vNo), axLean; vec4 axT = axSides(vP * axK.y, axN, axK.x, axLean); float axEdge = axL.w;
   diffuseColor.rgb *= mix(1., axT.b * 2., axK.w);
-  if (axS == ${S.STONE}) { float moss = smoothstep(.72, .98, axN.y * .45 + axT.a * .85); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .29, .1) * (.6 + axT.b), moss * .75); }`],
+  if (axS == ${S.STONE}) { float moss = smoothstep(.72, .98, axN.y * .45 + axT.a * .85); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .29, .1) * (.6 + axT.b), moss * .75); }
+#ifndef AX_CLEAN
+  // Snow (winter.js) lies on whatever faces the sky, but not on skin, hair, lights, metal or anything shiny.
+  if (axSnow > 0. && axS != ${S.SKIN} && axS != ${S.HAIR} && axS != ${S.GLOW} && axS != ${S.METAL} && axS != ${S.STEEL} && axS != ${S.GLOSS}) { vec3 axU = normalize(-vViewPosition - viewMatrix[3].xyz); float snow = axSnow * smoothstep(.42, .8, dot(normalize(vM * axN), axU) + (axT.a - .5) * .45); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.9, .94, 1.) * (.9 + axT.b * .16), snow); }
+#endif`],
       ['#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(axL.x + (.5 - axT.a) * .22 * axK.w, .05, 1.);'], ['#include <metalnessmap_fragment>', 'float metalnessFactor = axL.y;'],
       ['#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 #ifndef FLAT_SHADED
@@ -98,6 +102,8 @@ function surfaces(o = {}) {
   return m;
 }
 const mat = surfaces();
+// The same, for what snow should never cover: people, and the boards and cloth of the games.
+const clean = surfaces(); clean.defines = { AX_CLEAN: '' };
 
 /* ---- Shapes: everything that moves together becomes one mesh; its corners carry their colour and surface ---- */
 const col = new T.Color(), M = new T.Matrix4(), Q = new T.Quaternion(), V = new T.Vector3(), W = new T.Vector3(), EU = new T.Object3D();
@@ -185,5 +191,5 @@ class Post {
   dispose() { this.free(); for (const q of [this.first, this.down, this.upp, this.shade, this.soft, this.last]) q.dispose(); }
 }
 
-window.AXStage = { S, share, mat, surfaces, merge, put, as, rbox, lump, smooth, textures, bind, swap, SIDES, V_IN, V_SET, RIM, NOISE, Post, Quad, pass };
+window.AXStage = { S, share, mat, clean, surfaces, merge, put, as, rbox, lump, smooth, textures, bind, swap, SIDES, V_IN, V_SET, RIM, NOISE, Post, Quad, pass };
 })();
