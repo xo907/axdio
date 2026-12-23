@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.90.0
 
 - **React to party chat messages.** Tap a message (or the smiley beside it on a computer) and pick a reaction; double-tap for a heart. Everyone sees who reacted, and pressing the same reaction again takes it back.
 - **No taste quiz over a party invite.** A new account opening a party link goes straight to the party; the music questions wait for the next visit.
