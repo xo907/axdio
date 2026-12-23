@@ -7422,7 +7422,10 @@ class TestFastLibraryHelpers(Base):
         self.assertEqual(server.cover_file_for(rels["d1"]), b1)                 # rebuilt after the library changed
         r = self.c.get("/api/cover?path=" + urllib.parse.quote(rels["c1"].replace("c1", "nope")))
         self.assertEqual((r.mimetype, r.headers.get("Cache-Control")), ("image/svg+xml", "public, max-age=3600"))
+        self.assertEqual(r.data, server.DEFAULT_SVG_NOTE)                         # a song without art: a note, not a person
         r.close()
+        self.assertNotEqual(server.DEFAULT_SVG_NOTE, server.DEFAULT_SVG_COVER)
+        self.assertEqual(server.send_cover_file(None).get_data(), server.DEFAULT_SVG_COVER)   # people, podcasts: unchanged
 
     def test_subsonic_genre_index(self):
         from collections import Counter

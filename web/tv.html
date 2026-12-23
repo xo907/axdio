@@ -8,43 +8,88 @@
   <link rel="stylesheet" href="/web/fonts/fonts.css">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { height: 100%; overflow: hidden; background: #070709; color: #fff; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; }
+    :root { --font: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; --accent: #1ed760; }
+    html, body { height: 100%; overflow: hidden; background: #070709; color: #fff; font-family: var(--font); }
+    button, a { font-family: inherit; color: inherit; }
+    svg.i { width: 24px; height: 24px; fill: currentColor; flex-shrink: 0; }
     .bg { position: fixed; inset: -40px; background-size: cover; background-position: center; filter: blur(55px) saturate(1.45) brightness(.38); transform: scale(1.1); transition: background-image .8s ease; z-index: 0; }
     .tv { position: relative; z-index: 1; height: 100%; display: grid; grid-template-rows: auto 1fr auto; padding: 28px 44px 26px; gap: 20px; }
-    header { display: flex; align-items: center; justify-content: space-between; }
-    .brand { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
-    .dot { width: 14px; height: 14px; border-radius: 50%; background: #1ed760; box-shadow: 0 0 18px #1ed760; }
-    .hdr-acts { display: flex; gap: 10px; }
-    .pill { padding: 10px 18px; border-radius: 999px; border: 2px solid rgba(255,255,255,.18); background: rgba(0,0,0,.35); color: #fff; font: 700 14px/1 inherit; cursor: pointer; text-decoration: none; }
-    .pill:focus, .pill:hover { border-color: #1ed760; background: rgba(30,215,96,.2); outline: none; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 800; letter-spacing: -.02em; min-width: 0; }
+    .dot { width: 14px; height: 14px; border-radius: 50%; background: #1ed760; box-shadow: 0 0 18px #1ed760; flex-shrink: 0; }
+    .hdr-acts { display: flex; gap: 10px; flex-shrink: 0; }
+    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px 10px 14px; border-radius: 999px; border: 2px solid rgba(255,255,255,.18); background: rgba(0,0,0,.35); font-size: 15px; font-weight: 700; line-height: 1; cursor: pointer; text-decoration: none; transition: transform .15s, background .15s, border-color .15s; }
+    .pill svg.i { width: 20px; height: 20px; }
     .stage { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 44px; align-items: center; min-height: 0; }
-    .art-col { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
-    .art { width: min(36vh, 360px); height: min(36vh, 360px); border-radius: 18px; object-fit: cover; background: rgba(255,255,255,.08); box-shadow: 0 30px 90px rgba(0,0,0,.75); }
-    .now-t { font-size: clamp(26px, 3.2vw, 44px); font-weight: 900; letter-spacing: -.03em; line-height: 1.08; }
-    .now-s { font-size: clamp(16px, 1.8vw, 24px); color: rgba(255,255,255,.76); font-weight: 600; margin-top: 4px; }
-    .prog-wrap { width: 100%; display: flex; align-items: center; gap: 12px; font-size: 13px; color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
+    .art-col { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; min-width: 0; }
+    .art { position: relative; width: min(36vh, 360px); height: min(36vh, 360px); border-radius: 18px; overflow: hidden; background: linear-gradient(135deg, #2a2d36, #15161b); box-shadow: 0 30px 90px rgba(0,0,0,.75); display: grid; place-items: center; color: rgba(255,255,255,.28); }
+    .art svg.i { width: 34%; height: 34%; }
+    .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .35s; }
+    .art img.ok { opacity: 1; }
+    .now { width: 100%; min-width: 0; }
+    .now-t { font-size: clamp(26px, 3.2vw, 44px); font-weight: 900; letter-spacing: -.03em; line-height: 1.08; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .now-s { font-size: clamp(16px, 1.8vw, 24px); color: rgba(255,255,255,.76); font-weight: 600; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .prog-wrap { width: 100%; display: flex; align-items: center; gap: 12px; font-size: 14px; color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
     .prog { flex: 1; height: 6px; border-radius: 99px; background: rgba(255,255,255,.2); overflow: hidden; }
     .prog i { display: block; height: 100%; width: 0; background: #fff; border-radius: inherit; }
     .ctrl { display: flex; align-items: center; gap: 16px; }
-    .cbtn { width: 56px; height: 56px; border-radius: 50%; border: 2px solid transparent; background: rgba(255,255,255,.14); color: #fff; font: 800 20px/1 inherit; cursor: pointer; display: grid; place-items: center; }
-    .cbtn.play { width: 72px; height: 72px; background: #fff; color: #000; font-size: 26px; }
-    .cbtn:focus, .cbtn:hover { border-color: #1ed760; transform: scale(1.06); outline: none; }
+    .cbtn { width: 60px; height: 60px; border-radius: 50%; border: 3px solid transparent; background: rgba(255,255,255,.14); cursor: pointer; display: grid; place-items: center; transition: transform .15s, background .15s, border-color .15s; }
+    .cbtn svg.i { width: 26px; height: 26px; }
+    .cbtn.play { width: 76px; height: 76px; background: #fff; color: #000; }
+    .cbtn.play svg.i { width: 32px; height: 32px; }
+    .cbtn.on { color: #1ed760; }
     .lyrics { height: 100%; max-height: 54vh; overflow-y: auto; scrollbar-width: none; padding: 24px 0; mask-image: linear-gradient(transparent 0, #000 12%, #000 84%, transparent 100%); -webkit-mask-image: linear-gradient(transparent 0, #000 12%, #000 84%, transparent 100%); }
     .lyrics::-webkit-scrollbar { display: none; }
     .ll { font-size: clamp(22px, 2.5vw, 34px); font-weight: 800; line-height: 1.32; padding: 10px 0; color: rgba(255,255,255,.32); transition: color .25s, transform .25s; }
     .ll.past { color: rgba(255,255,255,.55); }
     .ll.on { color: #fff; transform: scale(1.02); transform-origin: left; }
-    .shelf-wrap { display: flex; flex-direction: column; gap: 10px; }
+    .ll.idle { color: rgba(255,255,255,.4); }
+    .shelf-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .shelf-h { font-size: 13px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: rgba(255,255,255,.65); }
-    .shelf { display: flex; gap: 14px; overflow-x: auto; padding: 4px 2px 6px; scrollbar-width: none; }
+    .shelf { display: flex; gap: 14px; overflow-x: auto; padding: 6px 4px 8px; margin: -6px -4px 0; scrollbar-width: none; scroll-padding: 0 44px; }
     .shelf::-webkit-scrollbar { display: none; }
-    .card { flex: 0 0 190px; display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; border: 2px solid transparent; background: rgba(255,255,255,.09); color: #fff; text-align: left; cursor: pointer; }
-    .card:focus, .card:hover { border-color: #1ed760; background: rgba(30,215,96,.22); outline: none; }
-    .card img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: #27272a; flex-shrink: 0; }
-    .card b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 112px; }
-    .card span { display: block; font-size: 11.5px; color: rgba(255,255,255,.68); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 112px; }
-    .hint { font-size: 12px; color: rgba(255,255,255,.45); }
-    @media (max-width: 820px) { .stage { grid-template-columns: 1fr; } .lyrics { display: none; } }
+    .card { flex: 0 0 230px; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 14px; border: 3px solid transparent; background: rgba(255,255,255,.09); text-align: left; cursor: pointer; transition: transform .15s, background .15s, border-color .15s; }
+    .ca { position: relative; width: 56px; height: 56px; border-radius: 9px; overflow: hidden; flex-shrink: 0; display: grid; place-items: center; background: linear-gradient(135deg, var(--m1, #3a3d48), var(--m2, #1c1d23)); color: rgba(255,255,255,.9); }
+    .ca img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .ca svg.i { width: 26px; height: 26px; }
+    .card > div:last-child { min-width: 0; }
+    .card b { display: block; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card .sub { display: block; font-size: 12.5px; margin-top: 2px; color: rgba(255,255,255,.68); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pill:hover, .cbtn:hover, .card:hover { border-color: rgba(30,215,96,.7); }
+    .pill:focus-visible, .cbtn:focus-visible, .card:focus-visible { border-color: #1ed760; outline: none; transform: scale(1.06); box-shadow: 0 0 0 4px rgba(30,215,96,.25), 0 12px 34px rgba(0,0,0,.5); }
+    .pill:focus-visible, .card:focus-visible { background: rgba(30,215,96,.22); }
+    .cbtn:not(.play):focus-visible { background: rgba(30,215,96,.25); }
+    :focus { outline: none; }
+    .jk-card :focus-visible { outline: 3px solid #1ed760; outline-offset: 2px; }
+    .hint { font-size: 12px; font-weight: 600; letter-spacing: 0; color: rgba(255,255,255,.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @media (max-width: 980px) { .hint { display: none; } }
+    /* TV browsers often lay out at 960×540: art beside the title and controls so the shelf fits under them */
+    @media (max-height: 700px) and (min-width: 821px) {
+      .tv { padding: 20px 32px 18px; gap: 12px; }
+      .stage { grid-template-columns: minmax(440px, 600px) 1fr; gap: 32px; }
+      .art-col { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto auto; column-gap: 24px; row-gap: 14px; align-items: center; }
+      .art { grid-row: 1 / 4; width: min(40vh, 240px); height: min(40vh, 240px); }
+      .now-t { font-size: clamp(22px, 2.8vw, 34px); }
+      .now-s { font-size: 16px; }
+      .cbtn { width: 50px; height: 50px; } .cbtn.play { width: 62px; height: 62px; }
+      .ctrl { gap: 12px; }
+      .lyrics { max-height: 46vh; padding: 12px 0; }
+      .ll { font-size: clamp(18px, 2.2vw, 28px); padding: 6px 0; }
+      .card { flex-basis: 210px; padding: 8px; } .ca { width: 46px; height: 46px; }
+    }
+    @media (max-width: 820px) {
+      html, body { overflow: auto; height: auto; }
+      .tv { height: auto; min-height: 100%; padding: 18px 18px 22px; }
+      .stage { grid-template-columns: 1fr; }
+      .lyrics { display: none; }
+      .art-col { align-items: center; }
+      .now { text-align: center; }
+      .art { width: min(72vw, 320px); height: min(72vw, 320px); }
+      .pill span { display: none; }
+      .pill { padding: 9px; }
+      .card { flex-basis: 200px; }
+    }
+    @media (prefers-reduced-motion: reduce) { .pill, .cbtn, .card, .ll { transition: none; } .pill:focus-visible, .cbtn:focus-visible, .card:focus-visible, .ll.on { transform: none; } }
   </style>
 </head>
 <body>
@@ -54,28 +99,28 @@
   <div class="bg" id="tv-bg"></div>
   <div class="tv">
     <header>
-      <div class="brand"><span class="dot"></span><span>Axdio TV</span><span class="hint">Arrow keys / D-pad · Space Play · J Jukebox</span></div>
+      <div class="brand"><span class="dot"></span><span>Axdio TV</span><span class="hint">Arrows or D-pad to move · OK to choose · Space plays or pauses · J for the jukebox</span></div>
       <div class="hdr-acts">
-        <button class="pill" id="tv-jukebox">Jukebox QR</button>
-        <a class="pill" href="/">Exit TV Mode</a>
+        <button class="pill" id="tv-jukebox" aria-label="Jukebox QR"><svg class="i" aria-hidden="true"><use href="#i-queue"/></svg><span>Jukebox QR</span></button>
+        <a class="pill" href="/" aria-label="Exit TV mode"><svg class="i" aria-hidden="true"><use href="#i-full-exit"/></svg><span>Exit TV mode</span></a>
       </div>
     </header>
     <div class="stage">
       <div class="art-col">
-        <img class="art" id="tv-art" alt="">
-        <div>
+        <div class="art"><svg class="i" aria-hidden="true"><use href="#i-note"/></svg><img id="tv-art" alt=""></div>
+        <div class="now">
           <div class="now-t" id="tv-t">Ready to play</div>
           <div class="now-s" id="tv-s">Pick a mix or album below</div>
         </div>
         <div class="prog-wrap"><span id="tv-cur">0:00</span><div class="prog"><i id="tv-prog"></i></div><span id="tv-dur">0:00</span></div>
         <div class="ctrl">
-          <button class="cbtn" id="tv-prev" aria-label="Previous">&#9198;</button>
-          <button class="cbtn play" id="tv-pp" aria-label="Play or pause">&#9654;</button>
-          <button class="cbtn" id="tv-next" aria-label="Next">&#9197;</button>
-          <button class="cbtn" id="tv-shuf" aria-label="Shuffle All">&#128256;</button>
+          <button class="cbtn" id="tv-prev" aria-label="Previous"><svg class="i" aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button class="cbtn play" id="tv-pp" aria-label="Play"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></button>
+          <button class="cbtn" id="tv-next" aria-label="Next"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></button>
+          <button class="cbtn" id="tv-shuf" aria-label="Shuffle everything"><svg class="i" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
         </div>
       </div>
-      <div class="lyrics" id="tv-lyr"><div class="ll on">Synced lyrics appear here while music plays.</div></div>
+      <div class="lyrics" id="tv-lyr"><div class="ll idle">Lyrics show up here while a song plays.</div></div>
     </div>
     <div class="shelf-wrap">
       <div class="shelf-h">Quick Play</div>
@@ -88,33 +133,38 @@
   (async () => {
     const AX = window.AX; if (!AX) return;
     const { esc, fmt, L, U, LY, audio, curTrack, isPlaying, coverUrl, togglePlay, next, prev, shuffleAll, buildMixes, makeCtx, playCtx, UI, Jukebox } = AX;
-    let lastRel = '', lastIdx = -1;
+    const $ = id => document.getElementById(id), icon = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    let lastRel = '', lastIdx = -1, lastPlay = null;
     function drawLyrics() {
-      const box = document.getElementById('tv-lyr');
+      const box = $('tv-lyr');
       if (LY.lines && LY.lines.length) {
         box.innerHTML = LY.lines.map((l, i) => `<div class="ll" data-li="${i}">${esc(l.t || '♪')}</div>`).join('');
       } else if (LY.plain) {
         box.innerHTML = LY.plain.split(/\r?\n/).filter(Boolean).map(l => `<div class="ll past">${esc(l)}</div>`).join('');
       } else {
-        box.innerHTML = '<div class="ll on">No synced lyrics for this song.</div>';
+        box.innerHTML = '<div class="ll idle">No lyrics for this song.</div>';
       }
       lastIdx = -1;
     }
+    const art = $('tv-art');
+    art.onload = () => art.classList.add('ok');
+    art.onerror = () => art.classList.remove('ok');
     function sync() {
-      const t = curTrack();
-      document.getElementById('tv-pp').innerHTML = isPlaying() ? '&#10074;&#10074;' : '&#9654;';
+      const t = curTrack(), on = isPlaying();
+      if (on !== lastPlay) { lastPlay = on; const b = $('tv-pp'); b.innerHTML = icon(on ? 'pause' : 'play'); b.setAttribute('aria-label', on ? 'Pause' : 'Play'); }
       if (t && t.rel !== lastRel) {
         lastRel = t.rel;
         const c = coverUrl(t.cover || t.rel, 512);
-        document.getElementById('tv-art').src = c;
-        document.getElementById('tv-bg').style.backgroundImage = `url('${c}')`;
-        document.getElementById('tv-t').textContent = t.title;
-        document.getElementById('tv-s').textContent = `${t.artist}${t.album ? ' · ' + t.album : ''}`;
+        art.classList.remove('ok'); art.src = c;
+        $('tv-bg').style.backgroundImage = `url('${c}')`;
+        $('tv-t').textContent = t.title;
+        $('tv-s').textContent = `${t.artist}${t.album ? ' · ' + t.album : ''}`;
       }
       const cur = audio.currentTime || 0, dur = isFinite(audio.duration) ? audio.duration : 0;
-      document.getElementById('tv-cur').textContent = fmt(cur);
-      document.getElementById('tv-dur').textContent = fmt(dur);
-      document.getElementById('tv-prog').style.width = (dur > 0 ? Math.min(100, (cur / dur) * 100) : 0) + '%';
+      $('tv-cur').textContent = fmt(cur);
+      $('tv-dur').textContent = fmt(dur);
+      $('tv-prog').style.width = (dur > 0 ? Math.min(100, (cur / dur) * 100) : 0) + '%';
       if (LY.lines && LY.lines.length) {
         let idx = -1;
         for (let i = 0; i < LY.lines.length; i++) if (LY.lines[i].s <= cur + 0.15) idx = i; else break;
@@ -123,42 +173,112 @@
           document.querySelectorAll('#tv-lyr .ll').forEach((el, i) => {
             el.classList.toggle('on', i === idx);
             el.classList.toggle('past', i < idx);
-            if (i === idx) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (i === idx) el.scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'center' });
           });
         }
       }
     }
+    let cards = [];
     function drawShelf() {
-      const cards = [];
-      buildMixes().slice(0, 6).forEach(m => cards.push({ kind: 'mix', id: m.id, title: m.name, sub: m.desc, cover: m.cover && m.cover.img || '' }));
-      if (U.liked.length) cards.unshift({ kind: 'liked', id: 'liked', title: 'Liked Songs', sub: `${U.liked.length} songs`, cover: '' });
-      L.newestAlbums.slice(0, 8).forEach(id => { const al = L.albums[id]; if (al) cards.push({ kind: 'album', id: al.id, title: al.title, sub: al.name, cover: coverUrl(al.cover, 160) }); });
-      document.getElementById('tv-shelf').innerHTML = cards.map((c, i) => `
-        <button class="card" data-tvc="${i}">${c.cover ? `<img src="${esc(c.cover)}" alt="">` : ''}<div><b>${esc(c.title)}</b><span>${esc(c.sub)}</span></div></button>`).join('');
-      document.getElementById('tv-shelf').onclick = e => {
-        const b = e.target.closest('[data-tvc]'); if (!b) return;
-        const c = cards[+b.dataset.tvc];
-        if (c.kind === 'liked') { const ids = U.liked.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id); if (ids.length) playCtx(makeCtx('liked', 'liked', 'Liked Songs', ids), 0); }
-        else if (c.kind === 'mix') { const m = buildMixes().find(x => x.id === c.id); if (m) playCtx(makeCtx('mix', m.id, m.name, m.ids), 0); }
-        else if (c.kind === 'album') { const al = L.albums[c.id]; if (al) playCtx(makeCtx('album', al.key, al.title, al.trackIds), 0); }
-      };
+      const was = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tvk : null;
+      cards = [];
+      buildMixes().slice(0, 6).forEach(m => cards.push({ kind: 'mix', id: m.id, title: m.name, sub: m.desc, cover: m.cover && m.cover.img || '', m1: m.cover && m.cover.m1, m2: m.cover && (m.cover.m2 || m.cover.m1), icon: 'note' }));
+      if (U.liked.length) cards.unshift({ kind: 'liked', id: 'liked', title: 'Liked Songs', sub: `${U.liked.length} songs`, cover: '', m1: '#4a2fbd', m2: '#8ea8e6', icon: 'heart-f' });
+      L.newestAlbums.slice(0, 8).forEach(id => { const al = L.albums[id]; if (al) cards.push({ kind: 'album', id: al.id, title: al.title, sub: al.name, cover: coverUrl(al.cover, 160), icon: 'album' }); });
+      const ok = c => /^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '';
+      $('tv-shelf').innerHTML = cards.map((c, i) => `
+        <button class="card" data-tvc="${i}" data-tvk="${esc(c.kind + ':' + c.id)}"><span class="ca" style="${ok(c.m1) ? `--m1:${ok(c.m1)};--m2:${ok(c.m2) || ok(c.m1)}` : ''}">${icon(c.icon)}${c.cover ? `<img src="${esc(c.cover)}" alt="" onerror="this.remove()">` : ''}</span><div><b>${esc(c.title)}</b><span class="sub">${esc(c.sub)}</span></div></button>`).join('');
+      if (was) { const b = $('tv-shelf').querySelector(`[data-tvk="${CSS.escape(was)}"]`); if (b) b.focus({ preventScroll: true }); else $('tv-pp').focus(); }
     }
+    $('tv-shelf').onclick = e => {
+      const b = e.target.closest('[data-tvc]'); if (!b) return;
+      const c = cards[+b.dataset.tvc]; if (!c) return;
+      if (c.kind === 'liked') { const ids = U.liked.map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id); if (ids.length) playCtx(makeCtx('liked', 'liked', 'Liked Songs', ids), 0); }
+      else if (c.kind === 'mix') { const m = buildMixes().find(x => x.id === c.id); if (m) playCtx(makeCtx('mix', m.id, m.name, m.ids), 0); }
+      else if (c.kind === 'album') { const al = L.albums[c.id]; if (al) playCtx(makeCtx('album', al.key, al.title, al.trackIds), 0); }
+    };
     Object.assign(UI, { lyrics: drawLyrics, lyricLine: sync, track: sync, progress: sync, refresh: drawShelf, toast: () => {} });
     await AX.boot({ platform: 'desktop', log: () => {}, onLibrary: drawShelf });
     drawShelf(); sync();
     if (window.AXOpening) AXOpening.done();
     setInterval(sync, 400);
-    document.getElementById('tv-pp').onclick = togglePlay;
-    document.getElementById('tv-prev').onclick = prev;
-    document.getElementById('tv-next').onclick = next;
-    document.getElementById('tv-shuf').onclick = shuffleAll;
-    document.getElementById('tv-jukebox').onclick = () => Jukebox && Jukebox.open();
+    $('tv-pp').onclick = togglePlay;
+    $('tv-prev').onclick = prev;
+    $('tv-next').onclick = next;
+    $('tv-shuf').onclick = shuffleAll;
+    const jukebox = () => {
+      if (!Jukebox || document.querySelector('.jk-wrap')) return;
+      const from = document.activeElement;
+      Jukebox.open();
+      const w = document.querySelector('.jk-wrap'); if (!w) return;
+      setTimeout(() => { const f = focusables(w)[0]; if (f) f.focus(); }, 60);
+      new MutationObserver((_, mo) => { if (!w.isConnected) { mo.disconnect(); (from && from.isConnected ? from : $('tv-jukebox')).focus(); } }).observe(document.body, { childList: true });
+    };
+    $('tv-jukebox').onclick = jukebox;
+
+    // A TV remote's D-pad sends arrow keys, and TV browsers don't move focus by themselves:
+    // move it to the nearest control in that direction (inside the jukebox window while it's open).
+    const focusables = root => [...root.querySelectorAll('button, a[href], input, select, [tabindex]:not([tabindex="-1"])')].filter(el => {
+      if (el.disabled) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+    });
+    const DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    function move(dir) {
+      const root = document.querySelector('.jk-wrap') || document;
+      const cur = document.activeElement;
+      const list = focusables(root);
+      if (!cur || cur === document.body || !list.includes(cur)) { const f = root === document ? $('tv-pp') : list[0]; if (f) f.focus(); return true; }
+      const a = cur.getBoundingClientRect(), [dx, dy] = dir;
+      // in a horizontal row that scrolls (the shelf), stay in it while there's more in that direction
+      const sh = cur.closest('.shelf');
+      let best = null, bs = Infinity;
+      for (const el of list) {
+        if (el === cur) continue;
+        const b = el.getBoundingClientRect();
+        // gap along the direction (edge to edge) and offset across it (0 when they overlap)
+        const along = dx ? (dx > 0 ? b.left - a.right : a.left - b.right) : (dy > 0 ? b.top - a.bottom : a.top - b.bottom);
+        const centre = dx ? (b.left + b.right - a.left - a.right) * dx : (b.top + b.bottom - a.top - a.bottom) * dy;
+        if (centre <= 2 || along < -Math.min(a.width, a.height, b.width, b.height) / 2) continue;
+        const across = dx ? Math.max(0, b.top - a.bottom, a.top - b.bottom) : Math.max(0, b.left - a.right, a.left - b.right);
+        const ac = dx ? Math.abs((b.top + b.bottom) - (a.top + a.bottom)) / 2 : Math.abs((b.left + b.right) - (a.left + a.right)) / 2;
+        if (dx && across > a.height / 2) continue;   // left/right stays in its row
+        let score = Math.max(0, along) + across * 3 + ac * 0.3;
+        if (sh && dx && el.closest('.shelf') === sh) score -= 1e5;
+        if (score < bs) { bs = score; best = el; }
+      }
+      // up/down on the page goes row by row (header, player, shelf), back to where you were in that row
+      if (dy && root === document) {
+        const rows = ['.hdr-acts', '.ctrl', '.shelf'].map(q => document.querySelector(q)).filter(r => focusables(r).length);
+        const i = rows.findIndex(r => r.contains(cur)), to = rows[i + dy];
+        if (i >= 0) {
+          if (!to) return false;
+          const mem = memo.get(to);
+          best = mem && mem.isConnected && focusables(to).includes(mem) ? mem : (focusables(to).includes(best) ? best : null);
+          if (!best) { let bd = Infinity; for (const el of focusables(to)) { const b = el.getBoundingClientRect(), dd = Math.abs((b.left + b.right) - (a.left + a.right)); if (dd < bd) { bd = dd; best = el; } } }
+        }
+      }
+      if (!best) return false;
+      best.focus({ preventScroll: !best.closest('.shelf') });
+      if (best.closest('.shelf')) best.scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' });
+      return true;
+    }
+    const memo = new Map();
+    document.addEventListener('focusin', e => { const r = e.target.closest && e.target.closest('.hdr-acts, .ctrl, .shelf'); if (r) memo.set(r, e.target); });
+    const BACK = new Set(['Escape', 'Backspace', 'GoBack', 'BrowserBack']);
     document.addEventListener('keydown', e => {
-      if (e.code === 'Space' && document.activeElement.tagName !== 'BUTTON') { e.preventDefault(); togglePlay(); }
-      else if (e.key === 'j' || e.key === 'J') { if (Jukebox) Jukebox.open(); }
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const t = e.target, typing = t && (t.isContentEditable || (t.tagName === 'INPUT' && !/^(checkbox|radio|button|range)$/i.test(t.type)) || t.tagName === 'TEXTAREA');
+      if (DIRS[e.key] && !(typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))) { if (move(DIRS[e.key])) e.preventDefault(); return; }
+      if (typing) return;
+      const jk = document.querySelector('.jk-wrap');
+      if (jk && (BACK.has(e.key) || e.keyCode === 461 || e.keyCode === 10009)) { if (e.key !== 'Escape') { e.preventDefault(); const x = jk.querySelector('[data-jk-close]'); if (x) x.click(); } return; }
+      if (e.code === 'Space' && !(t && /^(BUTTON|A|INPUT)$/.test(t.tagName))) { e.preventDefault(); togglePlay(); }
+      else if (e.key === 'j' || e.key === 'J') jukebox();
+      else if (e.key === 'MediaPlayPause' || e.key === 'MediaPlay' || e.key === 'MediaPause') { e.preventDefault(); if (e.key === 'MediaPlayPause' || (e.key === 'MediaPlay') !== isPlaying()) togglePlay(); }
       else if (e.key === 'MediaTrackNext') next();
       else if (e.key === 'MediaTrackPrevious') prev();
     });
+    // the mouse or a touch shouldn't leave a focus ring behind; the first remote key lands on Play
+    if (!matchMedia('(hover: none)').matches || !matchMedia('(pointer: coarse)').matches) $('tv-pp').focus({ preventScroll: true });
   })();
   </script>
 </body>

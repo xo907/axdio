@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.75.0"
+AXDIO_VERSION = "2.76.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -138,6 +138,8 @@ app.secret_key = os.environ.get("SECRET_KEY") or os.environ.get("FLASK_SECRET_KE
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024   # uploads and backup restores
 
 DEFAULT_SVG_COVER = b"""<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"><rect width="180" height="180" fill="#242424"/><path fill="#535353" d="M90 60a20 20 0 1 0 0 40 20 20 0 0 0 0-40zm0 50c-26.7 0-40 13.3-40 20v10h80v-10c0-6.7-13.3-20-40-20z"/></svg>"""
+# Songs and albums without art get a note (the person above stays for people, podcasts and the rest).
+DEFAULT_SVG_NOTE = b"""<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"><rect width="180" height="180" fill="#242424"/><path fill="#535353" transform="translate(-9 -1.5) scale(7.5)" d="M12.5 6v7.6a2.6 2.6 0 1 0 1.3 2.2V8.6h2.7V6z"/></svg>"""
 
 users_lock = threading.RLock()
 users_data = {}
@@ -1088,9 +1090,9 @@ def cover_response(rel_path, size=None):
     """Cover art for a song (see cover_file_for), or a placeholder. With `size`, a small copy (see THUMB_SIZES)."""
     if FED_REMOTE_RE.match(rel_path or ""): return remote_cover(rel_path)
     if is_source_path(rel_path): return source_cover(rel_path)
-    return send_cover_file(cover_file_for(rel_path), size)
+    return send_cover_file(cover_file_for(rel_path), size, DEFAULT_SVG_NOTE)
 
-def send_cover_file(cover_file, size=None):
+def send_cover_file(cover_file, size=None, blank=DEFAULT_SVG_COVER):
     """A cover picture file (or a small copy of it, see THUMB_SIZES), or the placeholder when there's none."""
     if cover_file:
         sz = _thumb_size(size) if size else None
@@ -1103,7 +1105,7 @@ def send_cover_file(cover_file, size=None):
             return send_file(cover_file, mimetype="image/jpeg", max_age=60)
         return send_file(cover_file, mimetype="image/jpeg", max_age=2592000)
     # Kept an hour: art added by a later scan shows up soon after (an edited cover gets a new address anyway).
-    return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
+    return Response(blank, mimetype="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
 
 # --- COVERS FROM FOLDERS AND ONLINE ---
 # A song without a picture in its file gets one from its folder (cover.jpg, folder.png, front.webp, AlbumArt…, an image

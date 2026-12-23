@@ -372,8 +372,8 @@ async function installApp() {
    ====================================================================== */
 const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#282828"/><path fill="#5e5e5e" d="M12.5 6v7.6a2.6 2.6 0 1 0 1.3 2.2V8.6h2.7V6z"/></svg>');
 // A cover's address. `size` asks for a small copy (96, 192 or 384 pixels) for rows and cards; without it, the full art.
-// The server's own placeholder (DEFAULT_SVG_COVER in server.py), for songs it has no art for.
-const NOART = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"><rect width="180" height="180" fill="#242424"/><path fill="#535353" d="M90 60a20 20 0 1 0 0 40 20 20 0 0 0 0-40zm0 50c-26.7 0-40 13.3-40 20v10h80v-10c0-6.7-13.3-20-40-20z"/></svg>');
+// The server's own placeholder (DEFAULT_SVG_NOTE in server.py), for songs it has no art for.
+const NOART = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"><rect width="180" height="180" fill="#242424"/><path fill="#535353" transform="translate(-9 -1.5) scale(7.5)" d="M12.5 6v7.6a2.6 2.6 0 1 0 1.3 2.2V8.6h2.7V6z"/></svg>');
 const coverUrl = (rel, size) => {
   rel = rel || '';
   if (rel.startsWith('/api/sources/')) return size ? rel + '&px=' + size : rel;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.76.0
+
+- **TV mode works with a remote.** The arrow keys and a TV remote's D-pad now move between the buttons, the player and the Quick Play row (they did nothing before), OK plays what you're on, and Back closes the jukebox window. Play/pause on a remote or keyboard works too. Up and down go row by row and come back to where you were.
+- TV mode looks better: proper icons for the player buttons, art (or a coloured tile) on every Quick Play card, a calm placeholder before anything plays, and a layout that fits TVs whose browser shows a small screen (960×540) without the row at the bottom covering the buttons. On a phone it fits too.
+- Songs and albums without cover art now show a music note instead of a person.
+
 ## 2.75.0
 
 - **Build snowmen together on the party planet.** In winter, press R (or the new snowman button) and a little snowball appears in front of you. Walk and it rolls along, growing and leaving a track in the snow; a big one slows you down. Press E to leave it, or to put it on top of another one that's at least as big. Three on top of each other make a snowman, with a face, a scarf and sometimes a hat. Everyone at the party sees the balls being rolled and the snowmen built, and they stay for as long as the party does.
