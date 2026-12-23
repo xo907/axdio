@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- **Four in a row on the party planet.** A new frame stands behind the pool table. Sit down on either side, tap a column (or use the arrow keys and Enter) and the disc drops and bounces into place. Four of yours in a line, across, up or slanting, wins. When a new game starts, the old discs fall out of the bottom.
+
 ## 2.88.0
 
 - **A radar in Splat Arena.** A round map in the corner turns with you and shows the walls around you, where your teammates are and which way they look, and a red dot where a foe just fired. In search and destroy it shows A, B and the glitter bomb, and in zombies the sleepyheads close by. It can be turned off in the match menu.

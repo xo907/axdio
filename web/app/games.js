@@ -1,5 +1,5 @@
 /* Axdio — Games on the party planet (loaded by party.js, between world.js and planet.js).
-   Three tables stand in a clearing: tic-tac-toe, chess and pool. Walk up, sit down, and the camera goes over the board;
+   Four tables stand in a clearing: tic-tac-toe, chess, pool and an upright four-in-a-row frame. Walk up, sit down, and the camera goes over the board;
    everyone else sees the pieces and balls move where they stand. The server knows the rules and has the last word
    (/api/party/<id>/game). A table is played the same way with a mouse, a finger or the keyboard. */
 (() => {
@@ -8,7 +8,7 @@ const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Par
 if (!Party || !T || !G || !AX.World || AX.Games) return;
 const { U, UI, REDUCED, esc, clamp, haptic, api } = AX, { S, clean: mat, merge, put, as, rbox, lump } = G;
 const { near, toward, P, POLE } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, sqrt, exp, hypot } = Math;
-const NAMES = { ttt: 'tic-tac-toe', chess: 'chess', pool: 'pool' }, COL = ['#ff6f8f', '#3fa9d8'];
+const NAMES = { ttt: 'tic-tac-toe', chess: 'chess', pool: 'pool', four: 'four in a row' }, COL = ['#ff6f8f', '#3fa9d8'];
 const COLORS = ['#fffaf0', '#f5b921', '#2458c8', '#d8322f', '#6a3aa0', '#f0762a', '#1d8a50', '#8c2434', '#1d1c22'], colorOf = n => COLORS[n > 8 ? n - 8 : n];
 const kindOf = n => (n > 0 && n < 8 ? 'solid' : n > 8 ? 'stripe' : '');
 
@@ -91,7 +91,7 @@ function build(w) {
     w.solid(t.g, [put(turned([[0, .56], [.52, .56], [.6, .575], [.615, .597], [.6, .618], [0, .62]], 56), edge), put(turned([[.3, 0], [.3, .04], [.12, .09], [.075, .2], [.075, .46], [.2, .57]], 32), '#6a4430')], { s: S.WOOD });
     const tf = toward(t.d, POLE); t.seats = [0, 1].map(i => { const p = near(t.d, tf, 0, i ? -1.02 : 1.02), h = w.spot(p, toward(p, t.d)); w.solids.push([p, .26]); w.solid(h, [as(S.WOOD, put(turned([[.2, 0], [.21, .03], [.12, .07], [.1, .28], [.21, .33], [0, .34]], 32), edge)), as(S.WEAVE, put(new T.SphereGeometry(.23, 32, 16), i ? COL[1] : COL[0], 0, .345, 0, 1, .22, 1))]); w.seat(h, 0, .27, 0, 0, p, `Play ${NAMES[k]}`); const s = w.seats[w.seats.length - 1]; s.game = k; s.side = i; return s; });
   }
-  tttTable(tables.ttt, w); chessTable(tables.chess, w); poolTable(place('pool', 0, -1.05, .78, [PL + .17, PW + .17]), w);
+  tttTable(tables.ttt, w); chessTable(tables.chess, w); poolTable(place('pool', 0, -1.05, .78, [PL + .17, PW + .17]), w); fourTable(place('four', 0, -2.8, .92, [.42, .45]), w);
   w.lamp(near(d, f, -2.25, -.95)); w.lamp(near(d, f, 2.25, -.95));
 }
 const CELL3 = .235, CELL = .1;
@@ -103,6 +103,35 @@ function tttTable(t, w) {
     t.win.forEach((m, i) => { const l = g.over && g.over.line; m.visible = !!l; if (l) { const [a, b] = t.at(l[i]); m.position.set(a, t.y + .001, b); } }); t.ready = true; };
   t.tick = dt => { for (const m of t.pieces) if (m && m.drop > 0) { m.drop = max(0, m.drop - dt * 4.5); m.position.y = t.y + m.drop * m.drop * .5; } };
   w.trash.push({ dispose: () => { x.dispose(); o.dispose(); } });
+}
+// Four in a row: a frame standing on its own, turned so the players sit to either side. Discs drop from the top and
+// bounce; when a new game begins, the old ones fall out of the bottom.
+const C4 = .1, C4R = .04;
+function fourTable(t, w) {
+  const tf = toward(t.d, POLE); t.top.rotation.y = PI / 2; t.g.updateMatrixWorld(true); w.solids.push([t.d, .5]);
+  const X = 3.5 * C4 + .045, Y = 3 * C4 + .04, frame = new T.Shape(); { const r = .05; frame.moveTo(-X + r, -Y); frame.lineTo(X - r, -Y); frame.quadraticCurveTo(X, -Y, X, -Y + r); frame.lineTo(X, Y - r); frame.quadraticCurveTo(X, Y, X - r, Y); frame.lineTo(-X + r, Y); frame.quadraticCurveTo(-X, Y, -X, Y - r); frame.lineTo(-X, -Y + r); frame.quadraticCurveTo(-X, -Y, -X + r, -Y); }
+  t.at = i => [(i % 7 - 3) * C4, (2.5 - floor(i / 7)) * C4]; for (let i = 0; i < 42; i++) { const h = new T.Shape(), [a, b] = t.at(i); h.absarc(a, b, C4R + .006, 0, PI * 2, true); frame.holes.push(h); }
+  const slab = new T.ExtrudeGeometry(frame, { depth: .03, bevelEnabled: true, bevelSize: .005, bevelThickness: .005, bevelSegments: 2, curveSegments: w.level > 1 ? 18 : 12 }); slab.translate(0, 0, -.015);
+  const H = t.high, post = (x, z) => put(new T.CylinderGeometry(.022, .026, H + Y + .05, 16), '#e8c078', x, (Y + .05 - H) / 2, z);
+  w.solid(t.top, [as(S.GLOSS, put(slab, '#4b3a8c')), as(S.METAL, [-1, 1].map(k => post(k * (X + .02), 0)), [-1, 1].map(k => put(new T.SphereGeometry(.032, 18, 12), '#f5d68a', k * (X + .02), Y + .06, 0))), as(S.WOOD, [-1, 1].map(k => put(rbox(.07, .05, .46, .02), '#7a4e34', k * (X + .02), .025 - H, 0)), put(rbox(2 * X + .1, .03, .07, .012), '#7a4e34', 0, -Y - .03, 0))]); t.y = 0;
+  t.seats = [0, 1].map(i => { const p = near(t.d, tf, i ? -1 : 1, 0), h = w.spot(p, toward(p, t.d)); w.solids.push([p, .26]); w.solid(h, [as(S.WOOD, put(turned([[.2, 0], [.21, .03], [.12, .07], [.1, .28], [.21, .33], [0, .34]], 32), '#6a4a8c')), as(S.WEAVE, put(new T.SphereGeometry(.23, 32, 16), COL[i], 0, .345, 0, 1, .22, 1))]); w.seat(h, 0, .27, 0, 0, p, `Play ${NAMES.four}`); const s = w.seats[w.seats.length - 1]; s.game = 'four'; s.side = i; return s; });
+  const disc = c => merge([put(new T.CylinderGeometry(C4R, C4R, .024, 32), c, 0, 0, 0, 1, 1, 1, PI / 2), [-1, 1].map(k => put(new T.TorusGeometry(C4R * .62, .0045, 8, 28), c, 0, 0, k * .012))], S.GLOSS), geo = [disc(COL[0]), disc(COL[1])];
+  const ghost = [0, 1].map(i => new T.MeshBasicMaterial({ color: COL[i], transparent: true, opacity: .55, depthWrite: false, fog: false }));
+  t.hover = new T.Mesh(geo[0], ghost[0]); t.hover.visible = false; t.top.add(t.hover); t.ghost = ghost;
+  t.spot = [-1, 1].map(k => { const m = new T.Mesh(new T.RingGeometry(C4R * .86, C4R * 1.08, 32), flat('#ffffff', .6)); m.position.z = k * .022; m.renderOrder = 3; m.visible = false; t.top.add(m); return m; });
+  t.win = Array.from({ length: 7 }, () => [-1, 1].map(k => { const m = new T.Mesh(new T.RingGeometry(C4R * 1.02, C4R * 1.32, 32), flat('#ffd166', .95)); m.position.z = k * .023; m.renderOrder = 3; m.visible = false; t.top.add(m); return m; }));
+  t.pieces = Array.from({ length: 42 }, () => null); t.gone = [];
+  t.show = g => {
+    const clear = t.ready && !/[01]/.test(g.b) && t.pieces.some(m => m);
+    t.pieces.forEach((m, i) => { const c = g.b[i], key = c === '.' ? '' : c; if ((m ? m.key : '') === key) return; if (m) { t.pieces[i] = null; if (clear && !REDUCED.matches) { m.vy = -.3 - Math.random() * .4; t.gone.push(m); } else t.top.remove(m); } if (key) { const n = new T.Mesh(geo[+key], mat), [a, b] = t.at(i); n.key = key; n.castShadow = n.receiveShadow = true; n.position.set(a, b, 0); n.to = b; if (t.ready && !REDUCED.matches) { n.position.y = Y + .09; n.vy = 0; n.bounce = 0; } t.top.add(n); t.pieces[i] = n; } });
+    const l = g.over && g.over.line; t.win.forEach((pair, j) => pair.forEach(m => { m.visible = !!(l && l[j] != null); if (m.visible) { const [a, b] = t.at(l[j]); m.position.x = a; m.position.y = b; } })); t.ready = true;
+  };
+  t.tick = dt => { dt = min(dt, .1); if (dt > .04) { t.tick(dt / 2); t.tick(dt / 2); return; }
+    const k = dt; for (const m of t.pieces) if (m && m.vy != null) { m.vy -= 7.5 * k; m.position.y += m.vy * k; if (m.position.y <= m.to) { m.position.y = m.to; if (m.bounce < 2 && m.vy < -.35) { m.vy *= -.28; m.bounce++; if (t.land) t.land(m.bounce); } else { m.vy = null; if (t.land && m.bounce < 2) t.land(3); } } }
+    if (t.gone.length) t.gone = t.gone.filter(m => { m.vy -= 7.5 * k; m.position.y += m.vy * k; const fall = -Y - .06 - m.position.y; if (fall > 0) m.scale.setScalar(max(.01, 1 - fall * 2.4)); if (fall > .4) { t.top.remove(m); return false; } return true; });
+    if (t.win[0][0].visible) { const p = 1 + sin(performance.now() / 170) * .1; for (const pair of t.win) for (const m of pair) m.scale.setScalar(p); }
+  };
+  w.trash.push({ dispose: () => { geo.forEach(g => g.dispose()); ghost.forEach(m => m.dispose()); } });
 }
 // The chessmen: turned on a lathe, but for the knight's head.
 function chessmen(c, dark) {
@@ -183,7 +212,7 @@ const PIECE = { q: ['♛', 'Queen'], r: ['♜', 'Rook'], b: ['♝', 'Bishop'], n
 const nameSq = i => 'abcdefgh'[i % 8] + (8 - floor(i / 8)), sqOf = s => (8 - +s[1]) * 8 + 'abcdefgh'.indexOf(s[0]);
 const Games = {
   build, run, NAMES, at: null, side: -1, k: 0, g: {}, latest: {}, box: [0, 0, 0, 0],
-  open(planet) { this.pl = planet; this.at = null; this.side = -1; this.k = 0; this.g = {}; this.film = null; this.seen = ''; this.busy = false; this.aim = [1, 0]; this.power = 0; this.spin = [0, 0]; this.update(Party.v, true); },
+  open(planet) { this.pl = planet; this.at = null; this.side = -1; this.k = 0; this.g = {}; this.film = null; this.seen = ''; this.busy = false; this.aim = [1, 0]; this.power = 0; this.spin = [0, 0]; const f = planet.w && planet.w.tables.four; if (f) f.land = n => { if (!this.pl || n > 2) return; const vol = this.pl.loud(f.d) * (this.at === 'four' ? 1 : .5) * (n > 1 ? .4 : 1); this.pl.Sound.play(n > 1 ? 330 : 260, .06, vol, 'triangle', 150); if (n === 1 && this.at === 'four') haptic(10); }; this.update(Party.v, true); },
   shut() { this.at = null; this.pl = null; this.el = null; this.film = null; },
   mine() { const g = this.g[this.at]; return !!g && this.side >= 0 && !g.over && !this.busy && !this.film && (g.turn === this.side || !g.u[g.turn]); },
   alone() { const g = this.g[this.at]; return this.side >= 0 && !g.u[1 - this.side]; },
@@ -207,10 +236,10 @@ const Games = {
   update(v, first) {
     if (!this.pl || !v || !this.pl.w) return; const all = v.games || {};
     for (const [k, g] of Object.entries(all)) {
-      const was = this.latest[k]; if (was && !first && this.g[k] && (g.n < was.n || (g.n === was.n && g.moves < was.moves))) continue; this.latest[k] = g; const t = this.pl.w.tables[k];
+      const was = this.latest[k]; if (was && !first && this.g[k] && (g.n < was.n || (g.n === was.n && g.moves < was.moves))) continue; this.latest[k] = g; const t = this.pl.w.tables[k]; if (!t) continue;
       if (first && g.u.includes(U.username)) this.op(k, { op: 'leave' }).catch(() => {});
       if (k === 'pool') { this.reel(first); continue; } const old = this.g[k], moved = old && (g.n !== old.n || g.moves !== old.moves); this.g[k] = g; t.show(g);
-      if (moved) { if (k === this.at) { this.sel = null; this.drag = null; this.pick = null; } const vol = this.pl.loud(t.d) * (this.at === k ? 1 : .5); if (g.moves > old.moves) this.pl.Sound.play(k === 'chess' ? 240 : g.b.length % 2 ? 520 : 440, .09, vol, 'triangle', 150); this.told(k, old, g); }
+      if (moved) { if (k === this.at) { this.sel = null; this.drag = null; this.pick = null; } const vol = this.pl.loud(t.d) * (this.at === k ? 1 : .5); if (g.moves > old.moves && k !== 'four') this.pl.Sound.play(k === 'chess' ? 240 : g.b.length % 2 ? 520 : 440, .09, vol, 'triangle', 150); this.told(k, old, g); }
     }
     if (this.at && this.side >= 0 && this.latest[this.at] && this.latest[this.at].u[this.side] !== U.username) { this.leave(true); UI.toast('You got up from the table'); return; }
     if (this.at) this.paint();
@@ -268,22 +297,24 @@ const Games = {
   targets() { const g = this.g.chess; return this.sel == null || !g ? [] : g.legal.filter(m => sqOf(m) === this.sel); },
   own(i) { const g = this.g.chess, p = g.b[i]; return p && p !== '.' && (p !== p.toLowerCase()) === whites(g); },
   tapSquare(i) {
-    const g = this.g[this.at]; if (!this.mine() || i < 0) { this.sel = null; return; } if (this.at === 'ttt') { if (g.b[i] === '.') { haptic(10); this.move({ i }); } return; }
+    const g = this.g[this.at]; if (!this.mine() || i < 0) { this.sel = null; return; } if (this.at === 'ttt') { if (g.b[i] === '.') { haptic(10); this.move({ i }); } return; } if (this.at === 'four') { if (g.b[i] === '.') { haptic(10); this.move({ c: i }); } return; }
     const to = this.targets().filter(m => sqOf(m.slice(2)) === i); if (to.length) { haptic(12); const t = this.pl.w.tables.chess; if (to.length > 1) { this.settle(t); this.pick = to; this.paint(); const b = this.el.querySelector('.pg-pick button'); if (b) b.focus({ preventScroll: true }); } else this.move({ m: to[0] }); return; }
     this.pick = null; if (this.own(i)) { const had = this.sel === i; this.sel = had && !this.drag ? null : i; haptic(6); if (!had) this.pl.live(`${MAN[g.b[i].toLowerCase()]} ${nameSq(i)}, ${this.targets().length} moves`); } else this.sel = null; this.paint();
   },
 
   /* ---- Mouse and fingers, on the table itself ---- */
   ray(e) { const cam = this.pl.w.cam, t = this.pl.w.tables[this.at]; t.top.updateWorldMatrix(true, false); M.copy(t.top.matrixWorld).invert(); const o = cam.position.clone().applyMatrix4(M), d = V.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2, .5).unproject(cam).applyMatrix4(M).sub(o).normalize().clone(); return y => { const k = (y - o.y) / d.y; return [o.x + d.x * k, o.z + d.z * k]; }; },
+  // The column under the pointer, on the upright frame (or just above it).
+  column(e) { const cam = this.pl.w.cam, t = this.pl.w.tables.four; t.top.updateWorldMatrix(true, false); M.copy(t.top.matrixWorld).invert(); const o = cam.position.clone().applyMatrix4(M), d = V.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2, .5).unproject(cam).applyMatrix4(M).sub(o); if (abs(d.z) < 1e-6) return -1; const k = -o.z / d.z, x = o.x + d.x * k, y = o.y + d.y * k, c = floor(x / C4 + 3.5); return c < 0 || c > 6 || y < -.4 || y > .56 ? -1 : c; },
   square(e) {
-    const on = this.ray(e); if (this.at === 'ttt') { const [x, z] = on(.03), c = floor(x / CELL3 + 1.5), r = floor(z / CELL3 + 1.5); return c < 0 || c > 2 || r < 0 || r > 2 ? -1 : r * 3 + c; }
+    if (this.at === 'four') return this.column(e); const on = this.ray(e); if (this.at === 'ttt') { const [x, z] = on(.03), c = floor(x / CELL3 + 1.5), r = floor(z / CELL3 + 1.5); return c < 0 || c > 2 || r < 0 || r > 2 ? -1 : r * 3 + c; }
     const t = this.pl.w.tables.chess, g = this.g.chess, base = t.square(...on(t.y)); if (this.targets().some(m => sqOf(m.slice(2)) === base)) return base;
     for (let y = .18; y > 0; y -= .015) { const [x, z] = on(t.y + y), i = t.square(x, z); if (i < 0 || g.b[i] === '.' || TALL[g.b[i].toLowerCase()] < y) continue; const [a, b] = t.at(i); if (hypot(a - x, b - z) < (y > .03 ? .021 : .036)) return i; } return base;
   },
   down(e) {
     if (this.k < .6 || this.drag) return; this.hint = true; if (this.at === 'pool') {
       if (!this.mine()) return; const [x, y] = this.ray(e)(BR), g = this.g.pool, px = this.px || 200, near = hypot(x - this.ball[0], y - this.ball[1]) * px; this.drag = { id: e.pointerId, x, y, x0: e.clientX, y0: e.clientY, far: 0, t: e.timeStamp, ball: g.hand && near < (e.pointerType === 'mouse' ? 22 : 38) ? [this.ball[0], this.ball[1]] : null }; return; }
-    const i = this.square(e); this.cur = -1; if (!this.mine()) return; if (this.at === 'ttt') { this.drag = { id: e.pointerId, i }; return; }
+    const i = this.square(e); this.cur = -1; if (!this.mine()) return; if (this.at === 'ttt' || this.at === 'four') { this.drag = { id: e.pointerId, i }; return; }
     const had = this.sel; this.drag = { id: e.pointerId, i, x0: e.clientX, y0: e.clientY, far: 0, had: had === i }; if (this.own(i)) { if (had !== i) this.tapSquare(i); } else this.drag.i = -1;
   },
   drags(e) {
@@ -293,13 +324,13 @@ const Games = {
       if (p.ball) this.lay(p.ball[0] + x - p.x, p.ball[1] + y - p.y);
       else { const [cx, cy] = this.ball, ax = p.x - cx, ay = p.y - cy, bx = x - cx, by = y - cy, l = max(.05, hypot(ax, ay) * hypot(bx, by)); this.turn(clamp((ax * by - ay * bx) / l, -.6, .6)); p.x = x; p.y = y; } return;
     }
-    if (this.at === 'ttt') { this.over = this.square(e); return; } p.far = max(p.far, hypot(e.clientX - p.x0, e.clientY - p.y0)); if (p.i < 0 || p.far < 7 || this.sel !== p.i) return;
+    if (this.at === 'ttt' || this.at === 'four') { this.over = this.square(e); return; } p.far = max(p.far, hypot(e.clientX - p.x0, e.clientY - p.y0)); if (p.i < 0 || p.far < 7 || this.sel !== p.i) return;
     const t = this.pl.w.tables.chess, m = t.men.get(p.i), [x, z] = this.ray(e)(t.y + .03), L = CELL * 4.4; if (m) { m.go = null; m.lift = true; m.position.set(clamp(x, -L, L), t.y + .035, clamp(z, -L, L)); } this.over = t.square(x, z);
   },
   up(e) {
     const p = this.drag; if (!p || p.id !== e.pointerId) return; this.drag = null; const done = e.type === 'pointerup';
     if (this.at === 'pool') { if (done && p.far < 5 && !p.ball && this.mine()) { const [x, y] = this.ray(e)(BR), px = this.px || 200; let best = max(BR * 1.3, 20 / px), to = null; for (const q of this.g.pool.b) { const l = q[0] ? hypot(q[1] - x, q[2] - y) : 9; if (l < best) { best = l; to = q; } } this.point(to ? to[1] : x, to ? to[2] : y); haptic(6); } return; }
-    if (this.at === 'ttt') { this.over = -1; if (done && this.square(e) === p.i) this.tapSquare(p.i); return; }
+    if (this.at === 'ttt' || this.at === 'four') { this.over = -1; if (done && this.square(e) === p.i) this.tapSquare(p.i); return; }
     const t = this.pl.w.tables.chess; this.over = -1; if (p.far >= 7 && p.i >= 0) { const [x, z] = this.ray(e)(t.y + .03), i = t.square(x, z); if (done && i !== p.i && this.targets().some(m => sqOf(m.slice(2)) === i)) this.tapSquare(i); else this.settle(t); this.paint(); return; }
     if (!done) return; if (p.i < 0) this.tapSquare(this.square(e)); else if (p.had) { this.sel = null; this.paint(); }
   },
@@ -315,7 +346,8 @@ const Games = {
       if (e.target.closest && e.target.closest('.pg-ball') && arrow) { const s = this.spin, k = .1; this.setSpin(s[0] + (c === 'ArrowRight' ? k : c === 'ArrowLeft' ? -k : 0), s[1] + (c === 'ArrowUp' ? k : c === 'ArrowDown' ? -k : 0)); return true; }
       if (arrow || /^Key[WASD]$/.test(c) || /^Shift/.test(c)) (this.held = this.held || new Set()).add(c); else if (go && !e.repeat && this.mine()) { if (!this.power) this.power = .5; this.shoot(); } return true;
     }
-    if (!this.mine()) return true; const n = this.at === 'ttt' ? 3 : 8; if (arrow) { if (this.cur < 0) { this.cur = n === 3 ? 4 : this.sel != null ? this.sel : whites(this.g.chess) ? 52 : 12; return true; } const flip = this.side === 1 !== (n === 8 && this.pl.w.tables.chess.white === 1) ? -1 : 1; let x = this.cur % n, y = floor(this.cur / n); x = clamp(x + (c === 'ArrowRight' ? flip : c === 'ArrowLeft' ? -flip : 0), 0, n - 1); y = clamp(y + (c === 'ArrowDown' ? flip : c === 'ArrowUp' ? -flip : 0), 0, n - 1); this.cur = y * n + x; const b = this.g[this.at].b[this.cur]; this.pl.live(n === 8 ? `${nameSq(this.cur)}${b === '.' ? '' : ` ${b === b.toLowerCase() ? 'black' : 'white'} ${MAN[b.toLowerCase()]}`}` : `Row ${y + 1}, column ${x + 1}, ${b === '.' ? 'empty' : b === '0' ? 'X' : 'O'}`); } else if (go && !e.repeat && this.cur >= 0) this.tapSquare(this.cur);
+    if (!this.mine()) return true; if (this.at === 'four') { if (c === 'ArrowLeft' || c === 'ArrowRight') { const flip = this.side === 1 ? -1 : 1; this.cur = this.cur < 0 ? 3 : clamp(this.cur + (c === 'ArrowRight' ? flip : -flip), 0, 6); this.pl.live(`Column ${this.side === 1 ? 7 - this.cur : this.cur + 1}${this.g.four.b[this.cur] === '.' ? '' : ', full'}`); } else if ((go || c === 'ArrowDown') && !e.repeat) { if (this.cur < 0) this.cur = 3; else this.tapSquare(this.cur); } return true; }
+    const n = this.at === 'ttt' ? 3 : 8; if (arrow) { if (this.cur < 0) { this.cur = n === 3 ? 4 : this.sel != null ? this.sel : whites(this.g.chess) ? 52 : 12; return true; } const flip = this.side === 1 !== (n === 8 && this.pl.w.tables.chess.white === 1) ? -1 : 1; let x = this.cur % n, y = floor(this.cur / n); x = clamp(x + (c === 'ArrowRight' ? flip : c === 'ArrowLeft' ? -flip : 0), 0, n - 1); y = clamp(y + (c === 'ArrowDown' ? flip : c === 'ArrowUp' ? -flip : 0), 0, n - 1); this.cur = y * n + x; const b = this.g[this.at].b[this.cur]; this.pl.live(n === 8 ? `${nameSq(this.cur)}${b === '.' ? '' : ` ${b === b.toLowerCase() ? 'black' : 'white'} ${MAN[b.toLowerCase()]}`}` : `Row ${y + 1}, column ${x + 1}, ${b === '.' ? 'empty' : b === '0' ? 'X' : 'O'}`); } else if (go && !e.repeat && this.cur >= 0) this.tapSquare(this.cur);
     return true;
   },
   holding(dt) {
@@ -326,8 +358,11 @@ const Games = {
 
   /* ---- Every frame ---- */
   tick(dt) {
-    const w = this.pl.w, k = REDUCED.matches ? 9 : 2.1; this.k = clamp(this.k + (this.at ? dt : -dt) * k, 0, 1); w.tables.ttt.tick(dt); w.tables.chess.tick(dt); if (this.film) this.rolling(dt); this.holding(dt); this.lines(w.tables.pool);
-    const t = this.at && w.tables[this.at]; if (t && this.at !== 'pool') {
+    const w = this.pl.w, k = REDUCED.matches ? 9 : 2.1; this.k = clamp(this.k + (this.at ? dt : -dt) * k, 0, 1); w.tables.ttt.tick(dt); w.tables.chess.tick(dt); w.tables.four.tick(dt); if (this.film) this.rolling(dt); this.holding(dt); this.lines(w.tables.pool);
+    const t = this.at && w.tables[this.at]; if (t && this.at === 'four') {
+      const g = this.g.four, c = !this.mine() ? -1 : this.cur >= 0 ? this.cur : this.over == null ? -1 : this.over, ok = c >= 0 && g.b[c] === '.'; t.hover.visible = ok; for (const m of t.spot) m.visible = ok;
+      if (ok) { const x = (c - 3) * C4, low = (() => { for (let r = 5; r >= 0; r--) if (g.b[r * 7 + c] === '.') return r; return 0; })(), y = (2.5 - low) * C4; t.hover.material = t.ghost[g.turn]; t.hover.position.set(x, .4 + (REDUCED.matches ? 0 : sin(performance.now() / 300) * .008), 0); for (const m of t.spot) { m.position.x = x; m.position.y = y; } }
+    } else if (t && this.at !== 'pool') {
       const mine = this.mine(), i = !mine ? -1 : this.cur >= 0 ? this.cur : this.over == null ? -1 : this.over, ok = i >= 0 && (this.at === 'chess' || this.g.ttt.b[i] === '.' || this.cur >= 0); t.hover.visible = ok; if (ok) { const [a, b] = t.at(i); t.hover.position.set(a, t.y + .0012, b); }
       if (t.sel) { const s = mine ? this.sel : null; t.sel.visible = s != null; if (s != null) { const [a, b] = t.at(s); t.sel.position.set(a, t.y + .0006, b); } let d = 0, r = 0; const done = new Set(); if (s != null) for (const m of this.targets()) { const q = sqOf(m.slice(2)); if (done.has(q)) continue; done.add(q); const o = this.g.chess.b[q] === '.' ? t.dots[d++] : t.rings[r++]; if (!o) continue; const [a, b] = t.at(q); o.visible = true; o.position.set(a, t.y + .0018, b); } for (; d < t.dots.length; d++) t.dots[d].visible = false; for (; r < t.rings.length; r++) t.rings[r].visible = false; }
     }
@@ -338,8 +373,8 @@ const Games = {
     if (this.k <= 0) return; const key = this.at || this.from, t = this.pl.w.tables[key], W0 = innerWidth, H0 = innerHeight, low = H0 <= 480 && W0 >= 600, wide = W0 > 760, side = this.pl.panel, st = getComputedStyle(this.pl.el), n = v => parseFloat(st.getPropertyValue(v)) || 0;
     if (this.edgeAt !== W0 + 'x' + H0) { this.edgeAt = W0 + 'x' + H0; const p = document.createElement('div'); p.style.cssText = 'position:absolute;visibility:hidden;padding:var(--pl-t) var(--pl-r) var(--pl-b) var(--pl-l)'; this.pl.el.appendChild(p); const c = getComputedStyle(p); this.edge = ['Top', 'Right', 'Bottom', 'Left'].map(x => parseFloat(c['padding' + x]) || 0); p.remove(); } void n;
     const E = this.edge, pool = key === 'pool'; let box = low ? [10 + E[0], (pool ? 82 : 14) + E[1], 10 + E[2], 236 + E[3]] : [(pool && !wide ? 176 : 160) + E[0], pool ? 74 + E[1] : 14, (pool && !(wide && !side) ? 140 : 82) + E[2], pool && wide ? 74 : 14]; if (side) { if (wide) box[1] = 392 + (pool ? 66 : 0); else box[2] = max(box[2], H0 * .62 + 16); }
-    if (!this.box || !this.at) this.box = this.box || box; this.box = this.box.map((v, i) => v + (box[i] - v) * min(1, dt * 7)); const B = this.box, w = max(60, W0 - B[1] - B[3]), h = max(60, H0 - B[0] - B[2]), tall = pool && h > w, tilt = pool ? 0 : key === 'chess' ? .5 : .4;
-    const q = this.pose = { s: pool ? (tall ? [-1, 0] : [0, 1]) : [0, this.side === 1 ? -1 : 1] }, a = tall ? t.half[1] + .03 : t.half[0] + .03, b = (tall ? t.half[0] : t.half[1]) * cos(tilt) + .03 + (tilt ? .06 : 0), fov = Math.tan(cam.fov * PI / 360); let D = max(2 * a / w, 2 * b / h) * H0 / (2 * fov); if (tilt) D += t.half[1] * sin(tilt) * .9; this.px = H0 / (2 * fov * D);
+    if (!this.box || !this.at) this.box = this.box || box; this.box = this.box.map((v, i) => v + (box[i] - v) * min(1, dt * 7)); const B = this.box, w = max(60, W0 - B[1] - B[3]), h = max(60, H0 - B[0] - B[2]), tall = pool && h > w, up4 = key === 'four', tilt = pool ? 0 : up4 ? 1.36 : key === 'chess' ? .5 : .4;
+    const q = this.pose = { s: pool ? (tall ? [-1, 0] : [0, 1]) : [0, this.side === 1 ? -1 : 1] }, a = tall ? t.half[1] + .03 : t.half[0] + .03, b = up4 ? t.half[1] + .03 : (tall ? t.half[0] : t.half[1]) * cos(tilt) + .03 + (tilt ? .06 : 0), fov = Math.tan(cam.fov * PI / 360); let D = max(2 * a / w, 2 * b / h) * H0 / (2 * fov); if (tilt && !up4) D += t.half[1] * sin(tilt) * .9; this.px = H0 / (2 * fov * D);
     t.top.updateWorldMatrix(true, false); const m = t.top.matrixWorld.elements, C = V.setFromMatrixPosition(t.top.matrixWorld).clone(), X = new V3(m[0], m[1], m[2]), up = new V3(m[4], m[5], m[6]), Z = new V3(m[8], m[9], m[10]), down = X.multiplyScalar(q.s[0]).addScaledVector(Z, q.s[1]).normalize(), eye = C.clone().addScaledVector(up, cos(tilt) * D).addScaledVector(down, sin(tilt) * D);
     const head = up.clone().multiplyScalar(sin(tilt)).addScaledVector(down, -cos(tilt)); Q.setFromRotationMatrix(M.lookAt(eye, C, head)); const k = this.k * this.k * (3 - 2 * this.k), v = cam.view && cam.view.enabled ? cam.view : { offsetX: 0, offsetY: 0 }, ox = (B[1] - B[3]) / 2, oy = (B[2] - B[0]) / 2; cam.position.lerp(eye, k); cam.quaternion.slerp(Q, k); cam.setViewOffset(W0, H0, v.offsetX + (ox - v.offsetX) * k, v.offsetY + (oy - v.offsetY) * k, W0, H0); cam.updateMatrixWorld();
     if (pool && this.el) { const p = this.el.querySelector('.pg-power'), x = min(W0 - B[1] + 10, B[3] + w / 2 + a * this.px + 14), y = B[0] + h / 2, hh = clamp(b * 2 * this.px, 170, h); p.style.left = `${x}px`; p.style.top = `${y - hh / 2}px`; p.style.height = `${hh}px`; }
@@ -371,15 +406,16 @@ const Games = {
   spinOpen(on) { this.spinOn = on; const e = this.el && this.el.querySelector('.pg-spin'); if (!e) return; e.hidden = !on; if (on) e.firstChild.focus({ preventScroll: true }); else if (e.contains(document.activeElement)) this.pl.canvas.focus({ preventScroll: true }); },
   dials() { const el = this.el; if (!el || this.at !== 'pool') return; const p = el.querySelector('.pg-power'), v = Math.round(this.power * 100); p.style.setProperty('--p', this.power.toFixed(3)); p.setAttribute('aria-valuenow', v); p.querySelector('b').textContent = v ? `${v}%` : ''; for (const i of el.querySelectorAll('.pg-spot i, .pg-ball i')) i.style.transform = `translate(-50%,-50%) translate(${this.spin[0] * (i.parentNode.clientWidth * .36)}px,${-this.spin[1] * (i.parentNode.clientWidth * .36)}px)`; },
   words() {
-    const k = this.at, g = this.g[k]; if (!g) return ['']; const name = i => (i === this.side ? 'You' : g.u[i] ? Party.nameOf(g.u[i]) : k === 'ttt' ? (i ? 'O' : 'X') : k === 'chess' ? (i === g.white ? 'White' : 'Black') : `Player ${i + 1}`), me = g.turn === this.side, alone = this.alone(), sign = i => (k === 'ttt' ? (i ? 'O' : 'X') : k === 'chess' ? (i === g.white ? 'White' : 'Black') : g.grp[i] ? (g.grp[i] === 'solid' ? 'solids' : 'stripes') : '');
+    const k = this.at, g = this.g[k]; if (!g) return ['']; const name = i => (i === this.side ? 'You' : g.u[i] ? Party.nameOf(g.u[i]) : k === 'ttt' ? (i ? 'O' : 'X') : k === 'four' ? (i ? 'Blue' : 'Pink') : k === 'chess' ? (i === g.white ? 'White' : 'Black') : `Player ${i + 1}`), me = g.turn === this.side, alone = this.alone(), sign = i => (k === 'ttt' ? (i ? 'O' : 'X') : k === 'four' ? (i ? 'Blue' : 'Pink') : k === 'chess' ? (i === g.white ? 'White' : 'Black') : g.grp[i] ? (g.grp[i] === 'solid' ? 'solids' : 'stripes') : '');
     if (this.film) return ['']; if (g.over) return [g.over.w < 0 ? 'A draw' : g.over.w === this.side ? 'You won!' : `${name(g.over.w)} won`, g.over.why]; if (this.busy) return [''];
     const touch = matchMedia('(pointer: coarse)').matches, who = alone ? `${k === 'pool' ? (g.grp[g.turn] ? `Now the ${sign(g.turn)}` : 'Your shot') : `${sign(g.turn)} to move`}` : me ? 'Your turn' : g.u[g.turn] ? `${name(g.turn)}'s turn` : `Waiting for a player`; let hint = '';
     if (k === 'pool') { if (g.foul) hint = `${g.foul}. ${this.mine() ? 'Put the cue ball anywhere' : ''}`; else if (this.mine() && g.hand === 2) hint = 'Break! Drag the cue ball to move it'; else if (this.mine() && !g.grp[0] && !g.brk) hint = 'Any ball but the 8'; else if (this.mine() && !g.b.some(q => kindOf(q[0]) === g.grp[g.turn]) && g.grp[g.turn]) hint = 'Now the 8'; if (this.mine() && g.moves < 3 && !g.foul) hint = `${hint ? hint + '. ' : ''}${touch ? 'Tap a ball to aim, drag to turn, pull the slider to shoot' : 'Click a ball to aim, drag or scroll to turn, pull the slider to shoot'}`; }
     else if (k === 'chess' && g.check) hint = 'Check!'; else if (alone && g.moves < 2) hint = 'You move for both sides until someone joins';
+    if (k === 'four' && this.mine() && g.moves < 2) hint = `${hint ? hint + '. ' : ''}${touch ? 'Tap a column to drop a disc' : 'Click a column, or use the arrow keys and Enter'}`;
     return [who, hint];
   },
   paint() {
-    const el = this.el, k = this.at, g = this.g[k]; if (!el || !g) return; const live = this.film ? g : g, alone = this.alone(), set = (q, t) => { const e = el.querySelector(q); if (e.textContent !== t) e.textContent = t; }, sign = i => (k === 'ttt' ? `<i class="pg-x" style="color:${['#ff8fa8', '#6fc8f0'][i]}">${i ? '○' : '✕'}</i>` : k === 'chess' ? `<i class="pg-c ${i === g.white ? 'w' : 'b'}"></i>` : '');
+    const el = this.el, k = this.at, g = this.g[k]; if (!el || !g) return; const live = this.film ? g : g, alone = this.alone(), set = (q, t) => { const e = el.querySelector(q); if (e.textContent !== t) e.textContent = t; }, sign = i => (k === 'four' ? `<i class="pg-d" style="--c:${COL[i]}"></i>` : k === 'ttt' ? `<i class="pg-x" style="color:${['#ff8fa8', '#6fc8f0'][i]}">${i ? '○' : '✕'}</i>` : k === 'chess' ? `<i class="pg-c ${i === g.white ? 'w' : 'b'}"></i>` : '');
     const html = [0, 1].map(i => { const u = this.latest[k].u[i], left = k === 'pool' && g.grp[i] ? live.b.map(q => q[0]).filter(n => kindOf(n) === g.grp[i]).sort((a, b) => a - b) : null; return `<div class="${!g.over && g.turn === i ? 'on' : ''}">${sign(i)}<span><b>${u ? esc(u === U.username ? 'You' : Party.nameOf(u)) : 'Empty seat'}</b>${left ? `<small class="pg-left" aria-label="${left.length} left">${(left.length ? left : [8]).map(n => `<i class="${n > 8 ? 's' : ''}" style="--c:${colorOf(n)}"></i>`).join('')}</small>` : k === 'pool' && !alone ? '<small>open</small>' : ''}</span><em>${this.latest[k].score[i]}</em></div>`; }).join(''); const who = el.querySelector('.pg-who'); if (who.dataset.h !== html) { who.dataset.h = html; who.innerHTML = html; }
     const [a, b] = this.words(); set('.pg-say', a || ''); set('.pg-hint', b || ''); el.classList.toggle('mine', this.mine()); el.classList.toggle('over', !!g.over);
     set('[data-pg="leave"] span', this.side < 0 ? 'Stop watching' : 'Leave'); el.querySelector('[data-pg="again"]').hidden = this.side < 0 || !(g.over || (alone && g.moves)); el.querySelector('[data-pg="flag"]').hidden = this.side < 0 || alone || !!g.over || !g.moves;
@@ -395,7 +431,7 @@ const css = `
 .pg-top { position: absolute; top: calc(max(14px, calc(var(--pl-t) + 6px)) + 52px); left: 10px; right: 10px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; pointer-events: none !important; }
 .pg-who { display: flex; gap: 6px; max-width: 100%; } .pg-who > div { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 8px 0 13px; border-radius: 21px; background: var(--glass); backdrop-filter: var(--frost); -webkit-backdrop-filter: var(--frost); box-shadow: var(--edge); min-width: 0; transition: background .2s; } .pg-who > .on { background: #fffaf0; color: #2f2b45; }
 .pg-who span { min-width: 0; text-align: left; } .pg-who b { display: block; font-size: 14px; line-height: 1.2; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pg-who small { display: block; font-size: 12px; opacity: .8; } .pg-who em { font-style: normal; font-weight: 800; font-size: 14px; line-height: 26px; min-width: 26px; height: 26px; border-radius: 13px; text-align: center; background: rgba(255,255,255,.16); } .pg-who .on em { background: rgba(47,43,69,.12); }
-.pg-x { font-style: normal; font-weight: 800; font-size: 19px; line-height: 1; } .pg-who .on .pg-x { filter: brightness(.72) saturate(1.5); } .pg-c { width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(140,130,160,.8); } .pg-c.w { background: #fff4dc; } .pg-c.b { background: #2b2531; }
+.pg-x { font-style: normal; font-weight: 800; font-size: 19px; line-height: 1; } .pg-who .on .pg-x { filter: brightness(.72) saturate(1.5); } .pg-c { width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(140,130,160,.8); } .pg-c.w { background: #fff4dc; } .pg-c.b { background: #2b2531; } .pg-d { width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle, transparent 40%, rgba(255,255,255,.35) 42% 50%, transparent 52%), var(--c); box-shadow: 0 0 0 2px rgba(75,58,140,.9); flex: none; }
 .pg-left { display: flex !important; gap: 2px; height: 10px; margin-top: 2px; opacity: 1 !important; } .pg-left i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 .5px rgba(255,255,255,.55); } .pg-left .s { background: linear-gradient(#fffaf0 24%, var(--c) 24% 76%, #fffaf0 76%); }
 .pg-say { font-size: 17px; font-weight: 800; min-height: 22px; line-height: 22px; } .pg-hint { font-size: 13.5px; line-height: 1.3; max-width: min(760px, 100%); }
 .pg-bot { position: absolute; left: 10px; right: 10px; bottom: max(14px, calc(var(--pl-b) + 8px)); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none !important; }
