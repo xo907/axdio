@@ -18066,6 +18066,8 @@ def party_view(p, me):
             "planet": sorted(w for w in p.get("world", {}) if w in p["members"]),       # who's on the planet
             "games": {k: game_view(k, g) for k, g in p.get("games", {}).items()}, "arena": arena_sign(p),
             "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
+            # Reactions on chat messages, by message (the feed is short and the chat isn't sent each time).
+            "rx": {e["id"]: e["re"] for e in p.get("chat", ()) if e.get("re")},
             # The External songs among them, and the library's that this member doesn't have, as the apps show them.
             "items": {**{r: p["items"][r] for r in coming + [f.get("rel") for f in p["feed"]] if r in p.get("items", {})}, **lent}}
 
@@ -18285,7 +18287,17 @@ def party_op(pid):
             emoji = str(d.get("emoji") or "")
             if emoji not in PARTY_REACTIONS: return jsonify({"error": "Pick one of the party reactions."}), 400
             if not rate_ok(("party-react", u), 8, 5): return jsonify({"error": "Slow down a little."}), 429
-            _party_event(p, "react", u, emoji=emoji)
+            to = d.get("to")
+            if to is None:
+                _party_event(p, "react", u, emoji=emoji)
+            else:
+                # A reaction on a chat message: pressing the same one again takes it back. Only the adding is announced.
+                msg = next((e for e in p.get("chat", ()) if e["id"] == to), None)
+                if not msg: return jsonify({"error": "That message isn't in the chat any more."}), 404
+                who = msg.setdefault("re", {}).setdefault(emoji, [])
+                if u in who: who.remove(u)
+                else: who.append(u); _party_event(p, "react", u, emoji=emoji, to=to)
+                if not who: del msg["re"][emoji]
         elif op == "chat":
             # Only ciphertext: the apps encrypt with the party's chat key, which the server never sees.
             v = d.get("v")

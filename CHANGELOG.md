@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- **React to party chat messages.** Tap a message (or the smiley beside it on a computer) and pick a reaction; double-tap for a heart. Everyone sees who reacted, and pressing the same reaction again takes it back.
+- **No taste quiz over a party invite.** A new account opening a party link goes straight to the party; the music questions wait for the next visit.
+
 ## 2.89.0
 
 - **Four in a row on the party planet.** A new frame stands behind the pool table. Sit down on either side, tap a column (or use the arrow keys and Enter) and the disc drops and bounces into place. Four of yours in a line, across, up or slanting, wins. When a new game starts, the old discs fall out of the bottom.

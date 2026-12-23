@@ -1211,10 +1211,12 @@ function eqEditor(svg, root) {
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
 }
 const AUTH = { mode: 'login' };
+// Came from a party invite: the party comes first, the taste questions can wait for another visit.
+const partyInvite = () => !!(window.AX.Party && window.AX.Party.fromInvite);
 function signedIn(who) {
   toast(`Welcome, ${who}!`); refreshAll(); renderMe(); Social.start(); if (window.AX.Party) window.AX.Party.start();
   approvePending();
-  if (Taste.needsOnboarding()) setTimeout(() => tasteModal({ onboarding: true }), 450);
+  if (Taste.needsOnboarding() && !partyInvite()) setTimeout(() => tasteModal({ onboarding: true }), 450);
 }
 // Sign in a device (Settings, or the QR code another device shows, which opens /link here).
 function approveDialog(secret) {
@@ -3884,7 +3886,7 @@ async function boot() {
   attachPlugins();
   Boot.log('OK', 'Startup complete.');
   Boot.done();
-  if (Taste.needsOnboarding() && !document.getElementById('ax-gate')) {
+  if (Taste.needsOnboarding() && !document.getElementById('ax-gate') && !partyInvite()) {
     setTimeout(() => tasteModal({ onboarding: true }), 1100);
   }
 }

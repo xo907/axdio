@@ -2875,6 +2875,31 @@ class TestParties(Social):
         self.assertEqual({f["kind"] for f in d}, {"chat"})
         self.assertEqual(self.c.get(f"/api/party/{pid}/chat", headers=hc).status_code, 410)       # only for who's in the party
 
+    def test_party_chat_reactions(self):
+        """A reaction on a chat message: shown on it for everyone, pressed again it's taken back."""
+        ha, hb = self.user("rx_host"), self.user("rx_friend")
+        v = self.c.post("/api/party", json={}, headers=ha).get_json()
+        pid = v["id"]
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
+        with server._party_cv:
+            p = server._parties[pid]
+            server._party_event(p, "chat", "rx_host", v=1, iv="A" * 16, ct="hello")
+            mid = p["chat"][-1]["id"]
+        self.assertEqual(self.op(pid, hb, op="react", emoji="🔥", to=mid).get_json()["rx"], {mid: {"🔥": ["rx_friend"]}})
+        r = self.op(pid, ha, op="react", emoji="🔥", to=mid).get_json()
+        self.assertEqual(r["rx"][mid], {"🔥": ["rx_friend", "rx_host"]})
+        self.assertEqual([(f["user"], f["to"]) for f in r["feed"] if f["kind"] == "react"], [("rx_friend", mid), ("rx_host", mid)])
+        self.assertEqual(self.op(pid, hb, op="react", emoji="🔥", to=mid).get_json()["rx"][mid], {"🔥": ["rx_host"]})
+        self.op(pid, ha, op="react", emoji="🔥", to=mid)
+        d = self.op(pid, ha, op="react", emoji="❤️", to=mid).get_json()
+        self.assertEqual(d["rx"], {mid: {"❤️": ["rx_host"]}})
+        self.assertEqual(len([f for f in d["feed"] if f["kind"] == "react"]), 3)          # taking one back isn't announced
+        self.assertEqual(self.c.get(f"/api/party/{pid}/chat", headers=hb).get_json()["chat"][-1]["re"], {"❤️": ["rx_host"]})
+        self.assertEqual(self.op(pid, hb, op="react", emoji="🔥", to="nothere").status_code, 404)
+        self.assertEqual(self.op(pid, hb, op="react", emoji="x", to=mid).status_code, 400)
+        self.assertEqual(self.op(pid, hb, op="react", emoji="🎉").status_code, 200)       # a reaction to the song, as before
+        self.assertNotIn("to", [f for f in self.op(pid, hb, op="react", emoji="🎉").get_json()["feed"] if f["kind"] == "react"][-1])
+
     def test_planet_page_for_the_app(self):
         r = self.c.get("/planet")
         self.assertEqual((r.status_code, r.headers["Cache-Control"].split(",")[0]), (200, "no-store"))

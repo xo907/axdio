@@ -1389,13 +1389,15 @@ VIEWS.eq = pg => {
   const end = () => { if (band >= 0) { band = -1; saveS(); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
 };
+// Came from a party invite: the party comes first, the taste questions can wait for another visit.
+const partyInvite = () => !!(window.AX.Party && window.AX.Party.fromInvite);
 function signedIn(who) {
   toast(`Welcome, ${who}!`);
   refreshAll();
   Social.start();
   if (window.AX.Party) window.AX.Party.start();
   approvePending();
-  if (Taste.needsOnboarding()) setTimeout(() => tasteSheet({ onboarding: true }), 450);
+  if (Taste.needsOnboarding() && !partyInvite()) setTimeout(() => tasteSheet({ onboarding: true }), 450);
 }
 // Sign in a device (Settings, or the QR code another device shows, which opens /link here).
 function approveSheet(secret) {
@@ -3566,7 +3568,7 @@ async function boot() {
   if (pendingInvite() && !U.token && SITE.registration !== 'closed' && !document.getElementById('ax-gate')) openPage('profile', { mode: 'register' });
   Boot.log('OK', 'Startup complete.');
   Boot.done();
-  if (Taste.needsOnboarding() && !document.getElementById('ax-gate')) {
+  if (Taste.needsOnboarding() && !document.getElementById('ax-gate') && !partyInvite()) {
     setTimeout(() => { if (!byId('layers').children.length) tasteSheet({ onboarding: true }); }, 1300);
   }
 }
