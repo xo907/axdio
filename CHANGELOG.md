@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.79.0
+
+- **Link previews for everything.** When you share a song, album or artist that has no cover art, the preview in chats and social apps now shows a picture in your server's colour with a music note (or a person, for artists) instead of no picture at all.
+
 ## 2.78.0
 
 - **Snow angels.** In winter, lie back in the snow on the party planet (press V, or Snow angel with the dances) and sweep your arms and legs: an angel is left in the snow when you get up, and everyone sees it. It fades after a couple of minutes.

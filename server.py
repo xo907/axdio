@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.78.0"
+AXDIO_VERSION = "2.79.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -11101,24 +11101,26 @@ def _card_mask(shape, r=18):
     return (f"if(gt(abs(W/2-X),W/2-{r})*gt(abs(H/2-Y),H/2-{r}),"
             f"if(lte(hypot({r}-(W/2-abs(W/2-X)),{r}-(H/2-abs(H/2-Y))),{r}),255,0),255)")
 
-def share_card(cover, shape):
-    """A 1200x630 JPEG preview for a cover image, rendered once and kept in config/cards. None if ffmpeg fails."""
+def share_card(cover, shape, bg=None):
+    """A 1200x630 JPEG preview for a cover image, rendered once and kept in config/cards. None if ffmpeg fails.
+    The background is a blurred copy of the cover, or of `bg` if given."""
     try: st = cover.stat()
     except OSError: return None
-    out = CARDS_DIR / (hashlib.md5(f"{cover.name}:{st.st_mtime_ns}:{shape}:1".encode()).hexdigest() + ".jpg")
+    extra = f":{bg.name}" if bg else ""
+    out = CARDS_DIR / (hashlib.md5(f"{cover.name}:{st.st_mtime_ns}:{shape}:1{extra}".encode()).hexdigest() + ".jpg")
     if out.exists(): return out
     with _card_sem:
         if out.exists(): return out
         CARDS_DIR.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(out.stem + ".part.jpg")
-        graph = (f"[0:v]scale={CARD_W}:{CARD_W}:force_original_aspect_ratio=increase,crop={CARD_W}:{CARD_H},"
+        graph = (f"[{1 if bg else 0}:v]scale={CARD_W}:{CARD_W}:force_original_aspect_ratio=increase,crop={CARD_W}:{CARD_H},"
                  f"gblur=sigma=45,eq=brightness=-0.1:saturation=1.35[bg];"
                  f"[0:v]scale={CARD_ART}:{CARD_ART}:flags=lanczos,format=rgba,"
                  f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{_card_mask(shape)}',split[f1][f2];"
                  f"[f2]colorchannelmixer=rr=0:gg=0:bb=0:aa=0.55,pad={CARD_W}:{CARD_H}:(ow-iw)/2:(oh-ih)/2+14:color=black@0,"
                  f"gblur=sigma=22[sh];[bg][sh]overlay=format=auto[b2];[b2][f1]overlay=(W-w)/2:(H-h)/2:format=auto,format=yuvj420p")
         try:
-            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(cover), "-filter_complex", graph,
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(cover), *(["-i", str(bg)] if bg else []), "-filter_complex", graph,
                             "-frames:v", "1", "-q:v", "3", str(tmp)], check=True, capture_output=True, timeout=60)
             os.replace(tmp, out)
         except Exception as ex:
@@ -11128,6 +11130,68 @@ def share_card(cover, shape):
         _card_renders[0] += 1
         if _card_renders[0] % 50 == 0: _prune_cards()
         return out
+
+def _write_png(out, w, h, px):
+    CARDS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.stem + ".part.png")
+    try:
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+                        "-i", "-", "-frames:v", "1", str(tmp)], input=bytes(px), check=True, capture_output=True, timeout=30)
+        os.replace(tmp, out)
+        return out
+    except Exception as ex:
+        tmp.unlink(missing_ok=True)
+        print(f"[WARN] Couldn't render a link preview image: {ex}")
+        return None
+
+_blank_lock = threading.Lock()
+
+def blank_cover(person, color):
+    with _blank_lock: return _blank_cover(person, color)
+
+def _blank_cover(person, color):
+    """Pictures standing in for missing artwork in link previews: a 440x440 tile in the site's colour with a note
+    (or a person, for artists), and a dark backdrop in the same colour. Rendered once per colour and kept in
+    config/cards. (tile, backdrop), or None if ffmpeg fails."""
+    import math
+    try: base = int(color.lstrip("#"), 16)
+    except (AttributeError, ValueError): base = 0x22c55e
+    out = CARDS_DIR / f"blank-{'person' if person else 'note'}-{base:06x}-1.png"
+    back = CARDS_DIR / f"blank-back-{base:06x}-1.png"
+    R0, G0, B0 = base >> 16, (base >> 8) & 255, base & 255
+    if not back.exists():
+        m = 96
+        px = bytearray(m * m * 3)
+        for i in range(m * m):
+            d = min(1, math.hypot(i % m / m - .5, i // m / m - .5) * 1.6)
+            k = .5 - .36 * d   # a glow of the colour in the middle, deep towards the edges
+            px[i * 3:i * 3 + 3] = bytes((int(R0 * k), int(G0 * k), int(B0 * k)))
+        if not _write_png(back, m, m, px): return None
+    if out.exists(): return out, back
+    n = CARD_ART
+    def box(x, y, x0, y0, x1, y1, r=.35):
+        x0, y0, x1, y1 = x0 + r, y0 + r, x1 - r, y1 - r
+        dx, dy = max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)
+        return (math.hypot(dx, dy) if dx or dy else -min(x - x0, x1 - x, y - y0, y1 - y)) - r
+    # Shapes in a 24-unit box, as the note and person icons in the apps.
+    if person:
+        def shape(x, y): return min(math.hypot(x - 12, y - 8.5) - 3.6, max((math.hypot((x - 12) / 7, (y - 19.1) / 5.4) - 1) * 5.4, y - 19.1))
+    else:
+        def shape(x, y): return min(math.hypot(x - 10.4, y - 16.6) - 3.1, box(x, y, 12.3, 5, 13.9, 16.6), box(x, y, 12.3, 5, 17.6, 8.2))
+    ink = 20 if (.2126 * R0 + .7152 * G0 + .0722 * B0) / 255 > .55 else 255   # a dark symbol on light colours
+    unit = n / 24
+    px = bytearray(n * n * 3)
+    i = 0
+    for yy in range(n):
+        y = (yy + .5) / unit
+        for xx in range(n):
+            x = (xx + .5) / unit
+            k = 1.2 - .5 * (xx + yy) / (2 * n)   # lighter top left, deeper bottom right
+            r, g, b = min(255, R0 * k + 14), min(255, G0 * k + 14), min(255, B0 * k + 14)
+            a = min(1, max(0, .5 - shape(x, y) * unit)) * .92
+            px[i] = int(r + (ink - r) * a); px[i + 1] = int(g + (ink - g) * a); px[i + 2] = int(b + (ink - b) * a)
+            i += 3
+    return (out, back) if _write_png(out, n, n, px) else None
 
 def _prune_cards(keep=3000):
     """Keep the newest preview images (about 40 KB each); older ones are rendered again if they're needed."""
@@ -11433,7 +11497,7 @@ def share_page(kind, sid):
     resp = Response(render_template(
         "share.html", missing=False, kind=kind, item=item, site=site, url=url, desc=desc, page_title=page_title, og_type=og_type,
         noun=noun, meta=meta, music=music, color=color, tint=f"{n >> 16}, {(n >> 8) & 255}, {n & 255}", can_play=can_play,
-        signed_in=bool(get_current_user()), cover=cover_url, card=f"{base}/{kind}/{sid}/card.jpg?v={ver}" if cover else "",
+        signed_in=bool(get_current_user()), cover=cover_url, card=f"{base}/{kind}/{sid}/card.jpg?v={ver or color[1:]}",
         image_alt=f"{title} by {artist}" if artist else title, open_url=f"/{kind}/{sid}/open", data=data, page=page,
         indexable=bool(c.get("allow_indexing")), mmss=_mmss, share_id=share_id, version=AXDIO_VERSION))
     resp.headers["Cache-Control"] = "no-cache"
@@ -11456,14 +11520,16 @@ def share_cover(kind, sid):
 def share_card_image(kind, sid):
     item = _share_lookup(kind, sid)
     if not item or not _share_visible(): abort(404)
-    cover = _share_cover_file(item)
-    if not cover: abort(404)
-    card = share_card(cover, "circle" if kind == "artist" else "square")
+    cover, bg = _share_cover_file(item), None
+    if not cover:   # no artwork: a tile in the site's colour with a note (or a person), so the preview still has a picture
+        cover, bg = blank_cover(kind == "artist", _share_site(cfg())["accent"]) or (None, None)
+        if not cover: abort(404)
+    card = share_card(cover, "circle" if kind == "artist" else "square", bg)
     if card:
         try: os.utime(card)   # recently used previews survive pruning
         except OSError: pass
         return send_file(card, mimetype="image/jpeg", max_age=604800)
-    return send_file(cover, mimetype="image/jpeg", max_age=3600)
+    return send_file(cover, mimetype="image/png" if cover.suffix == ".png" else "image/jpeg", max_age=3600)
 
 @app.route("/<any(track, album, artist):kind>/<sid>/open")
 def share_open(kind, sid):

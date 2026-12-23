@@ -730,6 +730,17 @@ class TestSharing(Base):
         self.assertEqual(r.status_code, 302)
         self.assertIn("play=", r.headers["Location"])
 
+    def test_preview_image_without_art(self):
+        # Link previews still get a picture: a tile in the site's colour with a note (a person for artists).
+        sid = server.share_id("t", self.rel("Opening"))
+        self.assertIn(f'property="og:image" content="http://localhost/track/{sid}/card.jpg?v=', self.c.get(f"/track/{sid}").get_data(as_text=True))
+        for url in (f"/track/{sid}/card.jpg", "/artist/" + server.share_id("r", "other artist") + "/card.jpg"):
+            r = self.c.get(url)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(jpeg_size(r.data), (1200, 630))
+            r.close()
+        self.assertTrue(list(server.CARDS_DIR.glob("blank-note-*.png")) and list(server.CARDS_DIR.glob("blank-person-*.png")))
+
     def test_preview_image(self):
         rel = self.rel("Second Song")
         cover = server.COVERS_CACHE_DIR / (hashlib.md5(rel.encode()).hexdigest() + ".jpg")
