@@ -285,6 +285,8 @@ def _track_int(v, missing=999):
     m = re.match(r"\s*(\d{1,6})", str(v or ""))
     return int(m.group(1)) if m else missing
 
+_tree_seq = [0, 0]                       # copies taken, newest copy in place
+
 def rebuild_in_memory_tree():
     global cached_prebuilt_tree, cached_prebuilt_count, library_version
     artists = {}
@@ -292,30 +294,31 @@ def rebuild_in_memory_tree():
     # build runs at Startup, when every section exists; the checks below keep an early call working.
     shared = fed_library_entries() if "fed_library_entries" in globals() else []
     books = book_rules() if "book_rules" in globals() else None      # see AUDIOBOOKS (not there yet on the first build)
-    with library_cache_lock:
-        cached_prebuilt_count = len(library_cache_data)
-        for rel_path, item in list(library_cache_data.items()) + shared:
-            if not isinstance(item, dict): continue
-            raw_art = to_clean_str(item.get("artist"), "Unknown Artist")
-            alb_art = to_clean_str(item.get("album_artist"), "")
-            main_art = extract_primary_artist(raw_art, alb_art)
-            alb = to_clean_str(item.get("album"), "Singles")
-            clean_title, inferred_num = sanitize_title_and_extract_num(to_clean_str(item.get("title"), _stem(rel_path)), rel_path)
+    with library_cache_lock:          # the index is made from a copy, outside the lock: streams and scans need it meanwhile
+        _tree_seq[0] += 1
+        seq, count, items = _tree_seq[0], len(library_cache_data), list(library_cache_data.items())
+    for rel_path, item in items + shared:
+        if not isinstance(item, dict): continue
+        raw_art = to_clean_str(item.get("artist"), "Unknown Artist")
+        alb_art = to_clean_str(item.get("album_artist"), "")
+        main_art = extract_primary_artist(raw_art, alb_art)
+        alb = to_clean_str(item.get("album"), "Singles")
+        clean_title, inferred_num = sanitize_title_and_extract_num(to_clean_str(item.get("title"), _stem(rel_path)), rel_path)
 
-            artists.setdefault(main_art, {}).setdefault(alb, [])
-            track_entry = dict(item)
-            track_entry.update({
-                "title": clean_title,
-                "display_artist": raw_art,
-                "artist": main_art,
-                "album": alb,
-                "track_number": item.get("track_number") or inferred_num,
-                "rel_path": rel_path,
-                "share_token": item.get("share_token", encode_rel_path(rel_path))
-            })
-            track_entry.pop("art_file", None)                    # where a found cover is kept: only the server needs it
-            if books and is_book(rel_path, item, books): track_entry["book"] = True
-            artists[main_art][alb].append(track_entry)
+        artists.setdefault(main_art, {}).setdefault(alb, [])
+        track_entry = dict(item)
+        track_entry.update({
+            "title": clean_title,
+            "display_artist": raw_art,
+            "artist": main_art,
+            "album": alb,
+            "track_number": item.get("track_number") or inferred_num,
+            "rel_path": rel_path,
+            "share_token": item.get("share_token", encode_rel_path(rel_path))
+        })
+        track_entry.pop("art_file", None)                    # where a found cover is kept: only the server needs it
+        if books and is_book(rel_path, item, books): track_entry["book"] = True
+        artists[main_art][alb].append(track_entry)
 
     tree = []
     for art in sorted(artists.keys(), key=lambda s: str(s).lower()):
@@ -330,25 +333,35 @@ def rebuild_in_memory_tree():
         pic = artist_picture(art) if "artist_picture" in globals() else None
         if pic: entry["pic"] = pic.get("v") or pic.get("at") or 1          # the app asks /api/artist-picture for it
         tree.append(entry)
-    cached_prebuilt_tree = tree
-    library_version = next_version()
+    with library_cache_lock:
+        if seq < _tree_seq[1]: return            # one made from a newer copy is already in place
+        _tree_seq[1] = seq
+        cached_prebuilt_tree, cached_prebuilt_count = tree, count
+        library_version = next_version()
+
+_persist_lock, _persist_seq = threading.Lock(), [0, 0]        # copies taken, newest copy written
 
 def persist_library_cache():
-    with library_cache_lock:
-        try:
+    try:
+        # Without indent json uses its fast C encoder (4x quicker on a big library); the file is written outside the lock.
+        with library_cache_lock:
+            text = json.dumps(library_cache_data, separators=(",", ":"))
+            _persist_seq[0] += 1; seq = _persist_seq[0]
+        with _persist_lock:
+            if seq < _persist_seq[1]: return     # a newer copy is on disk already
             temp_file = CONFIG_DIR / "library_cache.tmp"
             with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(library_cache_data, f, indent=2)
+                f.write(text)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(temp_file, LIBRARY_CACHE_FILE)
-        except Exception as e:
-            print(f"[ERROR] Failed to save library_cache.json: {e}")
+            _persist_seq[1] = seq
+    except Exception as e:
+        print(f"[ERROR] Failed to save library_cache.json: {e}")
 
 def save_and_rebuild_cache():
-    with library_cache_lock:
-        persist_library_cache()
-        rebuild_in_memory_tree()
+    persist_library_cache()
+    rebuild_in_memory_tree()
 
 # Song lengths learned while streaming (older entries have none). They're added in place so the
 # web apps don't have to resync the whole library for them, and written to disk now and then.
@@ -3464,17 +3477,37 @@ _FROM_RE = re.compile(r"(?i)[\(\[]\s*from\s[^\)\]]*[\)\]]|\s-\s*from\s.*$")
 _NOISE_RE = re.compile(r"(?i)\b(?:(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?|explicit(?:\s+version)?|clean(?:\s+version)?|album version|single version|original (?:mix|version)|mono|stereo|bonus track|deluxe(?:\s+(?:edition|version))?)\b")
 
 
+_NORM_RE = re.compile(r"[\W_]+")
+_VERSION_RES = [(name, re.compile(pat)) for name, pat in _VERSION_MARKERS]
+_VERSION_ANY = re.compile("|".join(f"(?:{pat})" for _, pat in _VERSION_MARKERS))
+
+def _memo(f, limit=200000):
+    """f(text) remembered for text strings: these run for every song of a big library, over and over."""
+    seen = {}
+    def g(s):
+        if type(s) is not str: return f(s)
+        r = seen.get(s)
+        if r is None:
+            if len(seen) >= limit: seen.clear()
+            r = seen[s] = f(s)
+        return r
+    g.__wrapped__ = f
+    return g
+
+@_memo
 def _norm(s):
     s = unicodedata.normalize("NFKD", str(s or "").lower())
     s = "".join(c for c in s if not unicodedata.combining(c)).replace("&", "and")
-    return re.sub(r"[\W_]+", "", s)
+    return _NORM_RE.sub("", s)
 
 
 def version_markers(text):
     t = str(text or "").lower()
-    return frozenset(name for name, pat in _VERSION_MARKERS if re.search(pat, t))
+    if not _VERSION_ANY.search(t): return frozenset()          # most titles: one search instead of fifteen
+    return frozenset(name for name, rx in _VERSION_RES if rx.search(t))
 
 
+@_memo
 def title_key(title):
     t = _NOISE_RE.sub(" ", _FROM_RE.sub(" ", _FEAT_RE.sub(" ", str(title or ""))))
     return _norm(t), version_markers(title)
@@ -5179,6 +5212,7 @@ def _keeper(copies):
         return bool(a) and _norm(Path(c["rel"]).parent.name) == _norm(a)
     return max(copies, key=lambda c: (c["lossless"], c["score"], c["bitrate"], in_album(c), -len(c["rel"])))
 
+@_memo
 def _album_base(name):
     """An album or folder name for comparing the two: without ' - Single' / ' - EP' or an edition ('(Deluxe)')."""
     return _norm(_EDITION_RE.sub("", re.sub(r"(?i)\s*[-\u2013]\s*(?:single|ep)\s*$", "", name or "")))
@@ -10779,8 +10813,12 @@ _share_lock = threading.Lock()
 _ALBUM_SUFFIX = re.compile(r"\s+-\s+(single|ep)$", re.I)
 
 def share_id(kind, ref):
+    return _share_id(f"{kind}\0{ref}")
+
+@_memo
+def _share_id(key):
     h = 0xCBF29CE484222325
-    for b in f"{kind}\0{ref}".encode("utf-8"):
+    for b in key.encode("utf-8"):
         h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
     out = ""
     for _ in range(11):
@@ -22351,12 +22389,17 @@ def api_vibe():
     if foreign: items = [(r, m) for r, m in items if r not in foreign]
 
     rng = random.Random()
-    scored = []
+    scored, gmatch = [], {}
     for rel, m in items:
         if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
         if rel in hidden or (clean_mode and m.get("explicit")): continue
         score = 1.0
-        if _taste_matches_genre(m.get("genre"), gterms): score += 8.0
+        g = m.get("genre")
+        hit = gmatch.get(g) if type(g) is str else None
+        if hit is None:
+            hit = _taste_matches_genre(g, gterms)
+            if type(g) is str: gmatch[g] = hit
+        if hit: score += 8.0
         lu = lufs_map.get(rel)
         if lu is not None:
             if lufs_lo <= lu <= lufs_hi: score += 5.0
@@ -22458,20 +22501,22 @@ def _radar_library_index():
     with library_cache_lock:
         if _radar_index["v"] == library_version and _radar_index["n"] == len(library_cache_data):
             return _radar_index["albums"], _radar_index["songs"]
-        albums, songs = {}, {}
-        for rel, m in library_cache_data.items():
-            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel): continue
-            ar, aa = m.get("artist"), m.get("album_artist")
-            keys = {_norm(extract_primary_artist(ar, aa))}
-            keys.update(_norm(x) for x in split_artists(ar if isinstance(ar, list) else [ar or ""])[:3])
-            keys.update(_norm(x) for x in split_artists(aa if isinstance(aa, list) else [aa or ""])[:1])
-            keys.discard("")
-            al = _album_base(m.get("album") or "")
-            tk = title_key(m.get("title") or "")[0]
-            for k in keys:
-                if al: albums.setdefault((k, al), rel)
-                if tk: songs.setdefault((k, tk), rel)
-        _radar_index.update(v=library_version, n=len(library_cache_data), albums=albums, songs=songs)
+        version, items = library_version, list(library_cache_data.items())
+    # built outside the lock: streaming and scans need it meanwhile
+    albums, songs = {}, {}
+    for rel, m in items:
+        if not isinstance(m, dict) or FED_REMOTE_RE.match(rel): continue
+        ar, aa = m.get("artist"), m.get("album_artist")
+        keys = {_norm(extract_primary_artist(ar, aa))}
+        keys.update(_norm(x) for x in split_artists(ar if isinstance(ar, list) else [ar or ""])[:3])
+        keys.update(_norm(x) for x in split_artists(aa if isinstance(aa, list) else [aa or ""])[:1])
+        keys.discard("")
+        al = _album_base(m.get("album") or "")
+        tk = title_key(m.get("title") or "")[0]
+        for k in keys:
+            if al: albums.setdefault((k, al), rel)
+            if tk: songs.setdefault((k, tk), rel)
+    with library_cache_lock: _radar_index.update(v=version, n=len(items), albums=albums, songs=songs)
     return albums, songs
 
 @app.route("/api/release-radar")

@@ -7570,6 +7570,58 @@ class TestFastLibraryHelpers(Base):
         finally:
             server.library_cache_data[rel]["album_artist"] = old; server.rebuild_in_memory_tree()
 
+    def test_remembered_matching_gives_the_same_answers(self):
+        # _norm, title_key, _album_base and share_id remember their answers; version_markers looks once before fifteen times.
+        titles = ["Song (Live)", "Song - Remix", "Original Mix", "Radio Edit", "a cappella", "Acapella", "Sped Up", "nightcore x",
+                  "8D Audio", "Piano Version", "Plain", "", "Beyoncé & AC/DC", "remixed", "Mix", "radio mix", "Song (feat. X) [Remastered 2011]"]
+        for t in titles:
+            want = frozenset(n for n, pat in server._VERSION_MARKERS if re.search(pat, t.lower()))
+            self.assertEqual(server.version_markers(t), want, t)
+            self.assertEqual(server.title_key(t), server.title_key.__wrapped__(t), t)
+            self.assertEqual(server.title_key(t), server.title_key(t))
+            self.assertEqual(server._norm(t), server._norm.__wrapped__(t), t)
+        self.assertEqual(server._norm("Beyoncé & AC/DC"), "beyonceandacdc")
+        self.assertEqual(server._norm(None), ""); self.assertEqual(server._norm(["A b"]), "ab")      # not text: worked out each time
+        self.assertEqual(server._norm(12), "12")
+        self.assertEqual(server.share_id("t", "A/b.mp3"), server._share_id.__wrapped__("t\0A/b.mp3"))
+        self.assertEqual(len(server.share_id("a", "x\x01y")), 11)
+        f = server._memo(lambda s: s + "!", limit=3)
+        self.assertEqual([f(x) for x in "abcdea"], ["a!", "b!", "c!", "d!", "e!", "a!"])           # full: starts again
+
+    def test_library_saved_compact_and_outside_the_lock(self):
+        server.persist_library_cache()
+        text = server.LIBRARY_CACHE_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("\n", text)
+        with server.library_cache_lock:
+            self.assertEqual(json.loads(text), server.library_cache_data)
+        # An older copy finishing after a newer one doesn't replace it, on disk or in the index.
+        server._persist_seq[1] = server._persist_seq[0] + 5
+        try:
+            mtime = server.LIBRARY_CACHE_FILE.stat().st_mtime_ns
+            time.sleep(0.01); server.persist_library_cache()
+            self.assertEqual(server.LIBRARY_CACHE_FILE.stat().st_mtime_ns, mtime)
+        finally:
+            server._persist_seq[1] = 0
+        tree, version = server.cached_prebuilt_tree, server.library_version
+        server._tree_seq[1] = server._tree_seq[0] + 5
+        try:
+            server.rebuild_in_memory_tree()
+            self.assertIs(server.cached_prebuilt_tree, tree); self.assertEqual(server.library_version, version)
+        finally:
+            server._tree_seq[1] = 0
+        server.rebuild_in_memory_tree()
+        self.assertGreater(server.library_version, version)
+        # Others get the lock while the index is made (a stream starting, the apps asking for the library version).
+        got = []
+        real = server.sanitize_title_and_extract_num
+        def slow(*a):
+            if not got:
+                t = threading.Thread(target=lambda: got.append(server.library_cache_lock.acquire(timeout=2) and server.library_cache_lock.release() is None))
+                t.start(); t.join()
+            return real(*a)
+        with unittest.mock.patch.object(server, "sanitize_title_and_extract_num", slow): server.save_and_rebuild_cache()
+        self.assertEqual(got, [True])
+
     def test_rescan_still_sees_changes(self):
         rel = self.rel("Opening")
         p = server.Path(server.config["music_dir"]) / rel
