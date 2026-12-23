@@ -91,7 +91,7 @@ const Planet = {
     const h = HOURS[hourName()], el = this.el = document.createElement('div'); el.id = 'planet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'The party planet'); el.dataset.caption = 'clear'; el.style.backgroundColor = h.sky[1]; el.style.setProperty('--sky', `linear-gradient(${h.sky.join(',')})`);
     const b = (a, icon, label, more = '') => `<button type="button" data-pl="${a}" aria-label="${label}" title="${label}" ${more}>${IC[icon]}</button>`;
     el.innerHTML = `<canvas tabindex="-1"></canvas><div class="pl-drag"></div><div class="pl-tags"></div><div class="pl-veil"><b>Flying to the planet</b><i></i></div>
-      <header class="pl-top"><button type="button" class="pl-party" data-pl="party"><span class="pl-dot"></span><b></b><small></small></button><span class="pl-gold" hidden></span><div class="pl-r">${b('invite', 'invite', 'Invite people here')}${b('maker', 'shirt', 'Your avatar')}${b('sound', 'sound', 'Volume')}${b('help', 'help', 'How it works')}${b('close', 'close', 'Leave the planet')}</div></header>
+      <header class="pl-top"><button type="button" class="pl-party" data-pl="party"><span class="pl-dot"></span><b></b><small></small></button><div class="pl-chips"><span class="pl-gold" hidden></span></div><div class="pl-r">${b('invite', 'invite', 'Invite people here')}${b('maker', 'shirt', 'Your avatar')}${b('sound', 'sound', 'Volume')}${b('help', 'help', 'How it works')}${b('close', 'close', 'Leave the planet')}</div></header>
       <button type="button" class="pl-ask" hidden></button><button type="button" class="pl-along" data-pl="along" hidden>Tap to hear the music</button><div class="pl-stick" hidden><i></i></div>
       <footer class="pl-bot"><div class="pl-now"><button type="button" class="pl-cover" data-pl="party" aria-label="The party"></button><div><b></b><small></small><span><i></i></span></div>${b('like', 'heart', 'Like this song', 'aria-pressed="false" hidden')}${b('toggle', 'pause', 'Pause')}${b('next', 'next', 'Next song')}</div>
         <div class="pl-pop" hidden></div>
@@ -193,7 +193,7 @@ const Planet = {
     if (k === 'five') { const q = this.people.get(to); if (!q) return; for (const [x, y] of [[p, q], [q, p]]) { if (x.seat < 0) { x.f = toward(x.d, y.d); if (x.gf) x.gf.copy(x.f); } x.five = performance.now() + 650; } pos.lerp(q.av.group.position.clone().addScaledVector(q.d, 1.2), .5); this.w.burst(pos, 26, ['#ffd166', '#ff8fa3', '#8fe3d0'], 3, .8); Sound.play(900, .12, .6 * vol, 'square', 300); if (to === U.username) { haptic(30); this.live(`${Party.nameOf(p.user)} gave you a high five`); } }
     if (k === 'catch' && e && !p.mine) Fishing.seen(p, e);
     if (k === 'snow' && e) Winter.seen(p, e);
-    if (k === 'gift' && e) Winter.seen(p, e);
+    if (k === 'gift' && e) Winter.opened(p, e);
     if (k === 'stars') { this.w.fireworks(this.me.d); if (!p.mine) UI.toast(`${Party.nameOf(p.user)} found every golden note!`); }
   },
   live(t) { const l = this.el && this.el.querySelector('.pl-live'); if (l) l.textContent = t; },
@@ -447,6 +447,8 @@ const css = `
 #planet .pl-party { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 17px; border-radius: 22px; background: var(--glass); backdrop-filter: var(--frost); -webkit-backdrop-filter: var(--frost); box-shadow: var(--edge); min-width: 0; font-size: 14.5px; }
 .pl-party b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; } .pl-party small { white-space: nowrap; font-size: 13px; opacity: .82; }
 .pl-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff8fa3; flex: none; }
+.pl-chips { display: flex; gap: 8px; min-width: 0; pointer-events: none; } .pl-chips:not(:has(> :not([hidden]))) { display: none; }
+@media (max-width: 600px) { .pl-chips { position: absolute; top: 52px; left: 0; right: 0; justify-content: center; gap: 6px; } .pl-chips .pl-gold { height: 30px; padding: 0 11px; font-size: 12.5px; box-shadow: 0 3px 12px rgba(10,8,30,.22); } #planet:has(.pl-chips > :not([hidden])) .pl-catch { top: max(110px, calc(var(--pl-t) + 102px)); } }
 .pl-gold { height: 36px; padding: 0 14px; border-radius: 18px; display: grid; place-items: center; background: #ffd166; color: #4a3512; font-weight: 700; font-size: 13.5px; white-space: nowrap; }
 .pl-r { margin-left: auto; display: flex; gap: 2px; padding: 0 4px; height: 44px; border-radius: 22px; background: var(--glass); backdrop-filter: var(--frost); -webkit-backdrop-filter: var(--frost); box-shadow: var(--edge); align-items: center; flex: none; }
 .pl-r button { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; }

@@ -6499,7 +6499,10 @@ class TestPlanetGames(Social):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
         for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
-            for f in set(re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)) - {"open"}:
+            names = re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)
+            # A second method of the same name quietly replaces the first (winter.js had two seen(): others' snowballs never flew).
+            if name != "arena.js": self.assertEqual(sorted({f for f in names if names.count(f) > 1}), [], name)
+            for f in set(names) - {"open"}:
                 self.assertNotRegex(src, r"\b(%s)\.%s = (?!=)" % (mine, f), name)
 
 

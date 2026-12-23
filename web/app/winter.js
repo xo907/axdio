@@ -166,7 +166,8 @@ const Winter = {
     else [659.25, 659.25, 659.25, 0, 659.25, 659.25, 659.25, 0, 659.25, 783.99, 523.25, 587.33, 659.25].forEach((f, k) => f && setTimeout(() => this.pl === pl && pl.Sound.play(f, .45, .32, 'triangle'), k * 170));
   },
   // Somebody else opened one: their present bursts, wherever it was for them.
-  seen(p, e) { if (!p || p.mine || !this.pl) return; const w = this.pl.w, q = w && w.gifts && w.gifts[e.g], c = q ? [q.a, q.b] : WRAP[e.g % WRAP.length]; if (!w) return; w.burst(p.av.group.position.clone().addScaledVector(p.d, 1), 34, [...c, '#ffffff'], 3, 1, 3); this.pl.Sound.chord([783.99, 987.77, 1174.66], .06, .4 * this.pl.loud(p.d)); this.pl.live(`${Party.nameOf(p.user)} opened a present`); },
+  // Somebody else opened one.
+  opened(p, e) { if (!p || p.mine || !this.pl) return; const w = this.pl.w, q = w && w.gifts && w.gifts[e.g], c = q ? [q.a, q.b] : WRAP[e.g % WRAP.length]; if (!w) return; w.burst(p.av.group.position.clone().addScaledVector(p.d, 1), 34, [...c, '#ffffff'], 3, 1, 3); this.pl.Sound.chord([783.99, 987.77, 1174.66], .06, .4 * this.pl.loud(p.d)); this.pl.live(`${Party.nameOf(p.user)} opened a present`); },
   // A bell tinkles now and then from a present close by; it's louder the nearer it is.
   listen(now) {
     const pl = this.pl, w = pl.w, m = pl.me; if (!w.gifts || !m) return; let best = null, k = 99;
