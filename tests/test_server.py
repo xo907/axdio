@@ -8265,6 +8265,11 @@ class TestNewFeaturesSuite(Base):
         body = r.get_json()
         code = body["room"]["code"]
         self.assertIn("<svg", body["qr_svg"])
+        # The QR code draws exactly the dark modules (it used to be one black square).
+        m = server.qr_matrix(body["url"])
+        dark = set(re.findall(r'<rect x="(\d+)" y="(\d+)" width="1"', body["qr_svg"]))
+        self.assertEqual(dark, {(str(c + 2), str(r + 2)) for r, row in enumerate(m) for c, v in enumerate(row) if v == "1"})
+        self.assertLess(len(dark), len(m) ** 2 * .7)
         # Guest page loads without login.
         page = self.c.get(f"/jukebox/{code}")
         self.assertEqual(page.status_code, 200)

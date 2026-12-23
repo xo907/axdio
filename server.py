@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.82.0"
+AXDIO_VERSION = "2.83.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -22597,7 +22597,7 @@ def _jukebox_qr_svg(url):
     try:
         m = qr_matrix(url)
         n = len(m)
-        cells = "".join(f'<rect x="{c+2}" y="{r+2}" width="1" height="1"/>' for r, row in enumerate(m) for c, v in enumerate(row) if v)
+        cells = "".join(f'<rect x="{c+2}" y="{r+2}" width="1" height="1"/>' for r, row in enumerate(m) for c, v in enumerate(row) if v == "1")
         return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n+4} {n+4}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><g fill="#000">{cells}</g></svg>'
     except Exception:
         return ""

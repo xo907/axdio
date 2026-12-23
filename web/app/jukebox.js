@@ -57,6 +57,8 @@ const JK = {
     let tr = L.byRel.get(it.rel);
     if (!tr && it.ext) tr = Src.libSong(it.ext) || Src.track(it.ext);
     if (!tr) { UI.toast(`Couldn't resolve "${it.title}"`); return null; }
+    // who picked it, for the TV's resting screen
+    (this.by || (this.by = new Map())).set(tr.rel, it.added_by); if (this.by.size > 200) this.by.delete(this.by.keys().next().value);
     if (playNow) playTrackAlone(tr.id);
     else addToQueue([tr.id], true);
     UI.toast(`Jukebox: "${tr.title}" (by ${it.added_by})`);

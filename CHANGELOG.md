@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.83.0
+
+- **The jukebox QR code works.** It had been showing as a plain black square, so guests couldn't scan it.
+- **TV mode's resting screen shows the jukebox.** While a jukebox is running, its QR code and code stay on the resting screen, so guests can still add songs. It shows the next song a guest picked and who picked it, and "Picked by" under the song when it plays.
+
 ## 2.82.0
 
 - **Sparklers on the party planet.** Take one from the tin next to the firework crate, press N, or pick Sparkler with the dances. Hold it up and it draws loops of light on the beat. Dance or walk with it to draw bigger shapes. Everyone in the party sees it.
