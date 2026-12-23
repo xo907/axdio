@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.80.0
+
+- **Fireworks on the party planet.** Press K, pick Firework with the dances, or use the crate by the campfire to send a rocket up. Everyone in the party sees it. There are six kinds, including rings, golden willows, crackling crossettes and hearts, and they light up the ground when they burst.
+- Rockets burst on the beat of the song, so when friends send theirs up at about the same moment they go off together and get a golden crown.
+- On New Year's Eve a countdown runs on the planet, and at midnight (on your own clock) the sky fills with fireworks.
+
 ## 2.79.0
 
 - **Link previews for everything.** When you share a song, album or artist that has no cover art, the preview in chats and social apps now shows a picture in your server's colour with a music note (or a person, for artists) instead of no picture at all.

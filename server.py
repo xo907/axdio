@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.79.0"
+AXDIO_VERSION = "2.80.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -18304,7 +18304,8 @@ def party_op(pid):
 # moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
 # the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
 PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish", "angel"} | {f"dance{i}" for i in range(1, 7)}
-PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow", "gift"}     # "snow": a snowball (web/app/winter.js), at "to" if anyone; "gift": present "g" opened
+PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow", "gift", "rocket"}     # "snow": a snowball (web/app/winter.js), at "to" if anyone; "gift": present "g" opened; "rocket": a firework (web/app/fireworks.js) of kind "f", colours "c"
+PLANET_ROCKETS = (6, 9)   # kinds of firework and colours a "rocket" may name
 PLANET_GIFTS = 16         # presents a "gift" may name
 PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js has the list)
 PLANET_SEATS = 24
@@ -18407,6 +18408,11 @@ def party_world(pid):
                 g = e.get("g")
                 if not isinstance(g, int) or isinstance(g, bool) or not 0 <= g < PLANET_GIFTS: continue
                 more = {"g": g}
+            if e["k"] == "rocket":                                 # which kind of firework, in which two colours
+                f, c = e.get("f"), e.get("c")
+                if not isinstance(f, int) or isinstance(f, bool) or not 0 <= f < PLANET_ROCKETS[0]: continue
+                if not isinstance(c, list) or len(c) != 2 or not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x < PLANET_ROCKETS[1] for x in c): continue
+                more = {"f": f, "c": c}
             p["world_n"] = p.get("world_n", 0) + 1
             events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None, **more})
         since = d.get("since") if isinstance(d.get("since"), int) else -1
