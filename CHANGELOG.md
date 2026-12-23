@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.87.1
 
 - **Faster with big libraries.** On a server with 50,000 songs, Release Radar, similar artists, Vibe Radio and Discover answer 2 to 6 times faster after the library changes. Saving the library is 4 times quicker, and other requests no longer wait up to 3 seconds while it is saved and sorted.
 
