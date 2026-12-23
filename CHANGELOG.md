@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.81.0
+
+- **TV mode has a resting screen.** After a minute without the remote, the buttons fade away and a large picture of the song appears with the time and the line being sung. It moves a little now and then so it doesn't mark the TV screen. Any key, a tap or moving the mouse brings the buttons back, and that first press does nothing else. To turn it off, open `/tv?idle=0`. To change the wait, use `/tv?idle=` and a number of seconds.
+- TV mode lyrics work again. They had been showing numbers instead of words, and the line being sung was never highlighted.
+
 ## 2.80.0
 
 - **Fireworks on the party planet.** Press K, pick Firework with the dances, or use the crate by the campfire to send a rocket up. Everyone in the party sees it. There are six kinds, including rings, golden willows, crackling crossettes and hearts, and they light up the ground when they burst.

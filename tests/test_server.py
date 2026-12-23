@@ -2769,6 +2769,17 @@ class TestOpening(unittest.TestCase):
         for page in ("app.html", "mobile.html", "tv.html"):
             self.assertRegex(read("web", page), r'<script src="/web/app/opening\.js\?v=[\d.]+" data-show>')
 
+    def test_tv_reads_lyrics_as_core_makes_them(self):
+        """core.js keeps lyric lines as { t: start, text }; the TV page has to read those, and has its resting screen."""
+        root = os.path.join(os.path.dirname(__file__), "..")
+        tv = open(os.path.join(root, "web", "tv.html"), encoding="utf-8").read()
+        core = open(os.path.join(root, "web", "app", "core.js"), encoding="utf-8").read()
+        self.assertIn("lines.push({ t: ", core)
+        self.assertIn("l.text", tv)
+        self.assertIn("LY.lines[i].t <= cur", tv)
+        self.assertNotRegex(tv, r"LY\.lines\[i\]\.s\b|LY\.plain")
+        self.assertIn('id="tv-amb"', tv)
+
 
 class TestUpdates(Base):
     def test_versions_and_setup(self):
