@@ -218,6 +218,9 @@ const POSES = {
   spin: o => { o.y = .04; o.alx = -1.3; o.arx = -1.3; o.alz = -.35; o.arz = .35; o.lrx = .3; o.hx = -.1; },
   // A snow angel (winter.js): flat on the back in the snow, arms and legs sweeping out and in. w: the sweep so far.
   angel: (o, t, b, v, bop, w) => { const k = .5 - .5 * cos(w); o.y = -.1; o.lean = -1.52; o.alz = -.3 - k * 1.95; o.arz = .3 + k * 1.95; o.alx = .12; o.arx = .12; o.llz = -.04 - k * .5; o.lrz = .04 + k * .5; o.hx = -.12 + sin(t * .9) * .04; },
+  // Holding a sparkler up (fireworks.js), drawing loops in the air: on the beat when there's music.
+  spark: (o, t, b, v, bop) => { const q = bop > .25 ? b * PI * .5 : t * 2.6; o.y = sin(t * 2.2) * .008 + bop * abs(sin(b * PI)) * .03; o.arx = -.55 + sin(q * 2) * .45; o.arz = 1.85 + sin(q) * .4; o.alz = -.18; o.hx = -.1 + sin(q * 2) * .05; o.hz = -.06; o.sway = sin(q) * .03; },
+  sparkto: (o, t) => { o.y = sin(t * 2.2) * .008; o.arx = -1.45 + sin(t * 5) * .06; o.arz = .22 + sin(t * 3.1) * .05; o.alz = -.2; o.lean = .07; o.hx = .06; },     // holding it out to a friend's
   sleep: (o, t) => { o.y = -.12; o.llx = -1.45; o.lrx = -1.45; o.alz = -.1; o.arz = .1; o.alx = -.3; o.arx = -.3; o.hx = .32 + sin(t * 1.5) * .05; o.hz = .2; o.lean = .06; },
   // The bop
   dance1: (o, t, b) => { const k = abs(sin(b * PI)), s = sin(b * PI); o.y = k * .11 - .03; o.sq = (1 - k) * .1; o.sway = s * .09; o.roll = -s * .1; o.hz = s * .16; o.alz = -.9 - k * .5; o.arz = .9 + k * .5; o.alx = -.6 * k; o.arx = -.6 * k; },

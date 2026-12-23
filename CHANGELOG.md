@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.82.0
+
+- **Sparklers on the party planet.** Take one from the tin next to the firework crate, press N, or pick Sparkler with the dances. Hold it up and it draws loops of light on the beat. Dance or walk with it to draw bigger shapes. Everyone in the party sees it.
+- Stand next to a friend who has one and you can light yours from theirs. Bring two lit sparklers together for a golden flash, and both burn longer.
+- A sparkler burns for about 45 seconds. Press N again to put it out.
+
 ## 2.81.0
 
 - **TV mode has a resting screen.** After a minute without the remote, the buttons fade away and a large picture of the song appears with the time and the line being sung. It moves a little now and then so it doesn't mark the TV screen. Any key, a tap or moving the mouse brings the buttons back, and that first press does nothing else. To turn it off, open `/tv?idle=0`. To change the wait, use `/tv?idle=` and a number of seconds.

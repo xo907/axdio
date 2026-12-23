@@ -3026,6 +3026,13 @@ class TestParties(Social):
         at(ha, events=[{"k": "rocket", "f": True, "c": [1, 2]}, {"k": "rocket", "f": 0, "c": "12"}])
         got = at(hb, since=got["n"]).get_json()
         self.assertEqual([(e["k"], e["f"], e["c"]) for e in got["events"]], [("rocket", 3, [0, 8])])
+        # A sparkler in the hand: lit or not, nothing else.
+        at(ha, me={"k": 1})
+        got = at(hb, since=got["n"]).get_json()
+        self.assertEqual(got["people"]["plan1"]["k"], 1)
+        for k in ("yes", 7, [1], None):
+            at(ha, me={"k": k})
+            self.assertEqual(server._parties[pid]["world"]["plan1"]["k"], 0)
         # Snow: the ball one rolls is seen by the others; left lying, three stacked make a snowman, kept with the party.
         at(ha, me={"b": 31})
         got = at(hb, since=got["n"]).get_json()

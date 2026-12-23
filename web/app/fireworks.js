@@ -46,6 +46,9 @@ const Fireworks = {
     this.flashes = Array.from({ length: 5 }, () => { const s = w.halo('#ffffff', 1, 0); s.visible = false; s.material.opacity = 0; s.renderOrder = 49; w.scene.add(s); return { s, t: 9 }; });
     this.hemi = { k: w.hemi.intensity, c: w.hemi.color.clone(), flash: 0, tint: new T.Color() };
     this.still = still; this.night = w.hour.stars; this.crate(w);
+    // A sparkler, the same for everyone: bare wire for the hand, and the grey part that burns down (scaled from its foot).
+    const { S, merge, put, as } = G, wire = as(S.METAL, put(new T.CylinderGeometry(.006, .006, .14, 6), '#b8b8b8', 0, .07, 0)), coat = as(S.MATTE, put(new T.CylinderGeometry(.012, .012, .38, 7), '#5a524c', 0, .19, 0));
+    this.wand = { wire: merge([wire]), coat: merge([coat]) }; w.trash.push(this.wand.wire, this.wand.coat);
   },
   // A crate of rockets by the campfire, so it's there to find (and to tap on a phone).
   crate(w) {
@@ -56,10 +59,15 @@ const Fireworks = {
     w.solid(g, [as(S.WOOD, [put(rbox(.52, .3, .44, .03), '#9a6a3e', 0, .15, 0), put(rbox(.56, .04, .48, .015), '#7a5030', 0, .3, 0)]),
       ...tubes.map(([x, z, c], i) => as(S.MATTE, [put(new T.CylinderGeometry(.045, .045, .34 + (i % 3) * .05, 14), c, x, .44 + (i % 3) * .025, z), put(new T.ConeGeometry(.05, .09, 14), '#f4efe6', x, .65 + (i % 3) * .05, z)]))], { feet: true });
     this.crateAt = d; w.things.push({ d, r: 1.7, label: 'Light a firework', act: 'rocket' });
+    // Beside it, a tin of sparklers.
+    const b = near(d, f, 1.05, .15); if (w.solids.some(([c, r]) => c !== d && dist(c, b) < r + .4)) return; const h = w.spot(b, f); w.solids.push([b, .22]);
+    w.solid(h, [as(S.METAL, [put(new T.CylinderGeometry(.15, .13, .3, 18, 1, true), '#c9ccd2', 0, .15, 0), put(new T.CylinderGeometry(.13, .13, .02, 18), '#9aa0a8', 0, .02, 0), put(new T.TorusGeometry(.15, .012, 6, 22).rotateX(PI / 2), '#e2e5ea', 0, .3, 0)]),
+      ...Array.from({ length: 9 }, (_, i) => { const a = i * 2.4, k = .04 + (i % 3) * .03, tl = (i % 2 ? .08 : -.06); return as(S.MATTE, put(new T.CylinderGeometry(.008, .008, .5, 5).rotateX(tl * cos(a) * 2).rotateZ(tl * sin(a) * 2), i % 3 ? '#5a524c' : '#b8b8b8', sin(a) * k, .45, cos(a) * k)); })], { feet: true });
+    w.things.push(this.tin = { d: b, r: 1.05, label: 'Take a sparkler', act: 'sparkler' });
   },
 
-  open(pl) { this.pl = pl; this.rockets = []; this.recent = []; this.wait = 0; this.together = 0; this.showT = []; this.ny = null; this.nyEl = null; this.nySec = null; this.shown = false; if (pl.w && pl.w.hemi && this.hemi) { this.hemi.k = pl.w.hemi.intensity; this.hemi.c.copy(pl.w.hemi.color); } },
-  shut() { for (const t of this.showT || []) clearTimeout(t); clearTimeout(this.togT); this.showT = []; this.rockets = []; this.recent = []; if (this.nyEl) this.nyEl.remove(); this.nyEl = null; this.s = null; this.flashes = null; this.pl = null; },
+  open(pl) { this.pl = pl; this.held = new Set(); this.touched = new Map(); this.kisses = 0; this.hiss = 0; this.rockets = []; this.recent = []; this.wait = 0; this.together = 0; this.showT = []; this.ny = null; this.nyEl = null; this.nySec = null; this.shown = false; if (pl.w && pl.w.hemi && this.hemi) { this.hemi.k = pl.w.hemi.intensity; this.hemi.c.copy(pl.w.hemi.color); } },
+  shut() { for (const p of this.held || []) this.drop(p); this.held = null; for (const t of this.showT || []) clearTimeout(t); clearTimeout(this.togT); this.showT = []; this.rockets = []; this.recent = []; if (this.nyEl) this.nyEl.remove(); this.nyEl = null; this.s = null; this.flashes = null; this.pl = null; },
   can() { const pl = this.pl; return !!(pl && pl.w && this.s && pl.me && !(AX.Games && AX.Games.at) && !(AX.Arena && AX.Arena.on)); },
 
   // One's own rocket: from where one stands, out the way the camera looks.
@@ -98,6 +106,7 @@ const Fireworks = {
       while (r.spark >= 1) { r.spark--; const j = this.spark(r.at, 0, 0, 0, .55 + random() * .35, '#ffd08a', '#ff6a20', 1.2, 1.4, .09, 0); if (j < 0) break; const k = j * 3, v = random() * .8; V4.copy(r.at).normalize(); s.vel[k] = (random() - .5) * v - V4.x * 1.2; s.vel[k + 1] = (random() - .5) * v - V4.y * 1.2; s.vel[k + 2] = (random() - .5) * v - V4.z * 1.2; }
       if (u >= 1) { this.rockets.splice(i, 1); this.burst(r); }
     }
+    this.wands(dt, t, w);
     this.sparks(dt, t, w);
     // The glow of a burst and the light it throws.
     const H = this.hemi; if (H && w.hemi) { H.flash *= exp(-dt * 5.5); w.hemi.intensity = H.k + H.flash * (this.night > .5 ? 1.5 : .45); w.hemi.color.copy(H.c).lerp(H.tint, clamp01(H.flash * .8)); }
@@ -166,6 +175,72 @@ const Fireworks = {
     const e = (this.flashes || []).find(x => x.t > 3) || (this.flashes || [])[0]; if (!e) return; const night = this.night > .5 ? 1 : .55, calm = this.still ? .35 : 1;
     e.s.position.copy(at); e.s.material.color.set(color); e.s.visible = true; e.t = 0; e.r = size; e.k = .5 * night * calm * k;
     const H = this.hemi; if (H) { H.flash = min(1.4, H.flash + .9 * calm * k); H.tint.set(color); }
+  },
+
+  /* ---- Sparklers: one in the hand draws with light. Touch them together with a friend's, or light yours from theirs ---- */
+  FULL: 45000,
+  lit() { const m = this.pl && this.pl.me; return m && m.spkEnd > performance.now() ? 1 : 0; },
+  sparkler(on) {
+    const pl = this.pl, m = pl && pl.me; if (!this.can() || !this.wand) return; const t = performance.now(); on = on == null ? !this.lit() : on;
+    if (!on) { m.spkEnd = 0; pl.poke(); return; }
+    if (m.act === 'angel' || m.act === 'sit' && m.seat < 0) pl.stand();
+    m.spkEnd = t + this.FULL; m.spkFull = this.FULL; pl.poke(); haptic(10);
+    if (!store.get('axdio_planet_sparkler')) { store.set('axdio_planet_sparkler', '1'); pl.live('Move or dance to draw with light. Touch sparklers with a friend to make them last'); }
+  },
+  // Near somebody with a lit one, without one oneself: light it from theirs.
+  ask(m) { if (!this.wand || this.lit() || !this.can()) return null; let best = null; for (const p of this.pl.people.values()) { if (p.mine || !p.spk || p.z0) continue; const k = dist(p.d, m.d); if (k < 1.8 && (!best || k < best.k)) best = { k, spark: p.user, label: `Light yours from ${Party.nameOf(p.user)}'s` }; } return best; },
+  // A big one (for these big heads), held on past the fist.
+  hold(p, w) {
+    const g = new T.Group(), coat = new T.Mesh(this.wand.coat, G.clean), wire = new T.Mesh(this.wand.wire, G.clean), tip = new T.Object3D(), halo = w.halo('#ffd27a', .5, 1);
+    g.position.set(0, -.27, .02); g.rotation.x = 2.2; g.scale.setScalar(2); coat.position.y = .12; g.add(wire, coat, tip); tip.add(halo); p.av.limbs.ar.add(g);
+    // Lit near somebody else's: it was lit from theirs.
+    let from = null; for (const q of this.held) if (q !== p && q.spk && dist(q.d, p.d) < 1.9) from = q;
+    p.spk = { g, coat, tip, halo, at: performance.now(), last: null, emit: 0, from }; this.held.add(p);
+  },
+  drop(p, out) {
+    const k = p.spk; if (!k) return; if (out && k.last) { for (let i = 0; i < 14; i++) { V.set(random() - .5, random() * .6, random() - .5).multiplyScalar(2); this.spark(k.last, V.x, V.y, V.z, .3 + random() * .3, '#ffffff', '#ff7a2a', 3, 2.5, .03, 0); } }
+    k.g.removeFromParent(); k.halo.material.dispose(); p.spk = null; p.spkTo = false; if (this.held) this.held.delete(p);
+  },
+  wands(dt, t, w) {
+    const pl = this.pl, m = pl.me, now = performance.now(); if (!this.wand || !this.held) return;
+    const lv = w.level, step = lv > 1 ? .022 : .045, life = lv > 1 ? 1.1 : .7, rate = (lv > 2 ? 110 : lv > 1 ? 75 : 32) * (this.still ? .4 : 1), off = !!(AX.Arena && AX.Arena.on);
+    for (const p of pl.people.values()) {
+      const want = !off && !p.z0 && p.act !== 'fish' && (p.mine ? m.spkEnd > now : p.k === 1);
+      if (want && !p.spk) this.hold(p, w); else if (!want && p.spk) { if (p.mine && m.spkEnd && m.spkEnd <= now) { m.spkEnd = 0; pl.poke(); pl.live('Your sparkler burnt out'); this.drop(p, true); } else this.drop(p, true); }
+    }
+    for (const p of this.held) if (!pl.people.has(p.user) || pl.people.get(p.user) !== p) this.drop(p);
+    if (this.tin) this.tin.label = m.spkEnd > now ? 'Take a new sparkler' : 'Take a sparkler';
+    let loud = 0; const lit = [];
+    for (const p of this.held) {
+      const k = p.spk, rem = p.mine ? clamp01((m.spkEnd - now) / (m.spkFull || this.FULL)) : clamp01(1 - (now - k.at) / this.FULL) * .85 + .15;
+      k.coat.scale.y = max(.03, rem); k.tip.position.y = .12 + .38 * max(.03, rem); k.tip.updateWorldMatrix(true, false); const at = V2.setFromMatrixPosition(k.tip.matrixWorld);
+      // Spluttering at the end.
+      const dying = p.mine && rem < .06, fl = this.still ? .8 : .55 + random() * .45 * (dying && random() < .4 ? .2 : 1);
+      k.halo.material.opacity = fl * (this.night > .5 ? .75 : .45); k.halo.scale.setScalar((this.night > .5 ? .95 : .6) * (.8 + fl * .3));
+      // The line of light, from where the tip was to where it is.
+      if (!k.last) { k.last = at.clone(); if (k.from && k.from.spk && k.from.spk.last) this.puff(V4.copy(at).lerp(k.from.spk.last, .5), p, k.from); k.from = null; }
+      const d = at.distanceTo(k.last); if (d > 2) k.last.copy(at); else if (d >= step) { const n = min(36, floor(d / step)); for (let i = 1; i <= n; i++) { V4.copy(k.last).lerp(at, i / n); if (this.spark(V4, 0, 0, 0, life, '#fff3c8', '#ff8a2a', 0, 0, .075, 4) < 0) break; } k.last.copy(at); }
+      // Sparks flying off it.
+      k.emit += dt * rate * (dying ? .4 : 1); while (k.emit >= 1) { k.emit--; const z = random() * 2 - 1, a = random() * PI * 2, q = sqrt(1 - z * z), sp = 1.4 + random() * 2.6; if (this.spark(at, q * cos(a) * sp, q * sin(a) * sp, z * sp, .16 + random() * .32, '#ffffff', random() < .5 ? '#ffb347' : '#ffe08a', 3.2, 2.2, .045, this.still ? 0 : 1) < 0) break; }
+      loud = max(loud, p.mine ? 1 : this.loud(p.d) * clamp01(1.4 - dist(p.d, m.d) / 7)); lit.push(p);
+    }
+    // Close to somebody else's: hold it out to theirs. Close enough: they touch, a golden flash, and both burn longer.
+    for (const a of lit) a.spkTo = lit.some(b => b !== a && dist(a.d, b.d) < 1.9);
+    for (let i = 0; i < lit.length; i++) for (let j = i + 1; j < lit.length; j++) {
+      const a = lit[i], b = lit[j]; if (dist(a.d, b.d) > 1.3) continue; const key = [a.user, b.user].sort().join(' '); if (now - (this.touched.get(key) || -1e9) < 7000) continue; this.touched.set(key, now);
+      this.puff(V4.copy(a.spk.last).lerp(b.spk.last, .5), a, b, true);
+    }
+    // A quiet sizzle while one is near.
+    this.hiss -= dt; if (loud > .05 && this.hiss <= 0) { this.hiss = .05 + random() * .09; this.crackle(loud * .16, 0, 1); }
+  },
+  // Golden sparks where two sparklers meet (lighting one from another, or touching).
+  puff(at, a, b, touch) {
+    const pl = this.pl, m = pl.me, lv = pl.w.level > 1 ? 1 : .5, mid = at.clone(); for (let i = 0; i < floor((touch ? 60 : 30) * lv); i++) { V.set(random() - .5, random() - .5, random() - .5).normalize().multiplyScalar(1.6 + random() * 2.4); this.spark(mid, V.x, V.y, V.z, .7 + random() * .7, '#fff3b8', '#ffb030', 2.4, 1.2, .045, this.still ? 0 : 1); }
+    this.flash(mid, '#ffd88a', touch ? 2.6 : 1.8, .35); const vol = .25 * this.loud(a.d); pl.Sound.chord(touch ? [783.99, 987.77, 1174.66] : [659.25, 987.77], .04, vol);
+    this.touched.set([a.user, b.user].sort().join(' '), performance.now());
+    const other = a.mine ? b : b.mine ? a : null; if (!other) return; haptic(14);
+    if (touch) { m.spkEnd = max(m.spkEnd, min(performance.now() + 60000, m.spkEnd + 20000)); m.spkFull = max(m.spkFull || this.FULL, m.spkEnd - performance.now()); this.kisses++; pl.live(`Sparklers touched with ${Party.nameOf(other.user)}. Yours burns longer`); }
+    else pl.live(b.mine ? `${Party.nameOf(a.user)} lit theirs from yours` : `Lit from ${Party.nameOf(b.user)}'s sparkler`);
   },
 
   /* ---- Sounds ---- */
