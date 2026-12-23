@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.66.0"
+AXDIO_VERSION = "2.67.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -17877,7 +17877,9 @@ def _party_tick(p):
     gone = [u for u, m in p["members"].items() if now - m["seen"] > 75]     # closed the app without leaving
     for u in gone: _party_leave(p, u, quiet=True)
     away = [u for u, w in p.get("world", {}).items() if now - w["seen"] > PLANET_GONE]     # left the planet without a word
-    for u in away: del p["world"][u]
+    for u in away:
+        del p["world"][u]
+        game_leave(p, u)
     if away: _party_changed(p)
 
 
@@ -17885,6 +17887,7 @@ def _party_leave(p, u, quiet=False):
     if u not in p["members"]: return
     del p["members"][u]
     p.get("world", {}).pop(u, None)
+    game_leave(p, u)
     _party_of.pop(u, None)
     guest = _party_guest_gone(u)
     if all(x in _party_guests for x in p["members"]):           # nobody left with an account: it's over for the guests too
@@ -17933,6 +17936,7 @@ def party_view(p, me):
             "wrapped": sorted((p.get("wraps") or {}).get(p.get("keyv", 0), {})),
             "state": dict(p["state"], pos=_party_pos(p), at=time.time()),
             "planet": sorted(w for w in p.get("world", {}) if w in p["members"]),       # who's on the planet
+            "games": {k: game_view(k, g) for k, g in p.get("games", {}).items()},
             "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
             # The External songs among them, and the library's that this member doesn't have, as the apps show them.
             "items": {**{r: p["items"][r] for r in coming + [f.get("rel") for f in p["feed"]] if r in p.get("items", {})}, **lent}}
@@ -18277,9 +18281,12 @@ def party_world(pid):
     now = time.time()
     with _party_cv:
         p = _party_for(pid, u)
+        game_tables(p)
         world = p.setdefault("world", {})
         if d.get("leave"):
-            if world.pop(u, None): _party_changed(p)
+            if world.pop(u, None):
+                game_leave(p, u)
+                _party_changed(p)
             return jsonify({"left": True})
         w = world.get(u)
         new = w is None
@@ -18314,6 +18321,401 @@ def party_world(pid):
                   for x, o in world.items() if x != u and o["n"] > since}
         return jsonify({"n": p.get("world_n", 0), "who": sorted(world), "people": people, "seat": seat,
                         "events": [e for e in events if e["n"] > since and e["u"] != u and now - e["at"] < 10] if since >= 0 else []})
+
+
+# ---- Games on the planet: tables where two people of a party play (web/app/games.js draws them) ----
+# The rules are kept here, so nobody can make a move that isn't one. A table has two sides; whoever sits alone moves for
+# both, so one can practise, and somebody else can take the empty side any time. Everybody in the party sees the boards.
+GAME_SIDES = {"ttt": 2, "chess": 2, "pool": 2}
+TTT_LINES = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6))
+
+class GameError(ValueError): pass
+
+# -- Chess. The board is 64 letters from a8 to h1 (White in capitals, "." is empty).
+CHESS_START = "rnbqkbnrpppppppp" + "." * 32 + "PPPPPPPPRNBQKBNR"
+CHESS_ROOK, CHESS_BISHOP = ((0, 1), (1, 0), (0, -1), (-1, 0)), ((1, 1), (1, -1), (-1, 1), (-1, -1))
+CHESS_KNIGHT = ((1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1))
+
+def chess_square(s): return (8 - int(s[1])) * 8 + "abcdefgh".index(s[0])
+def chess_name(i): return "abcdefgh"[i % 8] + str(8 - i // 8)
+
+def chess_attacked(b, sq, white):
+    """Whether White (or Black) attacks a square."""
+    r, c = divmod(sq, 8)
+    own = str.upper if white else str.lower
+    pr = r + 1 if white else r - 1                            # a white pawn attacks upwards, so it stands one row below
+    if 0 <= pr < 8 and any(0 <= c + dc < 8 and b[pr * 8 + c + dc] == own("p") for dc in (-1, 1)): return True
+    for dr, dc in CHESS_KNIGHT:
+        if 0 <= r + dr < 8 and 0 <= c + dc < 8 and b[(r + dr) * 8 + c + dc] == own("n"): return True
+    for dirs, who in ((CHESS_ROOK, own("rq")), (CHESS_BISHOP, own("bq"))):
+        for dr, dc in dirs:
+            y, x, near = r + dr, c + dc, True
+            while 0 <= y < 8 and 0 <= x < 8:
+                q = b[y * 8 + x]
+                if q != ".":
+                    if q in who or (near and q == own("k")): return True
+                    break
+                y, x, near = y + dr, x + dc, False
+    return False
+
+def chess_apply(pos, m):
+    """The position after a move. pos: (board, white to move, castling rights, en passant square or None)."""
+    b, white, castle, ep = pos
+    b, (a, z, promo) = list(b), m
+    piece = b[a]
+    b[z], b[a] = promo or piece, "."
+    if piece in "Pp" and z == ep: b[z + (8 if white else -8)] = "."
+    if piece in "Kk" and abs(z - a) == 2:
+        rook, to = (a + 3, a + 1) if z > a else (a - 4, a - 1)
+        b[to], b[rook] = b[rook], "."
+    gone = {60: "KQ", 63: "K", 56: "Q", 4: "kq", 7: "k", 0: "q"}
+    castle = "".join(x for x in castle if x not in gone.get(a, "") + gone.get(z, ""))
+    return "".join(b), not white, castle, (a + z) // 2 if piece in "Pp" and abs(z - a) == 16 else None
+
+def chess_moves(pos):
+    """Every legal move, as (from, to, promoted piece or "")."""
+    b, white, castle, ep = pos
+    mine, out = (str.isupper if white else str.islower), []
+    def add(a, z):
+        if b[a] in "Pp" and z // 8 in (0, 7): out.extend((a, z, x if white else x.lower()) for x in "QRBN")
+        else: out.append((a, z, ""))
+    for a, piece in enumerate(b):
+        if piece == "." or not mine(piece): continue
+        r, c = divmod(a, 8)
+        kind = piece.lower()
+        if kind == "p":
+            step = -8 if white else 8
+            if b[a + step] == ".":
+                add(a, a + step)
+                if r == (6 if white else 1) and b[a + 2 * step] == ".": add(a, a + 2 * step)
+            for dc in (-1, 1):
+                z = a + step + dc
+                if 0 <= c + dc < 8 and (z == ep or (b[z] != "." and not mine(b[z]))): add(a, z)
+            continue
+        dirs = {"n": CHESS_KNIGHT, "r": CHESS_ROOK, "b": CHESS_BISHOP}.get(kind, CHESS_ROOK + CHESS_BISHOP)
+        for dr, dc in dirs:
+            y, x = r + dr, c + dc
+            while 0 <= y < 8 and 0 <= x < 8:
+                z = y * 8 + x
+                if b[z] == ".": add(a, z)
+                else:
+                    if not mine(b[z]): add(a, z)
+                    break
+                if kind in "nk": break
+                y, x = y + dr, x + dc
+        if kind == "k" and not chess_attacked(b, a, not white):
+            k, q = ("K", "Q") if white else ("k", "q")
+            if k in castle and b[a + 1:a + 3] == ".." and not chess_attacked(b, a + 1, not white): add(a, a + 2)
+            if q in castle and b[a - 3:a] == "..." and not chess_attacked(b, a - 1, not white): add(a, a - 2)
+    king = "K" if white else "k"
+    return [m for m in out if not chess_attacked((nb := chess_apply(pos, m)[0]), nb.index(king), not white)]
+
+def chess_over(pos, legal, half, seen):
+    """(None: goes on, "win": who just moved won, "draw"), and why."""
+    b, white = pos[0], pos[1]
+    if not legal: return ("win", "Checkmate") if chess_attacked(b, b.index("K" if white else "k"), not white) else ("draw", "Stalemate")
+    left = [(p.lower(), (i // 8 + i % 8) % 2) for i, p in enumerate(b) if p not in ".Kk"]
+    if not left or (len(left) == 1 and left[0][0] in "nb") or (all(p == "b" for p, _ in left) and len({q for _, q in left}) == 1): return "draw", "Neither side can win"
+    if half >= 100: return "draw", "50 moves without a capture"
+    if seen >= 3: return "draw", "The same position three times"
+    return None, ""
+
+# -- Pool. The balls' movement is worked out here and, to show it, by the players' browsers (Table in web/app/games.js): the
+# same steps in the same order, with nothing but + - * / and square roots, so every computer comes to the same result.
+# Change one and change the other. Lengths are the planet's: the cloth is 2.24 by 1.12, its middle at 0, 0.
+POOL_L, POOL_W, POOL_R = 1.12, 0.56, 0.032
+POOL_SPEED = 9.5                                            # the hardest shot
+POOL_KITCHEN = -0.56                                        # behind this line for the break
+def _pool_rails():
+    L, W, c, s, out = POOL_L, POOL_W, 0.095, 0.07, []
+    for y in (1, -1):
+        for x in (1, -1):
+            out += [(x * s, y * W, x * (L - c), y * W), (x * (L - c), y * W, x * (L - c + 0.045), y * (W + 0.07)),
+                    (x * L, y * (W - c), x * (L + 0.07), y * (W - c + 0.045)), (x * s, y * W, x * (s - 0.01), y * (W + 0.07))]
+    return out + [(x * L, -(W - c), x * L, W - c) for x in (1, -1)]
+POOL_RAILS = _pool_rails()
+POOL_POCKETS = [(x * (POOL_L + 0.028), y * (POOL_W + 0.028), 0.07) for x in (1, -1) for y in (1, -1)] + [(0.0, y * (POOL_W + 0.05), 0.06) for y in (1, -1)]
+
+def pool_run(balls, dx, dy, power, side, follow):
+    """Play a shot. balls: [[number, x, y]], the cue ball is 0. Returns (balls left, first ball hit or None, potted in
+    order, whether a ball touched a cushion after the first hit)."""
+    sqrt, R, D = math.sqrt, POOL_R, 2 * POOL_R
+    v = power * POOL_SPEED
+    B = [[n, x, y, 0.0, 0.0, 0.0, 0.0, 0.0] for n, x, y in balls]       # number, place, speed, roll, side spin
+    for q in B:
+        if q[0] == 0: q[3], q[4], q[5], q[6], q[7] = dx * v, dy * v, dx * v * follow, dy * v * follow, -side * v * 0.7
+    first, potted, cushion = None, [], False
+    for _ in range(40000):
+        top = 0.0
+        for q in B:
+            m = q[3] * q[3] + q[4] * q[4]
+            w = q[5] * q[5] + q[6] * q[6]
+            if w > m: m = w
+            if m > top: top = m
+        if top == 0.0: break
+        dt = 0.001 if top > 4.0 else 0.0025 if top > 1.0 else 0.005 if top > 0.09 else 0.01
+        for q in B:
+            if q[3] == 0.0 and q[4] == 0.0 and q[5] == 0.0 and q[6] == 0.0: continue
+            sx, sy = q[3] - q[5], q[4] - q[6]
+            s = sqrt(sx * sx + sy * sy)
+            if s > 7.0 * dt:                                 # sliding: the cloth pulls speed and roll together
+                a = 2.0 * dt / s
+                q[3] -= sx * a; q[4] -= sy * a
+                q[5] += 2.5 * sx * a; q[6] += 2.5 * sy * a
+            else:                                            # rolling, slower and slower
+                q[3] -= sx / 3.5; q[4] -= sy / 3.5
+                m = sqrt(q[3] * q[3] + q[4] * q[4])
+                if m <= 0.22 * dt: q[3] = q[4] = 0.0
+                else:
+                    a = 1.0 - 0.22 * dt / m
+                    q[3] *= a; q[4] *= a
+                q[5] = q[3]; q[6] = q[4]
+            q[7] *= 1.0 - 0.5 * dt
+            q[1] += q[3] * dt; q[2] += q[4] * dt
+        n = len(B)
+        for i in range(n):
+            p = B[i]
+            still = p[3] == 0.0 and p[4] == 0.0
+            for j in range(i + 1, n):
+                q = B[j]
+                x = p[1] - q[1]
+                if x >= D or x <= -D: continue
+                y = p[2] - q[2]
+                if y >= D or y <= -D: continue
+                if still and q[3] == 0.0 and q[4] == 0.0: continue
+                c = x * x + y * y - D * D
+                if c >= 0.0: continue
+                vx, vy = p[3] - q[3], p[4] - q[4]
+                b = x * vx + y * vy
+                if b >= 0.0: continue
+                a = vx * vx + vy * vy
+                t = (b + sqrt(b * b - a * c)) / a            # back to the moment they touched
+                if t > dt: t = dt
+                p[1] -= p[3] * t; p[2] -= p[4] * t
+                q[1] -= q[3] * t; q[2] -= q[4] * t
+                x, y = p[1] - q[1], p[2] - q[2]
+                m = sqrt(x * x + y * y)
+                x /= m; y /= m
+                k = (vx * x + vy * y) * 0.975
+                p[3] -= k * x; p[4] -= k * y
+                q[3] += k * x; q[4] += k * y
+                p[1] += p[3] * t; p[2] += p[4] * t
+                q[1] += q[3] * t; q[2] += q[4] * t
+                still = False
+                if first is None and (p[0] == 0 or q[0] == 0): first = q[0] if p[0] == 0 else p[0]
+        gone = False
+        for q in B:
+            x, y = q[1], q[2]
+            if -POOL_L + R < x < POOL_L - R and -POOL_W + R < y < POOL_W - R: continue
+            if q[3] == 0.0 and q[4] == 0.0: continue
+            for px, py, pr in POOL_POCKETS:
+                if (x - px) * (x - px) + (y - py) * (y - py) < pr * pr: break
+            else:
+                if -POOL_L - 0.06 < x < POOL_L + 0.06 and -POOL_W - 0.06 < y < POOL_W + 0.06:
+                    for x1, y1, x2, y2 in POOL_RAILS:
+                        ex, ey = x2 - x1, y2 - y1
+                        k = ((q[1] - x1) * ex + (q[2] - y1) * ey) / (ex * ex + ey * ey)
+                        k = 0.0 if k < 0.0 else 1.0 if k > 1.0 else k
+                        nx, ny = q[1] - (x1 + ex * k), q[2] - (y1 + ey * k)
+                        m = nx * nx + ny * ny
+                        if m >= R * R or m == 0.0: continue
+                        m = sqrt(m)
+                        nx /= m; ny /= m
+                        q[1] += nx * (R - m); q[2] += ny * (R - m)
+                        vn = q[3] * nx + q[4] * ny
+                        if vn >= 0.0: continue
+                        slip = (q[4] * nx - q[3] * ny - q[7]) * 0.14
+                        q[3] += slip * ny - 1.76 * vn * nx; q[4] -= slip * nx + 1.76 * vn * ny
+                        q[7] += slip * 2.0
+                        w = (q[5] * nx + q[6] * ny) * 1.5
+                        q[5] -= w * nx; q[6] -= w * ny
+                        if first is not None: cushion = True
+                    continue
+            potted.append(q[0])
+            q[0], gone = -1, True
+        if gone: B = [q for q in B if q[0] >= 0]
+    return [[q[0], round(q[1], 5), round(q[2], 5)] for q in B], first, potted, cushion
+
+def pool_free(balls, x, y): return all((x - q[1]) ** 2 + (y - q[2]) ** 2 >= (2 * POOL_R) ** 2 for q in balls)
+
+def pool_rack():
+    d, solids, stripes = POOL_R * 2 * 1.004, random.sample(range(1, 8), 7), random.sample(range(9, 16), 7)
+    a, b = (solids, stripes) if random.random() < 0.5 else (stripes, solids)
+    order = [None] * 15
+    order[4], order[10], order[14] = 8, a.pop(), b.pop()                # the 8 in the middle, one of each in the corners
+    rest = a + b
+    random.shuffle(rest)
+    order = [n or rest.pop() for n in order]
+    out, i = [[0, -0.7, 0.0]], 0
+    for row in range(5):
+        for k in range(row + 1):
+            out.append([order[i], round(0.56 + row * d * 0.8660254, 5), round((k - row / 2) * d, 5)])
+            i += 1
+    return out
+
+def pool_group(n): return "solid" if 1 <= n <= 7 else "stripe" if 9 <= n <= 15 else ""
+
+def pool_judge(g, side, first, potted, cushion):
+    """What a shot means: changes the game, whose balls (before the shot) are still in g["b"]."""
+    broke, mine = g["brk"], g["grp"][side]
+    left = [n for n, _, _ in g["b"] if mine and pool_group(n) == mine]
+    foul = ""
+    if 0 in potted: foul = "The cue ball went in"
+    elif first is None: foul = "No ball was hit"
+    elif not broke and mine and pool_group(first) != mine and not (first == 8 and not left): foul = "The 8 has to come first" if not left else "The wrong ball was hit first"
+    elif not broke and not mine and first == 8: foul = "The 8 was hit first"
+    elif not broke and not potted and not cushion: foul = "No ball reached a cushion"
+    g["brk"] = False
+    if 8 in potted and not broke:
+        won = not foul and bool(mine) and not left
+        g["over"] = {"w": side if won else 1 - side, "why": "The 8 is in" if won else f"{foul}, with the 8" if foul else "The 8 went in too early"}
+        return
+    if not broke and not mine and not foul:
+        kind = next((pool_group(n) for n in potted if pool_group(n)), "")
+        if kind: g["grp"][side], g["grp"][1 - side] = kind, "stripe" if kind == "solid" else "solid"
+    mine = g["grp"][side]
+    again = not foul and any(pool_group(n) and (not mine or pool_group(n) == mine) for n in potted)
+    if not again: g["turn"] = 1 - side
+    g["hand"], g["foul"] = 1 if foul else 0, foul
+
+def game_new(kind, g):
+    """A fresh game at a table; who begins changes every time."""
+    first = 1 - g["first"] if "first" in g else 0
+    g.update(first=first, turn=first, over=None, n=g.get("n", 0) + 1, moves=0)
+    if kind == "ttt": g.update(b="." * 9)
+    elif kind == "chess":
+        pos = (CHESS_START, True, "KQkq", None)
+        g.update(pos=pos, legal=chess_moves(pos), half=0, last=None, check=False, seen={pos: 1})
+    else: g.update(b=pool_rack(), brk=True, hand=2, grp=["", ""], foul="", shot=None)
+
+def game_tables(p):
+    if "games" not in p:
+        p["games"] = {k: {"u": [None] * n, "score": [0] * n} for k, n in GAME_SIDES.items()}
+        for k, g in p["games"].items(): game_new(k, g)
+    return p["games"]
+
+def game_leave(p, u, kind=None):
+    """Get up from the tables (or one of them)."""
+    out = False
+    for k, g in p.get("games", {}).items():
+        if kind in (None, k) and u in g["u"]:
+            g["u"] = [None if x == u else x for x in g["u"]]
+            out = True
+            if not any(g["u"]):                              # nobody there: cleared for whoever comes next
+                g["score"] = [0] * len(g["u"])
+                if g["moves"] or g["over"]: game_new(k, g)
+    return out
+
+def game_finish(g, winner, why="", **kw):
+    g["over"] = dict(kw, w=winner, why=why)
+    if winner >= 0: g["score"][winner] += 1
+
+def _game_number(d, k, lo, hi):
+    v = d.get(k)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi: raise GameError("That move isn't right.")
+    return float(v)
+
+def game_move(kind, g, d):
+    """Make a move for the side whose turn it is. Raises GameError when it isn't one."""
+    side = g["turn"]
+    if kind == "ttt":
+        i = d.get("i")
+        if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < 9 or g["b"][i] != ".": raise GameError("That square is taken.")
+        g["b"] = g["b"][:i] + str(side) + g["b"][i + 1:]
+        line = next((l for l in TTT_LINES if all(g["b"][x] == str(side) for x in l)), None)
+        if line: game_finish(g, side, "Three in a row", line=list(line))
+        elif "." not in g["b"]: game_finish(g, -1, "Nobody has three in a row")
+        g["turn"] = 1 - side
+    elif kind == "chess":
+        m = str(d.get("m") or "")
+        try: m = (chess_square(m[:2]), chess_square(m[2:4]), m[4:].upper() if g["pos"][1] else m[4:].lower())
+        except (ValueError, IndexError): raise GameError("That move isn't allowed.")
+        if m not in g["legal"]: raise GameError("That move isn't allowed.")
+        b = g["pos"][0]
+        quiet = b[m[0]] not in "Pp" and b[m[1]] == "."
+        g["pos"] = pos = chess_apply(g["pos"], m)
+        g["half"] = g["half"] + 1 if quiet else 0
+        g["seen"] = g["seen"] if quiet else {}
+        g["seen"][pos] = g["seen"].get(pos, 0) + 1
+        g["last"], g["legal"], g["turn"] = [m[0], m[1]], chess_moves(pos), 1 - side
+        g["check"] = chess_attacked(pos[0], pos[0].index("K" if pos[1] else "k"), not pos[1])
+        how, why = chess_over(pos, g["legal"], g["half"], g["seen"][pos])
+        if how: game_finish(g, side if how == "win" else -1, why)
+    else:
+        dx, dy = _game_number(d, "dx", -1, 1), _game_number(d, "dy", -1, 1)
+        power, sx, sy = _game_number(d, "p", 0.01, 1), _game_number(d, "sx", -1, 1), _game_number(d, "sy", -1, 1)
+        if abs(dx * dx + dy * dy - 1) > 1e-9 or sx * sx + sy * sy > 1.0001: raise GameError("That move isn't right.")
+        balls = [list(q) for q in g["b"]]
+        if g["hand"]:
+            x, y = _game_number(d, "x", POOL_R - POOL_L, POOL_L - POOL_R), _game_number(d, "y", POOL_R - POOL_W, POOL_W - POOL_R)
+            rest = [q for q in balls if q[0]]
+            if (g["hand"] == 2 and x > POOL_KITCHEN + 1e-9) or not pool_free(rest, x, y): raise GameError("The cue ball can't lie there.")
+            balls = [[0, x, y]] + rest
+        after, first, potted, cushion = pool_run(balls, dx, dy, power, sx, sy)
+        g["shot"] = {"n": (g["shot"] or {}).get("n", 0) + 1, "by": side, "b": balls, "dx": dx, "dy": dy, "p": power, "sx": sx, "sy": sy, "in": potted}
+        was = g["brk"]
+        pool_judge(g, side, first, potted, cushion)
+        if was and 8 in potted:                              # from the break it comes back
+            x = POOL_L / 2
+            while not pool_free(after, x, 0.0): x -= POOL_R / 2
+            after.append([8, round(x, 5), 0.0])
+        if 0 in potted: after.insert(0, [0, -0.7, 0.0])      # in hand: whoever is next lays it down
+        if g["hand"] and not pool_free(after[1:], after[0][1], after[0][2]):
+            after[0][1:] = next(([x / 50, y / 50] for x in range(-50, 51) for y in range(-24, 25) if pool_free(after[1:], x / 50, y / 50)), [0.0, 0.0])
+        g["b"] = after
+        if g["over"]: g["score"][g["over"]["w"]] += 1
+    g["moves"] += 1
+
+def game_view(kind, g):
+    v = {k: g[k] for k in ("u", "score", "turn", "first", "over", "n", "moves")}
+    if kind == "ttt": v["b"] = g["b"]
+    elif kind == "chess": v.update(b=g["pos"][0], white=g["first"], last=g["last"], check=g["check"], legal=[] if g["over"] else [chess_name(a) + chess_name(z) + x.lower() for a, z, x in g["legal"]])
+    else: v.update({k: g[k] for k in ("b", "hand", "grp", "foul", "shot", "brk")})
+    return v
+
+
+@app.route("/api/party/<pid>/game", methods=["POST"])
+def party_game(pid):
+    """Sit down at a table ({"t", "op": "join", "side"}), "leave" it, make a "move", "resign", or begin a "new" game."""
+    u = _party_me()
+    d = _json()
+    kind, op = d.get("t"), d.get("op")
+    if not planet_on(): return jsonify({"error": "The planet is turned off on this server."}), 403
+    if kind not in GAME_SIDES: return jsonify({"error": "There's no such game."}), 400
+    if not rate_ok(("party-game", u), 40, 10): return jsonify({"error": "Slow down a little."}), 429
+    with _party_cv:
+        p = _party_for(pid, u)
+        g = game_tables(p)[kind]
+        if op == "leave":
+            if game_leave(p, u, kind): _party_changed(p)
+            return jsonify(party_view(p, u))
+        if op == "join":
+            if u not in p.get("world", {}): return jsonify({"error": "Go to the planet first."}), 409
+            if u not in g["u"]:
+                side = d.get("side") if d.get("side") in range(len(g["u"])) and not isinstance(d.get("side"), bool) else next((i for i, x in enumerate(g["u"]) if x is None), None)
+                if side is None or g["u"][side]: return jsonify({"error": "Somebody else is playing there."}), 409
+                game_leave(p, u)
+                if g["over"]: game_new(kind, g)
+                g["u"][side] = u
+                g["score"] = [0] * len(g["u"])
+        else:
+            if u not in g["u"]: return jsonify({"error": "Sit down at the table first."}), 403
+            alone = None in g["u"]
+            if op == "new":
+                if not g["over"] and not alone and g["moves"]: return jsonify({"error": "Finish this game first, or give up."}), 409
+                game_new(kind, g)
+            elif op == "resign":
+                if g["over"] or alone: return jsonify({"error": "There's no game to give up."}), 409
+                game_finish(g, 1 - g["u"].index(u), "Gave up")
+            elif op == "move":
+                if g["over"]: return jsonify({"error": "This game is over."}), 409
+                if (d.get("n"), d.get("k")) != (g["n"], g["moves"]): return jsonify({"error": "The game has moved on."}), 409
+                if g["u"][g["turn"]] not in (u, None): return jsonify({"error": "It's not your turn."}), 409
+                try: game_move(kind, g, d)
+                except GameError as ex: return jsonify({"error": str(ex)}), 400
+            else: return jsonify({"error": "Unknown move."}), 400
+        _party_changed(p)
+        return jsonify(party_view(p, u))
 
 
 @app.route("/api/party/guest", methods=["GET", "POST"])

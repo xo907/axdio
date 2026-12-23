@@ -4,7 +4,7 @@ Run inside the app image (it has Flask, mutagen and ffmpeg):
     docker build -t axdio .
     docker run --rm -v "$PWD":/src -w /src --entrypoint python axdio -m unittest discover -s tests -v
 """
-import array, calendar, gzip, zipfile, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
+import array, calendar, gzip, zipfile, hashlib, io, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -6334,6 +6334,158 @@ class TestPartyLendsSongs(Social):
         self.settings(library_per_listener=False)
         self.addCleanup(self.settings, library_per_listener=True)
         self.assertEqual(self.start(self.one, self.two)[1]["items"], {})
+
+
+class TestPlanetGames(Social):
+    """The tables on the party planet: the server knows the rules, and who may move."""
+    def setUp(self):
+        super().setUp()
+        find = unittest.mock.patch.object(server, "_party_more"); find.start(); self.addCleanup(find.stop)
+        server._rates.clear()
+        self.addCleanup(server.cfg_save, {"require_login": False, "party_guests": True, "party_planet": True})
+        self.h, self.k = self.user("gamer_one"), self.user("gamer_two")
+        self.v = self.c.post("/api/party", json={"queue": [self.rel("Opening")]}, headers=self.h).get_json()
+        self.c.post("/api/party/join", json={"code": self.v["code"]}, headers=self.k)
+
+    def tearDown(self):
+        with server._party_cv:
+            for p in list(server._parties.values()): server._party_end(p)
+
+    def land(self, h, **kw):
+        me = {"d": [0, 1, 0], "f": [0, 0, 1], "m": 0, "a": "idle", "s": -1, "z": False}
+        return self.c.post(f"/api/party/{self.v['id']}/world", json=dict({"since": -1, "events": [], "me": me}, **kw), headers=h)
+
+    def game(self, h, t, op, want=200, **kw):
+        server._rates.clear()
+        r = self.c.post(f"/api/party/{self.v['id']}/game", json=dict(kw, t=t, op=op), headers=h)
+        self.assertEqual(r.status_code, want, r.get_data(as_text=True))
+        return r.get_json()["games"][t] if want == 200 else r.get_json()["error"]
+
+    def move(self, h, t, want=200, **kw):
+        with server._party_cv: g = server._parties[self.v["id"]]["games"][t]
+        return self.game(h, t, "move", want, n=g["n"], k=g["moves"], **kw)
+
+    def test_seats_and_turns(self):
+        self.game(self.h, "ttt", "join", 409)                   # only from the planet
+        self.land(self.h); self.land(self.k)
+        g = self.game(self.h, "ttt", "join")
+        self.assertEqual((g["u"], g["turn"]), (["gamer_one", None], 0))
+        self.assertEqual(self.move(self.h, "ttt", i=0)["b"], "0........")
+        self.assertEqual(self.move(self.h, "ttt", i=4)["b"], "0...1....")     # alone, for both sides
+        self.game(self.k, "ttt", "move", 403, n=1, k=2, i=1)
+        self.assertEqual(self.game(self.k, "ttt", "join")["u"], ["gamer_one", "gamer_two"])
+        self.move(self.k, "ttt", 409, i=1)
+        for bad in (0, 9, -1, "1", True, None): self.move(self.h, "ttt", 400, i=bad)
+        self.game(self.h, "ttt", "move", 409, n=1, k=1, i=1)    # an old board
+        self.game(self.h, "ttt", "new", 409)
+        self.move(self.h, "ttt", i=1); self.move(self.k, "ttt", i=3)
+        g = self.move(self.h, "ttt", i=2)
+        self.assertEqual((g["over"], g["score"]), ({"w": 0, "why": "Three in a row", "line": [0, 1, 2]}, [1, 0]))
+        self.move(self.k, "ttt", 409, i=5)
+        self.assertEqual((self.game(self.k, "ttt", "new")["turn"]), 1)         # the other one begins
+        self.move(self.k, "ttt", i=0)
+        self.assertEqual(self.game(self.h, "ttt", "resign")["score"], [1, 1])
+        # Sitting down elsewhere, leaving the planet or the party: the seat is free again.
+        self.game(self.k, "chess", "join")
+        view = lambda: self.c.get(f"/api/party/{self.v['id']}/wait?rev=0", headers=self.h).get_json()["games"]
+        self.assertEqual((view()["ttt"]["u"], view()["chess"]["u"]), (["gamer_one", None], ["gamer_two", None]))
+        self.land(self.k, leave=True)
+        self.assertEqual(view()["chess"]["u"], [None, None])
+        server.cfg_save({"party_planet": False})
+        self.game(self.h, "ttt", "join", 403)
+
+    def test_a_guest_plays(self):
+        self.land(self.h); self.game(self.h, "chess", "join")
+        g = server.app.test_client()
+        t = g.post("/api/party/guest", json={"code": self.v["code"], "name": "Sam"}, headers={"X-Auth-Token": ""}).get_json()["token"]
+        self.c, c = g, self.c
+        try:
+            h = {"X-Auth-Token": t}
+            self.land(h); self.assertIsNotNone(self.game(h, "chess", "join")["u"][1])
+        finally: self.c = c
+
+    def test_chess_moves(self):
+        def pos(fen):
+            b, w, castle, ep = fen.split()
+            return "".join("." * int(x) if x.isdigit() else x for x in b if x != "/"), w == "w", castle.strip("-"), None if ep == "-" else server.chess_square(ep)
+        def count(p, d):
+            m = server.chess_moves(p)
+            return len(m) if d == 1 else sum(count(server.chess_apply(p, x), d - 1) for x in m)
+        # Known numbers of positions: castling, en passant, promotion, pins and checks all have to be right for them.
+        for fen, d, n in (("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -", 3, 8902), ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -", 2, 2039),
+                          ("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -", 3, 2812), ("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq -", 2, 264), ("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ -", 2, 1486)):
+            self.assertEqual(count(pos(fen), d), n, fen)
+        over = lambda fen, half=0, seen=1: server.chess_over(pos(fen), server.chess_moves(pos(fen)), half, seen)
+        self.assertEqual(over("7k/5Q2/6K1/8/8/8/8/8 b - -"), ("draw", "Stalemate"))
+        self.assertEqual(over("8/8/4k3/8/8/3NK3/8/8 b - -")[0], "draw")
+        self.assertEqual(over("8/8/4k3/8/8/3RK3/8/8 b - -")[0], None)
+        self.assertEqual((over("8/8/4k3/8/8/3RK3/8/8 b - -", 100)[0], over("8/8/4k3/8/8/3RK3/8/8 b - -", 0, 3)[0]), ("draw", "draw"))
+
+    def test_chess_played(self):
+        for h in (self.h, self.k): self.land(h); self.game(h, "chess", "join")
+        for bad in ("e2e5", "e7e5", "", "zz", "e2e4q", None): self.move(self.h, "chess", 400, m=bad)
+        for h, m in ((self.h, "f2f3"), (self.k, "e7e5"), (self.h, "g2g4")): self.move(h, "chess", m=m)
+        g = self.move(self.k, "chess", m="d8h4")
+        self.assertEqual((g["over"], g["check"], g["legal"], g["score"]), ({"w": 1, "why": "Checkmate"}, True, [], [0, 1]))
+        self.assertEqual(self.game(self.h, "chess", "new")["white"], 1)        # the colours change
+        self.assertIn("e2e4", self.move(self.k, "chess", m="g1f3") and self.move(self.h, "chess", m="g8f6")["legal"])
+        for h, m in ((self.k, "f3g1"), (self.h, "f6g8"), (self.k, "g1f3"), (self.h, "g8f6"), (self.k, "f3g1")): self.move(h, "chess", m=m)
+        self.assertEqual(self.move(self.h, "chess", m="f6g8")["over"], {"w": -1, "why": "The same position three times"})
+
+    def test_pool_shots(self):
+        for h in (self.h, self.k): self.land(h); self.game(h, "pool", "join")
+        shot = dict(dx=1, dy=0, p=.9, sx=0, sy=0, x=-.7, y=0)
+        for bad in (dict(p=2), dict(dx=.5), dict(x=0), dict(y=.6), dict(p="1"), dict(p=float("nan")), dict(sx=1, sy=1), dict(x=None)): self.move(self.h, "pool", 400, **dict(shot, **bad))
+        g = self.move(self.h, "pool", **shot)
+        self.assertEqual((g["moves"], g["shot"]["by"], g["brk"]), (1, 0, False))
+        self.assertTrue(all(abs(x) <= server.POOL_L and abs(y) <= server.POOL_W for _, x, y in g["b"]))
+        for i, a in enumerate(g["b"]):
+            for b in g["b"][i + 1:]: self.assertGreater((a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2, (2 * server.POOL_R - .002) ** 2)
+        # Straight in, with draw, follow and side.
+        for sy, where in ((-1, lambda x: x < .1), (0, lambda x: x < .4), (1, lambda x: x > .5)):
+            balls, first, potted, _ = server.pool_run([[0, 0.0, 0.0], [3, .4, .2]], .8944271909999159, .4472135954999579, .35, 0, sy)
+            self.assertEqual((first, 3 in potted or None), (3, True if 3 in potted else None))
+        up = lambda side: server.pool_run([[0, 0.3, 0.0]], 0.0, -1.0, .25, side, 0)[0][0][1]
+        self.assertGreater(up(1), .32); self.assertLess(up(-1), .28); self.assertAlmostEqual(up(0), .3, 5)      # right is right, seen by whoever shoots
+
+    def test_pool_rules(self):
+        def judge(balls, first, potted, cushion=True, grp=("solid", "stripe"), brk=False):
+            g = {"b": [[n, 0, 0] for n in balls], "grp": list(grp), "brk": brk, "turn": 0, "over": None, "hand": 0, "foul": ""}
+            server.pool_judge(g, 0, first, potted, cushion)
+            return g
+        all_ = list(range(16))
+        g = judge(all_, 3, [3]); self.assertEqual((g["turn"], g["hand"], g["foul"]), (0, 0, ""))
+        g = judge(all_, 3, []); self.assertEqual((g["turn"], g["hand"]), (1, 0))
+        for first, potted, cushion in ((3, [0], True), (None, [], False), (11, [], True), (8, [], True), (3, [], False)):
+            g = judge(all_, first, potted, cushion); self.assertEqual((g["turn"], g["hand"], bool(g["foul"])), (1, 1, True))
+        self.assertEqual(judge(all_, 11, [11], grp=("", ""))["grp"], ["stripe", "solid"])
+        self.assertEqual(judge(all_, 11, [11, 0], grp=("", ""))["grp"], ["", ""])
+        self.assertEqual(judge(all_, 3, [3], grp=("", ""), brk=True)["grp"], ["", ""])              # the break decides nothing
+        self.assertEqual(judge(all_, 3, [8])["over"]["w"], 1)
+        self.assertEqual(judge([0, 8, 9], 8, [8])["over"], {"w": 0, "why": "The 8 is in"})
+        self.assertEqual(judge([0, 8, 9], 8, [8, 0])["over"]["w"], 1)
+        self.assertEqual(judge([0, 2, 8, 9], 2, [2, 8])["over"]["w"], 1)
+
+    def test_pool_is_the_same_in_the_browser(self):
+        if not shutil.which("node"): self.skipTest("needs node")
+        import random as rnd
+        r, shots, balls = rnd.Random(7), [], server.pool_rack()
+        for i in range(24):
+            a, b, k = r.random() * 6.28, r.random() * 6.28, r.random()
+            s = [round(math.cos(a), 12), round(math.sin(a), 12), round(.1 + .9 * r.random(), 4), round(k * math.cos(b), 3), round(k * math.sin(b), 3)] if i else [1.0, 0.0, 1.0, 0.0, 0.0]
+            shots.append([balls, s, server.pool_run(balls, *s)]); balls = shots[-1][2][0]
+            if not balls or balls[0][0]: balls = [[0, -.7, 0.0]] + [q for q in balls if (q[1] + .7) ** 2 + q[2] ** 2 > .01]
+        src = open(os.path.join(ROOT, "web", "app", "games.js"), encoding="utf-8").read()
+        js = "const {sqrt}=Math;" + src[src.index("const PL = "):src.index("const free = ")] + "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringify(JSON.parse(s).map(([b,a])=>{const r=run(b,...a);return [r.balls,r.first,r.potted,r.cushion]}))))"
+        out = subprocess.run(["node", "-e", js], input=json.dumps([x[:2] for x in shots]), capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(out.stdout), json.loads(json.dumps([x[2] for x in shots])), out.stderr)
+
+    def test_planet_functions_stay(self):
+        """A value kept under a function's name replaces it: that broke the chat on the planet."""
+        for name in ("planet.js", "games.js"):
+            src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
+            for f in set(re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)) - {"open"}:
+                self.assertNotRegex(src, r"\b(this|Games|Planet|pl)\.%s = (?!=)" % f, name)
 
 
 class TestPartyGuests(Social):

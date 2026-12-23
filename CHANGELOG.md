@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.67.0
+
+- **Games on the party planet.** Three tables stand in a clearing of their own: tic-tac-toe, chess and pool. Walk up and press E, or tap a table, and the camera goes over the board. Two people play, guests too, and everyone else on the planet sees it live or watches from close up. Alone, you move for both sides until someone sits down opposite. The server checks every move.
+- Chess has all the rules, with castling, en passant, promotion and draws. Pool is 8-ball, with fouls, spin and a line that shows where the balls will go. All three work with a mouse, a finger or the keyboard.
+- Fixed: a chat message or reaction on the planet gave an error ("AX.Planet.heard is not a function") instead of showing over whoever sent it.
+
 ## 2.66.0
 
 - **Party guests can chat.** Opening the invite link is enough, and the chat stays end-to-end encrypted: the guest's browser makes keys for the visit, and people in the party pass the chat key on to them. The server can't read any of it. Like anyone who joins later, guests can read what was said earlier in the party. Needs HTTPS.
