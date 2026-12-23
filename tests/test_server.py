@@ -8330,6 +8330,52 @@ class TestNewFeaturesSuite(Base):
         self.assertEqual(self.c.post(f"/api/jukebox/{code}/close", json={}, headers=hh).status_code, 200)
         self.assertEqual(self.c.get(f"/api/jukebox/{code}").status_code, 404)
 
+    def test_jukebox_guest_details(self):
+        self.register("jk_host2")
+        hh = {"X-Auth-Token": self.token("jk_host2")}
+        code = self.c.post("/api/jukebox/start", json={"allow_external": False, "max_per_guest": "lots"}, headers=hh).get_json()["room"]["code"]
+        rel, m = next((r, m) for r, m in sorted(server.library_cache_data.items()) if m.get("title") and m.get("artist"))
+        # Words in any order: artist first, then a word from the title.
+        q = f"{m['artist'].split()[0]} {m['title'].split()[-1]}"
+        songs = self.c.get(f"/api/jukebox/{code}/search", query_string={"q": q}).get_json()["songs"]
+        self.assertIn(rel, [x["rel"] for x in songs])
+        # A library song shows the library's title and art, whatever the guest sent; odd numbers don't crash.
+        a = self.c.post(f"/api/jukebox/{code}/add", json={"rel": rel, "guest_id": "g1", "added_by": "Sam", "title": "Spoof",
+                                                          "cover": "javascript:x", "duration": "long"})
+        self.assertEqual(a.status_code, 201)
+        it = a.get_json()["room"]["queue"][0]
+        self.assertEqual(it["title"], m["title"])
+        self.assertIn("cover?path=", it["cover"])
+        self.assertTrue(it["mine"])
+        st = self.c.get(f"/api/jukebox/{code}?guest=g2").get_json()
+        self.assertFalse(st["queue"][0]["mine"])
+        self.assertEqual(st["max_per_guest"], 5)
+        self.assertNotIn("guest_id", st["queue"][0])
+        # Something not in the library keeps what was sent, but only a web or own address as its picture.
+        b = self.c.post(f"/api/jukebox/{code}/add", json={"rel": "ext:abc", "guest_id": "g2", "title": "Far", "cover": "data:image/png;base64,AA",
+                                                          "duration": "1e999", "ext": {"path": "ext:abc"}})
+        self.assertEqual(b.status_code, 201)
+        far = next(x for x in b.get_json()["room"]["queue"] if x["rel"] == "ext:abc")
+        self.assertEqual((far["title"], far["cover"]), ("Far", ""))
+        # Art comes through the jukebox's own address, which works for guests on a server that wants people to sign in.
+        self.assertTrue(it["cover"].startswith(f"/api/jukebox/{code}/cover?"))
+        self.assertTrue(songs[0]["cover"].startswith(f"/api/jukebox/{code}/cover?"))
+        self.c.post(f"/api/jukebox/{code}/now", json={"now_playing": {"title": "T", "cover": "/api/cover?path=" + urllib.parse.quote(rel)}}, headers=hh)
+        self.settings(require_login=True)
+        try:
+            guest = server.app.test_client()
+            np = guest.get(f"/api/jukebox/{code}?guest=g2").get_json()["now_playing"]
+            self.assertTrue(np["cover"].startswith(f"/api/jukebox/{code}/cover?"))
+            self.assertEqual(guest.get("/api/cover?path=" + urllib.parse.quote(rel)).status_code, 401)
+            self.assertEqual(guest.get(np["cover"]).status_code, 200)
+            self.assertEqual(guest.get(it["cover"]).status_code, 200)
+            odd = guest.get(f"/api/jukebox/{code}/cover?path=../../etc/passwd")
+            self.assertEqual((odd.status_code, odd.mimetype), (200, "image/svg+xml"))
+            self.c.post(f"/api/jukebox/{code}/close", json={}, headers=hh)
+            self.assertEqual(guest.get(it["cover"]).status_code, 404)
+        finally:
+            self.settings(require_login=False)
+
     def test_playlist_url_import_and_sync(self):
         self.register("pl_sync_user")
         tok = self.token("pl_sync_user")

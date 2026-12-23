@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.86.0
+
+- **A friendlier jukebox page for guests.** Song pictures now show for guests on servers that need people to sign in (they used to be blank). Search finds songs whatever order you type the words in, like "queen bohemian".
+- Your own songs are marked "added by you", the song that plays next is marked, and search results say when a song is already queued. Tap your name to change it right there.
+- Upvoting with a keyboard or screen reader works properly: buttons say what they do, focus no longer jumps away every few seconds, and the search box has a label. When the host ends the jukebox, the page says so and stops asking.
+- TV mode: the hint at the bottom is easier to read.
+
 ## 2.85.0
 
 - **Group pictures on the party planet.** The camera has a self-timer: press the clock (or T) and it takes the picture in five seconds. Everyone close by gets the countdown too, turns to your camera and cheers as it goes off.

@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.85.0"
+AXDIO_VERSION = "2.86.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -22543,19 +22543,31 @@ def _jukebox_prune():
 def _jukebox_sorted_queue(room):
     return sorted(room["queue"], key=lambda it: (-len(it["votes"]), it["added"]))
 
+def _jukebox_cover(room, cover):
+    """Library art through the jukebox's own door: guests have no account, and a server that wants people to sign in
+    answers their /api/cover with 401 (the songs' names they can already find with the jukebox's search)."""
+    if not isinstance(cover, str) or not cover.startswith("/api/cover?"): return cover or ""
+    q = urllib.parse.parse_qs(cover.split("?", 1)[1])
+    rel = (q.get("path") or [""])[0] or decode_rel_path((q.get("token") or [""])[0]) or ""
+    if not rel: return cover
+    args = {"path": rel}
+    if q.get("s"): args["s"] = q["s"][0]
+    return f"/api/jukebox/{room['code']}/cover?" + urllib.parse.urlencode(args)
+
 def _jukebox_public(room, guest_id=""):
     q = []
     for it in _jukebox_sorted_queue(room):
         q.append({
             "id": it["id"], "rel": it["rel"], "title": it["title"], "artist": it["artist"],
-            "album": it.get("album", ""), "cover": it.get("cover", ""), "duration": it.get("duration", 0),
+            "album": it.get("album", ""), "cover": _jukebox_cover(room, it.get("cover", "")), "duration": it.get("duration", 0),
             "added_by": it["added_by"], "votes": len(it["votes"]), "voted": bool(guest_id and guest_id in it["votes"]),
-            "ext": it.get("ext") or None,
+            "mine": bool(guest_id and it["guest_id"] == guest_id), "ext": it.get("ext") or None,
         })
     return {
         "code": room["code"], "name": room["name"], "host": room["host_name"],
-        "allow_external": room["allow_external"], "now_playing": room.get("now_playing"),
-        "queue": q, "seq": room["seq"],
+        "allow_external": room["allow_external"],
+        "now_playing": dict(room["now_playing"], cover=_jukebox_cover(room, room["now_playing"].get("cover"))) if room.get("now_playing") else None,
+        "queue": q, "seq": room["seq"], "max_per_guest": room["max_per_guest"],
     }
 
 @app.route("/jukebox/<code>")
@@ -22587,7 +22599,8 @@ def api_jukebox_start():
         host_name = bucket.get("name", "Host") if pid else (rec.get("display_name") or u.capitalize())
     name = re.sub(r"\s+", " ", str(body.get("name") or f"{host_name}'s Jukebox").strip())[:48]
     allow_ext = bool(body.get("allow_external", True))
-    max_per_guest = max(1, min(20, int(body.get("max_per_guest") or 5)))
+    try: max_per_guest = max(1, min(20, int(body.get("max_per_guest") or 5)))
+    except (TypeError, ValueError, OverflowError): max_per_guest = 5
     with _jukebox_lock:
         _jukebox_prune()
         # Reuse host's existing open room if they still have one
@@ -22658,18 +22671,21 @@ def api_jukebox_search(code):
         allow_ext = room["allow_external"]
     if len(q) < 2: return jsonify({"songs": []})
     qn = _norm(q)
+    # Every word has to be somewhere in title, artist or album, in any order ("queen bohemian" finds Bohemian Rhapsody).
+    words = [w for w in (_norm(x) for x in q.split(" ")) if w] or [qn]
     hits = []
     with library_cache_lock:
         for rel, m in library_cache_data.items():
             if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
             hay = _norm(f"{m.get('title', '')} {m.get('artist', '')} {m.get('album', '')}")
-            if qn in hay:
-                rank = 0 if _norm(m.get("title") or "").startswith(qn) else 1
+            if qn in hay or all(w in hay for w in words):
+                tn = _norm(m.get("title") or "")
+                rank = 0 if tn.startswith(qn) else 1 if qn in hay else 2
                 hits.append((rank, {
                     "rel": rel, "title": m.get("title") or Path(rel).stem,
                     "artist": m.get("artist") or "Unknown Artist", "album": m.get("album") or "",
                     "duration": float(m.get("duration") or 0),
-                    "cover": "/api/cover?" + urllib.parse.urlencode({"path": rel, "s": 120}),
+                    "cover": f"/api/jukebox/{c}/cover?" + urllib.parse.urlencode({"path": rel, "s": 120}),
                 }))
     hits.sort(key=lambda x: (x[0], x[1]["title"].lower()))
     out = [h[1] for h in hits[:20]]
@@ -22685,6 +22701,18 @@ def api_jukebox_search(code):
                         "cover": s.get("cover") or "", "ext": s,
                     })
     return jsonify({"songs": out[:25]})
+
+@app.route("/api/jukebox/<code>/cover")
+def api_jukebox_cover(code):
+    """A song's art for the jukebox's guests: only songs of this library, and only while the jukebox is open."""
+    c = str(code or "").strip().upper()
+    rel = request.args.get("path") or ""
+    with _jukebox_lock:
+        if c not in _jukebox_rooms: return jsonify({"error": "Jukebox session not found."}), 404
+    with library_cache_lock:
+        m = library_cache_data.get(rel)
+    if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): return Response(DEFAULT_SVG_NOTE, mimetype="image/svg+xml")
+    return cover_response(rel, request.args.get("s"))
 
 @app.route("/api/jukebox/<code>/add", methods=["POST"])
 def api_jukebox_add(code):
@@ -22707,16 +22735,23 @@ def api_jukebox_add(code):
             return jsonify({"error": f"You already have {room['max_per_guest']} songs in the queue — wait for one to play!"}), 429
         if len(room["queue"]) >= 60:
             return jsonify({"error": "The Jukebox queue is full right now."}), 429
+        try: duration = max(0.0, min(86400.0, float(body.get("duration") or 0)))
+        except (TypeError, ValueError, OverflowError): duration = 0.0
+        if duration != duration: duration = 0.0
+        cover = str(body.get("cover") or "")[:500]
+        if not re.match(r"(https?://|/(?!/))", cover): cover = ""  # shown as a picture on everyone's phone: a web or own address only
         item = {
             "id": "jk_" + secrets.token_hex(5), "rel": rel, "guest_id": guest_id, "added_by": added_by,
             "added": time.time(), "votes": {guest_id},
             "title": str(body.get("title") or "")[:140], "artist": str(body.get("artist") or "")[:140],
-            "album": str(body.get("album") or "")[:140], "cover": str(body.get("cover") or "")[:500],
-            "duration": float(body.get("duration") or 0), "ext": body.get("ext") if isinstance(body.get("ext"), dict) else None,
+            "album": str(body.get("album") or "")[:140], "cover": cover,
+            "duration": duration, "ext": body.get("ext") if isinstance(body.get("ext"), dict) else None,
         }
-        if not item["title"]:
+        with library_cache_lock: in_lib = isinstance(library_cache_data.get(rel), dict)
+        if not item["title"] or (in_lib and not item["ext"]):  # a song from the library shows what the library says
             with library_cache_lock:
                 m = library_cache_data.get(rel) or {}
+                item["duration"] = float(m.get("duration") or 0) or item["duration"]
                 item["title"] = m.get("title") or Path(rel).stem
                 item["artist"] = m.get("artist") or ""
                 item["album"] = m.get("album") or ""

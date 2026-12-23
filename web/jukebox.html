@@ -14,45 +14,96 @@
       padding: calc(env(safe-area-inset-top, 0px) + 16px) 16px calc(env(safe-area-inset-bottom, 0px) + 28px);
       max-width: 560px; margin: 0 auto;
     }
+    button, input { font-family: inherit; }
+    :focus-visible { outline: 2px solid #4ade80; outline-offset: 2px; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .brand { min-width: 0; }
     .brand small { display: block; font-size: 10.5px; letter-spacing: .12em; color: #1ed760; font-weight: 800; }
-    .brand h1 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
-    .nick { padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.1); color: #fff; border: 0; font: 700 12.5px/1 inherit; cursor: pointer; }
+    .brand h1 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; overflow-wrap: anywhere; }
+    .nick { flex-shrink: 0; display: flex; align-items: center; gap: 6px; min-height: 36px; max-width: 46%; padding: 0 12px; border-radius: 999px; background: rgba(255,255,255,.1); color: #fff; border: 0; font-weight: 700; font-size: 13px; cursor: pointer; }
+    .nick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nick svg { flex-shrink: 0; opacity: .7; }
+    .nick:hover { background: rgba(255,255,255,.16); }
+    .nick-in:focus-visible { outline: 0; box-shadow: 0 0 0 3px rgba(30,215,96,.25); }
+    .nick-in { width: 150px; height: 36px; border-radius: 999px; border: 1px solid #1ed760; background: #1c1c21; color: #fff; padding: 0 12px; font-size: 16px; font-weight: 700; }
     .np { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; background: linear-gradient(135deg, rgba(30,215,96,.18), rgba(255,255,255,.06)); border: 1px solid rgba(255,255,255,.1); margin-bottom: 16px; }
-    .np img { width: 54px; height: 54px; border-radius: 8px; object-fit: cover; background: #27272a; flex-shrink: 0; }
+    .np .art { width: 54px; height: 54px; border-radius: 8px; }
     .np-meta { flex: 1; min-width: 0; }
-    .np-meta small { font-size: 10px; letter-spacing: .1em; color: #1ed760; font-weight: 800; text-transform: uppercase; }
-    .np-meta b { display: block; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-    .np-meta span { display: block; font-size: 12.5px; color: #a1a1aa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .search-box { display: flex; gap: 8px; margin-bottom: 14px; }
-    .search-box input { flex: 1; height: 46px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: #1c1c21; color: #fff; padding: 0 14px; font-size: 16px; outline: 0; }
-    .search-box input:focus { border-color: #1ed760; }
-    h2 { font-size: 15px; font-weight: 800; color: #d4d4d8; margin: 16px 0 10px; display: flex; justify-content: space-between; }
-    .list { display: flex; flex-direction: column; gap: 8px; }
+    .np-meta small { font-size: 10px; letter-spacing: .1em; color: #4ade80; font-weight: 800; text-transform: uppercase; }
+    .np-meta > b { display: block; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    .np-meta > span { display: block; font-size: 12.5px; color: #a1a1aa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eq { display: flex; align-items: flex-end; gap: 3px; height: 18px; margin-right: 4px; flex-shrink: 0; }
+    .eq i { width: 3px; background: #1ed760; border-radius: 1px; animation: eq 1s ease-in-out infinite alternate; }
+    .eq i:nth-child(1) { height: 60%; } .eq i:nth-child(2) { height: 100%; animation-delay: -.4s; } .eq i:nth-child(3) { height: 40%; animation-delay: -.7s; }
+    @keyframes eq { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+    .eq i { transform-origin: bottom; }
+    .search-box { position: relative; margin-bottom: 14px; }
+    .search-box svg.mag { position: absolute; left: 14px; top: 15px; opacity: .55; pointer-events: none; }
+    .search-box input { width: 100%; height: 48px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: #1c1c21; color: #fff; padding: 0 46px 0 42px; font-size: 16px; outline: 0; -webkit-appearance: none; appearance: none; }
+    .search-box input::-webkit-search-cancel-button { display: none; }
+    .search-box input::placeholder { color: #8b8b94; }
+    .search-box input:focus { border-color: #1ed760; box-shadow: 0 0 0 3px rgba(30,215,96,.25); }
+    .clear { position: absolute; right: 4px; top: 4px; width: 40px; height: 40px; border-radius: 10px; border: 0; background: none; color: #a1a1aa; font-size: 20px; cursor: pointer; display: grid; place-items: center; }
+    .clear:hover { color: #fff; background: rgba(255,255,255,.08); }
+    .clear[hidden] { display: none; }
+    h2 { font-size: 15px; font-weight: 800; color: #d4d4d8; margin: 16px 0 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    h2 small { font-size: 12.5px; font-weight: 600; color: #a1a1aa; }
+    .list { display: flex; flex-direction: column; gap: 8px; list-style: none; }
     .row { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: #18181c; border: 1px solid rgba(255,255,255,.06); }
-    .row img { width: 46px; height: 46px; border-radius: 6px; object-fit: cover; background: #27272a; flex-shrink: 0; }
+    .row.mine { border-color: rgba(30,215,96,.28); }
+    .row.fresh { animation: fresh 1.6s ease-out; }
+    @keyframes fresh { from { background: rgba(30,215,96,.22); } to { background: #18181c; } }
+    .art { width: 46px; height: 46px; border-radius: 6px; flex-shrink: 0; background: #27272a center/cover no-repeat; display: grid; place-items: center; overflow: hidden; }
+    .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .art svg { width: 45%; height: 45%; fill: #6b6b74; }
     .meta { flex: 1; min-width: 0; }
-    .meta b { display: block; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .meta span { display: block; font-size: 12.5px; color: #a1a1aa; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .btn { flex-shrink: 0; padding: 8px 14px; border-radius: 999px; border: 0; background: #1ed760; color: #000; font: 800 13px/1 inherit; cursor: pointer; }
-    .btn:disabled { opacity: .5; }
-    .vote { flex-shrink: 0; min-width: 54px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #fff; font: 800 13px/1 inherit; cursor: pointer; }
-    .vote.on { background: rgba(30,215,96,.2); border-color: #1ed760; color: #4ade80; }
-    .empty { padding: 28px 16px; text-align: center; color: #a1a1aa; font-size: 14px; background: #151519; border-radius: 12px; }
-    .toast { position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); max-width: 520px; margin: 0 auto; padding: 12px 16px; border-radius: 10px; background: #f4f4f5; color: #000; font-weight: 700; font-size: 14px; text-align: center; box-shadow: 0 12px 30px rgba(0,0,0,.6); display: none; }
+    .meta > b { display: block; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meta > span { display: block; font-size: 12.5px; color: #a1a1aa; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meta .you { color: #4ade80; font-weight: 700; }
+    .tag { display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #000; background: #1ed760; border-radius: 4px; padding: 2px 5px; margin-right: 6px; vertical-align: 1px; }
+    .btn { flex-shrink: 0; min-height: 40px; min-width: 72px; padding: 0 14px; border-radius: 999px; border: 0; background: #1ed760; color: #000; font-weight: 800; font-size: 13.5px; cursor: pointer; }
+    .btn:hover { background: #3be477; }
+    .btn.ghost { background: rgba(255,255,255,.08); color: #fff; border: 1px solid rgba(255,255,255,.16); }
+    .btn.done { background: rgba(30,215,96,.16); color: #4ade80; }
+    .btn:disabled { opacity: .55; cursor: default; }
+    .vote { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 52px; min-height: 48px; padding: 4px 8px; border-radius: 12px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #fff; font-weight: 800; font-size: 14px; line-height: 1; cursor: pointer; }
+    .vote svg { width: 16px; height: 16px; fill: currentColor; }
+    .vote:hover { background: rgba(255,255,255,.12); }
+    .vote[aria-pressed=true] { background: rgba(30,215,96,.2); border-color: #1ed760; color: #4ade80; }
+    .vote.pop svg { animation: pop .35s ease-out; }
+    @keyframes pop { 50% { transform: translateY(-3px) scale(1.25); } }
+    .empty { padding: 26px 16px; text-align: center; color: #a1a1aa; font-size: 14px; line-height: 1.45; background: #151519; border-radius: 12px; }
+    .toast { position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); max-width: 520px; margin: 0 auto; padding: 12px 16px; border-radius: 10px; background: #f4f4f5; color: #000; font-weight: 700; font-size: 14px; text-align: center; box-shadow: 0 12px 30px rgba(0,0,0,.6); opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .2s; pointer-events: none; }
+    .toast.on { opacity: 1; transform: none; }
+    .toast:empty { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .eq i, .row.fresh, .vote.pop svg { animation: none; }
+      .toast { transition: none; }
+    }
   </style>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 5.5 4.5 15h15z"/></symbol>
+  </svg>
   <header>
     <div class="brand"><small>AXDIO JUKEBOX</small><h1 id="jk-title">Loading…</h1></div>
-    <button class="nick" id="jk-nick">Guest</button>
+    <button class="nick" id="jk-nick" type="button" aria-label="Your name: Guest. Change it"><span>Guest</span><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.8 9.95l-3.75-3.75zM20.7 7.05a1 1 0 0 0 0-1.4l-2.35-2.35a1 1 0 0 0-1.4 0l-1.8 1.8 3.75 3.75z"/></svg></button>
   </header>
   <div id="jk-np"></div>
-  <div class="search-box"><input id="jk-q" type="search" placeholder="Search a song or artist to queue…" autocomplete="off"></div>
+  <div class="search-box" role="search">
+    <label for="jk-q" class="sr">Search a song or artist to add</label>
+    <svg class="mag" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="jk-q" type="search" placeholder="Search a song or artist to add" autocomplete="off" enterkeyhint="search">
+    <button class="clear" id="jk-clear" type="button" aria-label="Clear search" hidden>×</button>
+  </div>
   <div id="jk-res"></div>
-  <h2><span>Up Next (Upvote to move up)</span><span id="jk-count"></span></h2>
-  <div class="list" id="jk-queue"><div class="empty">Connecting to Jukebox…</div></div>
-  <div class="toast" id="jk-toast"></div>
+  <p class="sr" id="jk-live" aria-live="polite"></p>
+  <h2><span>Up next</span><small id="jk-count"></small></h2>
+  <ol class="list" id="jk-queue"><li class="empty">Connecting to the jukebox…</li></ol>
+  <div class="toast" id="jk-toast" role="status"></div>
   <script>
   (() => {
     const code = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '').toUpperCase();
@@ -60,64 +111,120 @@
     let guestId = localStorage.getItem(gidKey);
     if (!guestId) { guestId = 'g_' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4); localStorage.setItem(gidKey, guestId); }
     let nick = localStorage.getItem(nickKey) || 'Guest';
+    const $ = id => document.getElementById(id);
     const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const nickBtn = document.getElementById('jk-nick');
-    nickBtn.textContent = nick;
+    const api = (path, body) => fetch(`/api/jukebox/${encodeURIComponent(code)}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+    const NOTE = '<svg aria-hidden="true"><use href="#i-note"/></svg>';
+    const art = cover => `<span class="art">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : NOTE}</span>`;
+    document.addEventListener('error', e => { const t = e.target; if (t.tagName === 'IMG' && t.parentElement && t.parentElement.classList.contains('art')) t.outerHTML = NOTE; }, true);
+
+    // Your name, shown next to the songs you add: tap it to change it right there.
+    const nickBtn = $('jk-nick');
+    const showNick = () => { nickBtn.firstChild.textContent = nick; nickBtn.setAttribute('aria-label', `Your name: ${nick}. Change it`); };
+    showNick();
     nickBtn.onclick = () => {
-      const n = prompt('Your name (shown next to songs you add):', nick);
-      if (n && n.trim()) { nick = n.trim().slice(0, 24); localStorage.setItem(nickKey, nick); nickBtn.textContent = nick; }
+      const inp = document.createElement('input');
+      Object.assign(inp, { className: 'nick-in', value: nick === 'Guest' ? '' : nick, maxLength: 24, placeholder: 'Your name', enterKeyHint: 'done' });
+      inp.setAttribute('aria-label', 'Your name, shown next to songs you add');
+      let done = false;
+      const save = keep => {
+        if (done) return; done = true;
+        const n = inp.value.replace(/\s+/g, ' ').trim().slice(0, 24);
+        if (keep && n) { nick = n; localStorage.setItem(nickKey, nick); }
+        showNick(); inp.replaceWith(nickBtn); nickBtn.focus();
+      };
+      inp.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); save(e.key === 'Enter'); } };  // no keypress left over to press the button again
+      inp.onblur = () => save(true);
+      nickBtn.replaceWith(inp); inp.focus();
     };
+
     let tt;
-    const toast = msg => { const el = document.getElementById('jk-toast'); el.textContent = msg; el.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => { el.style.display = 'none'; }, 2600); };
+    const toast = msg => { const el = $('jk-toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => { el.classList.remove('on'); }, 2600); };
 
-    let lastSongs = [];
+    let room = null, lastSongs = [], drawn = '', fresh = '', popped = '', ended = false;
+    const queued = rel => room && (room.queue || []).find(it => it.rel === rel);
+
     function renderRoom(r) {
-      document.getElementById('jk-title').textContent = r.name || 'Jukebox';
-      document.getElementById('jk-count').textContent = `${(r.queue || []).length} queued`;
+      room = r;
+      const q = r.queue || [], mine = q.filter(it => it.mine).length;
+      const key = JSON.stringify([r.name, r.now_playing, q]);
+      if (key === drawn) return;  // nothing changed: leave the page (and where you are on it) alone
+      drawn = key;
+      $('jk-title').textContent = r.name || 'Jukebox';
+      document.title = `${r.name || 'Jukebox'} · Axdio`;
+      $('jk-count').textContent = q.length ? `${q.length} queued` + (q.length > 1 && !mine ? ' · most votes play first' : '') + (mine ? ` · ${mine} of ${r.max_per_guest || 5} yours` : '') : '';
       const np = r.now_playing;
-      document.getElementById('jk-np').innerHTML = np ? `<div class="np">${np.cover ? `<img src="${esc(np.cover)}" alt="">` : ''}<div class="np-meta"><small>Now Playing</small><b>${esc(np.title)}</b><span>${esc(np.artist)}</span></div></div>` : '';
-      const q = r.queue || [];
-      document.getElementById('jk-queue').innerHTML = q.length ? q.map(it => `
-        <div class="row">
-          ${it.cover ? `<img src="${esc(it.cover)}" alt="" loading="lazy">` : ''}
-          <div class="meta"><b>${esc(it.title)}</b><span>${esc(it.artist)} · by ${esc(it.added_by)}</span></div>
-          <button class="vote${it.voted ? ' on' : ''}" data-vote="${esc(it.id)}">▲ ${it.votes}</button>
-        </div>`).join('') : '<div class="empty">Queue is empty — search above to add the first song!</div>';
+      $('jk-np').innerHTML = np ? `<div class="np">${art(np.cover)}<div class="np-meta"><small>Now playing</small><b>${esc(np.title)}</b><span>${esc(np.artist)}</span></div><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></div>` : '';
+      const had = document.activeElement && document.activeElement.dataset.vote;
+      $('jk-queue').innerHTML = q.length ? q.map((it, i) => `
+        <li class="row${it.mine ? ' mine' : ''}${it.id === fresh ? ' fresh' : ''}">
+          ${art(it.cover)}
+          <div class="meta"><b>${i === 0 ? '<span class="tag">Next</span>' : ''}${esc(it.title)}</b><span>${esc(it.artist)}${it.artist ? ' · ' : ''}${it.mine ? '<span class="you">added by you</span>' : `by ${esc(it.added_by)}`}</span></div>
+          <button class="vote${it.id === popped ? ' pop' : ''}" type="button" data-vote="${esc(it.id)}" aria-pressed="${it.voted ? 'true' : 'false'}" aria-label="Upvote ${esc(it.title)}, ${it.votes} ${it.votes === 1 ? 'vote' : 'votes'}"><svg aria-hidden="true"><use href="#i-up"/></svg>${it.votes}</button>
+        </li>`).join('') : '<li class="empty">Nothing queued yet. Search above to add the first song.</li>';
+      fresh = ''; popped = '';
+      if (had) { const b = document.querySelector(`[data-vote="${CSS.escape(had)}"]`); if (b) b.focus(); }
+      if (lastSongs.length) drawResults();  // "Added" / "Upvote" on results follows the queue
     }
 
+    let pt, inflight = false;
     async function poll() {
-      try {
-        const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}?guest=${encodeURIComponent(guestId)}`, { cache: 'no-store' });
-        const d = await res.json();
-        if (!res.ok) { document.getElementById('jk-queue').innerHTML = `<div class="empty">${esc(d.error || 'Jukebox ended.')}</div>`; return; }
-        renderRoom(d);
-      } catch (e) { /* retry */ }
+      clearTimeout(pt);
+      if (ended) return;
+      if (!inflight && !document.hidden) {
+        inflight = true;
+        try {
+          const res = await api(`?guest=${encodeURIComponent(guestId)}`);
+          const d = await res.json();
+          if (res.status === 404) {
+            ended = true; drawn = '';
+            $('jk-np').innerHTML = ''; $('jk-res').innerHTML = ''; $('jk-count').textContent = '';
+            document.querySelector('.search-box').hidden = true;
+            $('jk-queue').innerHTML = `<li class="empty">${esc(d.error || 'This jukebox has ended.')}</li>`;
+            return;
+          }
+          if (res.ok) renderRoom(d);
+        } catch (e) { /* offline for a moment: try again */ }
+        inflight = false;
+      }
+      pt = setTimeout(poll, 3500);
     }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });  // back on the page: catch up at once
     poll();
-    setInterval(poll, 3500);
 
-    let st;
-    const qInput = document.getElementById('jk-q');
+    const qInput = $('jk-q'), clearBtn = $('jk-clear');
+    function drawResults() {
+      $('jk-res').innerHTML = lastSongs.length
+        ? `<h2><span>Results</span></h2><ul class="list">${lastSongs.map((s, i) => {
+            const it = queued(s.rel);
+            const b = !it ? `<button class="btn" type="button" data-add="${i}" aria-label="Add ${esc(s.title)}">Add</button>`
+              : it.voted ? `<button class="btn done" type="button" disabled aria-label="${esc(s.title)} is queued">Queued</button>`
+              : `<button class="btn ghost" type="button" data-add="${i}" aria-label="Upvote ${esc(s.title)}, already queued">Upvote</button>`;
+            return `<li class="row">${art(s.cover)}<div class="meta"><b>${esc(s.title)}</b><span>${esc(s.artist)}${s.ext ? ' · from the web' : ''}</span></div>${b}</li>`;
+          }).join('')}</ul>`
+        : `<div class="empty">Nothing found for “${esc(qInput.value.trim())}”.</div>`;
+    }
+    const clearSearch = () => { qInput.value = ''; clearBtn.hidden = true; lastSongs = []; $('jk-res').innerHTML = ''; searchSeq++; };
+    let st, searchSeq = 0;
     qInput.addEventListener('input', () => {
       clearTimeout(st);
       const q = qInput.value.trim();
-      if (q.length < 2) { document.getElementById('jk-res').innerHTML = ''; return; }
+      clearBtn.hidden = !qInput.value;
+      if (q.length < 2) { lastSongs = []; $('jk-res').innerHTML = ''; searchSeq++; return; }
       st = setTimeout(async () => {
+        const my = ++searchSeq;
         try {
-          const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}/search?q=${encodeURIComponent(q)}`);
+          const res = await api(`/search?q=${encodeURIComponent(q)}`);
           const d = await res.json();
+          if (my !== searchSeq) return;  // a newer search is on its way: don't show this older answer
           lastSongs = d.songs || [];
-          document.getElementById('jk-res').innerHTML = lastSongs.length
-            ? `<h2><span>Results</span></h2><div class="list">${lastSongs.map((s, i) => `
-              <div class="row">
-                ${s.cover ? `<img src="${esc(s.cover)}" alt="" loading="lazy">` : ''}
-                <div class="meta"><b>${esc(s.title)}</b><span>${esc(s.artist)}${s.ext ? ' · External' : ''}</span></div>
-                <button class="btn" data-add="${i}">+ Add</button>
-              </div>`).join('')}</div>`
-            : '<div class="empty">No matching songs found.</div>';
-        } catch (e) { /* ignore */ }
+          drawResults();
+          $('jk-live').textContent = lastSongs.length ? `${lastSongs.length} ${lastSongs.length === 1 ? 'song' : 'songs'} found` : 'Nothing found';
+        } catch (e) { if (my === searchSeq) $('jk-res').innerHTML = '<div class="empty">Couldn’t search right now. Try again in a moment.</div>'; }
       }, 280);
     });
+    qInput.addEventListener('keydown', e => { if (e.key === 'Escape' && qInput.value) { e.preventDefault(); clearSearch(); } else if (e.key === 'Enter') qInput.blur(); });
+    clearBtn.onclick = () => { clearSearch(); qInput.focus(); };
 
     document.addEventListener('click', async e => {
       const add = e.target.closest('[data-add]');
@@ -125,28 +232,27 @@
         const s = lastSongs[+add.dataset.add]; if (!s) return;
         add.disabled = true;
         try {
-          const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}/add`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...s, guest_id: guestId, added_by: nick }),
-          });
+          const res = await api('/add', { ...s, guest_id: guestId, added_by: nick });
           const d = await res.json();
-          if (!res.ok) { toast(d.error || "Couldn't add song"); add.disabled = false; return; }
-          toast(d.upvoted ? `Upvoted "${s.title}"!` : `Added "${s.title}" to queue!`);
-          qInput.value = ''; document.getElementById('jk-res').innerHTML = '';
-          if (d.room) renderRoom(d.room);
-        } catch (ex) { toast('Network error'); add.disabled = false; }
+          if (!res.ok) { toast(d.error || 'Couldn’t add that song'); add.disabled = false; return; }
+          toast(d.upvoted ? `Upvoted “${s.title}”` : `Added “${s.title}”`);
+          clearSearch();
+          if (d.room) { const it = (d.room.queue || []).find(x => x.rel === s.rel); fresh = it ? it.id : ''; renderRoom(d.room); }
+          const row = fresh && document.querySelector(`[data-vote="${CSS.escape(fresh)}"]`);
+          if (row) row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        } catch (ex) { toast('No connection. Try again.'); add.disabled = false; }
         return;
       }
       const v = e.target.closest('[data-vote]');
       if (v) {
+        const on = v.getAttribute('aria-pressed') !== 'true';
+        v.setAttribute('aria-pressed', String(on)); v.classList.remove('pop'); popped = ''; if (on) { void v.offsetWidth; v.classList.add('pop'); popped = v.dataset.vote; }
         try {
-          const res = await fetch(`/api/jukebox/${encodeURIComponent(code)}/vote`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: v.dataset.vote, guest_id: guestId }),
-          });
+          const res = await api('/vote', { id: v.dataset.vote, guest_id: guestId });
           const d = await res.json();
           if (res.ok && d.room) renderRoom(d.room);
-        } catch (ex) { /* ignore */ }
+          else { v.setAttribute('aria-pressed', String(!on)); toast(d.error || 'Couldn’t vote'); poll(); }
+        } catch (ex) { v.setAttribute('aria-pressed', String(!on)); toast('No connection. Try again.'); }
       }
     });
   })();
