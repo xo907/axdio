@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.77.0
+
+- **Skate on the frozen pond.** In winter the pond on the party planet is frozen. Walk onto the ice and you glide: push off to speed up, let go and you keep sliding, bump into something and you bounce off. Skaters leave white lines on the ice, and a jump on the ice is a spin. The stepping stones still play their notes as you skate over them.
+- Fish through the ice: stand on the frozen pond and press E, and a hole opens where your line goes in. It freezes over again a while after.
+
 ## 2.76.0
 
 - **TV mode works with a remote.** The arrow keys and a TV remote's D-pad now move between the buttons, the player and the Quick Play row (they did nothing before), OK plays what you're on, and Back closes the jukebox window. Play/pause on a remote or keyboard works too. Up and down go row by row and come back to where you were.

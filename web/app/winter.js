@@ -10,7 +10,7 @@
 const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Party;
 if (!Party || !T || !G || !AX.World || AX.Winter) return;
 const { REDUCED, haptic, esc } = AX, { S, share, merge, put, as, rbox } = G;
-const { near, toward, tangent, dist, height, away, face, Beat, P, R, POLE, DISC } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, random } = Math;
+const { near, toward, tangent, dist, height, away, face, Beat, P, R, POLE, DISC, POND } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, random } = Math;
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 const BULBS = ['#ff4f5e', '#ffd166', '#4fd08a', '#5fa8ff', '#ff8fd0', '#fff2c8'];
 const V = new V3(), V2 = new V3(), Q = new T.Quaternion(), BOX = 22, POND_SNOW = 4.3, clamp01 = x => min(1, max(0, x));
@@ -39,7 +39,7 @@ const Winter = {
   /* ---- The world in winter (world.js calls this while it builds) ---- */
   build(w) {
     share.snow.value = 1; w.trash.push({ dispose: () => { share.snow.value = 0; } }); w.winter = true;
-    this.fall(w); this.lights(w); this.snowman(w); this.gifts(w); this.prints(w); this.hare(w);
+    this.fall(w); this.lights(w); this.snowman(w); this.gifts(w); this.prints(w); this.hare(w); this.ice(w);
   },
   // Footprints: whoever walks leaves a trail pressed into the snow, which the falling snow fills in again in a while.
   // One mesh for all of them, the oldest making room for new ones; each darkens the snow under it a little.
@@ -146,6 +146,83 @@ const Winter = {
     w.burst(H.g.position.clone().addScaledVector(H.d, .5), 26, ['#ff8fb8', '#ffd1e1', '#ffffff'], 1.6, .9, -1); pl.Sound.chord([1318.5, 1568, 2093], .05, .25); haptic(15);
     const n = (+store.get('axdio_planet_hare') || 0) + 1; store.set('axdio_planet_hare', String(n)); pl.live(n === 1 ? 'The hare likes you. It follows you for a while' : 'The hare follows you');
   },
+  /* ---- The pond freezes over ----
+     An ice lid just above the water: milky, cracked, frosted at the edge. Walking onto it you glide (planet.js asks
+     skate() how to move): push to speed up, let go and you coast, bump into the stones' bank and you bounce. Everyone leaves
+     thin white lines behind them; a jump on the ice is a spin. Fishing cuts a hole where the float goes in, which freezes
+     over again a while after. Nothing is sent for any of it: everyone works out the same from where people are. */
+  ICE: R - .12,
+  ice(w) {
+    const d = P.pond, h = w.hour, holes = Array.from({ length: 4 }, () => new T.Vector4(0, 0, 0, 0)), night = h.stars ? 1 : 0;
+    const m = new T.MeshStandardMaterial({ color: '#ffffff', roughness: .2, metalness: 0, envMapIntensity: 1.3 });
+    m.onBeforeCompile = sh => { G.bind(sh, { uHole: { value: holes }, uDeep: { value: new T.Color(h.water).multiplyScalar(.55) } }); sh.vertexShader = G.swap(sh.vertexShader, [['#include <common>', '#include <common>\nvarying vec3 vW; varying vec2 vL;'], ['#include <begin_vertex>', '#include <begin_vertex>\nvL = position.xz; vW = (modelMatrix * vec4(position, 1.)).xyz;']]);
+      sh.fragmentShader = G.swap(sh.fragmentShader, [['#include <common>', '#include <common>\nuniform mediump sampler2DArray axTex; uniform vec4 uHole[4]; uniform vec3 uDeep; varying vec3 vW; varying vec2 vL; float iceR;'],
+        ['#include <color_fragment>', `#include <color_fragment>
+  float d = length(vL) / ${POND.toFixed(2)}; vec4 a = texture(axTex, vec3(vL * .09, 8.)), b = texture(axTex, vec3(vL * .31 + 3.7, 2.)), c = texture(axTex, vec3(vL * .05 + .5, 8.));
+  float cloud = smoothstep(.38, .6, c.b), crack = smoothstep(.016, .0, abs(a.b - .49)) + smoothstep(.009, .0, abs(b.b - .5)) * .55, slush = 0.;
+  for (int i = 0; i < 4; i++) { if (uHole[i].w <= 0.) continue; float r = length(vW - uHole[i].xyz); if (r < uHole[i].w) discard; slush = max(slush, smoothstep(uHole[i].w + .16, uHole[i].w + .01, r)); }
+  float rim = smoothstep(.6, .97, d + (b.a - .5) * .3);
+  vec3 col = mix(uDeep * ${night ? '1.7' : '1.25'}, vec3(.74, .86, .95), .32 + .38 * cloud + .25 * smoothstep(.2, .9, d));
+  col = mix(col, vec3(.96, .985, 1.), clamp(crack * .55 + rim * .9 + slush * .85, 0., 1.)); diffuseColor.rgb = col; iceR = clamp(.06 + rim * .55 + cloud * .1 + slush * .5, 0., 1.);`],
+        ['#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = iceR;']]); };
+    const geo = new T.SphereGeometry(this.ICE, 72, 24, 0, PI * 2, 0, (POND + .3) / R), cap = new T.Mesh(geo, m); cap.quaternion.setFromUnitVectors(POLE, d); cap.receiveShadow = true; w.scene.add(cap); w.trash.push(geo, m);
+    if (w.lilies) w.lilies.forEach(g => { g.visible = false; });
+    // Skate marks: thin lines, white and fading, one mesh for everyone's.
+    const n = w.level > 1 ? 260 : 120, lg = new T.PlaneGeometry(.05, .5).rotateX(-PI / 2), born = new Float32Array(n).fill(-1e4); lg.setAttribute('aT', new T.InstancedBufferAttribute(born, 1));
+    const lm = new T.ShaderMaterial({ uniforms: { uT: share.time, uOp: { value: night ? .7 : .9 } }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      vertexShader: 'attribute float aT; uniform float uT; varying vec2 vU; varying float vA; void main(){ vU = uv * 2. - 1.; float age = uT - aT; vA = age < 0. ? 0. : 1. - smoothstep(20., 60., age); vec4 mv = viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; }',
+      fragmentShader: 'uniform float uOp; varying vec2 vU; varying float vA; void main(){ float k = smoothstep(1., .3, abs(vU.x)) * smoothstep(1., .75, abs(vU.y)) * vA * uOp; if (k < .01) discard; gl_FragColor = vec4(vec3(.97, .99, 1.), k); }' });
+    const lines = new T.InstancedMesh(lg, lm, n), o = new T.Object3D(), zero = new T.Matrix4().makeScale(0, 0, 0); lines.frustumCulled = false; lines.renderOrder = 3; for (let i = 0; i < n; i++) lines.setMatrixAt(i, zero); w.scene.add(lines); w.trash.push(lg, lm); let next = 0;
+    w.ice = {
+      holes, list: [],
+      // Is this place on the ice (not the jetty, not a stone)?
+      on: q => dist(q, d) < POND + .3 && height(q) < -.12,
+      // A stretch of line `long` metres long, ending at q, to one side of the middle.
+      mark(q, f, side, long) {
+        const i = next; next = (next + 1) % n; V.crossVectors(q, f).normalize(); o.position.copy(q).multiplyScalar(Winter.ICE + .004).addScaledVector(V, side * .07); face(o.quaternion, q, f); o.rotateY(side * .03); o.scale.set(1, 1, min(3, (long + .1) * 2)); o.updateMatrix();
+        lines.setMatrixAt(i, o.matrix); born[i] = share.time.value; lines.instanceMatrix.addUpdateRange(i * 16, 16); lg.attributes.aT.addUpdateRange(i, 1); lines.instanceMatrix.needsUpdate = lg.attributes.aT.needsUpdate = true;
+      },
+    };
+  },
+  // How someone moves on the ice (planet.js, only one's own): push along `dir` (or nothing), with momentum.
+  // Gives the speed, after moving them.
+  skate(pl, m, dir, run, force, dt) {
+    const v = m.vel || (m.vel = new V3()); if (!m.iceT) { v.copy(m.f).multiplyScalar(m.speed || 0); m.iceT = 1; if (this.rolling) this.drop(); if (!store.get('axdio_planet_skated')) { store.set('axdio_planet_skated', '1'); pl.live('The pond is frozen. Push off and glide. Jump to spin'); } }
+    v.addScaledVector(m.d, -v.dot(m.d)); const busy = m.seat >= 0 || m.act === 'fish' || m.act === 'sit';
+    if (dir && !busy) v.addScaledVector(dir, (run ? 9 : 6.5) * force * dt);
+    v.multiplyScalar(Math.exp(-dt * (busy ? 6 : dir ? .3 : .45))); const top = run ? 8.6 : 6.4, s0 = v.length(); if (s0 > top) v.multiplyScalar(top / s0);
+    let s = v.length(); if (s < .05) { v.set(0, 0, 0); return 0; }
+    V2.copy(v).normalize(); pl.walk(m, V2, s, dt); v.copy(V2).addScaledVector(m.d, -V2.dot(m.d)).normalize().multiplyScalar(s);
+    // Off whatever stands there: the stones' bank, the jetty's posts.
+    for (const [c, r] of pl.w.solids) { const k = dist(c, m.d); if (k < r + .32) { V.copy(toward(m.d, c)); const into = v.dot(V); if (into > 0) { v.addScaledVector(V, -1.7 * into); if (into > 2) { pl.Sound.play(110, .18, .4 * min(1, into / 6), 'triangle', 70); haptic(15); } } } }
+    pl.bump(m); s = v.length();
+    // Facing: where you push, otherwise where you're going.
+    const want = dir || (s > .4 ? V2.copy(v).normalize() : null); if (want && !busy) { if (m.f.dot(want) < -.98) m.f.applyAxisAngle(m.d, .4); m.f.lerp(want, 1 - Math.exp(-dt * (dir ? 6 : 2.5))); tangent(m.f, m.d); }
+    m.push = !!dir; return s;
+  },
+  // Every frame: who's on the ice leaves lines; a skater's stroke swishes; holes open under floats and freeze again.
+  iceTick(w, now) {
+    const I = w.ice, pl = this.pl, t = share.time.value;
+    for (const p of pl.people.values()) {
+      if (!p.ice || p.pad || p.z > .05 || p.seat >= 0 || p.speed < .6) { p.mk = null; continue; }
+      const k = floor(p.stride * .55 / PI); if (p.mine && p.skid !== k && p.push) this.swish(min(1, p.speed / 6)); p.skid = k;
+      if (!p.mk) { p.mk = p.d.clone(); continue; } const gone = dist(p.mk, p.d); if (gone < .5) continue;
+      V2.copy(p.mk).add(p.d).normalize(); I.mark(V2, toward(p.mk, p.d), k % 2 ? 1 : -1, gone); p.mk.copy(p.d);
+    }
+    // Ice-fishing holes: one wherever a float is in the water, kept open while it is and for half a minute after.
+    const F = AX.Fishing; if (F && F.gear) for (const [u, g] of F.gear) { const p = pl.people.get(u); if (!p || !g.bob.visible) continue; const at = F.at(p); if (!I.on(V.copy(at).normalize())) continue; let e = I.list.find(x => x.at.distanceTo(at) < .45); if (!e) { e = { at: at.clone(), r: 0 }; I.list.push(e); if (I.list.length > 4) I.list.shift(); } e.until = t + 30; }
+    I.list = I.list.filter(e => { e.r += ((t < e.until ? .27 : 0) - e.r) * .08; return t < e.until || e.r > .01; });
+    I.holes.forEach((hv, i) => { const e = I.list[i]; if (e) hv.set(e.at.x, e.at.y, e.at.z, e.r); else hv.w = 0; });
+  },
+  // A skate's hiss: noise through a high band, longer and softer than a step in the snow.
+  swish(v) {
+    const S2 = this.pl.Sound, c = S2.ctx, lv = S2.level('planet') * v; if (!c || lv < .02 || c.state !== 'running') return;
+    if (!this.hiss || this.hiss.sampleRate !== c.sampleRate) { const b = this.hiss = c.createBuffer(1, c.sampleRate * .4 | 0, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = random() * 2 - 1; }
+    const t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.hiss; f.type = 'bandpass'; f.frequency.setValueAtTime(4200 + random() * 900, t); f.frequency.linearRampToValueAtTime(2600, t + .32); f.Q.value = 1.6;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16 * lv, t + .05); g.gain.exponentialRampToValueAtTime(.001, t + .36); s.connect(f); f.connect(g); g.connect(S2.out); s.start(t); s.stop(t + .4);
+  },
+  // Landing a spin on the ice: a spray of ice and a scrape.
+  landed(p) { const w = this.pl.w; w.burst(V.copy(p.d).multiplyScalar(this.ICE + .05), 16, ['#ffffff', '#dff0ff', '#bfe0ff'], 1.6, .5, 3); if (p.mine) { this.swish(1); haptic(12); } },
   // Snowflakes in a box around the camera that moves with it: each flake keeps its place in the world while it falls.
   fall(w) {
     const n = Math.round((w.level > 2 ? 2200 : w.level > 1 ? 1300 : 600) * (REDUCED.matches ? .4 : 1)), at = new Float32Array(n * 3), rnd = new Float32Array(n * 2);
@@ -390,9 +467,9 @@ const Winter = {
   // No snow in Splat Arena, which is drawn with the same paint.
   hush() { share.snow.value = 0; },
   tick(dt, now) {
-    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (w.gifts) this.listen(now); if (w.prints) this.steps(w); if (w.winter) this.rollTick(w); if (!this.balls.length) return;
+    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (w.gifts) this.listen(now); if (w.prints) this.steps(w); if (w.winter) this.rollTick(w); if (w.ice) this.iceTick(w, now); if (!this.balls.length) return;
     this.balls = this.balls.filter(b => {
-      const u = min(1, (now - b.t0) / b.long), q = b.to && pl.people.get(b.to), end = q ? V2.copy(q.av.group.position).addScaledVector(q.d, .95) : V2.copy(b.land).multiplyScalar(R + height(b.land) + .06);
+      const u = min(1, (now - b.t0) / b.long), q = b.to && pl.people.get(b.to), end = q ? V2.copy(q.av.group.position).addScaledVector(q.d, .95) : V2.copy(b.land).multiplyScalar(R + (w.ice && w.ice.on(b.land) ? -.12 : height(b.land)) + .06);
       // The thrower's arm swings over.
       if (u < .45 && pl.people.get(b.p.user) === b.p) { const k = u / .45; b.p.av.limbs.ar.rotation.x += -2.6 * sin(k * PI) * (1 - k * .3); }
       b.o.position.copy(b.from).lerp(end, u).addScaledVector(V.copy(b.o.position).normalize(), sin(u * PI) * b.high); if (!REDUCED.matches) b.o.rotation.set(u * 9, u * 7, 0);

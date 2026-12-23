@@ -81,7 +81,7 @@ const Fishing = {
   ask(m) {
     if (this.st) return SAY[this.st] ? { fish: true, label: SAY[this.st], hot: this.st === 'bite' } : null;
     if (m.wet || m.z > .1 || m.seat >= 0) return null; const k = dist(m.d, P.pond);
-    return k < POND + .85 && (k > POND - .7 || m.pad || this.pl.w.dock(m.d)) ? { fish: true, label: 'Fish' } : null;
+    return m.ice && k < POND - .8 ? m.speed > 1.5 ? null : { fish: true, label: 'Fish through the ice' } : k < POND + .85 && (k > POND - .7 || m.pad || this.pl.w.dock(m.d)) ? { fish: true, label: 'Fish' } : null;
   },
   use() {
     const pl = this.pl, m = pl.me, now = performance.now(); if (!m) return;

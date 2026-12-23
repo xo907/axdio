@@ -212,6 +212,10 @@ const POSES = {
   wave: (o, t) => { o.arz = 2.6 + sin(t * 11) * .35; o.alz = -.2; o.hz = -.12; o.y = abs(sin(t * 5)) * .03; },
   cheer: (o, t) => { const k = abs(sin(t * 7)); o.y = k * .2; o.alz = -2.6 + k * .4; o.arz = 2.6 - k * .4; o.llx = .2 * k; o.lrx = -.2 * k; o.hx = -.15; },
   fish: (o, t) => { o.y = sin(t * 2.2) * .008; o.arx = -1.15 + sin(t * 1.3) * .04; o.arz = .06; o.alx = -.95 + sin(t * 1.3) * .04; o.alz = .32; o.hx = .14; o.lean = .03; },        // holding a rod out over the water (fishing.js)
+  // On the ice (winter.js): pushing off one foot then the other, coasting with the arms out, a spin in the air.
+  skate: (o, t, b, v, bop, w) => { const s = sin(w * .55); o.y = -.05 + abs(s) * .015; o.lean = .3 * min(1, v + .3); o.sway = s * .07; o.roll = -s * .1; o.llx = max(0, s) * .85; o.lrx = max(0, -s) * .85; o.alx = -s * .7; o.arx = s * .7; o.alz = -.45; o.arz = .45; o.hx = -.2; o.hz = s * .05; },
+  glide: (o, t) => { o.y = -.03; o.lean = .2; o.alz = -1.15 + sin(t * 1.6) * .06; o.arz = 1.15 + sin(t * 1.6) * .06; o.lrx = .55; o.hx = -.15; o.roll = sin(t * 1.6) * .03; },
+  spin: o => { o.y = .04; o.alx = -1.3; o.arx = -1.3; o.alz = -.35; o.arz = .35; o.lrx = .3; o.hx = -.1; },
   sleep: (o, t) => { o.y = -.12; o.llx = -1.45; o.lrx = -1.45; o.alz = -.1; o.arz = .1; o.alx = -.3; o.arx = -.3; o.hx = .32 + sin(t * 1.5) * .05; o.hz = .2; o.lean = .06; },
   // The bop
   dance1: (o, t, b) => { const k = abs(sin(b * PI)), s = sin(b * PI); o.y = k * .11 - .03; o.sq = (1 - k) * .1; o.sway = s * .09; o.roll = -s * .1; o.hz = s * .16; o.alz = -.9 - k * .5; o.arz = .9 + k * .5; o.alx = -.6 * k; o.arx = -.6 * k; },
