@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.73.0
+
+- **Footprints in the snow.** On the winter planet everyone leaves a trail as they walk, and two prints where they land from a jump. The falling snow fills them in again after a while. Your own steps crunch softly.
+- **A snow hare.** A white hare hops about the winter planet, leaving hare tracks you can follow. Run at it and it bolts; walk up to it quietly and press E to pet it, and it follows you around for a while.
+
 ## 2.72.0
 
 - **Presents on the party planet.** Every day of winter, six presents are hidden around the planet, in the same places for everyone in the party. Listen for the bells as you get close, and press E to open one. Some hold a winter hat for your avatar: a bobble hat, a Santa hat, earmuffs and antlers with a glowing nose. The others hold fireworks, flowers, glitter or a tune.
