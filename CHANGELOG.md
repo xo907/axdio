@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- **Fishing on the party planet.** A wooden jetty reaches into the pond. Press E there, on a stone or anywhere on the bank to cast, and reel in when the float goes under (on the beat, while music plays). Twelve kinds to catch, some only in the morning, the evening, at night or while music plays, and one very rare. Everyone sees what you pull out, and your fish book (B) keeps what you've caught and the biggest of each.
+
 ## 2.71.0
 
 - **Splat Arena says how it ended.** A match closes with Game Won or Game Lost, the score, and a countdown to what comes next. The results used to close the moment they opened, which looked like a freeze.

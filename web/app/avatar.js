@@ -203,6 +203,7 @@ const POSES = {
   sit: (o, t, b, v, bop) => { o.y = -.1; o.llx = -1.45 + bop * sin(b * PI) * .16; o.lrx = -1.45 - bop * sin(b * PI) * .16; o.alx = -.45; o.arx = -.45; o.alz = -.1; o.arz = .1; o.lean = -.05; o.hz = bop * sin(b * PI) * .1; o.hx = -.05 + sin(t * 1.1) * .03; },
   wave: (o, t) => { o.arz = 2.6 + sin(t * 11) * .35; o.alz = -.2; o.hz = -.12; o.y = abs(sin(t * 5)) * .03; },
   cheer: (o, t) => { const k = abs(sin(t * 7)); o.y = k * .2; o.alz = -2.6 + k * .4; o.arz = 2.6 - k * .4; o.llx = .2 * k; o.lrx = -.2 * k; o.hx = -.15; },
+  fish: (o, t) => { o.y = sin(t * 2.2) * .008; o.arx = -1.15 + sin(t * 1.3) * .04; o.arz = .06; o.alx = -.95 + sin(t * 1.3) * .04; o.alz = .32; o.hx = .14; o.lean = .03; },        // holding a rod out over the water (fishing.js)
   sleep: (o, t) => { o.y = -.12; o.llx = -1.45; o.lrx = -1.45; o.alz = -.1; o.arz = .1; o.alx = -.3; o.arx = -.3; o.hx = .32 + sin(t * 1.5) * .05; o.hz = .2; o.lean = .06; },
   // The bop
   dance1: (o, t, b) => { const k = abs(sin(b * PI)), s = sin(b * PI); o.y = k * .11 - .03; o.sq = (1 - k) * .1; o.sway = s * .09; o.roll = -s * .1; o.hz = s * .16; o.alz = -.9 - k * .5; o.arz = .9 + k * .5; o.alx = -.6 * k; o.arx = -.6 * k; },

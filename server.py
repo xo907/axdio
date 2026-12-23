@@ -18235,8 +18235,9 @@ def party_op(pid):
 # Each app says where its own avatar is and gets back everyone who changed since it last asked: often while somebody
 # moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
 # the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
-PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep"} | {f"dance{i}" for i in range(1, 7)}
-PLANET_EVENTS = {"jump", "lantern", "five", "stars"}
+PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish"} | {f"dance{i}" for i in range(1, 7)}
+PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch"}
+PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js has the list)
 PLANET_SEATS = 24
 PLANET_DOZE = 12          # seconds without news
 PLANET_GONE = 90          # then they're taken off the planet (the party has them still)
@@ -18323,9 +18324,13 @@ def party_world(pid):
         said = d.get("events")
         for e in said[:4] if isinstance(said, list) else []:
             if not isinstance(e, dict) or e.get("k") not in PLANET_EVENTS or not rate_ok(("party-planet", u), 12, 5): continue
-            to = e.get("to")
+            to, more = e.get("to"), {}
+            if e["k"] == "catch":                                  # which fish, and how long in cm
+                f, cm = e.get("f"), e.get("cm")
+                if not all(isinstance(x, int) and not isinstance(x, bool) for x in (f, cm)) or not (0 <= f < PLANET_FISH and 1 <= cm <= 500): continue
+                more = {"f": f, "cm": cm}
             p["world_n"] = p.get("world_n", 0) + 1
-            events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None})
+            events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None, **more})
         since = d.get("since") if isinstance(d.get("since"), int) else -1
         people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "look": _party_look(x)}
                   for x, o in world.items() if x != u and o["n"] > since}
