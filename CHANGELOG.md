@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.71.0
+
+- **Splat Arena says how it ended.** A match closes with Game Won or Game Lost, the score, and a countdown to what comes next. The results used to close the moment they opened, which looked like a freeze.
+- **Crouch is Z, and Shift only slides.** Without a mouse, C aims.
+- **The mouse stays caught.** If it ever comes loose, the game keeps asking for it back, and any key or click catches it. The mouse's side buttons no longer leave the page, and very fast flicks count.
+- **The party's music in the arena.** Press L to like the song and M to add one to the queue without leaving the match, or use the buttons at the top. The music steps back a little during a match and swells for the result.
+- **Volume on the planet.** The speaker button opens sliders for the music, the planet, the arena and the guns, which are in the match menu too. - and + change the music, also in the middle of a match. On iPhones and in the Android app, the device's buttons set the music.
+- Fixed: walking on the planet turns into a run again after a moment.
+
 ## 2.70.0
 
 - **Splat Arena is fast now.** Running straight on becomes a sprint, and crouching out of a sprint is a slide. Jump out of the slide to keep the speed. The view widens and leans along. Aiming, reloading, changing guns and coming back are quicker, the rifle fires faster, and bots and zombies keep up. Matches go to more splats to make up for it.

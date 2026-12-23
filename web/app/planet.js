@@ -15,15 +15,20 @@ const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { 
 
 /* ---- Small sounds: the pond's stones, notes, a hop. Quiet, over the music. ---- */
 const Sound = {
-  ctx: null, on: store.get('axdio_planet_quiet') !== '1',
+  ctx: null, on: true, vols: null,
+  // How loud each kind is, apart from the music: { planet, game, guns }. To begin with as loud as the music is turned up (or silent, for whoever had the planet's sounds off).
+  level(k) {
+    if (!this.vols) { let v = null; try { v = JSON.parse(store.get('axdio_planet_vol')); } catch (e) { /* never set */ } const d = store.get('axdio_planet_quiet') === '1' ? 0 : AX.volNow ? max(.25, AX.volNow()) : 1; this.vols = {}; for (const q of ['planet', 'game', 'guns']) this.vols[q] = v && isFinite(v[q]) ? clamp(+v[q], 0, 1) : d; if (!v) store.set('axdio_planet_vol', JSON.stringify(this.vols)); }
+    return this.vols[k];
+  },
+  set(k, v) { this.level(k); this.vols[k] = clamp(v, 0, 1); store.set('axdio_planet_vol', JSON.stringify(this.vols)); },
   open() { if (this.ctx || !this.on) return; try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); this.out = this.ctx.createGain(); this.out.gain.value = .16; this.out.connect(this.ctx.destination); } catch (e) { this.ctx = null; } },
   close() { if (this.ctx) this.ctx.close().catch(() => {}); this.ctx = null; },
-  toggle() { this.on = !this.on; store.set('axdio_planet_quiet', this.on ? '0' : '1'); if (this.on) this.open(); else this.close(); return this.on; },
   play(freq, long = .9, vol = 1, type = 'sine', to = 0) {
-    const c = this.ctx; if (!c || vol < .03) return;
+    const c = this.ctx, lv = this.level('planet'); if (!c || vol < .03 || lv < .01) return;
     if (c.state === 'suspended') c.resume().catch(() => {});
     const t = c.currentTime, g = c.createGain(); g.connect(this.out);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * (AX.volNow ? max(.15, AX.volNow()) : 1), t + .008); g.gain.exponentialRampToValueAtTime(.0008, t + long);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * lv, t + .008); g.gain.exponentialRampToValueAtTime(.0008, t + long);
     [[1, 1], [2.01, .28], [3, .1]].forEach(([k, a]) => { const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.setValueAtTime(freq * k, t); if (to) o.frequency.exponentialRampToValueAtTime(to * k, t + long * .8); og.gain.value = a; o.connect(og); og.connect(g); o.start(t); o.stop(t + long + .05); });
   },
   chord(list, gap = .07, vol = .7) { list.forEach((f, i) => setTimeout(() => this.play(f, 1.2, vol), i * gap * 1000)); },
@@ -86,17 +91,17 @@ const Planet = {
     const h = HOURS[hourName()], el = this.el = document.createElement('div'); el.id = 'planet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'The party planet'); el.dataset.caption = 'clear'; el.style.backgroundColor = h.sky[1]; el.style.setProperty('--sky', `linear-gradient(${h.sky.join(',')})`);
     const b = (a, icon, label, more = '') => `<button type="button" data-pl="${a}" aria-label="${label}" title="${label}" ${more}>${IC[icon]}</button>`;
     el.innerHTML = `<canvas tabindex="-1"></canvas><div class="pl-drag"></div><div class="pl-tags"></div><div class="pl-veil"><b>Flying to the planet</b><i></i></div>
-      <header class="pl-top"><button type="button" class="pl-party" data-pl="party"><span class="pl-dot"></span><b></b><small></small></button><span class="pl-gold" hidden></span><div class="pl-r">${b('invite', 'invite', 'Invite people here')}${b('maker', 'shirt', 'Your avatar')}${b('sound', Sound.on ? 'sound' : 'quiet', 'Planet sounds')}${b('help', 'help', 'How it works')}${b('close', 'close', 'Leave the planet')}</div></header>
+      <header class="pl-top"><button type="button" class="pl-party" data-pl="party"><span class="pl-dot"></span><b></b><small></small></button><span class="pl-gold" hidden></span><div class="pl-r">${b('invite', 'invite', 'Invite people here')}${b('maker', 'shirt', 'Your avatar')}${b('sound', 'sound', 'Volume')}${b('help', 'help', 'How it works')}${b('close', 'close', 'Leave the planet')}</div></header>
       <button type="button" class="pl-ask" hidden></button><button type="button" class="pl-along" data-pl="along" hidden>Tap to hear the music</button><div class="pl-stick" hidden><i></i></div>
       <footer class="pl-bot"><div class="pl-now"><button type="button" class="pl-cover" data-pl="party" aria-label="The party"></button><div><b></b><small></small><span><i></i></span></div>${b('like', 'heart', 'Like this song', 'aria-pressed="false" hidden')}${b('toggle', 'pause', 'Pause')}${b('next', 'next', 'Next song')}</div>
         <div class="pl-pop" hidden></div>
         <div class="pl-acts">${b('dances', 'dance', 'Dance')}${b('faces', 'smile', 'React')}${b('wave', 'wave', 'Wave')}${b('cheer', 'cheer', 'Cheer')}${b('sit', 'sit', 'Sit down')}${b('jump', 'jump', 'Jump')}${b('chat', 'chat', 'Chat')}${b('songs', 'song', 'Add a song')}</div>
         <form class="pl-say" hidden><input maxlength="300" placeholder="Say something" autocomplete="off" aria-label="Say something to the party"><button aria-label="Send">${IC.send}</button></form></footer>
-      <aside class="pl-side" hidden></aside><div class="pl-live" aria-live="polite"></div>`;
+      <aside class="pl-side" hidden></aside><div class="pl-vol" hidden></div><div class="pl-live" aria-live="polite"></div>`;
     document.body.appendChild(el); document.body.classList.add('on-planet');
     this.canvas = el.querySelector('canvas'); this.tags = el.querySelector('.pl-tags'); this.askEl = el.querySelector('.pl-ask'); this.side = el.querySelector('.pl-side'); this.pop = el.querySelector('.pl-pop'); this.sayEl = el.querySelector('.pl-say'); this.stick = el.querySelector('.pl-stick');
     this.off = []; const on = (t, e, f, o) => { t.addEventListener(e, f, o); this.off.push(() => t.removeEventListener(e, f, o)); };
-    on(el, 'click', e => this.click(e)); on(this.askEl, 'click', () => this.use());
+    on(el, 'click', e => this.click(e)); on(el, 'input', e => { const k = e.target.dataset.vol; if (k) this.setVol(k, +e.target.value / 100, e.target); }); on(el, 'change', e => { const k = e.target.dataset.vol; if (k) this.sample(k); }); on(this.askEl, 'click', () => this.use());
     on(this.sayEl, 'submit', e => { e.preventDefault(); const i = this.sayEl.querySelector('input'), t = i.value.trim(); if (t) { i.value = ''; Party.say(t); } this.say(false); });
     on(window, 'keydown', e => this.key(e, true), true); on(window, 'keyup', e => this.key(e, false), true); on(window, 'blur', () => this.keys.clear());
     on(window, 'resize', () => this.w && this.w.resize()); on(document, 'visibilitychange', () => { this.keys.clear(); this.last = performance.now(); this.poke(); });
@@ -110,7 +115,7 @@ const Planet = {
     const b = e.target.closest('[data-pl]'); if (!b || !this.w && b.dataset.pl !== 'close') return;
     const a = b.dataset.pl; haptic(8); if (a !== 'chat' && !this.side.contains(b)) this.canvas.focus({ preventScroll: true });
     if (a === 'close') this.hide(); else if (a === 'invite') Party.invite(); else if (a === 'side-close') this.sidebar(null); else if (a === 'maker') this.maker(); else if (a === 'party') this.party(); else if (a === 'songs') this.songs(); else if (a === 'help') this.help();
-    else if (a === 'sound') { const on = Sound.toggle(); b.innerHTML = on ? IC.sound : IC.quiet; UI.toast(on ? 'Planet sounds on' : 'Planet sounds off'); }
+    else if (a === 'sound') this.sounds();
     else if (a === 'dances' || a === 'faces') this.popup(a); else if (a === 'act') { this.act(b.dataset.a); } else if (a === 'react') { Party.op('react', { emoji: b.dataset.e }); this.popup(null); }
     else if (a === 'wave' || a === 'cheer') this.act(a); else if (a === 'sit') this.sit(); else if (a === 'jump') this.jump(); else if (a === 'chat') this.chat(); else if (a === 'like') this.like(); else if (a === 'unlock') { Party.tab = 'chat'; this.sidebar(null); this.party(); }
     else if (a === 'near') { this.near = b.dataset.v === '1'; store.set('axdio_planet_near', b.dataset.v); this.awayAt = -1; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); }
@@ -127,8 +132,8 @@ const Planet = {
   key(e, down) {
     if (document.querySelector('.modal-wrap, #layers .dialog, #layers .sheet')) return;
     const t = e.target, typing = t && t.closest && t.closest('input, textarea, select, [contenteditable]');
-    if (typing) { if (down && e.key === 'Escape') { e.stopPropagation(); t.blur(); if (this.sayEl.contains(t)) this.say(false); } this.keys.clear(); return; }
-    if (Arena.on) { Arena.key(e, down); return; }
+    if (typing) { if (down && e.key === 'Escape') { e.stopPropagation(); t.blur(); if (this.sayEl.contains(t)) this.say(false); else if (Arena.on && Arena.adding) this.sidebar(null); } this.keys.clear(); return; }
+    if (this.volKey(e, down)) return; if (Arena.on) { Arena.key(e, down); return; }
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab' || /^(F\d|Media)/.test(e.key)) return;
     e.stopPropagation(); const c = e.code || '', focused = t && t.closest && t.closest('#planet button');
     if (!down) { this.keys.delete(c); if (Games.at) Games.key(e, false); return; }
@@ -282,12 +287,13 @@ const Planet = {
   },
   // The music comes from the speakers by the record: walking away it fades and echoes, on the far side it's a party in the
   // distance. In the Android app, the app does that to its own sound.
-  far: 0, near: store.get('axdio_planet_near') !== '0', heardAt: 0, awayAt: -1,
+  near: store.get('axdio_planet_near') !== '0', heardAt: 0, awayAt: -1,
   canFade: () => !!(window.AxdioNative ? window.AxdioNative.far : AX.FX.ctx),
   hear(now) {
-    if (now - this.heardAt < 90) return; this.heardAt = now;
-    const k = Arena.on ? 0 : clamp((dist(this.me.d, POLE) - 6) / 34, 0, 1), v = this.near ? k * k * (3 - 2 * k) : 0; this.far = v;
-    if (Math.abs(v - this.awayAt) < .004 && (v || !this.awayAt)) return; this.awayAt = v; this.away(v);
+    const gone = now - this.heardAt; if (gone < 90) return; this.heardAt = now;
+    const k = Arena.on ? 0 : clamp((dist(this.me.d, POLE) - 6) / 34, 0, 1), to = Arena.on ? Arena.hush() : this.near ? k * k * (3 - 2 * k) : 0; let v = to;
+    if (Arena.on || this.hushed) { const at = max(0, this.awayAt), step = min(gone, 500) * .00034; v = at + clamp(to - at, -step, step); this.hushed = Arena.on || v !== to; }        // down as a match starts, and swelling back when it's decided
+    if (Math.abs(v - this.awayAt) < .004 && (v || !this.awayAt) && !(this.hushed && v !== this.awayAt)) return; this.awayAt = v; this.away(v);
   },
   away(v) { if (window.AxdioNative) { if (window.AxdioNative.far) window.AxdioNative.far(v || 0); } else AX.FX.setAway(v); },
   // The grass gives way to the people nearest the camera.
@@ -362,9 +368,21 @@ const Planet = {
   },
 
   /* ---- Panels ---- */
-  sidebar(kind, title, html) { const s = this.side; if (this.panel === 'maker' && kind !== 'maker') { this.maker.on = false; if (this.dirty) this.saveLook(); if (this.first) { this.first = false; if (!this.saved) this.saveLook(); if (store.get('axdio_planet_seen') !== '1' && !kind) setTimeout(() => this.open && this.help(true), 500); } } this.panel = kind; s.hidden = !kind; s.className = `pl-side ${kind || ''}`; if (!kind) { s.innerHTML = ''; this.canvas.focus({ preventScroll: true }); return null; } this.popup(null); s.innerHTML = `<div class="pl-h"><b>${title}</b><button type="button" data-pl="side-close" aria-label="Close">${IC.close}</button></div><div class="pl-in">${html}</div>`; return s.querySelector('.pl-in'); },
+  sidebar(kind, title, html) { const s = this.side; if (this.panel === 'maker' && kind !== 'maker') { this.maker.on = false; if (this.dirty) this.saveLook(); if (this.first) { this.first = false; if (!this.saved) this.saveLook(); if (store.get('axdio_planet_seen') !== '1' && !kind) setTimeout(() => this.open && this.help(true), 500); } } this.panel = kind; s.hidden = !kind; s.className = `pl-side ${kind || ''}`; if (!kind) { s.innerHTML = ''; this.canvas.focus({ preventScroll: true }); if (Arena.on) Arena.aside(); return null; } this.popup(null); s.innerHTML = `<div class="pl-h"><b>${title}</b><button type="button" data-pl="side-close" aria-label="Close">${IC.close}</button></div><div class="pl-in">${html}</div>`; return s.querySelector('.pl-in'); },
   party() { if (this.panel === 'party') { this.sidebar(null); return; } const p = this.sidebar('party', 'The party', '<div class="pl-mount"></div>'); Party.render(p.firstChild); },
-  help(first) { if (this.panel === 'help') { this.sidebar(null); return; } store.set('axdio_planet_seen', '1'); const k = matchMedia('(pointer: coarse)').matches, r = (a, b) => `<li><span>${a}</span>${b}</li>`; this.sidebar('help', first ? 'Welcome to the planet' : 'How it works', `<p>Everyone here hears the same song at the same moment. Walk all the way round and see what you find.</p><ul>${k ? r('Walk', 'Drag on the left, or tap where to go. The camera follows') + r('Look around', 'Drag anywhere else, pinch to zoom') : r('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Walk. The camera follows, and you run after a moment (or hold Shift)') + r('<kbd>Space</kbd>', 'Jump') + r('<kbd>E</kbd>', 'Sit, play, high five, send a wish') + r('<kbd>1</kbd>–<kbd>6</kbd>', 'Dance') + r('<kbd>F</kbd> <kbd>C</kbd> <kbd>X</kbd>', 'Wave, cheer, sit down') + r('<kbd>Q</kbd> <kbd>L</kbd>', 'React, like the song') + r('<kbd>Enter</kbd> <kbd>H</kbd>', 'Say something, see the chat') + r('Mouse', 'Drag to look, scroll to zoom, click to go there')}</ul><p>There are ten golden notes hidden around the planet. The stones in the pond play a scale, and the mushrooms are bouncy. In a clearing there are tables for chess, tic-tac-toe and pool: sit down, or watch. Under the balloon arch is Splat Arena, a paint fight with friends, bots or zombies.</p>${this.canFade() ? `<h4>Music</h4><div class="pl-ch">${[['1', 'Fades as you walk away'], ['0', 'Same everywhere']].map(([v, n]) => `<button type="button" data-pl="near" data-v="${v}" aria-pressed="${(v === '1') === this.near}">${n}</button>`).join('')}</div>` : ''}<h4>Picture</h4><div class="pl-ch">${[['0', 'Automatic'], ['3', 'Finest'], ['2', 'Balanced'], ['1', 'Light']].map(([v, n]) => `<button type="button" data-pl="picture" data-v="${v}" aria-pressed="${(store.get('axdio_planet_wish') || '0') === v}">${n}</button>`).join('')}</div>`); },
+  help(first) { if (this.panel === 'help') { this.sidebar(null); return; } store.set('axdio_planet_seen', '1'); const k = matchMedia('(pointer: coarse)').matches, r = (a, b) => `<li><span>${a}</span>${b}</li>`; this.sidebar('help', first ? 'Welcome to the planet' : 'How it works', `<p>Everyone here hears the same song at the same moment. Walk all the way round and see what you find.</p><ul>${k ? r('Walk', 'Drag on the left, or tap where to go. The camera follows') + r('Look around', 'Drag anywhere else, pinch to zoom') : r('<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>', 'Walk. The camera follows, and you run after a moment (or hold Shift)') + r('<kbd>Space</kbd>', 'Jump') + r('<kbd>E</kbd>', 'Sit, play, high five, send a wish') + r('<kbd>1</kbd>–<kbd>6</kbd>', 'Dance') + r('<kbd>F</kbd> <kbd>C</kbd> <kbd>X</kbd>', 'Wave, cheer, sit down') + r('<kbd>Q</kbd> <kbd>L</kbd>', 'React, like the song') + r('<kbd>Enter</kbd> <kbd>H</kbd>', 'Say something, see the chat') + (this.canVol() ? r('<kbd>−</kbd> <kbd>+</kbd>', 'Music volume') : '') + r('Mouse', 'Drag to look, scroll to zoom, click to go there')}</ul><p>There are ten golden notes hidden around the planet. The stones in the pond play a scale, and the mushrooms are bouncy. In a clearing there are tables for chess, tic-tac-toe and pool: sit down, or watch. Under the balloon arch is Splat Arena, a paint fight with friends, bots or zombies.</p><h4>Picture</h4><div class="pl-ch">${[['0', 'Automatic'], ['3', 'Finest'], ['2', 'Balanced'], ['1', 'Light']].map(([v, n]) => `<button type="button" data-pl="picture" data-v="${v}" aria-pressed="${(store.get('axdio_planet_wish') || '0') === v}">${n}</button>`).join('')}</div>`); },
+  /* How loud things are: here, and in the arena's menu. Where a page may not set the music's volume (the Android app, iPhones), the device's buttons do. */
+  canVol() { if (this.volOk == null) { const a = document.createElement('audio'); a.volume = .5; this.volOk = !window.AxdioNative && a.volume === .5 && !!AX.setVolume; } return this.volOk; },
+  mixer() { const s = (k, n, v) => `<label>${n}<input type="range" min="0" max="100" step="1" value="${Math.round(v * 100)}" data-vol="${k}" style="--v:${Math.round(v * 100)}%"><output>${Math.round(v * 100)}</output></label>`; return `<div class="pl-mix">${this.canVol() ? s('music', 'Music', AX.volNow()) : '<p>The volume buttons on your device set the music.</p>'}${s('planet', 'Planet sounds', Sound.level('planet'))}${s('game', 'Arena sounds', Sound.level('game'))}${s('guns', 'Guns', Sound.level('guns'))}</div>`; },
+  sounds() { if (this.panel === 'sound') { this.sidebar(null); return; } this.sidebar('sound', 'Volume', `${this.mixer()}${this.canFade() ? `<h4>Music on the planet</h4><div class="pl-ch">${[['1', 'Fades as you walk away'], ['0', 'Same everywhere']].map(([v, n]) => `<button type="button" data-pl="near" data-v="${v}" aria-pressed="${(v === '1') === this.near}">${n}</button>`).join('')}</div>` : ''}`); },
+  setVol(k, v, from) { v = clamp(v, 0, 1); if (k === 'music') AX.setVolume(v); else Sound.set(k, v); for (const e of this.el.querySelectorAll(`[data-vol="${k}"]`)) { const n = Math.round(v * 100); if (e !== from) e.value = n; e.style.setProperty('--v', `${n}%`); e.nextElementSibling.textContent = n; } },
+  // A taste of what was just set.
+  sample(k) { if (k === 'planet') { Sound.open(); Sound.play(523.25, .6, .8); } else if (k !== 'music') Arena.sample(k); },
+  // - and +: the music, also in the middle of a match.
+  nudge(by) {
+    if (!this.canVol()) return; const v = clamp(Math.round((AX.volNow() + by) * 20) / 20, 0, 1), e = this.el.querySelector('.pl-vol'); this.setVol('music', v); e.innerHTML = `${v ? IC.sound : IC.quiet}<i style="--v:${Math.round(v * 100)}%"></i><b>${Math.round(v * 100)}</b>`; e.hidden = false; clearTimeout(this.volT); this.volT = setTimeout(() => { e.hidden = true; }, 1300);
+  },
+  volKey(e, down) { const by = /^(Minus|NumpadSubtract)$/.test(e.code) ? -.05 : /^(Equal|NumpadAdd)$/.test(e.code) ? .05 : 0; if (!by || e.ctrlKey || e.metaKey || e.altKey) return false; e.preventDefault(); e.stopPropagation(); if (down) this.nudge(by); return true; },
   maker() { if (this.panel === 'maker') { this.sidebar(null); return; } Games.leave(); if (this.me.seat >= 0 || this.me.act !== 'idle') { this.stand(); this.poke(); } this.saved = false; this.sidebar('maker', this.first ? 'Make yourself' : 'Your avatar', '<div class="pl-mk"></div>'); this.view.yaw = 0; this.maker.on = true; this.tab = this.tab || 'you'; this.drawMaker(); },
   drawMaker(keep) {
     const tabs = { you: ['You', ['kind', 'skin', 'eyes']], hair: ['Hair', ['hair', 'hairc']], outfit: ['Outfit', ['top', 'topc', 'legc']], extras: ['Extras', ['hat', 'hatc', 'extra', 'extrac']] }, l = this.look, el = this.side.querySelector('.pl-mk'); if (!el) return; const y = this.side.querySelector('.pl-in').scrollTop;
@@ -395,9 +413,9 @@ const Planet = {
     const p = this.sidebar('songs', 'Pick a song', '<input class="pl-q" type="search" placeholder="Search your library" aria-label="Search your library"><div class="pl-list"></div>'), q = p.querySelector('input'), list = p.querySelector('.pl-list');
     const find = () => { const s = norm(q.value.trim()).split(/\s+/).filter(Boolean), out = []; if (s.length) { for (const t of L.tracks) { if (!t || t.radio || t.pod) continue; const h = norm(`${t.title} ${t.artist} ${t.album || ''}`); if (s.every(x => h.includes(x))) { out.push(t); if (out.length > 39) break; } } } else for (let i = 0; i < 300 && out.length < 20 && L.tracks.length; i++) { const t = L.tracks[floor(Math.random() * L.tracks.length)]; if (t && !t.radio && !t.pod && !out.includes(t)) out.push(t); }
       list.innerHTML = out.length ? `${s.length ? '' : '<h4>A few ideas</h4>'}${out.map(t => `<button type="button" data-pl="add" data-id="${t.id}">${img(coverUrl(t.rel, 96))}<span><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span><em>Add</em></button>`).join('')}` : '<p>Nothing here by that name.</p>'; };
-    let tm; q.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(find, 120); }); find(); if (!this.w.mobile) q.focus();
+    let tm; q.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(find, 120); }); q.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.isComposing || !q.value.trim()) return; e.preventDefault(); clearTimeout(tm); find(); const b = list.querySelector('[data-pl="add"]'); if (b) { this.add(b); q.select(); } }); find(); if (!this.w.mobile) q.focus();
   },
-  async add(b) { const t = L.tracks[+b.dataset.id]; if (!t || b.disabled) return; b.disabled = true; const r = await Party.op('add', { rels: [t.rel] }); b.querySelector('em').textContent = r ? 'Added' : 'Add'; if (!r) b.disabled = false; else if (this.me) this.act('cheer'); },
+  async add(b) { const t = L.tracks[+b.dataset.id]; if (!t || b.disabled) return; b.disabled = true; const r = await Party.op('add', { rels: [t.rel] }); b.querySelector('em').textContent = r ? 'Added' : 'Add'; if (!r) b.disabled = false; else if (this.me && !Arena.on) this.act('cheer'); },
 };
 Planet.maker.on = false;
 
@@ -456,7 +474,10 @@ const css = `
 .pl-stick { position: absolute; left: -58px; top: -58px; width: 116px; height: 116px; border-radius: 50%; background: rgba(255,255,255,.16); border: 2px solid rgba(255,255,255,.34); pointer-events: none; box-sizing: border-box; } .pl-stick i { position: absolute; left: 31px; top: 31px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.82); }
 .pl-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .pl-side { position: absolute; top: max(74px, calc(var(--pl-t) + 66px)); right: max(14px, var(--pl-r)); bottom: max(16px, calc(var(--pl-b) + 8px)); width: 364px; display: flex; flex-direction: column; border-radius: 26px; background: rgba(20,19,38,.74); backdrop-filter: blur(34px) saturate(1.5); -webkit-backdrop-filter: blur(34px) saturate(1.5); box-shadow: var(--edge); overflow: hidden; animation: pl-side .28s ease-out; z-index: 2; }
-.pl-side.help { bottom: auto; max-height: calc(100% - 90px); }
+.pl-mix { display: grid; gap: 14px; margin: 6px 0 14px; } #planet .pl-mix label { display: grid; grid-template-columns: 112px 1fr 28px; align-items: center; gap: 12px; margin: 0; font-size: 14.5px; font-weight: 600; } .pl-mix p { margin: 0; } .pl-mix output { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; opacity: .85; }
+#planet .pl-mix input { appearance: none; -webkit-appearance: none; width: 100%; max-width: none; min-width: 0; height: 28px; margin: 0; background: linear-gradient(90deg, #ffd166 var(--v), rgba(255,255,255,.2) 0) center / 100% 6px no-repeat; border-radius: 3px; cursor: pointer; } #planet .pl-mix input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fffaf0; } #planet .pl-mix input::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: #fffaf0; }
+.pl-vol { position: absolute; left: 50%; top: calc(var(--pl-t) + 84px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 9px 16px 9px 12px; border-radius: 22px; background: rgba(28,22,48,.82); font-weight: 700; font-size: 14px; pointer-events: none; font-variant-numeric: tabular-nums; } .pl-vol[hidden] { display: none; } .pl-vol svg { width: 21px; height: 21px; } .pl-vol i { width: 130px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #ffd166 var(--v), rgba(255,255,255,.2) 0); } .pl-vol b { min-width: 25px; text-align: right; }
+.pl-side.help, .pl-side.sound { bottom: auto; max-height: calc(100% - 90px); }
 @keyframes pl-side { from { opacity: 0; transform: translateX(24px); } }
 .pl-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 10px 8px 20px; flex: none; } .pl-h b { font-size: 18px; } #planet .pl-h button { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; } .pl-h button:hover { background: rgba(255,255,255,.12); }
 .pl-in { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 20px; scrollbar-width: thin; font-size: 14.5px; line-height: 1.5; } .pl-side.party .pl-in { overflow: hidden; } .pl-mount { height: 100%; --bg-panel: #1e1c3a; --accent: #ffd166; --on-accent: #3a2b10; user-select: text; -webkit-user-select: text; }
@@ -481,7 +502,7 @@ const css = `
 body.on-planet #toast { z-index: 9990; bottom: calc(150px + var(--pl-b)); } body.on-planet #party-float { display: none; } body.on-planet .mobile-hint { display: none; }
 @media (max-width: 960px) { .pl-bot { grid-template-columns: minmax(0, 1fr); justify-items: center; } .pl-now { grid-row: 1; grid-column: 1; justify-self: center; } .pl-acts { grid-column: 1; grid-row: 3; } .pl-pop { grid-row: 2; } #planet .pl-ask { bottom: calc(max(16px, calc(var(--pl-b) + 8px)) + 146px); } }
 @media (max-width: 760px) { .pl-acts { width: 100%; box-sizing: border-box; justify-content: space-between; } .pl-acts button { width: 40px; height: 44px; } .pl-r button { width: 36px; } #planet .pl-ask kbd, .pl-pop kbd { display: none; } #planet .pl-ask { padding: 0 20px; } #planet .pl-pop button { padding: 0 14px; } #planet .pl-pop .e { padding: 0 7px; }
-  .pl-side { left: 8px; right: 8px; width: auto; top: auto; bottom: max(8px, calc(var(--pl-b) + 4px)); height: 62%; animation-name: pl-in; } .pl-side.maker { height: 50%; } .pl-side.help { height: auto; max-height: 75%; } }
+  .pl-side { left: 8px; right: 8px; width: auto; top: auto; bottom: max(8px, calc(var(--pl-b) + 4px)); height: 62%; animation-name: pl-in; } .pl-side.maker { height: 50%; } .pl-side.help, .pl-side.sound { height: auto; max-height: 75%; } }
 @media (max-height: 480px) and (min-width: 600px) { .pl-bot { grid-template-columns: minmax(0, 1fr) auto; } .pl-now { grid-row: 2; justify-self: start; width: min(330px, 100%); } .pl-acts button { width: 44px; } .pl-acts { grid-column: 2; grid-row: 2; width: auto; } .pl-pop { grid-row: 1; } #planet .pl-ask { bottom: calc(var(--pl-b) + 82px); } .pl-side, .pl-side.maker { height: auto; top: calc(var(--pl-t) + 64px); left: auto; right: max(14px, var(--pl-r)); width: 330px; bottom: calc(var(--pl-b) + 10px); } }
 @media (prefers-reduced-motion: reduce) { .pl-veil i, .pl-side, .pl-pop, .pl-b.on { animation: none; } }
 `;

@@ -326,11 +326,11 @@ class Fight {
     if (o.hammer && arms.swing()) this.swing(e, 'hammer'); else if (o.balloon && arms.throws()) this.throw(e, ...o.balloon); else if (o.fire && arms.ready()) this.fire(e, arms, false);
   }
   auto(e, b, c, dt) { b.arms = this.arms; const o = b.step(e, c, 0.0001 + dt); return { ...o, yaw: e.yaw, pitch: e.pitch, brainy: true, speed: b.L.speed }; }
-  // Running on without shooting turns into a sprint by itself; crouching out of one is a slide. A jump keeps its speed.
+  // Running on without shooting turns into a sprint by itself; `slide` out of one is a slide (thumbs and gamepads have one button for that and crouching). A jump keeps its speed.
   dash(e, o, dt, hold) {
-    const ahead = o.x * sin(e.yaw) + o.z * cos(e.yaw), go = !hold && !o.speed && !e.useOn && ahead > .55 && !o.aim && !o.fire && !(o.crouch && !o.slid && !(e.slide > 0)); if (!o.crouch) o.slid = false; e.rest = max(0, (e.rest || 0) - dt); e.go = go ? (e.go || 0) + dt : 0; const press = o.crouch && !e.pressed; e.pressed = !!o.crouch;
+    const ahead = o.x * sin(e.yaw) + o.z * cos(e.yaw), go = !hold && !o.speed && !e.useOn && ahead > .55 && !o.aim && !o.fire && !(o.crouch && !o.slid && !(e.slide > 0)); if (!o.crouch) o.slid = false; e.rest = max(0, (e.rest || 0) - dt); e.go = go ? (e.go || 0) + dt : 0; const press = o.slide && !e.pressed; e.pressed = !!o.slide;
     if (press && !e.air && !(e.slide > 0) && !e.rest && !hold && !e.useOn && !o.speed && hypot(e.vx, e.vz) > RUN * .85 && hypot(o.x, o.z) > .5) { const l = hypot(o.x, o.z); e.slide = SLIDE.long; e.sx = o.x / l; e.sz = o.z / l; e.sprint = false; this.on('slide', {}); return; }
-    if (e.slide > 0) { e.slide -= dt; const l = hypot(o.x, o.z); if (l > .3) { const k = min(1, dt * 1.6); e.sx += (o.x / l - e.sx) * k; e.sz += (o.z / l - e.sz) * k; const n = hypot(e.sx, e.sz) || 1; e.sx /= n; e.sz /= n; } if (e.slide <= 0 || hypot(e.vx, e.vz) < 2.5 && e.slide < SLIDE.long - .15 || (!o.crouch && e.slide < SLIDE.long - .3)) { e.slide = 0; e.rest = SLIDE.rest; o.slid = !!o.crouch && l > .3; e.go = 1; } return; }
+    if (e.slide > 0) { e.slide -= dt; const l = hypot(o.x, o.z); if (l > .3) { const k = min(1, dt * 1.6); e.sx += (o.x / l - e.sx) * k; e.sz += (o.z / l - e.sz) * k; const n = hypot(e.sx, e.sz) || 1; e.sx /= n; e.sz /= n; } if (e.slide <= 0 || hypot(e.vx, e.vz) < 2.5 && e.slide < SLIDE.long - .15 || (!o.slide && e.slide < SLIDE.long - .3)) { e.slide = 0; e.rest = SLIDE.rest; o.slid = !!o.slide && !!o.crouch && l > .3; e.go = 1; } return; }
     e.sprint = e.go > .14 && (!e.air || e.sprint);
   }
   own(e, o, dt, hold) {

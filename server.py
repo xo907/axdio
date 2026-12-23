@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.70.0"
+AXDIO_VERSION = "2.71.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -18872,7 +18872,7 @@ def arena_win(a, team, why):
     a["score"][team] += 1
     a["won"], a["why"] = team, why
     arena_say(a, "round", team=team, why=why)
-    arena_phase(a, "over" if a["score"][team] >= a["goal"] else "between", 15 if a["score"][team] >= a["goal"] else 5)
+    arena_phase(a, "over" if a["score"][team] >= a["goal"] else "between", 20 if a["score"][team] >= a["goal"] else 5)
 
 def arena_over(a, won, why):
     a["won"], a["why"] = won, why
