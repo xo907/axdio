@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.77.1"
+AXDIO_VERSION = "2.78.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -18237,7 +18237,7 @@ def party_op(pid):
 # Each app says where its own avatar is and gets back everyone who changed since it last asked: often while somebody
 # moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
 # the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
-PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish"} | {f"dance{i}" for i in range(1, 7)}
+PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish", "angel"} | {f"dance{i}" for i in range(1, 7)}
 PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow", "gift"}     # "snow": a snowball (web/app/winter.js), at "to" if anyone; "gift": present "g" opened
 PLANET_GIFTS = 16         # presents a "gift" may name
 PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js has the list)

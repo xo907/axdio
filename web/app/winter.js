@@ -9,13 +9,13 @@
 'use strict';
 const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Party;
 if (!Party || !T || !G || !AX.World || AX.Winter) return;
-const { REDUCED, haptic, esc } = AX, { S, share, merge, put, as, rbox } = G;
+const { UI, REDUCED, haptic, esc } = AX, { S, share, merge, put, as, rbox } = G;
 const { near, toward, tangent, dist, height, away, face, Beat, P, R, POLE, DISC, POND } = AX.World, V3 = T.Vector3, { sin, cos, PI, abs, min, max, floor, random } = Math;
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 const BULBS = ['#ff4f5e', '#ffd166', '#4fd08a', '#5fa8ff', '#ff8fd0', '#fff2c8'];
 const V = new V3(), V2 = new V3(), Q = new T.Quaternion(), BOX = 22, POND_SNOW = 4.3, clamp01 = x => min(1, max(0, x));
 // three.js's MultiplyBlending (the copy here leaves the name out).
-const MULTIPLY = T.MultiplyBlending || 4, PRINT_LIFE = 40, GIFTS = 6, WRAP = [['#d8322f', '#ffd45a'], ['#2458c8', '#f4f7fc'], ['#1d8a50', '#ff5a6e'], ['#8a4fd8', '#ffd45a'], ['#f5b921', '#d8322f'], ['#f4f7fc', '#2fae7a'], ['#ff7fbf', '#ffffff']];
+const MULTIPLY = T.MultiplyBlending || 4, PRINT_LIFE = 40, ANGEL_LIFE = 150, SWEEP = 4.4, GIFTS = 6, WRAP = [['#d8322f', '#ffd45a'], ['#2458c8', '#f4f7fc'], ['#1d8a50', '#ff5a6e'], ['#8a4fd8', '#ffd45a'], ['#f5b921', '#d8322f'], ['#f4f7fc', '#2fae7a'], ['#ff7fbf', '#ffffff']];
 // Presents opened in all → the hat (avatar.js's number) inside. Past these, a surprise.
 const HATS = [[1, 10, 'Bobble hat'], [3, 11, 'Santa hat'], [6, 13, 'Earmuffs'], [10, 12, 'Antlers']];
 const TREATS = ['Fireworks!', 'A bunch of flowers', 'Golden glitter', 'A little tune'];
@@ -39,7 +39,7 @@ const Winter = {
   /* ---- The world in winter (world.js calls this while it builds) ---- */
   build(w) {
     share.snow.value = 1; w.trash.push({ dispose: () => { share.snow.value = 0; } }); w.winter = true;
-    this.fall(w); this.lights(w); this.snowman(w); this.gifts(w); this.prints(w); this.hare(w); this.ice(w);
+    this.fall(w); this.lights(w); this.snowman(w); this.gifts(w); this.prints(w); this.angels(w); this.hare(w); this.ice(w);
   },
   // Footprints: whoever walks leaves a trail pressed into the snow, which the falling snow fills in again in a while.
   // One mesh for all of them, the oldest making room for new ones; each darkens the snow under it a little.
@@ -67,6 +67,74 @@ const Winter = {
         im.addUpdateRange(i * 16, 16); aT.addUpdateRange(i, 1); aS.addUpdateRange(i, 1); im.needsUpdate = aT.needsUpdate = aS.needsUpdate = true;
       },
     };
+  },
+  // Snow angels: the shape someone leaves lying in the snow, wings opening as their arms sweep. Gone after a couple of minutes.
+  angels(w) {
+    const n = 12, geo = new T.PlaneGeometry(2, 2).rotateX(-PI / 2), born = new Float32Array(n).fill(-1e4), end = new Float32Array(n).fill(1e9);
+    geo.setAttribute('aT', new T.InstancedBufferAttribute(born, 1)); geo.setAttribute('aE', new T.InstancedBufferAttribute(end, 1));
+    const m = new T.ShaderMaterial({ uniforms: { uT: share.time, uTint: { value: new T.Color(w.hour.stars ? '#a6aed2' : '#c4cce6') } }, transparent: true, depthWrite: false, blending: MULTIPLY, premultipliedAlpha: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      vertexShader: `attribute float aT, aE; uniform float uT; varying vec2 vU; varying float vA, vR;
+        void main(){ vU = uv * 2. - 1.; float age = uT - aT; vR = clamp(min(age, aE - aT) / 2.6, 0., 1.); vA = age < 0. ? 0. : (1. - smoothstep(${(ANGEL_LIFE * .6).toFixed(1)}, ${ANGEL_LIFE.toFixed(1)}, age)) * min(1., age * 3.);
+          gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.); }`,
+      // In metres from the hip, the head up: body, head, then the fans the arms and legs swept (scalloped like feathers).
+      fragmentShader: `uniform vec3 uTint; varying vec2 vU; varying float vA, vR;
+        float fan(vec2 q, float r0, float a0, float a1, float sc, float n){ float r = length(q), a = atan(q.x, -q.y), m = (a0 + a1) * .5, h = (a1 - a0) * .5;
+          return max(r - r0 - sc * (.5 + .5 * sin(a * n)), (abs(a - m) - h) * max(r, .08)); }
+        void main(){ if (vA < .004) discard; vec2 q = vec2(abs(vU.x), vU.y + .32);
+          float d = length(q - vec2(0., clamp(q.y, 0., .48))) - .19;
+          d = min(d, length(q - vec2(0., .86)) - .18);
+          d = min(d, fan(q - vec2(.17, .34), .52, .15, .3 + vR * 2.3, .05, 11.) - .07);
+          d = min(d, fan(q - vec2(.04, -.02), .5, 0., .12 + vR * .42, .02, 9.) - .08);
+          if (d > .04) discard; float k = smoothstep(.03, -.015, d) * (.5 + .5 * smoothstep(-.1, 0., d)) * vA;
+          gl_FragColor = vec4(mix(vec3(1.), uTint, k), 1.); }` });
+    const mesh = new T.InstancedMesh(geo, m, n); mesh.frustumCulled = false; mesh.renderOrder = 3; const o = new T.Object3D(), zero = new T.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < n; i++) mesh.setMatrixAt(i, zero); w.scene.add(mesh); let next = 0;
+    const sent = (i, a) => { a.addUpdateRange(i, 1); a.needsUpdate = true; };
+    w.angels = {
+      // Lying at d, feet towards f (the head is behind): which one it is, to stop() when they get up.
+      add(d, f, y) {
+        const i = next; next = (next + 1) % n; o.position.copy(d).multiplyScalar(y + .014); face(o.quaternion, d, V.copy(f).negate()); o.scale.setScalar(1); o.updateMatrix();
+        mesh.setMatrixAt(i, o.matrix); born[i] = share.time.value; end[i] = 1e9; const im = mesh.instanceMatrix; im.addUpdateRange(i * 16, 16); im.needsUpdate = true; sent(i, geo.attributes.aT); sent(i, geo.attributes.aE); return i;
+      },
+      stop(i) { if (end[i] > 1e8) { end[i] = share.time.value; sent(i, geo.attributes.aE); } },
+    };
+  },
+  // Open snow to lie down in: not on a seat, the record, the ice or the pond, the stones, the jetty or anything else.
+  snowy(p) { return p.seat < 0 && !p.wet && !p.pad && !p.ice && !p.z0 && dist(p.d, POLE) > DISC + .6 && dist(p.d, P.pond) > POND_SNOW && abs(p.floor - R - height(p.d)) < .08; },
+  angel() {
+    const pl = this.pl, m = pl && pl.me, w = pl && pl.w; if (!m || !w || !w.angels) return;
+    if (m.act === 'angel') { pl.stand(); pl.poke(); return; }
+    if (this.rolling) this.leave();
+    if (!this.snowy(m) || m.z > .05 || (AX.Fishing && AX.Fishing.st)) { UI.toast('Find some open snow to lie in'); return; }
+    pl.act('angel'); m.until = 0;
+  },
+  // Everyone's angels, worked out from who is lying in the snow: no events needed.
+  angelTick(w, now) {
+    const pl = this.pl;
+    for (const p of pl.people.values()) {
+      const a = p.angel;
+      if (p.act !== 'angel' || p.seat >= 0 || p.z > .05 || p.speed > .6) {
+        if (a) { if (a.i >= 0) { w.angels.stop(a.i); w.burst(V.copy(p.d).multiplyScalar(p.floor + .3), 14, ['#ffffff', '#e4f0ff'], 1.4, .5, 3); if (p.mine) this.crunch(.7); } p.angel = null; }
+        continue;
+      }
+      if (!a) { p.angel = { t: now, i: -1, k: 0 }; continue; }
+      const age = (now - a.t) / 1000; p.stride = max(0, age - .45) * SWEEP;
+      if (a.i === -1 && age > .3) {
+        if (!this.snowy(p)) { a.i = -2; continue; }
+        V2.copy(p.d).addScaledVector(p.f, -.3 / R).normalize(); a.at = V2.clone(); a.i = w.angels.add(V2, p.f, p.floor);
+        w.burst(V.copy(V2).multiplyScalar(p.floor + .15), 26, ['#ffffff', '#eef5ff', '#d8e8ff'], 1.8, .6, 4); const v = p.mine ? 1 : pl.loud(p.d);
+        if (v > .02) { pl.Sound.play(95, .3, .4 * v, 'sine', 55); if (p.mine) { this.crunch(1); haptic(18); } }
+      }
+      if (a.i < 0) continue;
+      const k = floor(p.stride / PI); if (p.mine && k !== a.k && k > 0) this.crunch(.35); a.k = k;
+      // Three sweeps and it's done: a sparkle, and if someone lies next to you making one too, a choir.
+      if (!a.done && age > 3.4) {
+        a.done = true; const by = [...pl.people.values()].filter(q => q !== p && q.angel && q.angel.i >= 0 && dist(q.d, p.d) < 6), v = p.mine ? 1 : pl.loud(p.d);
+        V.copy(a.at).multiplyScalar(p.floor + .4); w.burst(V, by.length ? 60 : 30, by.length ? ['#fff6d6', '#ffe08a', '#ffffff'] : ['#ffffff', '#e9f3ff', '#fff6d6'], by.length ? 3 : 2, 1.1, 3);
+        if (v > .02) pl.Sound.chord(by.length ? [783.99, 987.77, 1174.66, 1567.98] : [1046.5, 1318.51], .08, (by.length ? .4 : .25) * v);
+        if (p.mine) pl.live(by.length ? `An angel choir, with ${by.map(q => Party.nameOf(q.user)).join(' and ')}` : 'A snow angel');
+      }
+    }
   },
   // Today's presents: away from paths' middles, the pond and each other; the same for everyone in the party.
   gifts(w) {
@@ -467,7 +535,7 @@ const Winter = {
   // No snow in Splat Arena, which is drawn with the same paint.
   hush() { share.snow.value = 0; },
   tick(dt, now) {
-    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (w.gifts) this.listen(now); if (w.prints) this.steps(w); if (w.winter) this.rollTick(w); if (w.ice) this.iceTick(w, now); if (!this.balls.length) return;
+    const pl = this.pl, w = pl && pl.w; if (!w) return; share.snow.value = w.winter ? 1 : 0; if (w.gifts) this.listen(now); if (w.prints) this.steps(w); if (w.angels) this.angelTick(w, now); if (w.winter) this.rollTick(w); if (w.ice) this.iceTick(w, now); if (!this.balls.length) return;
     this.balls = this.balls.filter(b => {
       const u = min(1, (now - b.t0) / b.long), q = b.to && pl.people.get(b.to), end = q ? V2.copy(q.av.group.position).addScaledVector(q.d, .95) : V2.copy(b.land).multiplyScalar(R + (w.ice && w.ice.on(b.land) ? -.12 : height(b.land)) + .06);
       // The thrower's arm swings over.

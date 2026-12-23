@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.78.0
+
+- **Snow angels.** In winter, lie back in the snow on the party planet (press V, or Snow angel with the dances) and sweep your arms and legs: an angel is left in the snow when you get up, and everyone sees it. It fades after a couple of minutes.
+- Make one next to a friend at the same time and you get an angel choir.
+
 ## 2.77.1
 
 - Shared song, album and artist pages: songs and albums without cover art show a music note there too (they showed a person), and an artist without a photo shows a person instead of a note.

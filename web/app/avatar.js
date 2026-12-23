@@ -179,7 +179,7 @@ const arm = (l, c) => { const sl = l.top === 0 || l.top === 3 ? .1 : .2, t = l.t
 const leg = (l, c) => { const bare = l.top === 3 || l.top === 5, shoe = l.top === 6 ? '#fff6e6' : shade(c.legs, l.top === 5 ? 1 : .66), st = l.top === 5 ? S.GLOSS : l.top === 6 ? S.FUR : S.MATTE; return merge([as(bare ? body(l) : S.WEAVE, pill(bare ? c.skin : l.top === 6 ? c.top : c.legs, .078, .1, 0, -.09, 0)), as(st, ball(shoe, 0, -.195, .035, .097, .072, .137)), as(S.MATTE, ball('#fff4e6', 0, -.236, .036, .1, .03, .141)), l.top === 6 ? null : as(S.WEAVE, [0, 1].map(i => pill('#fff4e6', .008, .055, 0, -.143 + i * -.012, .085 + i * .032, 0, 0, Math.PI / 2)))]); };
 
 /* ---- The avatar ---- */
-const JOINTS = ['y', 'lean', 'turn', 'roll', 'hx', 'hy', 'hz', 'alx', 'alz', 'arx', 'arz', 'llx', 'lrx', 'sq', 'sway'];
+const JOINTS = ['y', 'lean', 'turn', 'roll', 'hx', 'hy', 'hz', 'alx', 'alz', 'arx', 'arz', 'llx', 'lrx', 'llz', 'lrz', 'sq', 'sway'];
 function make(look) {
   const g = new T.Group(), hip = new T.Group(), hd = new T.Group(), limbs = {}, j = {};
   g.add(hip); hip.add(hd); hd.position.y = .78;
@@ -216,6 +216,8 @@ const POSES = {
   skate: (o, t, b, v, bop, w) => { const s = sin(w * .55); o.y = -.05 + abs(s) * .015; o.lean = .3 * min(1, v + .3); o.sway = s * .07; o.roll = -s * .1; o.llx = max(0, s) * .85; o.lrx = max(0, -s) * .85; o.alx = -s * .7; o.arx = s * .7; o.alz = -.45; o.arz = .45; o.hx = -.2; o.hz = s * .05; },
   glide: (o, t) => { o.y = -.03; o.lean = .2; o.alz = -1.15 + sin(t * 1.6) * .06; o.arz = 1.15 + sin(t * 1.6) * .06; o.lrx = .55; o.hx = -.15; o.roll = sin(t * 1.6) * .03; },
   spin: o => { o.y = .04; o.alx = -1.3; o.arx = -1.3; o.alz = -.35; o.arz = .35; o.lrx = .3; o.hx = -.1; },
+  // A snow angel (winter.js): flat on the back in the snow, arms and legs sweeping out and in. w: the sweep so far.
+  angel: (o, t, b, v, bop, w) => { const k = .5 - .5 * cos(w); o.y = -.1; o.lean = -1.52; o.alz = -.3 - k * 1.95; o.arz = .3 + k * 1.95; o.alx = .12; o.arx = .12; o.llz = -.04 - k * .5; o.lrz = .04 + k * .5; o.hx = -.12 + sin(t * .9) * .04; },
   sleep: (o, t) => { o.y = -.12; o.llx = -1.45; o.lrx = -1.45; o.alz = -.1; o.arz = .1; o.alx = -.3; o.arx = -.3; o.hx = .32 + sin(t * 1.5) * .05; o.hz = .2; o.lean = .06; },
   // The bop
   dance1: (o, t, b) => { const k = abs(sin(b * PI)), s = sin(b * PI); o.y = k * .11 - .03; o.sq = (1 - k) * .1; o.sway = s * .09; o.roll = -s * .1; o.hz = s * .16; o.alz = -.9 - k * .5; o.arz = .9 + k * .5; o.alx = -.6 * k; o.arx = -.6 * k; },
@@ -241,7 +243,7 @@ function pose(a, name, dt, t, beat, bop = 1, speed = 0, stride = 0) {
   const L = a.limbs, h = a.hip;
   h.position.set(j.sway, .27 + j.y, 0); h.rotation.set(j.lean, j.turn, j.roll); h.scale.set(1 + j.sq * .5, 1 - j.sq, 1 + j.sq * .5);
   a.head.rotation.set(j.hx, j.hy, j.hz);
-  L.al.rotation.set(j.alx, 0, j.alz); L.ar.rotation.set(j.arx, 0, j.arz); L.ll.rotation.x = j.llx; L.lr.rotation.x = j.lrx;
+  L.al.rotation.set(j.alx, 0, j.alz); L.ar.rotation.set(j.arx, 0, j.arz); L.ll.rotation.set(j.llx, 0, j.llz); L.lr.rotation.set(j.lrx, 0, j.lrz);
   a.blink -= dt;
   const shut = name === 'sleep' ? .12 : a.blink < 0 ? .1 : 1;
   if (a.blink < -.12) a.blink = 1.6 + Math.random() * 4;
