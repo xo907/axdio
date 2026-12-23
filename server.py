@@ -18507,8 +18507,22 @@ def _snow_pile(p, u, q, now):
 # ---- Games on the planet: tables where two people of a party play (web/app/games.js draws them) ----
 # The rules are kept here, so nobody can make a move that isn't one. A table has two sides; whoever sits alone moves for
 # both, so one can practise, and somebody else can take the empty side any time. Everybody in the party sees the boards.
-GAME_SIDES = {"ttt": 2, "chess": 2, "pool": 2}
+GAME_SIDES = {"ttt": 2, "chess": 2, "pool": 2, "four": 2}
 TTT_LINES = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6))
+# -- Four in a row: 7 columns, 6 rows, as 42 letters from the top left ("." is empty). A disc drops to the lowest free hole.
+FOUR_W, FOUR_H = 7, 6
+
+def four_line(b, i):
+    """The longest line through the disc at i, if it's four or more (else None)."""
+    r, c, me = divmod(i, FOUR_W) + (b[i],)
+    for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        line = [i]
+        for s in (1, -1):
+            y, x = r + dr * s, c + dc * s
+            while 0 <= y < FOUR_H and 0 <= x < FOUR_W and b[y * FOUR_W + x] == me:
+                line.append(y * FOUR_W + x); y, x = y + dr * s, x + dc * s
+        if len(line) >= 4: return sorted(line)
+    return None
 
 class GameError(ValueError): pass
 
@@ -18764,6 +18778,7 @@ def game_new(kind, g):
     first = 1 - g["first"] if "first" in g else 0
     g.update(first=first, turn=first, over=None, n=g.get("n", 0) + 1, moves=0)
     if kind == "ttt": g.update(b="." * 9)
+    elif kind == "four": g.update(b="." * (FOUR_W * FOUR_H), last=None)
     elif kind == "chess":
         pos = (CHESS_START, True, "KQkq", None)
         g.update(pos=pos, legal=chess_moves(pos), half=0, last=None, check=False, seen={pos: 1})
@@ -18773,6 +18788,8 @@ def game_tables(p):
     if "games" not in p:
         p["games"] = {k: {"u": [None] * n, "score": [0] * n} for k, n in GAME_SIDES.items()}
         for k, g in p["games"].items(): game_new(k, g)
+    for k, n in GAME_SIDES.items():                          # a table that came with a newer version
+        if k not in p["games"]: p["games"][k] = g = {"u": [None] * n, "score": [0] * n}; game_new(k, g)
     return p["games"]
 
 def game_leave(p, u, kind=None):
@@ -18806,6 +18823,16 @@ def game_move(kind, g, d):
         line = next((l for l in TTT_LINES if all(g["b"][x] == str(side) for x in l)), None)
         if line: game_finish(g, side, "Three in a row", line=list(line))
         elif "." not in g["b"]: game_finish(g, -1, "Nobody has three in a row")
+        g["turn"] = 1 - side
+    elif kind == "four":
+        c = d.get("c")
+        if not isinstance(c, int) or isinstance(c, bool) or not 0 <= c < FOUR_W or g["b"][c] != ".": raise GameError("That column is full.")
+        i = max(r * FOUR_W + c for r in range(FOUR_H) if g["b"][r * FOUR_W + c] == ".")
+        g["b"] = g["b"][:i] + str(side) + g["b"][i + 1:]
+        g["last"] = i
+        line = four_line(g["b"], i)
+        if line: game_finish(g, side, "Four in a row", line=line)
+        elif "." not in g["b"]: game_finish(g, -1, "The board is full")
         g["turn"] = 1 - side
     elif kind == "chess":
         m = str(d.get("m") or "")
@@ -18850,6 +18877,7 @@ def game_move(kind, g, d):
 def game_view(kind, g):
     v = {k: g[k] for k in ("u", "score", "turn", "first", "over", "n", "moves")}
     if kind == "ttt": v["b"] = g["b"]
+    elif kind == "four": v.update(b=g["b"], last=g["last"])
     elif kind == "chess": v.update(b=g["pos"][0], white=g["first"], last=g["last"], check=g["check"], legal=[] if g["over"] else [chess_name(a) + chess_name(z) + x.lower() for a, z, x in g["legal"]])
     else: v.update({k: g[k] for k in ("b", "hand", "grp", "foul", "shot", "brk")})
     return v

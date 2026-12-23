@@ -6504,6 +6504,33 @@ class TestPlanetGames(Social):
         server.cfg_save({"party_planet": False})
         self.game(self.h, "ttt", "join", 403)
 
+    def test_four_in_a_row(self):
+        self.land(self.h); self.land(self.k)
+        self.game(self.h, "four", "join"); self.game(self.k, "four", "join")
+        g = self.move(self.h, "four", c=3)
+        self.assertEqual((g["b"][38], g["last"], g["turn"]), ("0", 38, 1))           # to the bottom
+        self.assertEqual(self.move(self.k, "four", c=3)["b"][31], "1")               # on top of it
+        for bad in (7, -1, "3", True, None, 2.0): self.move(self.h, "four", 400, c=bad)
+        self.move(self.k, "four", 409, c=0)                                           # not your turn
+        for c in (3, 3, 3, 3): self.move(self.h if self.server_turn() == 0 else self.k, "four", c=c)
+        self.move(self.h if self.server_turn() == 0 else self.k, "four", 400, c=3)   # full
+        # A diagonal: 0 at 35, 29, 23, 17.
+        self.game(self.h, "four", "resign"); g = self.game(self.k, "four", "new")
+        for c in (0, 1, 1, 2, 2, 3, 2, 3, 3, 6, 3):
+            g = self.move(self.h if g["turn"] == 0 else self.k, "four", c=c)
+        self.assertEqual((g["over"]["why"], g["over"]["line"], g["b"][35]), ("Four in a row", [17, 23, 29, 35], g["b"][17]))
+        self.move(self.k, "four", 409, c=4)
+        # A full board with no line is a draw.
+        b = "".join("0011001" if r % 2 else "1100110" for r in range(6))[::-1]
+        self.assertIsNone(next(filter(None, (server.four_line(b, i) for i in range(42))), None))
+        with server._party_cv:
+            q = server._parties[self.v["id"]]["games"]["four"]; server.game_new("four", q); q["b"] = "." + b[1:]
+        g = self.move(self.h if q["turn"] == 0 else self.k, "four", c=0)
+        self.assertEqual(g["over"], {"w": -1, "why": "The board is full"})
+
+    def server_turn(self):
+        with server._party_cv: return server._parties[self.v["id"]]["games"]["four"]["turn"]
+
     def test_a_guest_plays(self):
         self.land(self.h); self.game(self.h, "chess", "join")
         g = server.app.test_client()
