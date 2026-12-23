@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.74.0
+
+- **The phone player works with a keyboard.** On a tablet or phone with a keyboard, Tab now reaches the album cards, the tiles at the top of Home, the cards under them, song rows and settings rows, and Enter or Space opens or plays them. A page you open this way puts you on its title, and going back puts you where you were. Screen readers hear them as links and buttons, and the settings switches say whether they're on.
+- Fixed: on the computer, the Release Radar card on Home showed as loose text under the other cards. It's a proper card again, on phones too.
+- On phones, "Good afternoon" at the top of Home fits again instead of ending in "…".
+
 ## 2.73.1
 
 - **Nothing floats on the party planet any more.** The stepping stones to the house door no longer hover over the ground with a dark edge underneath. The same was true, a little less, for the corners of the house and its foundation stones, the front of the tent at the camp, and the arch, workbench, targets and paint splats at the Splat Arena: they all sit on the ground now.

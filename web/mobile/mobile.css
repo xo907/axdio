@@ -39,6 +39,8 @@ html, body {
 body { font-size: 14px; line-height: 1.35; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
 button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.page h1[tabindex="-1"]:focus { outline: none; }
+.set-row:focus-visible, .trk:focus-visible, .row:focus-visible { outline-offset: -2px; border-radius: 8px; }
 input { font: inherit; color: inherit; user-select: text; -webkit-user-select: text; }
 input[type=search], input[type=text], input[type=password], input:not([type]) { font-size: 16px !important; }  /* <16px makes iOS zoom on focus */
 input[type=search]::-webkit-search-cancel-button { display: none; }
@@ -189,7 +191,8 @@ a { color: inherit; }
 
 /* ---------- Home ---------- */
 .home-h { padding-top: calc(var(--sat) + 14px); }
-.greet { font-size: 23px; }
+.root-h h1.greet { font-size: clamp(19px, 5.4vw, 23px); }
+.home-h { gap: 4px; } .home-h .greet { margin-left: 8px; letter-spacing: -.03em; }
 .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 6px 16px 0; }
 .qt { position: relative; display: flex; align-items: center; gap: 8px; height: 56px; border-radius: 5px; overflow: hidden;
   background: rgba(255,255,255,.08); cursor: pointer; transition: background .15s; }

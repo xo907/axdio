@@ -10,11 +10,9 @@ const { esc, ic, api, L, Src, UI, HOME_CARDS, count, feat } = AX;
 
 HOME_CARDS.push(() => {
   if (!L.ready || !feat('radar')) return '';
-  return `<button type="button" class="hc" data-radar-open style="--hc1:#0f766e;--hc2:#1e3a8a">
-    <div class="hc-ic">${ic('new')}</div>
-    <div class="hc-t"><small>RELEASE RADAR</small><b>New releases for you</b><span>Albums, EPs and singles from your artists</span></div>
-    <span class="hc-go">${ic('play', 'sm')}</span>
-  </button>`;
+  return `<button type="button" class="hcard rd-hc" data-radar-open><span class="rd-hc-ic">${ic('new')}</span>`
+    + `<span class="hcard-t"><small>Release Radar</small><b>New releases</b><span>Albums, EPs and singles from your artists</span></span>`
+    + `<span class="hcard-go">${ic('chevron-right')}</span></button>`;
 });
 
 // An album name to compare with another: lowercase, no accents, no " - EP" / "(Deluxe Edition)" or punctuation.
@@ -139,6 +137,10 @@ async function open() {
 document.addEventListener('click', e => { if (e.target.closest('[data-radar-open]')) open(); });
 
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: `
+.rd-hc { background: linear-gradient(120deg, #0f766e, #1e3a8a); border: 0; font: inherit; text-align: left; width: 100%; }
+.rd-hc:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.rd-hc-ic { width: 56px; height: 56px; border-radius: 12px; background: rgba(255,255,255,.16); display: grid; place-items: center; flex-shrink: 0; position: relative; z-index: 1; }
+.rd-hc-ic .i { width: 28px; height: 28px; }
 .rd-wrap { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.74); backdrop-filter: blur(8px); }
 .rd-card { width: min(620px, 100%); max-height: 86vh; display: flex; flex-direction: column; border-radius: 18px; background: #16181d; color: #fff; border: 1px solid rgba(255,255,255,.1); overflow: hidden; box-shadow: 0 28px 90px rgba(0,0,0,.7); }
 .rd-card header { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 14px; border-bottom: 1px solid rgba(255,255,255,.08); }

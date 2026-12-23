@@ -67,6 +67,7 @@ window.addEventListener('popstate', () => {
 });
 const afterLayers = fn => H.pop(H.layersOnTop()).then(fn);
 
+let kbLast = false;               // the last input was a key, not a touch or click (see kbEnter)
 const T = { tab: 'home', stacks: { home: [], search: [], library: [] }, seq: 0 };
 const VIEWS = {};
 const curPage = () => { const s = T.stacks[T.tab]; return s[s.length - 1]; };
@@ -130,9 +131,10 @@ function destroyPage(pg, anim) {
 function pushPage(view, params = {}) {
   const tab = T.tab, stack = T.stacks[tab], prev = stack[stack.length - 1];
   if (prev) prev.scroll = prev.el.scrollTop;
-  const pg = mkPage(view, params, tab);
+  const pg = mkPage(view, params, tab), from = document.activeElement;
   stack.push(pg);
   showPage(pg, 'enter');
+  kbEnter(pg, from);
   if (window.AX.Plugins) window.AX.Plugins.route({ view, params, tab });
   if (prev) setTimeout(() => { if (prev !== curPage() && !prev.el.hidden && stack.includes(prev)) hidePage(prev); }, 340);
   H.push({ kind: 'page', tab, close: i => popPage(tab, i === 0) });
@@ -142,7 +144,7 @@ function popPage(tab, anim = true) {
   const stack = T.stacks[tab];
   if (stack.length <= 1) return;
   const pg = stack.pop(), top = stack[stack.length - 1];
-  if (tab === T.tab) { showPage(top); destroyPage(pg, anim); } else destroyPage(pg, false);
+  if (tab === T.tab) { showPage(top); destroyPage(pg, anim); kbLeave(pg, top); } else destroyPage(pg, false);
 }
 function showTab(tab) {
   if (tab === T.tab && curPage()) return;
@@ -1242,7 +1244,7 @@ VIEWS.list = pg => {
 };
 
 /* Settings, equaliser & profile */
-const setRow = ({ act, title, sub, val, tog, chev, danger, attrs: extra = '' }) => `<div class="set-row" ${act ? `data-act="${act}"` : ''} ${extra} role="button"><div class="meta"><div class="t"${danger ? ' style="color:var(--danger)"' : ''}>${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>${val != null ? `<span class="val"${val.attr || ''}>${esc(val.text != null ? val.text : val)}</span>` : ''}${tog != null ? `<span class="tog${tog ? ' on' : ''}" role="switch" aria-checked="${!!tog}"></span>` : ''}${chev ? ic('back', 'chev') : ''}</div>`;
+const setRow = ({ act, title, sub, val, tog, chev, danger, attrs: extra = '' }) => `<div class="set-row" ${act ? `data-act="${act}"` : ''} ${extra} ${tog != null ? `role="switch" aria-checked="${!!tog}"` : 'role="button"'}><div class="meta"><div class="t"${danger ? ' style="color:var(--danger)"' : ''}>${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>${val != null ? `<span class="val"${val.attr || ''}>${esc(val.text != null ? val.text : val)}</span>` : ''}${tog != null ? `<span class="tog${tog ? ' on' : ''}" aria-hidden="true"></span>` : ''}${chev ? ic('back', 'chev') : ''}</div>`;
 // Settings: a short list of sections, each opening a page of its own (settings with params.sec). Inside a section,
 // related rows sit together in a card under a small heading.
 const setGroup = (title, rows) => rows ? `${title ? `<div class="set-gh">${esc(title)}</div>` : ''}<div class="set-card">${rows}</div>` : '';
@@ -3399,11 +3401,57 @@ function playRow(row) {
   if (ctx.type === 'search') rememberSearch('track', t.rel);
   playCtx(ctx, +row.dataset.i);
 }
+// Keyboard and screen readers: cards, tiles, song rows and settings rows are plain elements with data-act (one click
+// handler for all), so make them reachable with Tab and named as links or buttons, like the desktop player does.
+const KB_SEL = '[data-act]:not(button):not(a):not(input):not(select):not(textarea):not(label):not([tabindex]), .trk[data-t]:not([tabindex]), [role="button"]:not(button):not([tabindex]), [role="switch"]:not(button):not([tabindex])';
+const KB_ANY = '[data-act], .trk[data-t], [role="button"], [role="switch"]';
+let kbPending = 0;
+const kbMark = () => {
+  kbPending = 0;
+  for (const n of document.querySelectorAll(KB_SEL)) {
+    if (n.closest('[aria-hidden="true"]')) continue;
+    n.tabIndex = 0;
+    // Ones that open a page, or hold their own buttons (a song row's heart and menu), are links; the rest buttons.
+    if (!n.getAttribute('role')) n.setAttribute('role', n.dataset.act === 'open' || n.dataset.act === 'nav' || n.querySelector('button, a, input') ? 'link' : 'button');
+  }
+};
+// Only element additions matter: the clock and progress texts change all the time while playing.
+new MutationObserver(rs => { if (!kbPending && rs.some(r => [...r.addedNodes].some(n => n.nodeType === 1))) kbPending = requestAnimationFrame(kbMark); }).observe(document.body, { childList: true, subtree: true });
+kbMark();
+document.addEventListener('keydown', e => { if (e.key === 'Tab' || e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') kbLast = true; }, true);
+document.addEventListener('pointerdown', () => { kbLast = false; }, true);
+// A page opened from the keyboard takes the focus (its title, so a screen reader says where you are); going back
+// returns it to what opened the page.
+function kbEnter(pg, from) {
+  if (!kbLast || pg.el.contains(document.activeElement)) return;
+  pg.opener = from;
+  const h = pg.el.querySelector('h1') || pg.el;
+  h.tabIndex = -1; h.focus({ preventScroll: true });
+}
+function kbLeave(pg, top) {
+  if (!kbLast) return;
+  const o = pg.opener;
+  const same = !o || o.isConnected ? null : Object.keys(o.dataset).length && [...top.el.querySelectorAll(o.tagName)].find(n => Object.keys(o.dataset).every(k => n.dataset[k] === o.dataset[k]));
+  if (o && o.isConnected && top.el.contains(o)) o.focus({ preventScroll: true });
+  else if (same) { kbMark(); same.focus({ preventScroll: true }); }
+  else { const h = top.el.querySelector('h1') || top.el; h.tabIndex = -1; h.focus({ preventScroll: true }); }
+}
 document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, select')) return;
-  // A focused button or link handles its own Enter/Space; role=button elements get a click.
-  const ctl = (e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button, a[href], [role=button], [role=switch]');
-  if (ctl) { if (!/^(BUTTON|A)$/.test(ctl.tagName)) { e.preventDefault(); ctl.click(); } return; }
+  // A focused button or link handles its own Enter/Space; the elements made focusable above get a click.
+  const own = e.target.tabIndex === 0 && e.target.matches && e.target.matches(KB_ANY) && !/^(BUTTON|A)$/.test(e.target.tagName) ? e.target : null;
+  const ctl = (e.key === ' ' || e.key === 'Enter') && (own || e.target.closest && e.target.closest('button, a[href], [role=button], [role=switch]'));
+  if (ctl) {
+    if (!/^(BUTTON|A)$/.test(ctl.tagName)) {
+      e.preventDefault();
+      if (e.repeat) return;
+      // A setting that redraws its page takes the focused row with it: put the focus on the new one.
+      const key = ctl.dataset.act ? `[data-act="${CSS.escape(ctl.dataset.act)}"]` : '', page = ctl.closest('.page'), i = key && page ? [...page.querySelectorAll(key)].indexOf(ctl) : -1;
+      ctl.click();
+      if (i >= 0) requestAnimationFrame(() => { if (!ctl.isConnected && page.isConnected && !page.hidden && (document.activeElement === document.body || !document.activeElement)) { kbMark(); const n = page.querySelectorAll(key)[i]; if (n) n.focus({ preventScroll: true }); } });
+    }
+    return;
+  }
   if (e.key === ' ') { e.preventDefault(); togglePlay(); }
   else if (e.key === 'ArrowRight' && e.shiftKey) next();
   else if (e.key === 'ArrowLeft' && e.shiftKey) prev();
