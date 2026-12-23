@@ -204,8 +204,9 @@ a.fact:hover { background: rgba(255,255,255,.09); border-color: rgba(255,255,255
 .tt .t { font-weight: 650; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tt .a { font-size: 13px; color: rgba(255,255,255,.58); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .d { font-size: 13px; color: rgba(255,255,255,.58); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
-.go { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: rgba(255,255,255,.6); opacity: 0; transition: opacity .15s, background .15s; }
+.go { position: relative; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: rgba(255,255,255,.6); opacity: 0; transition: opacity .15s, background .15s; }
 .go svg { width: 18px; height: 18px; }
+.go::after { content: ''; position: absolute; inset: -8px; }   /* a finger-sized target */
 .row:hover .go, .go:focus-visible { opacity: 1; }
 .go:hover { background: rgba(255,255,255,.12); color: #fff; }
 .meter { height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); overflow: hidden; }
@@ -296,6 +297,7 @@ body.has-mini .foot { padding-bottom: 104px; }
   .go { opacity: .7; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fact b { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ctl { gap: 22px; }
 }

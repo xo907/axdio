@@ -722,6 +722,10 @@ class TestSharing(Base):
         self.assertIn("Second Song", album.get_data(as_text=True))
         self.assertEqual(self.c.get("/artist/" + server.share_id("r", "other artist")).status_code, 200)
         self.assertEqual(self.c.get("/track/AAAAAAAAAAA").status_code, 404)
+        # Without art: a note for songs and albums, a person for artists.
+        self.assertEqual(self.c.get(f"/track/{sid}/cover.jpg").data, server.DEFAULT_SVG_NOTE)
+        self.assertEqual(self.c.get("/album/" + server.share_id("a", "test artist\x01first album") + "/cover.jpg").data, server.DEFAULT_SVG_NOTE)
+        self.assertEqual(self.c.get("/artist/" + server.share_id("r", "other artist") + "/cover.jpg").data, server.DEFAULT_SVG_COVER)
         r = self.c.get(f"/track/{sid}/open")
         self.assertEqual(r.status_code, 302)
         self.assertIn("play=", r.headers["Location"])

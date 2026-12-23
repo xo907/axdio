@@ -47,6 +47,7 @@
   <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 4.5h2.2v15H5zM20 5.6v12.8a.6.6 0 0 1-.93.5L9.6 12.5a.6.6 0 0 1 0-1L19.07 5.1a.6.6 0 0 1 .93.5z"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M16.8 4.5H19v15h-2.2zM4 5.6v12.8a.6.6 0 0 0 .93.5l9.47-6.4a.6.6 0 0 0 0-1L4.93 5.1a.6.6 0 0 0-.93.5z"/></symbol>
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><path d="M12 12a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4zm0 2c-4.4 0-7.5 2.2-7.5 4.5V20h15v-1.5c0-2.3-3.1-4.5-7.5-4.5z"/></symbol>
   <symbol id="i-logo" viewBox="0 0 24 24"><path d="M4.964 18A0.197 0.197 0 0 1 4.791 17.709L10.791 6.694A1.336 1.336 0 0 1 13.134 6.694L14.494 9.183L13.369 11.245L11.965 8.686L7.097 17.634A0.703 0.703 0 0 1 6.478 18ZM10.819 18A0.197 0.197 0 0 1 10.645 17.709L16.861 6.366A0.703 0.703 0 0 1 17.48 6L18.994 6A0.197 0.197 0 0 1 19.167 6.291L16.041 12.019L19.148 17.709A0.197 0.197 0 0 1 18.975 18L17.447 18A0.703 0.703 0 0 1 16.828 17.634L14.895 14.062L12.942 17.634A0.703 0.703 0 0 1 12.323 18Z"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><path d="M18 8h-1V6A5 5 0 0 0 7 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9V6zm3 11a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.41l-9.29 9.3-1.42-1.42L17.59 5H14V3zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
@@ -123,7 +124,7 @@
     <div class="stage-body">
       <div class="art-wrap" id="art-wrap">
         <canvas class="viz" id="viz" aria-hidden="true"></canvas>
-        <div class="art{% if kind == 'artist' %} round{% endif %}" id="art">{% if cover %}<img id="art-img" src="{{ cover }}" alt="{{ image_alt }}">{% else %}<svg><use href="#i-note"/></svg>{% endif %}<span class="sheen" aria-hidden="true"></span></div>
+        <div class="art{% if kind == 'artist' %} round{% endif %}" id="art">{% if cover %}<img id="art-img" src="{{ cover }}" alt="{{ image_alt }}">{% else %}<svg><use href="#i-{{ 'person' if kind == 'artist' else 'note' }}"/></svg>{% endif %}<span class="sheen" aria-hidden="true"></span></div>
       </div>
       <div class="info">
         <div class="kind"><span>{{ item.label }}</span>{% if page.year %}<span>{{ page.year }}</span>{% endif %}</div>
@@ -179,7 +180,7 @@
 
     {% if page.facts %}
     <section class="sec" style="--s:0">
-      <h2>{% if kind == 'track' %}About this song{% else %}About this {{ item.label|lower }}{% endif %}</h2>
+      <h2>{% if kind == 'track' %}About this song{% else %}About this {{ item.label if item.label == 'EP' else item.label|lower }}{% endif %}</h2>
       <div class="facts">
         {% for icon, label, value, link in page.facts %}
         {% if link %}<a class="fact" href="{{ link }}">{% else %}<div class="fact">{% endif %}

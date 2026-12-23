@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.77.1
+
+- Shared song, album and artist pages: songs and albums without cover art show a music note there too (they showed a person), and an artist without a photo shows a person instead of a note.
+- Shared EP pages say "About this EP", not "About this ep".
+- On a phone, long details on shared pages (like "FLAC · Lossless") wrap instead of being cut off, and the arrows that open a song in a list are easier to tap.
+
 ## 2.77.0
 
 - **Skate on the frozen pond.** In winter the pond on the party planet is frozen. Walk onto the ice and you glide: push off to speed up, let go and you keep sliding, bump into something and you bounce off. Skaters leave white lines on the ice, and a jump on the ice is a spin. The stepping stones still play their notes as you skate over them.

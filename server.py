@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.77.0"
+AXDIO_VERSION = "2.77.1"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -11447,7 +11447,7 @@ def share_cover(kind, sid):
     item = _share_lookup(kind, sid)
     if not item or not _share_visible(): abort(404)
     cover = _share_cover_file(item)
-    if not cover: return Response(DEFAULT_SVG_COVER, mimetype="image/svg+xml")
+    if not cover: return Response(DEFAULT_SVG_COVER if kind == "artist" else DEFAULT_SVG_NOTE, mimetype="image/svg+xml")
     with open(cover, "rb") as f: head = f.read(12)
     mime = "image/png" if head[:4] == b"\x89PNG" else "image/webp" if head[8:12] == b"WEBP" else "image/jpeg"
     return send_file(cover, mimetype=mime, max_age=86400)
