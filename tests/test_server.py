@@ -324,6 +324,24 @@ class TestSecurityExtras(Base):
         self.settings(metrics_token="")
 
 
+    def test_odd_bodies_are_not_server_errors(self):
+        # A body that is a list, a string or a number, or fields of the wrong type, get an answer, never a 500.
+        self.register("oddbody")
+        tok = self.token("oddbody")
+        paths = ["/api/auth/register", "/api/auth/login", "/api/auth/exchange", "/api/auth/device/poll", "/api/user/sync",
+                 "/api/user/profile", "/api/user/profiles", "/api/user/record_play", "/api/user/record_skip",
+                 "/api/player/now_playing", "/api/devices/heartbeat", "/api/devices/command", "/api/party/guest",
+                 "/api/jukebox/zz/add", "/api/jukebox/zz/vote", "/api/user/sessions/revoke"]
+        wrong = json.dumps({"rel_path": [1], "src": 5, "title": {}, "status": [], "username": 5, "password": [], "display_name": 5})
+        for p in paths:
+            typed = p in ("/api/auth/register", "/api/auth/login", "/api/user/record_play", "/api/player/now_playing")
+            for body in ("[]", '"str"', "5", "{bad") + ((wrong,) if typed else ()):
+                for h in ({"X-Auth-Token": tok}, {}):
+                    r = self.c.post(p, data=body, headers=dict(h, **{"Content-Type": "application/json"}))
+                    self.assertLess(r.status_code, 500, (p, body))
+        server._login_fails.clear()   # the bad logins above would lock this address for the tests after
+
+
 class TestStreaming(Base):
     def test_original_with_range(self):
         r = self.c.get("/api/stream_path", query_string={"path": self.rel("Opening")}, headers={"Range": "bytes=0-99"})

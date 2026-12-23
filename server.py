@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.84.0"
+AXDIO_VERSION = "2.84.1"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -123,6 +123,16 @@ FAVICON_FILE = CONFIG_DIR / "favicon.png"
 PWA_ICON_FILE = CONFIG_DIR / "icon-512.png"
 
 app = Flask(__name__, template_folder=str(SCRIPT_DIR / "web"), static_folder=str(SCRIPT_DIR / "web"))
+
+def body_dict():
+    """The request's JSON body when it is an object, else {} (a list, a string or bad JSON can't break a handler)."""
+    d = request.get_json(silent=True)
+    return d if isinstance(d, dict) else {}
+
+def body_str(data, key):
+    """A text field of a request body, or "" when it's missing or not text."""
+    v = data.get(key)
+    return v if isinstance(v, str) else ""
 
 from flask.sessions import SecureCookieSessionInterface as _CookieSessions
 
@@ -2128,7 +2138,7 @@ def start_cache_stream(rel, kbps):
 @app.route("/api/library/warm", methods=["POST"])
 def api_library_warm():
     """Songs the player expects to play soon ({"rels": [...]}, up to 12): their starts are kept ready on this server."""
-    rels = (request.get_json(silent=True) or {}).get("rels") or []
+    rels = body_dict().get("rels") or []
     if isinstance(rels, list): start_cache_want([r for r in rels if isinstance(r, str) and not FED_REMOTE_RE.match(r)][:12])
     return jsonify({"ok": True})
 
@@ -2242,7 +2252,7 @@ def _dev_started(owner, did, now):
 @app.route("/api/devices/heartbeat", methods=["POST"])
 def api_devices_heartbeat():
     user = connect_owner()
-    data = request.get_json(silent=True) or {}
+    data = body_dict()
     device_id = str(data.get("device_id") or "")[:64]
     if not device_id:
         return jsonify({"error": "Missing device_id"}), 400
@@ -2305,7 +2315,7 @@ def api_devices_command():
     """Control another device: {"target": id, "type": "play" | "pause" | "toggle" | "next" | "prev" | "seek" (pos) |
     "volume" (volume) | "mute" (on) | "shuffle" (on) | "repeat" (mode) | "play_rels" (rels, index, items, ctx, shuffle)}."""
     user = connect_owner()
-    data = request.get_json(silent=True) or {}
+    data = body_dict()
     target, kind = str(data.get("target") or ""), str(data.get("type") or "")
     if kind not in DEVICE_COMMANDS or kind == "transfer_playback":
         return jsonify({"error": "Unknown command"}), 400
@@ -2346,7 +2356,7 @@ def api_devices_command():
 @app.route("/api/devices/transfer", methods=["POST"])
 def api_devices_transfer():
     user = connect_owner()
-    data = request.get_json(silent=True) or {}
+    data = body_dict()
     target_id = data.get("target_device_id")
     playback = data.get("playback") if isinstance(data.get("playback"), dict) else {}
     if not target_id:
@@ -2683,7 +2693,7 @@ def user_profiles_endpoint():
         u = users_data.get(username)
         if not u: return jsonify({"error": "Account not found"}), 404
         if request.method == "POST":
-            data = request.json or {}
+            data = body_dict()
             name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())[:32]
             if not name: return jsonify({"error": "Choose a name for the profile."}), 400
             profs = u.setdefault("profiles", {})
@@ -2717,7 +2727,7 @@ def user_profiles_endpoint():
 def user_profile_verify_pin():
     username = get_current_user()
     if not username: return jsonify({"error": "Authentication required"}), 401
-    data = request.json or {}
+    data = body_dict()
     pid = str(data.get("profile_id") or "").strip()
     pin = str(data.get("pin") or "").strip()
     with users_lock:
@@ -2745,7 +2755,7 @@ def user_profile_item_endpoint(pid):
         if not u: return jsonify({"error": "Account not found"}), 404
         if is_main:
             if request.method == "DELETE": return jsonify({"error": "Can't delete the main profile."}), 400
-            data = request.json or {}
+            data = body_dict()
             if "name" in data:
                 name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())[:32]
                 if not name: return jsonify({"error": "Choose a name for the profile."}), 400
@@ -2766,7 +2776,7 @@ def user_profile_item_endpoint(pid):
             del profs[pid]
             save_users(username)
             return jsonify({"success": True, "profiles": _profiles_list(username, u)})
-        data = request.json or {}
+        data = body_dict()
         p = profs[pid]
         if "name" in data:
             name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())[:32]
@@ -2799,7 +2809,7 @@ def user_sync_data():
         u = users_data.get(username, {})
         bucket, pid = _profile_bucket(u)
         if request.method == "POST":
-            data = request.json or {}
+            data = body_dict()
             if "offline_tracks" in data: bucket["offline_tracks"] = data["offline_tracks"]
             merged = isinstance(data.get("playlist_changes"), list)
             if merged: playlists_changed(bucket, data["playlist_changes"])
@@ -2871,7 +2881,7 @@ def claim_kept_all():
 def _external_arrived(username):
     """The External likes a player's whole list leaves out because their songs are in the library now (it moved them to
     Liked Songs)."""
-    prefs = (request.json or {}).get("preferences")
+    prefs = body_dict().get("preferences")
     sent = prefs.get("external_likes") if isinstance(prefs, dict) else None
     if not isinstance(sent, dict): return set()
     with users_lock:
@@ -2890,7 +2900,7 @@ def user_profile_endpoint():
         u = users_data.get(username, {})
         bucket, pid = _profile_bucket(u)
         if request.method == "POST":
-            data = request.json or {}
+            data = body_dict()
             if "display_name" in data:
                 dn = str(data["display_name"]).strip()[:32]
                 if pid:
@@ -3179,7 +3189,7 @@ def user_change_password():
     if not username:
         return jsonify({"error": "Authentication required"}), 401
 
-    data = request.json or {}
+    data = body_dict()
     old_pw = data.get("old_password") or ""
     new_pw = data.get("new_password") or ""
 
@@ -3201,8 +3211,8 @@ def user_change_password():
 def user_record_play():
     username = get_current_user()
     if not username: return jsonify({"success": False})
-    rel_path = (request.json or {}).get("rel_path")
-    if not rel_path: return jsonify({"error": "No track specified"}), 400
+    rel_path = body_dict().get("rel_path")
+    if not isinstance(rel_path, str) or not rel_path: return jsonify({"error": "No track specified"}), 400
     if is_source_path(rel_path): return jsonify({"success": True, "skipped": "not in the library yet"})
     record_play_for(username, rel_path, _req_profile_id())
     # What a listener plays is in their library, but not what they only hear in a listening party.
@@ -3217,7 +3227,7 @@ SKIPS_KEEP = 2000
 def user_record_skip():
     username = get_current_user()
     if not username: return jsonify({"success": False})
-    rel_path = (request.json or {}).get("rel_path")
+    rel_path = body_dict().get("rel_path")
     if not isinstance(rel_path, str) or not rel_path or len(rel_path) > 1000: return jsonify({"error": "No track specified"}), 400
     if is_source_path(rel_path): return jsonify({"success": True})
     with users_lock:
@@ -4563,7 +4573,7 @@ def api_admin_library_owners():
     ...} makes them everyone's, and {"action": "sort", "dry_run"} gives songs nobody brought in to the listeners who
     like them (library_sort_by_listening)."""
     if request.method == "POST":
-        d = request.get_json(silent=True) or {}
+        d = body_dict()
         act = d.get("action")
         if act in ("sort", "fresh"):
             # fresh: every song anyone has played, liked or kept goes to them, and the rest is nobody's from now on.
@@ -5846,14 +5856,16 @@ listeners_lock = threading.Lock()
 
 @app.route("/api/player/now_playing", methods=["POST"])
 def api_player_now_playing():
-    data = request.get_json(silent=True) or {}
+    data = body_dict()
     ip = client_ip()
     ua = str(request.headers.get("User-Agent", "Browser"))
     agent = "Mobile App" if any(m in ua for m in ["Mobile", "Android", "iPhone", "iPad"]) else "Web Browser"
-    src = data.get("src") or ""
+    text = lambda v: v if isinstance(v, str) else ""
+    src = text(data.get("src"))
     rel = urllib.parse.unquote(src.split("path=")[-1].split("&")[0]) if "path=" in src else ""
-    track = os.path.basename(data.get("title") or data.get("track") or rel or urllib.parse.unquote(src))
+    track = os.path.basename(text(data.get("title")) or text(data.get("track")) or rel or urllib.parse.unquote(src))
     status = data.get("status", "STREAMING")
+    if not isinstance(status, str): status = "STREAMING"
     with listeners_lock:
         listeners[ip] = {"ip": ip, "ua": agent, "last_seen": time.time(), "path": track or "Active Audio Stream",
                          "status": status, "is_playing": status == "STREAMING"}
@@ -5884,7 +5896,7 @@ def monitor_active_listeners():
 
                 track = request.args.get("path") or request.args.get("title") or ""
                 if not track and request.is_json:
-                    j = request.get_json(silent=True) or {}
+                    j = body_dict()
                     track = j.get("title") or j.get("track") or ""
                 if track: track = os.path.basename(urllib.parse.unquote(str(track)))
 
@@ -5928,7 +5940,7 @@ def api_admin_lyrics_status():
 # --- METADATA & ARTWORK FIXER ENDPOINTS ---
 @app.route("/api/admin/scrape_art", methods=["POST"])
 def api_admin_scrape_art():
-    data = request.get_json(silent=True) or {}
+    data = body_dict()
     if storage_refuse(): return storage_refuse()
     with scrape_lock:
         if admin_scrape_state["status"] == "scraping": return jsonify({"error": "Metadata fixer already running"}), 409
@@ -5944,7 +5956,7 @@ def api_admin_scrape_status():
 # --- LIBRARY AUDIT ENDPOINTS ---
 @app.route("/api/admin/audit/start", methods=["POST"])
 def api_admin_audit_start():
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     try: workers = max(1, min(4, int(d.get("workers") or 2)))
     except (TypeError, ValueError): workers = 2
     if storage_refuse(): return storage_refuse()
@@ -5986,7 +5998,7 @@ def api_admin_audit_results():
 
 @app.route("/api/admin/audit/fix", methods=["POST"])
 def api_admin_audit_fix():
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     if storage_refuse(): return storage_refuse()
     with audit_lock:
         if d.get("all"):
@@ -6001,7 +6013,7 @@ def api_admin_audit_fix():
 
 @app.route("/api/admin/audit/ignore", methods=["POST"])
 def api_admin_audit_ignore():
-    rel = (request.get_json(silent=True) or {}).get("rel_path") or ""
+    rel = body_dict().get("rel_path") or ""
     with audit_lock:
         e = audit_db.get(rel)
         if not e: return jsonify({"error": "Unknown track"}), 404
@@ -6357,7 +6369,7 @@ def _files_target(p):
 
 @app.route("/api/admin/files/delete", methods=["POST"])
 def api_admin_files_delete():
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     music_dir, target, rel = _files_target(d.get("path"))
     if target is None: return jsonify({"error": "Forbidden"}), 403
     if not target.exists(): return jsonify({"error": "It isn't there any more."}), 404
@@ -6370,7 +6382,7 @@ def api_admin_files_delete():
 
 @app.route("/api/admin/files/rename", methods=["POST"])
 def api_admin_files_rename():
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     music_dir, target, rel = _files_target(d.get("path"))
     if target is None: return jsonify({"error": "Forbidden"}), 403
     if not target.exists(): return jsonify({"error": "It isn't there any more."}), 404
@@ -7141,7 +7153,7 @@ def user_sessions():
 @app.route("/api/user/sessions/revoke", methods=["POST"])
 def user_sessions_revoke():
     u = _me()
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     cur = token_hash(request.headers.get("X-Auth-Token", ""))
     with users_lock:
         rec = users_data[u]
@@ -7184,7 +7196,7 @@ def user_export():
 @app.route("/api/user/delete_account", methods=["POST"])
 def user_delete_account():
     u = _me()
-    pw = (request.get_json(silent=True) or {}).get("password") or ""
+    pw = body_dict().get("password") or ""
     with users_lock:
         if not verify_pw(pw, users_data[u].get("password", "")):
             return jsonify({"error": "That password isn't right."}), 400
@@ -7805,15 +7817,15 @@ def auth_register():
     mode = c.get("registration", "open")
     if mode == "closed":
         return jsonify({"error": "Sign-ups are closed on this server. Ask the admin for an account."}), 403
-    data = request.json or {}
-    username = (data.get("username") or "").strip().lower()
-    password = data.get("password") or ""
-    display_name = (data.get("display_name") or username).strip()[:32] or username
+    data = body_dict()
+    username = body_str(data, "username").strip().lower()
+    password = body_str(data, "password")
+    display_name = (body_str(data, "display_name") or username).strip()[:32] or username
     if not USERNAME_RE.match(username):
         return jsonify({"error": "Usernames are 2–32 characters: letters, numbers, dots, dashes or underscores."}), 400
     err = _check_password(password)
     if err: return jsonify({"error": err}), 400
-    code = (data.get("invite_code") or "").strip().upper()
+    code = body_str(data, "invite_code").strip().upper()
     with _invites_lock:
         invites = load_invites()
         inv = invites.get(code) if code else None
@@ -7841,9 +7853,9 @@ def auth_register():
 def auth_login():
     ip = client_ip()
     if login_locked(ip): return jsonify({"error": LOCKED_MSG}), 429
-    data = request.json or {}
-    username = (data.get("username") or "").strip().lower()
-    password = data.get("password") or ""
+    data = body_dict()
+    username = body_str(data, "username").strip().lower()
+    password = body_str(data, "password")
     with users_lock:
         rec = users_data.get(username)
         ok = bool(rec) and verify_pw(password, rec.get("password", ""))
@@ -7982,7 +7994,7 @@ def admin_dashboard():
 
 # --- Admin API ---
 def _json():
-    return request.get_json(silent=True) or {}
+    return body_dict()
 
 def _int(v, lo, hi):
     try: return max(lo, min(hi, int(v or 0)))
@@ -9666,7 +9678,7 @@ def user_subsonic():
         rec = users_data[u]
         pw = None
         if request.method == "POST":
-            action = (request.get_json(silent=True) or {}).get("action")
+            action = body_dict().get("action")
             if action == "create": pw = app_password_create(rec)
             elif action == "revoke": rec.pop("subsonic", None); _ss_auth_cache.clear()
             else: return jsonify({"error": "Unknown action."}), 400
@@ -9759,7 +9771,7 @@ def scrobble_now_playing(username, rel_path):
 @app.route("/api/user/scrobble", methods=["POST"])
 def user_scrobble():
     u = _me()
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     rel = d.get("rel_path") or ""
     if library_entry(rel) is None: return jsonify({"error": "Unknown song."}), 400
     started = d.get("started_at")
@@ -9777,7 +9789,7 @@ def _scrobbling_state(u):
 def user_scrobbling():
     u = _me()
     if request.method == "POST":
-        d = request.get_json(silent=True) or {}
+        d = body_dict()
         service = d.get("service")
         with users_lock:
             sc = users_data[u].setdefault("scrobbling", {})
@@ -10585,7 +10597,7 @@ def api_linked_callback(provider):
 def api_linked_ytmusic_connect():
     u = _me()
     if not linked_accounts_on(): return jsonify({"error": "Connected music accounts are turned off on this server."}), 403
-    raw = (request.get_json(silent=True) or {}).get("cookie") or ""
+    raw = body_dict().get("cookie") or ""
     try:
         norm, _ = _parse_ytm_cookie(raw)
         uname = _ytm_validate(norm)
@@ -10665,7 +10677,7 @@ def api_linked_playlist_preview(provider, pl_id):
 def api_linked_import_playlists(provider):
     u = _me()
     if not linked_accounts_on(): return jsonify({"error": "Connected music accounts are turned off on this server."}), 403
-    body = request.get_json(silent=True) or {}
+    body = body_dict()
     items = body.get("items") or []
     if not isinstance(items, list) or not items:
         return jsonify({"error": "Choose at least one playlist to import."}), 400
@@ -11296,7 +11308,7 @@ def api_source_share(sid):
         return jsonify({"error": "Sharing External music is turned off on this server."}), 403
     src, err = _source_or_error(sid)
     if err: return err
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     kind = {"song": "track", "album": "album", "artist": "artist"}.get(d.get("kind"))
     item = str(d.get("id") or "")
     if not kind or not SOURCE_ITEM_RE.fullmatch(item): return jsonify({"error": "That can't be shared."}), 400
@@ -16065,7 +16077,7 @@ def api_source_get(sid):
     src, err = _source_or_error(sid)
     if err: return err
     if not src.get("get"): abort(404)
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     if d.get("kind") not in ("song", "album", "artist") or not SOURCE_ITEM_RE.fullmatch(str(d.get("id") or "")):
         return jsonify({"error": "That can't be got."}), 400
     user = get_current_user()
@@ -16132,7 +16144,7 @@ def api_source_preload(sid):
     """Have a song all ready to play (a search that was a link to it): more than warm, the source may fetch all of it."""
     src, err = _source_or_error(sid)
     if err: return err
-    i = str((request.get_json(silent=True) or {}).get("id") or "")
+    i = str(body_dict().get("id") or "")
     if not SOURCE_ITEM_RE.fullmatch(i): return jsonify({"error": "That isn't a song."}), 400
     fn = src.get("preload") or src.get("warm")
     if fn: _source_call(src, fn, i)
@@ -16143,7 +16155,7 @@ def api_source_warm(sid):
     """Get songs ready to start without waiting (the first few results shown, the next song up): at most 3 at a time."""
     src, err = _source_or_error(sid)
     if err: return err
-    ids = [str(x) for x in ((request.get_json(silent=True) or {}).get("ids") or [])[:3] if SOURCE_ITEM_RE.fullmatch(str(x))]
+    ids = [str(x) for x in (body_dict().get("ids") or [])[:3] if SOURCE_ITEM_RE.fullmatch(str(x))]
     if src.get("warm"):
         for i in ids: _source_call(src, src["warm"], i)
     return jsonify({"ok": True})
@@ -20731,7 +20743,7 @@ def smart_playlists_api():
 @app.route("/api/smart-playlists/preview", methods=["POST"])
 def smart_playlists_preview():
     u = _me()
-    pl, err = smart_clean(dict(request.get_json(silent=True) or {}, name="Preview"), keep_id="preview")
+    pl, err = smart_clean(dict(body_dict(), name="Preview"), keep_id="preview")
     if err: return jsonify({"error": err}), 400
     per_rule, similar = [], {}
     v = smart_view(u, pl, per_rule, similar)
@@ -20800,7 +20812,7 @@ def smart_playlists_explain():
     """Why a song is in a smart playlist (being edited), or why not: each rule, whether the song passes it and what the
     song has for it, and whether the size limit leaves it out."""
     u = _me()
-    body = request.get_json(silent=True) or {}
+    body = body_dict()
     pl, err = smart_clean(dict(body, name="Preview"), keep_id="preview")
     if err: return jsonify({"error": err}), 400
     rel = str(body.get("rel") or "")
@@ -21149,7 +21161,7 @@ def _playlist_from_url(url):
 def playlist_import_api():
     _me()
     f = request.files.get("file")
-    body = {} if f else (request.get_json(silent=True) or {})
+    body = {} if f else body_dict()
     if not f and body.get("url"):
         try:
             name, songs = _playlist_from_url(body.get("url"))
@@ -21188,7 +21200,7 @@ def playlist_synced_api():
         items = bucket.setdefault("synced_playlists", [])
         if request.method == "GET":
             return jsonify({"synced": list(items)})
-        body = request.get_json(silent=True) or {}
+        body = body_dict()
         url = str(body.get("url") or "").strip()[:2000]
         name = re.sub(r"\s+", " ", str(body.get("name") or "").strip())[:120]
         auto_get = bool(body.get("auto_get"))
@@ -22283,7 +22295,7 @@ VIBE_PRESETS = {
 @app.route("/api/vibe", methods=["GET", "POST"])
 def api_vibe():
     """Build a dynamic Vibe Radio tracklist from a mood preset or custom Energy/Tempo sliders (+ optional external music)."""
-    body = request.get_json(silent=True) or {} if request.method == "POST" else {}
+    body = body_dict() if request.method == "POST" else {}
     mood = str(body.get("mood") or request.args.get("mood") or "chill").strip().lower()
     preset = VIBE_PRESETS.get(mood)
     energy = max(1, min(5, int(body.get("energy") or request.args.get("energy") or 3)))
@@ -22564,7 +22576,7 @@ def tv_couch_page():
 @app.route("/api/jukebox/start", methods=["POST"])
 def api_jukebox_start():
     u = _me()
-    body = request.get_json(silent=True) or {}
+    body = body_dict()
     with users_lock:
         rec = users_data.get(u) or {}
         bucket, pid = _profile_bucket(rec)
@@ -22619,7 +22631,7 @@ def api_jukebox_state(code):
 def api_jukebox_now(code):
     u = _me()
     c = str(code or "").strip().upper()
-    body = request.get_json(silent=True) or {}
+    body = body_dict()
     with _jukebox_lock:
         room = _jukebox_rooms.get(c)
         if not room or room["host"] != u: return jsonify({"error": "Jukebox not found."}), 404
@@ -22673,7 +22685,7 @@ def api_jukebox_search(code):
 @app.route("/api/jukebox/<code>/add", methods=["POST"])
 def api_jukebox_add(code):
     c = str(code or "").strip().upper()
-    body = request.get_json(silent=True) or {}
+    body = body_dict()
     guest_id = str(body.get("guest_id") or request.headers.get("X-Jukebox-Guest") or request.remote_addr or "guest")[:64]
     added_by = re.sub(r"\s+", " ", str(body.get("added_by") or "Guest").strip())[:24] or "Guest"
     rel = str(body.get("rel") or "").strip()[:600]
@@ -22712,7 +22724,7 @@ def api_jukebox_add(code):
 @app.route("/api/jukebox/<code>/vote", methods=["POST"])
 def api_jukebox_vote(code):
     c = str(code or "").strip().upper()
-    body = request.get_json(silent=True) or {}
+    body = body_dict()
     guest_id = str(body.get("guest_id") or request.headers.get("X-Jukebox-Guest") or request.remote_addr or "guest")[:64]
     item_id = str(body.get("id") or "").strip()
     with _jukebox_lock:
@@ -22729,7 +22741,7 @@ def api_jukebox_vote(code):
 def api_jukebox_pop(code):
     u = _me()
     c = str(code or "").strip().upper()
-    body = request.get_json(silent=True) or {}
+    body = body_dict()
     item_id = str(body.get("id") or "").strip()
     with _jukebox_lock:
         room = _jukebox_rooms.get(c)
@@ -23310,7 +23322,7 @@ def radio_api():
     if request.method == "GET":
         out = [radio_view(s, True, u) for s in radio_shared()] + [radio_view(s, False, u) for s in radio_own(u)]
         return jsonify({"stations": out, "can_add": bool(u) and radio_own_on(), "can_share": _radio_admin(u)})
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     shared = bool(d.get("shared"))
     try:
         _radio_may_add(u, shared)
@@ -23335,7 +23347,7 @@ def radio_api():
 @app.route("/api/radio/check", methods=["POST"])
 def radio_check_api():
     u = get_current_user()
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     shared = bool(d.get("shared"))
     try:
         _radio_may_add(u, shared)
@@ -23361,7 +23373,7 @@ def radio_station_api(sid):
                 users_data[u]["radio_stations"] = [s for s in users_data[u].get("radio_stations") or [] if s.get("id") != sid]
                 save_users(u)
         return jsonify({"deleted": True, "id": sid})
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     try:
         new = radio_clean(d, st)
         if new["url"] != st["url"]:
@@ -23669,7 +23681,7 @@ def podcasts_api():
         out.sort(key=lambda p: -(p["latest"] or 0))
         return jsonify({"podcasts": out, "progress": pod_progress(u) if u else {}, "signed_in": bool(u)}), 200, {"Cache-Control": "no-store"}
     if not u: return _pod_err("Sign in to follow podcasts.", 401)
-    try: feed, sub = pod_follow(u, (request.get_json(silent=True) or {}).get("feed"))
+    try: feed, sub = pod_follow(u, body_dict().get("feed"))
     except (PodcastError, RadioError) as ex: return _pod_err(ex)
     return jsonify(pod_view(feed, sub, episodes=True))
 
@@ -23816,7 +23828,7 @@ def podcasts_search_api():
 def podcasts_progress_api():
     u = get_current_user()
     if not u: return jsonify({"error": "Sign in to keep your place in podcasts on every device.", "login_required": True}), 401
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     items = d.get("items") if isinstance(d.get("items"), list) else [d]
     out = {}
     for it in items[:50]:
@@ -23872,7 +23884,7 @@ def podcast_api(pid):
         # Mark every episode played (or none: "played": false).
         if not u or not sub: return _pod_err("Follow the podcast first.", 400)
         feed = pod_cached(pid) or {}
-        played = (request.get_json(silent=True) or {}).get("played", True) is not False
+        played = body_dict().get("played", True) is not False
         for e in (feed.get("episodes") or [])[:BOOK_PROGRESS_MAX // 2]:
             rel = f"@pod:{pid}/{e['id']}"
             if played: book_set(u, rel, e.get("dur") or 0, e.get("dur") or None, True, field="podcast_progress")
@@ -24131,7 +24143,7 @@ def books_api():
 def books_progress_api():
     u = get_current_user()
     if not u: return jsonify({"error": "Sign in to keep your place in books on every device.", "login_required": True}), 401
-    d = request.get_json(silent=True) or {}
+    d = body_dict()
     items = d.get("items") if isinstance(d.get("items"), list) else [d]
     out = {}
     for it in items[:50]:
@@ -24427,7 +24439,7 @@ def admin_youtube_cookies():
     if not ytc_configured(): return jsonify({"error": "Set the cookie server and its token first."}), 400
     if time.time() - _ytc_manual[0] < 20: return jsonify({"error": "Just checked. Try again in a few seconds."}), 429
     _ytc_manual[0] = time.time()
-    refresh = bool((request.get_json(silent=True) or {}).get("refresh"))
+    refresh = bool(body_dict().get("refresh"))
     return jsonify(ytc_run(refresh=refresh, why="asked for in the admin panel" if refresh else "", force_test=True))
 
 
