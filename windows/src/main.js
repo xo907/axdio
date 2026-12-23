@@ -534,9 +534,9 @@ app.on('before-quit', () => { quitting = true; if (presence) presence.stop(); })
 app.on('window-all-closed', () => app.quit());
 
 app.whenReady().then(() => {
-  // The server may ask for the microphone (voice messages) and notifications; nothing else does.
+  // The server may ask for the microphone (voice messages), notifications and the mouse (the planet's shooter); nothing else does.
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
-    cb(isServer(details.requestingUrl || wc.getURL()) && ['media', 'notifications', 'clipboard-sanitized-write', 'fullscreen', 'mediaKeySystem'].includes(permission));
+    cb(isServer(details.requestingUrl || wc.getURL()) && ['media', 'notifications', 'clipboard-sanitized-write', 'fullscreen', 'mediaKeySystem', 'pointerLock'].includes(permission));
   });
   createWindow();
   createTray();

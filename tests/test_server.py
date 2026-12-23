@@ -6661,6 +6661,17 @@ class TestSplatArena(Social):
           for (const [x, z] of all) if (!p.ok[p.cell(x, z)] || (Math.hypot(x - s[0], z - s[1]) > 1 && !p.way(s[0], s[1], x, z).length)) bad.push([k, x, z]); }} console.log(JSON.stringify(bad));"""
         self.assertEqual(json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=60).stdout), [])
 
+    def test_guns_sound_like_shots(self):
+        """arenasnd.js works the sounds out itself: loud at once, then falling away, and never a broken sample."""
+        node = shutil.which("node")
+        if not node: self.skipTest("no node")
+        app = os.path.join(ROOT, "web", "app").replace(os.sep, "/")
+        js = f"""globalThis.window = {{}}; require('{app}/arenasnd.js'); const G = window.AXGunSound, R = 44100, bad = [], sum = (d, a, b) => d.slice(a * R, b * R).reduce((s, x) => s + x * x, 0) / (b - a), fine = d => d.length > 100 && d.every(x => Math.abs(x) <= 1);
+          for (const w in G.GUN) {{ for (let n = 0; n < G.SHOTS; n++) {{ const d = G.shot(w, R, n); if (!fine(d) || sum(d, 0, .02) < 4 * sum(d, .1, .2)) bad.push([w, n]); }} if (!G.tail(w, 22050).every(fine)) bad.push([w, 'tail']); }}
+          for (const k of G.PARTS) if (!fine(G.part(k, R))) bad.push(k); console.log(JSON.stringify([Object.keys(G.GUN), bad]));"""
+        self.assertEqual(json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=60).stdout),
+                         [["rifle", "smg", "shotgun", "sniper", "pistol"], []])
+
 
 class TestPartyGuests(Social):
     """An invite link works without an account: into that party, and nowhere else."""

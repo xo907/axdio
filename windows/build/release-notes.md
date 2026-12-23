@@ -1,1 +1,1 @@
-- **The update screen gives you an answer.** It says when you're up to date, instead of staying on "Checking for a new version". A light along the bottom shows it's working, and if the update can't be reached it says so and lets you try again.
+- **The mouse stays in the game.** In the party planet's shooter you can turn as far as you like, without the pointer running into the edge of the screen.

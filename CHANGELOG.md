@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.69.0
+
+- **Splat Arena keeps the mouse.** It's caught when a match starts and again after the menu. If the browser says no for a moment, as Chrome does right after Esc, the game asks again and shows "Click to aim with the mouse". One refusal used to leave you turning at the edge of the screen for the rest of the visit. In the Windows app this needs Axdio for Windows 1.4.3.
+- Where the mouse can't be caught, turning gets faster toward the sides, and moving back to the middle no longer turns you back.
+- **New gun sounds.** Every gun has a crack, a blast and a punch of its own, and an echo that carries across the map. Magazines, bolts, the shotgun's pump, shells and casings are heard too, and hits tick, with a "dink" for headshots.
+- Fixed: a movement key let go while Ctrl was down stayed pressed.
+- Fixed: two library changes within the same millisecond could count as one, so a player could miss the second until the next change.
+
+## Axdio for Windows 1.4.3
+
+- The party planet's shooter can keep the mouse in the game, so turning works as it should.
+
 ## 2.68.0
 
 - **Splat Arena, a first-person paint shooter on the party planet.** Go through the balloon arch and pick team deathmatch, free for all, search and destroy or zombies, in Candy Court, the Toy Room or the Snow Fort. Play against each other, against bots, or together against bots, up to five a side. Guests can play too.
