@@ -4,7 +4,7 @@ Run inside the app image (it has Flask, mutagen and ffmpeg):
     docker build -t axdio .
     docker run --rm -v "$PWD":/src -w /src --entrypoint python axdio -m unittest discover -s tests -v
 """
-import array, calendar, gzip, zipfile, hashlib, io, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
+import array, calendar, contextlib, gzip, zipfile, hashlib, io, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, unittest.mock, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -7708,9 +7708,14 @@ class TestFastLibraryHelpers(Base):
         boxes = {"_SHARE": "version", "_SS": "version", "_disc_songs": "key", "_radar_index": "v"}
         saved = {b: dict(getattr(server, b)) for b in boxes}
         try:
-            for b, f in boxes.items(): getattr(server, b)[f] = None
-            server.rebuild_in_memory_tree(); server.warm_library_indexes()
-            for b, f in boxes.items(): self.assertIsNone(getattr(server, b)[f], b)          # nobody asked: nothing made
+            # Nobody asked for any: nothing is made.
+            unused = {"_library_json": "key", "_REL": "key", "_similar_keys_cache": "of", **boxes}
+            builders = ["_warm_tree_json", "share_index", "_ss_full", "_discover_songs", "_radar_library_index", "share_relations", "_artist_keys_by_words"]
+            with contextlib.ExitStack() as st:
+                for b, f in unused.items(): st.enter_context(unittest.mock.patch.dict(getattr(server, b), {f: None}))
+                mocks = [st.enter_context(unittest.mock.patch.object(server, fn)) for fn in builders]
+                self.assertEqual(server.warm_library_indexes(), 0)
+                for m in mocks: m.assert_not_called()
             server.share_index(); server._ss_full(); server._discover_songs(); server._radar_library_index()
             server.rebuild_in_memory_tree()
             v = server.library_version

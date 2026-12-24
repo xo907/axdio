@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Big libraries: after a scan, Release Radar, similar artists, share links and Subsonic apps are ready straight away instead of taking a second or two the first time (they're made again in the background, only the ones that are used). Discover no longer holds up songs that are starting to play while it gets ready.
+
 ## 2.92.0
 
 - **Reply to a party chat message.** Tap a message and pick Reply (on a computer, the arrow beside it). Your answer shows a bit of the message it replies to; tap that to jump back to it. Esc lets you change your mind.
@@ -7,7 +11,6 @@
 - **Medals in Splat Arena.** Two splats close together, a streak without being splatted, a longshot, paying back whoever got you, ending somebody's streak, saving a teammate, a clutch in Search and destroy: a medal pops up with a little tune. Big streaks of the others show in the feed, and the end of the match lists what you earned.
 - **Birds on the party planet.** From dawn to dusk little birds peck about the grass: robins and blue tits in winter, sparrows and goldfinches the rest of the year. Run at them and they fly up to the roof, the bench, the tent or a mushroom; stand still and they hop closer, and bob along to the music. Press E to scatter seeds and they come to eat, and if you keep still one may land on your head and ride along while you walk. Now and then a flock, or geese in a V, cross the sky.
 - **Dance to the beat on the party planet.** Dance while the music plays and a ring shows the beat: press E or tap the ring as it closes. Keep it up and the streak shows: a glow at your feet, then sparkles, then a light from the sky that everyone sees. Dancing next to friends who are in the groove too, perfect steps count twice. Your best streak is kept.
-- Big libraries: after a scan, Release Radar, similar artists, share links and Subsonic apps are ready straight away instead of taking a second or two the first time (they're made again in the background, only the ones that are used). Discover no longer holds up songs that are starting to play while it gets ready.
 
 ## Axdio for Android 1.23.0
 
