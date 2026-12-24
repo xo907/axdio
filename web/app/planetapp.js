@@ -32,7 +32,13 @@ if (!window.AxNative) {
     const end = v => { el.hidden = true; el.onclick = null; done(v); }; el.replaceChildren(box); el.hidden = false; el.onclick = e => { if (e.target.closest('.ok')) end(true); else if (e.target === el || e.target.closest('.no')) end(false); };
     box.querySelector('.ok').focus();
   });
-  Object.defineProperty(navigator, 'share', { configurable: true, value: async o => { N.share(String(o.text || ''), String(o.url || '')); } });
+  // Pictures (the planet camera's) go to the app, which keeps them in the phone's pictures (Axdio for Android 1.23 and later).
+  const pics = !!(N.pictures && N.pictures());
+  const keep = (file, share) => new Promise(done => {
+    const r = new FileReader(); r.onload = () => { N.picture(String(file.name || ''), String(r.result).split(',')[1] || '', !!share); done(); }; r.onerror = () => { AX.UI.toast("Couldn't save the picture"); done(); }; r.readAsDataURL(file);
+  });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: async o => { if (o.files && o.files.length) { if (pics) await keep(o.files[0], true); return; } N.share(String(o.text || ''), String(o.url || '')); } });
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: o => !(o && o.files) || (pics && o.files.length === 1 && /^image\/png$/.test(o.files[0].type)) });
 
   /* ---- Private messages: their keys never leave the app ---- */
   AX.E2EE = { state: N.chatState() };
@@ -47,6 +53,7 @@ if (!window.AxNative) {
 
   window.AxNative = {
     insets: edges,
+    keep: pics ? keep : null,
     state(playing, held) { now.playing = playing; now.held = held; const P = AX.Party; if (P && P.blocked !== held) { P.blocked = held; P.paint(); } },
     bins(b64) { const s = atob(b64); for (let i = 0; i < s.length; i++) bins[i] = s.charCodeAt(i); },
     chat(state) { AX.E2EE.state = state; this.keys(); },

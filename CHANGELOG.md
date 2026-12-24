@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- **Planet camera in the Android app.** The shutter and the group timer now work inside Axdio for Android (1.23 and later): pictures go into your phone's Pictures/Axdio folder, or straight to any app with Share.
+
 ## 2.90.1
 
 - Party planet: a page left open from before an update no longer stops working on the planet when it meets a game table it doesn't know, like the new four in a row.

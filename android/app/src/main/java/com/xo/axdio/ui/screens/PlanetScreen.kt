@@ -2,8 +2,13 @@ package com.xo.axdio.ui.screens
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -154,6 +159,19 @@ private fun planetView(c: android.content.Context, app: AppState, onReady: () ->
             @JavascriptInterface fun far(v: Double) { Party.far = if (v.isNaN()) 0f else v.toFloat().coerceIn(0f, 1f) }
             @JavascriptInterface fun along() = main { Party.along() }
             @JavascriptInterface fun share(text: String, url: String) = main { shareLink(c, url, text, "Invite to the party") }
+            // The planet camera's picture (a PNG, base64): into the phone's Pictures/Axdio, then shared if asked.
+            @JavascriptInterface fun pictures(): Boolean = Build.VERSION.SDK_INT >= 29
+            @JavascriptInterface fun picture(name: String, b64: String, share: Boolean) {
+                Thread {
+                    val uri = runCatching { savePicture(c, name, b64) }.getOrNull()
+                    val note = { t: String -> evaluateJavascript("window.AX&&AX.UI.toast(${org.json.JSONObject.quote(t)})", null) }
+                    main {
+                        if (uri == null) note("Couldn't save the picture")
+                        else if (!share) note("Picture saved to your phone's pictures")
+                        else runCatching { c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the picture")) }
+                    }
+                }.start()
+            }
             @JavascriptInterface fun open(route: String) = main { if (route == "chats") { onClose(); app.go("chats") } }
             @JavascriptInterface fun ready() = main { onReady() }
             @JavascriptInterface fun close() = main { onClose() }
@@ -170,4 +188,23 @@ private fun planetView(c: android.content.Context, app: AppState, onReady: () ->
         setOnLongClickListener { true }; isHapticFeedbackEnabled = false
         loadUrl(app.api.url("/planet"))
     }
+}
+
+/** A PNG from the page into Pictures/Axdio (Android 10 and later: no permission needed), or null. */
+private fun savePicture(c: android.content.Context, name: String, b64: String): Uri? {
+    if (Build.VERSION.SDK_INT < 29 || b64.length > 48_000_000) return null
+    val bytes = Base64.decode(b64, Base64.DEFAULT)
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+    if (bytes.size < 8 || !bytes.copyOfRange(0, 4).contentEquals(png)) return null
+    val file = name.replace(Regex("[^A-Za-z0-9._-]"), "").removeSuffix(".png").take(80).ifEmpty { "axdio-planet" } + ".png"
+    val r = c.contentResolver
+    val v = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, file); put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Axdio"); put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = r.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v) ?: return null
+    return try {
+        (r.openOutputStream(uri) ?: error("no place to write")).use { it.write(bytes) }
+        r.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null); uri
+    } catch (e: Exception) { runCatching { r.delete(uri, null, null) }; null }
 }

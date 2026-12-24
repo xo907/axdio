@@ -26,8 +26,8 @@ const Photo = {
   open(pl) { this.pl = pl; this.on = false; this.pen = null; this.snapNow = false; this.wrote = false; this.count = null; this.posed = null; },
   shut() { if (this.on) this.close(); this.smile(null); this.pl = null; },
   can() { const pl = this.pl; return !!(pl && pl.w && pl.me && !(AX.Arena && AX.Arena.on) && !(AX.Games && AX.Games.at)); },
-  // Pictures can be kept where a file can be saved or shared: not (yet) inside the Android app, whose page can't download.
-  keeps() { return !window.AxdioNative; },
+  // Pictures can be kept where a file can be saved or shared: inside the Android app only when it can keep them (1.23+).
+  keeps() { return !window.AxdioNative || !!(window.AxNative && AxNative.keep); },
   toggle() { if (this.on) this.close(); else this.take(); },
 
   take() {
@@ -215,7 +215,7 @@ const Photo = {
     el.innerHTML = `<img alt="Your picture from the planet"><div><button type="button" data-cam="again">Take another</button><button type="button" class="ok" data-cam="save">${IC.save}Save</button>${share ? `<button type="button" class="ok" data-cam="share">${IC.share}Share</button>` : ''}</div>`;
     el.querySelector('img').src = url; el.addEventListener('click', e => this.click(e)); this.pl.el.appendChild(el); el.querySelector('[data-cam="save"]').focus({ preventScroll: true });
   },
-  save() { const f = this.shot; if (!f) return; const a = document.createElement('a'); a.href = this.shotUrl; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); UI.toast('Picture saved'); },
+  save() { const f = this.shot; if (!f) return; if (window.AxdioNative) { if (window.AxNative && AxNative.keep) AxNative.keep(f, false); return; } const a = document.createElement('a'); a.href = this.shotUrl; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); UI.toast('Picture saved'); },
   async share() { const f = this.shot; if (!f) return; try { await navigator.share({ files: [f], title: 'From the party planet' }); } catch (e) { if (e && e.name !== 'AbortError') UI.toast("Couldn't share the picture"); } },
   // A soft click: out (0), or the shutter (1).
   sound(kind) {
