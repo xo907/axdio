@@ -7702,6 +7702,36 @@ class TestFastLibraryHelpers(Base):
         with unittest.mock.patch.object(server, "sanitize_title_and_extract_num", slow): server.save_and_rebuild_cache()
         self.assertEqual(got, [True])
 
+    def test_indexes_in_use_are_made_again_in_the_background(self):
+        """After the library changes, the indexes that were asked for are made again in the background (so the first
+        listener doesn't wait); those nobody used aren't made at all."""
+        boxes = {"_SHARE": "version", "_SS": "version", "_disc_songs": "key", "_radar_index": "v"}
+        saved = {b: dict(getattr(server, b)) for b in boxes}
+        try:
+            for b, f in boxes.items(): getattr(server, b)[f] = None
+            server.rebuild_in_memory_tree(); server.warm_library_indexes()
+            for b, f in boxes.items(): self.assertIsNone(getattr(server, b)[f], b)          # nobody asked: nothing made
+            server.share_index(); server._ss_full(); server._discover_songs(); server._radar_library_index()
+            server.rebuild_in_memory_tree()
+            v = server.library_version
+            self.assertNotEqual(server._SHARE["version"], v)
+            self.assertGreaterEqual(server.warm_library_indexes(), 4)
+            self.assertEqual((server._SHARE["version"], server._SS["version"], server._disc_songs["key"], server._radar_index["v"]), (v, v, v, v))
+            every, lib = server._discover_songs()
+            self.assertIs(every, server._disc_songs["every"])                             # made once, kept
+            self.assertIn(self.rel("Opening"), every)
+            # Outside tests a change starts it by itself, once things have been quiet for a moment.
+            runs = server._warm["runs"]
+            with unittest.mock.patch.object(server, "WARM_QUIET", 0.5), unittest.mock.patch.dict(server.app.config, {"TESTING": False}):
+                server.rebuild_in_memory_tree(); server.rebuild_in_memory_tree()
+                deadline = time.time() + 10
+                while (server._warm["busy"] or server._warm["runs"] == runs) and time.time() < deadline: time.sleep(0.05)
+            self.assertEqual(server._warm["runs"], runs + 1)                                # two changes, one warm-up
+            self.assertFalse(server._warm["busy"])
+            self.assertEqual(server._SHARE["version"], server.library_version)
+        finally:
+            for b, d in saved.items(): getattr(server, b).clear(); getattr(server, b).update(d)
+
     def test_rescan_still_sees_changes(self):
         rel = self.rel("Opening")
         p = server.Path(server.config["music_dir"]) / rel

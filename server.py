@@ -338,6 +338,56 @@ def rebuild_in_memory_tree():
         _tree_seq[1] = seq
         cached_prebuilt_tree, cached_prebuilt_count = tree, count
         library_version = next_version()
+    warm_soon()
+
+# After the library changes, the indexes made from it (the library download, share ids, Subsonic ids, Discover, Release
+# Radar, similar artists) are made again in the background, so the first listener after a scan doesn't wait seconds
+# for them. Only the ones already asked for since the server started: a small server doesn't keep what nobody uses.
+WARM_QUIET = 2.0                         # seconds with no new change (a scan saves often) before starting
+_warm, _warm_lock = {"due": 0.0, "busy": False, "runs": 0}, threading.Lock()
+
+def warm_soon():
+    a = globals().get("app")
+    if a is None or a.config.get("TESTING"): return
+    with _warm_lock:
+        _warm["due"] = time.time() + WARM_QUIET
+        if _warm["busy"]: return
+        _warm["busy"] = True
+    threading.Thread(target=_warm_work, name="warm-indexes", daemon=True).start()
+
+def _warm_work():
+    try:
+        while True:
+            with _warm_lock: wait = _warm["due"] - time.time()
+            if wait > 0 or SCAN.get("running"): time.sleep(max(wait, 1.0)); continue
+            started = time.time()
+            warm_library_indexes()
+            with _warm_lock:
+                if _warm["due"] <= started + WARM_QUIET:          # nothing changed while warming
+                    _warm["busy"] = False; return
+    except Exception as e:
+        print(f"[WARN] Warming the library indexes: {e}")
+        with _warm_lock: _warm["busy"] = False
+
+def warm_library_indexes():
+    """Make again those of the library's indexes that are in use and out of date. Returns how many it asked for."""
+    G = globals()
+    steps = [("_library_json", "key", "_warm_tree_json", ()), ("_SHARE", "version", "share_index", ()),
+             ("_SS", "version", "_ss_full", ()), ("_disc_songs", "key", "_discover_songs", ()),
+             ("_radar_index", "v", "_radar_library_index", ()), ("_REL", "key", "share_relations", ())]
+    n = 0
+    for box, field, fn, args in steps:
+        if not isinstance(G.get(box), dict) or G[box].get(field) is None or fn not in G: continue
+        try: G[fn](*args); n += 1
+        except Exception as e: print(f"[WARN] Warming {fn}: {e}")
+    if G.get("_similar_keys_cache", {}).get("of") is not None:
+        try: _artist_keys_by_words(share_index()); n += 1
+        except Exception as e: print(f"[WARN] Warming similar artists: {e}")
+    _warm["runs"] += 1
+    return n
+
+def _warm_tree_json():
+    with library_cache_lock: _library_tree_json()
 
 _persist_lock, _persist_seq = threading.Lock(), [0, 0]        # copies taken, newest copy written
 
@@ -21808,12 +21858,18 @@ def _discover_songs():
     """(every, lib) for Discover, worked out once per library version: every local song as rel -> (meta, main artist),
     and lib, the same without songs under 30 seconds (unless that leaves fewer than 10)."""
     with library_cache_lock:
-        if _disc_songs["key"] != library_version or _disc_songs.get("tree") is not cached_prebuilt_tree:
-            every = {r: (m, extract_primary_artist(m.get("artist"), m.get("album_artist")))
-                     for r, m in library_cache_data.items() if isinstance(m, dict) and not FED_REMOTE_RE.match(r)}
-            lib = {r: v for r, v in every.items() if float(v[0].get("duration") or 0) >= 30}
-            _disc_songs.update(key=library_version, tree=cached_prebuilt_tree, every=every, lib=lib if len(lib) >= 10 else every)
-        return _disc_songs["every"], _disc_songs["lib"]
+        if _disc_songs["key"] == library_version and _disc_songs.get("tree") is cached_prebuilt_tree:
+            return _disc_songs["every"], _disc_songs["lib"]
+        version, tree, items = library_version, cached_prebuilt_tree, list(library_cache_data.items())
+    # made outside the lock (0.3 s on 50,000 songs): streams and scans need it meanwhile
+    every = {r: (m, extract_primary_artist(m.get("artist"), m.get("album_artist")))
+             for r, m in items if isinstance(m, dict) and not FED_REMOTE_RE.match(r)}
+    lib = {r: v for r, v in every.items() if float(v[0].get("duration") or 0) >= 30}
+    lib = lib if len(lib) >= 10 else every
+    with library_cache_lock:
+        if _disc_songs.get("key") is None or version >= _disc_songs["key"]:    # a newer one may have come in meanwhile
+            _disc_songs.update(key=version, tree=tree, every=every, lib=lib)
+    return every, lib
 
 @app.route("/api/discover")
 def api_discover():
