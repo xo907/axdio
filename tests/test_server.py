@@ -8656,6 +8656,20 @@ class TestNewFeaturesSuite(Base):
             order = [x["id"] for x in self.c.get("/api/release-radar", headers=h).get_json()["releases"]]
         self.assertEqual(order, ["1", "2", "3"])        # newest first
 
+    def test_release_radar_starts_from_the_biggest_artists(self):
+        """With nothing followed or played, Release Radar looks up the artists with the most songs in the library."""
+        extra = {f"Zz Big Band/Album/{i:02d}.flac": {"title": f"Song {i}", "artist": "Zz Big Band", "album": "Album"} for i in range(40)}
+        extra.update({f"Aa Small {i}/A/01.flac": {"title": "One", "artist": f"Aa Small {i}", "album": "A"} for i in range(12)})
+        with server.library_cache_lock:
+            server.library_cache_data.update(extra)
+        self.addCleanup(server.forget_library_paths, list(extra))
+        self.register("radar_new")
+        h = {"X-Auth-Token": self.token("radar_new")}
+        with unittest.mock.patch.object(server, "_radar_fetch_artist", lambda name: []):
+            seeds = self.c.get("/api/release-radar", headers=h).get_json()["seeds"]
+        self.assertEqual(seeds[0], "Zz Big Band")
+        self.assertLessEqual(len(seeds), 8)
+
     def test_release_radar_switch(self):
         """Admins can turn Release Radar off (it looks artists up on Deezer): no lookups, and the player hides it."""
         self.assertTrue(self.c.get("/api/library/cache").get_json()["settings"]["features"]["radar"])

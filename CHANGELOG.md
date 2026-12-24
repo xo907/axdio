@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Big libraries: picking artists you like and Release Radar answer about 10 times quicker (100 ms down to 5–10 ms on 50,000 songs), and the first Release Radar after a library change takes half as long. With nothing followed or played yet, Release Radar now starts from the artists you have the most songs of, not the first ones in the folder.
+
 ## 2.101.0
 
 - **Vote to skip in parties.** Not your song? Press Skip next to it in the party queue (or Next in the player): once half the party voted, it's skipped for everyone, and the chat says so. Everyone sees how many votes there are, you can take yours back, and the host can turn it off in the party settings.

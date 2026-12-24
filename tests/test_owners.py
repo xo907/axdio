@@ -102,6 +102,40 @@ class TestOwnLibraries(_Owners):
         self.settings(library_per_listener=False)
         self.assertEqual(f("countryfan"), frozenset())
 
+    def test_taste_artists_follow_every_change(self):
+        """The taste picker's and Release Radar's artist counts are kept per listener between changes, and follow
+        downloads, claims, songs added straight in, and the per-listener setting."""
+        rel = "Rap Star/Big Album/01 - Loud.flac"
+        arts = lambda u: {a["norm"]: a["count"] for a in server._taste_library_artists(u)}
+        names = lambda h: [a["name"] for a in self.c.get("/api/taste/search-artists?q=rap%20st", headers=h).get_json()["artists"]
+                           if a.get("in_library")]
+        self.assertNotIn("rapstar", arts("countryfan"))
+        server._taste_library_artists("countryfan")
+        kept = server._taste_arts["countryfan"][3]
+        server._taste_library_artists("countryfan")
+        self.assertIs(server._taste_arts["countryfan"][3], kept)                  # not made again
+        self.download_as("rapfan", rel)
+        self.assertEqual(arts("rapfan").get("rapstar"), 1); self.assertNotIn("rapstar", arts("countryfan"))
+        self.assertEqual(names(self.rap), ["Rap Star"]); self.assertEqual(names(self.country), [])
+        server.library_claim([rel], "countryfan", "admin")
+        self.assertEqual(arts("countryfan").get("rapstar"), 1)
+        server.library_unclaim([rel], "countryfan")
+        self.assertNotIn("rapstar", arts("countryfan"))
+        new = "Rap Star/Fresh/01 - Fresh.flac"                                # in the library before its index is made again
+        with server.library_cache_lock: server.library_cache_data[new] = {"title": "Fresh", "artist": "Rap Star"}
+        self.addCleanup(server.forget_library_paths, [new])
+        self.assertEqual(arts("rapfan").get("rapstar"), 2)                    # nobody's is everyone's here
+        self.settings(library_per_listener=False)
+        self.assertEqual(arts("countryfan").get("rapstar"), 2)
+        self.assertEqual(arts(None).get("rapstar"), 2)
+        more = "Rap Star/Fresh/02 - Fresher.flac"
+        with server.library_cache_lock: server.library_cache_data[more] = {"title": "Fresher", "artist": "Rap Star"}
+        self.addCleanup(server.forget_library_paths, [more])
+        self.assertEqual(arts("countryfan").get("rapstar"), 3)
+        kept = server._taste_arts["countryfan"][3]
+        server._taste_library_artists("countryfan")
+        self.assertIs(server._taste_arts["countryfan"][3], kept)                  # also kept when everyone has everything
+
     def test_changes_in_the_same_millisecond_each_get_a_version(self):
         """Players fetch the library again only when its version differs, however fast two changes follow each other."""
         rel = "Rap Star/Big Album/01 - Loud.flac"

@@ -22152,39 +22152,52 @@ def _taste_matches_genre(tag_val, terms):
         if len(t) >= 3 and t in low: return True
     return False
 
+_taste_arts = collections.OrderedDict()   # listener -> (library key, their foreign set, [(key, name, count, genres, rel)])
+
 def _taste_library_artists(user=None):
     """Index local library artists with track counts, genres, and cover URLs (in `user`'s library, when given)."""
-    by_norm = {}
+    # The counts are kept per listener until the library or what's theirs changes: walking every song takes 0.1 s on
+    # 50,000, and the taste picker asks on each key press, Release Radar on each visit.
+    foreign = (foreign_rels(user) if user else None) or None      # an empty one is a new object each time
     with library_cache_lock:
-        items = list(library_cache_data.items())
-    foreign = foreign_rels(user) if user else set()
-    if foreign: items = [(r, m) for r, m in items if r not in foreign]
-    for rel, m in items:
-        if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
-        name = extract_primary_artist(m.get("artist"), m.get("album_artist"))
-        if not name or name == "Unknown Artist": continue
-        k = _norm(name)
-        if not k: continue
-        rec = by_norm.get(k)
-        if not rec:
-            rec = {"name": name, "count": 0, "genres": set(), "rel": rel}
-            by_norm[k] = rec
-        rec["count"] += 1
-        g = (m.get("genre") or "").strip()
-        if g:
-            for part in _TASTE_GENRE_SPLIT.split(g):
-                part = part.strip()
-                if part: rec["genres"].add(part)
-    with _found_lock:
-        apics = dict(_apic_store())
+        key = (library_version, len(library_cache_data))
+        tree = cached_prebuilt_tree
+        hit = _taste_arts.get(user or "")
+        if hit and hit[0] == key and hit[1] is tree and hit[2] is foreign: rows = hit[3]
+        else: rows, items = None, list(library_cache_data.items())
+    if rows is None:
+        by_norm = {}
+        if foreign: items = [(r, m) for r, m in items if r not in foreign]
+        for rel, m in items:
+            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
+            name = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+            if not name or name == "Unknown Artist": continue
+            k = _norm(name)
+            if not k: continue
+            rec = by_norm.get(k)
+            if not rec:
+                rec = {"name": name, "count": 0, "genres": set(), "rel": rel}
+                by_norm[k] = rec
+            rec["count"] += 1
+            g = (m.get("genre") or "").strip()
+            if g:
+                for part in _TASTE_GENRE_SPLIT.split(g):
+                    part = part.strip()
+                    if part: rec["genres"].add(part)
+        rows = [(k, r["name"], r["count"], frozenset(r["genres"]), r["rel"]) for k, r in by_norm.items()]
+        with library_cache_lock:
+            _taste_arts[user or ""] = (key, tree, foreign, rows)
+            _taste_arts.move_to_end(user or "")
+            while len(_taste_arts) > 16: _taste_arts.popitem(last=False)
+    apics = _apic_store()
     out = []
-    for k, rec in by_norm.items():
+    for k, name, count, genres, rel in rows:
         pic = apics.get(k)
         if isinstance(pic, dict) and pic.get("file"):
-            cover = "/api/artist-picture?" + urllib.parse.urlencode({"name": rec["name"], "v": pic.get("v") or 1, "s": 200})
+            cover = "/api/artist-picture?" + urllib.parse.urlencode({"name": name, "v": pic.get("v") or 1, "s": 200})
         else:
-            cover = "/api/cover?" + urllib.parse.urlencode({"path": rec["rel"], "s": 200})
-        out.append({"name": rec["name"], "norm": k, "count": rec["count"], "genres": rec["genres"], "cover": cover, "in_library": True})
+            cover = "/api/cover?" + urllib.parse.urlencode({"path": rel, "s": 200})
+        out.append({"name": name, "norm": k, "count": count, "genres": genres, "cover": cover, "in_library": True})
     return out
 
 @app.route("/api/taste/genres")
@@ -22784,14 +22797,20 @@ def _radar_library_index():
             return _radar_index["albums"], _radar_index["songs"]
         version, items = library_version, list(library_cache_data.items())
     # built outside the lock: streaming and scans need it meanwhile
-    albums, songs = {}, {}
+    albums, songs, artist_keys = {}, {}, {}
     for rel, m in items:
         if not isinstance(m, dict) or FED_REMOTE_RE.match(rel): continue
         ar, aa = m.get("artist"), m.get("album_artist")
-        keys = {_norm(extract_primary_artist(ar, aa))}
-        keys.update(_norm(x) for x in split_artists(ar if isinstance(ar, list) else [ar or ""])[:3])
-        keys.update(_norm(x) for x in split_artists(aa if isinstance(aa, list) else [aa or ""])[:1])
-        keys.discard("")
+        ak = (ar if type(ar) is not list else tuple(ar), aa if type(aa) is not list else tuple(aa))    # same for all their songs
+        keys = artist_keys.get(ak)
+        if keys is None:
+            try: hash(ak)
+            except TypeError: ak = None
+            keys = {_norm(extract_primary_artist(ar, aa))}
+            keys.update(_norm(x) for x in split_artists(ar if isinstance(ar, list) else [ar or ""])[:3])
+            keys.update(_norm(x) for x in split_artists(aa if isinstance(aa, list) else [aa or ""])[:1])
+            keys.discard("")
+            if ak is not None: artist_keys[ak] = keys
         al = _album_base(m.get("album") or "")
         tk = title_key(m.get("title") or "")[0]
         for k in keys:
@@ -22825,7 +22844,7 @@ def api_release_radar():
                     if m: hist_counts[extract_primary_artist(m.get("artist"), m.get("album_artist"))] += h.get("count", 1)
             for a, _ in hist_counts.most_common(8): add_seed(a)
     if not seeds:
-        for a in _taste_library_artists(u)[:8]: add_seed(a["name"])
+        for a in sorted(_taste_library_artists(u), key=lambda a: -a["count"])[:8]: add_seed(a["name"])
 
     # What the library has already: its albums by artist and name (without " - EP" or "(Deluxe Edition)"), and its songs
     # by artist and title, so a single that's on an album in the library counts as there too. One song of each is kept
