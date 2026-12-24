@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.98.0
 
 - Splat Arena: a fourth place, Picnic Park. Clipped hedges with flowers, fruit crates, a picnic table, a wooden deck to climb and an apple tree, with bunting all round. Works in every mode.
 
