@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.105.0
 
 - Playing together on the party planet's stage: everyone's notes fill one band meter (misses take some away), and when it's full the band is in sync for a while: double points, and the lights and sparks go wild for everyone. Each other player on a streak of 10 or more adds a quarter to your points. Who's playing, their streaks and the meter show above the notes, and the results show what the whole band scored.
 - In front of the stage you see who's playing, on what, and how it's going, with a Cheer button (or C). It lights up after a big moment: cheering then gives the players an extra boost, and they hear the crowd.
