@@ -6713,7 +6713,7 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("birds.js", "this|Birds")):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("birds.js", "this|Birds"), ("owl.js", "this|Owl")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             names = re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)
             # A second method of the same name quietly replaces the first (winter.js had two seen(): others' snowballs never flew).
