@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.91.0
 
 - **Planet camera in the Android app.** The shutter and the group timer now work inside Axdio for Android (1.23 and later): pictures go into your phone's Pictures/Axdio folder, or straight to any app with Share.
 
