@@ -85,7 +85,7 @@ const Planet = {
     if (Party.active && Party.v.id === this.id) api(`/api/party/${this.id}/world`, { leave: true }).catch(() => {});
     this.off.forEach(f => f()); this.away(null); this.awayAt = -1; Sound.close(); document.body.classList.remove('on-planet');
     for (const p of this.people.values()) AV.dispose(p.av); this.people.clear(); this.keys.clear();
-    Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
+    this.see(0, true); Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
     if (this.lastFocus && this.lastFocus.isConnected) this.lastFocus.focus({ preventScroll: true });
     Party.paint();
   },
@@ -292,7 +292,7 @@ const Planet = {
   loop(now) {
     if (!this.open || !this.w) return; this.raf = requestAnimationFrame(n => this.loop(n));
     const real = (now - this.last) / 1000, dt = clamp(real, .001, .05), t = (now - this.t0) / 1000, w = this.w, m = this.me; this.last = now;
-    if (Arena.on) { Winter.hush(); Beat.tick(dt, now / 1000); this.hear(now); Arena.frame(clamp(real, .001, .1), now, real); return; }
+    if (Arena.on) { this.see(0, true); Winter.hush(); Beat.tick(dt, now / 1000); this.hear(now); Arena.frame(clamp(real, .001, .1), now, real); return; }
     if (t > 4 && real < .5 && !+store.get('axdio_planet_wish')) { this.frames++; this.slow += real; if (this.frames === 90) { if (this.slow / 90 > .0235 && !this.steady) this.steady = !w.slower(); this.frames = this.slow = 0; } }
     Beat.tick(dt, now / 1000); this.own(dt, now);
     const bloom = floor(Beat.n / 2) !== this.bar; this.bar = floor(Beat.n / 2);
@@ -306,7 +306,7 @@ const Planet = {
       AV.pose(p.av, pose, dt, t + (p.off || 0), Beat.n, Beat.level * (REDUCED.matches ? .3 : 1), clamp(p.speed / WALK, 0, 1.25), p.stride);
       if (bloom && pose.startsWith('dance')) w.bloom(p.d); if (p.wet && p.speed > 1 && Math.random() < dt * 9) { w.burst(V.copy(p.d).multiplyScalar(R), 2, '#bfeaff', 1.6, .5, 4); if (Math.random() < .3) w.ripple(p.av.group.position); }
     }
-    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Groove.tick(dt, now); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
+    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Groove.tick(dt, now); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); this.see(dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
   },
   // The music comes from the speakers by the record: walking away it fades and echoes, on the far side it's a party in the
   // distance. In the Android app, the app does that to its own sound.
@@ -327,8 +327,9 @@ const Planet = {
     const back = V.copy(m.cf).applyAxisAngle(m.d, v.yaw).negate(); if (v.mk > .01) { V2.copy(m.f).applyAxisAngle(m.d, v.yaw + .25); if (V2.dot(back) < -.95) V2.applyAxisAngle(m.d, .5); back.lerp(V2, v.mk); } tangent(back, up);
     const pitch = v.pitch * (1 - v.mk) + .1 * v.mk; let far = (v.far * (1 - v.mk) + (innerWidth > 760 ? 4.4 : 6.2) * v.mk) * fly + 62 * (1 - fly); const feet = m.d.clone().multiplyScalar(m.floor + m.z * .55); if (m.seat >= 0) feet.copy(m.av.group.position);
     const aim = v.aim = (v.aim || feet.clone()).lerp(feet, 1 - exp(-dt * 16)), eye = 1.25 * (1 - v.mk) + .78 * v.mk; let p = pitch + (1 - fly) * .5;
-    // Something in the way: look from higher up, and only then from closer.
-    const free = q => { for (let i = 3; i <= 10; i++) { V2.copy(aim).addScaledVector(up, eye + sin(q) * far * i / 10).addScaledVector(back, cos(q) * far * i / 10); const alt = V2.length() - R; if (alt > 3.4) break; V2.normalize(); for (const [c, , top, wide] of this.w.solids) if (top && alt < top && c.dot(V2) > .97 && dist(c, V2) < wide + .3) return max(.3, (i - 1.5) / 10); } return 1; };
+    // Something in the way: look from higher up, and only then from closer. A solid can say how high it reaches, how wide
+    // it is up there, and where it starts (a tree's crown).
+    const free = q => { for (let i = 3; i <= 10; i++) { V2.copy(aim).addScaledVector(up, eye + sin(q) * far * i / 10).addScaledVector(back, cos(q) * far * i / 10); const alt = V2.length() - R; if (alt > 7.6) break; V2.normalize(); for (const [c, , top, wide, low] of this.w.solids) if (top && alt < top && !(alt < low) && c.dot(V2) > .97 && dist(c, V2) < wide + .3) return max(.3, (i - 1.5) / 10); } return 1; };
     let clear = 1, lift = 0; if (v.fly === 1 && !mk && m.seat < 0) { clear = free(p); if (clear < 1) for (const k of [.22, .44, .66]) { if (p + k > 1.3) break; const c = free(p + k); if (c > clear) { clear = c; lift = k; } if (c === 1) break; } }
     v.lift = (v.lift || 0) + (lift - (v.lift || 0)) * min(1, dt * (lift > (v.lift || 0) ? 6 : 1.6)); p += v.lift;
     v.clear = (v.clear || 1) + (clear - (v.clear || 1)) * min(1, dt * (clear < (v.clear || 1) ? 9 : 2.2)); far *= v.clear;
@@ -337,6 +338,14 @@ const Planet = {
     cam.up.copy(up); cam.lookAt(V2.copy(aim).addScaledVector(up, eye).multiplyScalar(fly));
     this.w.ring.visible = !mk;
     v.sd = (v.sd || 0) + ((this.panel && !mk ? 1 : 0) - (v.sd || 0)) * e; const wide = innerWidth > 760, k2 = max(v.mk, v.sd), sx = k2 * (wide ? 190 : 0), sy = wide ? 0 : innerHeight * (v.mk * .24 + v.sd * .26); if (k2 > .004) cam.setViewOffset(innerWidth, innerHeight, sx, sy, innerWidth, innerHeight); else if (cam.view && cam.view.enabled) cam.clearViewOffset();
+  },
+  // Whatever stands between the camera and you goes see-through (stage.js's axSee), and so does what's right at the lens.
+  // Not at a game table, in the avatar maker, taking a picture, flying in, or in the arena.
+  see(dt, off) {
+    const s = window.AXStage && window.AXStage.share.see, v = this.view, m = this.me; if (!s) return;
+    const on = !off && v && m && m.av && v.fly === 1 && !Games.at && !this.maker.on && !Photo.on ? 1 : 0; if (!v || off) { s.value.w = 0; return; }
+    v.see = (v.see || 0) + (on - (v.see || 0)) * min(1, dt * 4); if (v.see < .01) { s.value.w = 0; return; }
+    const cam = this.w.cam; cam.updateMatrixWorld(); V2.copy(m.av.group.position).addScaledVector(m.d, .9).applyMatrix4(cam.matrixWorldInverse); s.value.set(V2.x, V2.y, V2.z, v.see);
   },
   tag(p) { const e = document.createElement('div'); e.className = 'pl-tag' + (p.mine ? ' me' : ''); e.innerHTML = '<div class="pl-b"></div><span></span>'; e.lastChild.textContent = p.mine ? 'You' : Party.nameOf(p.user); e.style.visibility = 'hidden'; p.shown = 0; this.tags.appendChild(e); p.tag = e; p.bub = e.firstChild; },
   labels(now) {

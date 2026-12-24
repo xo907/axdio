@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- **The party planet's camera no longer gets stuck in things.** A lamp post, a tree or a friend between the camera and you goes see-through, and so does anything right in front of the lens. Near the big tree the camera stays under its crown instead of ending up inside the leaves.
+
 ## 2.93.0
 
 - **@mentions in party chat.** Type @ and pick someone from the list (arrows and Enter, or tap). Their name stands out in the message, and they get a toast and an @ on the Chat tab when they aren't looking at the chat.

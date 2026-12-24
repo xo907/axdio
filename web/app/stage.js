@@ -18,7 +18,7 @@ const SURF = {
   GLOW: [[0, 1, 0, 0], [1, 0, 2.6, 0]], FUR: [[10, 3.4, .34, .3], [.94, 0, 0, 1]], MATTE: [[0, 2.4, .3, .12], [.68, 0, 0, .25]], LEAF: [[4, 1.2, .35, .35], [.55, 0, 0, .5]],
 };
 const names = Object.keys(SURF), S = Object.fromEntries(names.map((n, i) => [n, i])), LAYERS = 11;
-const share = { tex: { value: null }, sa: { value: names.map(n => new T.Vector4(...SURF[n][0])) }, sb: { value: names.map(n => new T.Vector4(...SURF[n][1])) }, rim: { value: new T.Color('#fff') }, time: { value: 0 }, beat: { value: 0 }, up: { value: new T.Vector3(0, 1, 0) }, snow: { value: 0 } };
+const share = { tex: { value: null }, sa: { value: names.map(n => new T.Vector4(...SURF[n][0])) }, sb: { value: names.map(n => new T.Vector4(...SURF[n][1])) }, rim: { value: new T.Color('#fff') }, time: { value: 0 }, beat: { value: 0 }, up: { value: new T.Vector3(0, 1, 0) }, snow: { value: 0 }, see: { value: new T.Vector4(0, 0, 0, 0) } };
 
 const NOISE = `
 float h1(vec2 p, vec2 per){ p = mod(p, per); vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -73,7 +73,15 @@ const V_SET = `vP = position; vNo = normal; vS = surf; mat3 axI = mat3(1.);
 #endif
   vM = mat3(normalize(normalMatrix * axI[0]), normalize(normalMatrix * axI[1]), normalize(normalMatrix * axI[2]));`;
 const swap = (s, list) => { for (const [a, b] of list) { if (!s.includes(a)) console.warn('stage: no ' + a); s = s.replace(a, b); } return s; };
-function bind(sh, more = {}) { Object.assign(sh.uniforms, { axTex: share.tex, axA: share.sa, axB: share.sb, axRim: share.rim, axTime: share.time, axBeat: share.beat, axUp: share.up, axSnow: share.snow }, more); }
+function bind(sh, more = {}) { Object.assign(sh.uniforms, { axTex: share.tex, axA: share.sa, axB: share.sb, axRim: share.rim, axTime: share.time, axBeat: share.beat, axUp: share.up, axSnow: share.snow, axSee: share.see }, more); }
+// What stands between the camera and whoever it follows goes see-through (planet.js sets axSee: the place looked at, in
+// view space, and how much), and so does anything right in front of the lens. A dither, so it needs no sorting.
+const SEE = `uniform vec4 axSee; float axB2(vec2 a){ a = floor(a); return fract(dot(a, vec2(.5, a.y * .75))); }
+void axSeeThrough(){ if (axSee.w <= 0.) return; vec3 p = -vViewPosition, f = axSee.xyz; float L = length(f), t = dot(p, f) / (L * L), d = length(p - f * t), r = .16 + t * .62;
+  float k = (1. - smoothstep(r * .6, r, d)) * smoothstep(.0, .06, t) * (1. - smoothstep(L - 1.2, L - .7, t * L)) * .82; k = max(k, 1. - smoothstep(.45, .95, length(p)));
+  if (k * axSee.w > axB2(gl_FragCoord.xy * .5) * .25 + axB2(gl_FragCoord.xy) + .001) discard; }`;
+// Left out where a discard would cost too much (the lowest quality level sets share.seeOff before anything is drawn).
+const see = () => share.seeOff ? 'void axSeeThrough(){}' : SEE;
 const RIM = `{ float nv = saturate(dot(normal, normalize(vViewPosition))); totalEmissiveRadiance += diffuseColor.rgb * axRim * axEdge * pow(1. - nv, 2.6) * .55; }`;
 // The one material everything built from shapes is drawn with.
 function surfaces(o = {}) {
@@ -81,8 +89,9 @@ function surfaces(o = {}) {
   m.onBeforeCompile = sh => {
     bind(sh);
     sh.vertexShader = swap(sh.vertexShader, [['#include <common>', '#include <common>\n' + V_IN], ['#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + V_SET]]);
-    sh.fragmentShader = swap(sh.fragmentShader, [['#include <common>', '#include <common>\n' + SIDES],
-      ['#include <color_fragment>', `#include <color_fragment>
+    sh.fragmentShader = swap(sh.fragmentShader, [['#include <common>', '#include <common>\n' + SIDES + see()],
+      ['#include <color_fragment>', `axSeeThrough();
+#include <color_fragment>
   int axS = int(vS + .5); vec4 axK = axA[axS], axL = axB[axS]; vec3 axN = normalize(vNo), axLean; vec4 axT = axSides(vP * axK.y, axN, axK.x, axLean); float axEdge = axL.w;
   diffuseColor.rgb *= mix(1., axT.b * 2., axK.w);
   if (axS == ${S.STONE}) { float moss = smoothstep(.72, .98, axN.y * .45 + axT.a * .85); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .29, .1) * (.6 + axT.b), moss * .75); }
@@ -98,7 +107,7 @@ function surfaces(o = {}) {
       ['#include <emissivemap_fragment>', `totalEmissiveRadiance += diffuseColor.rgb * axL.z; if (axL.z > 0.) diffuseColor.rgb *= .1;\n  ${RIM}
   if (axS == ${S.SKIN}) { float nv = saturate(dot(normal, normalize(vViewPosition))); totalEmissiveRadiance += diffuseColor.rgb * vec3(.34, .1, .06) * (1. - nv) * axRim; }`]]);
   };
-  m.customProgramCacheKey = () => 'ax-surfaces';
+  m.customProgramCacheKey = () => 'ax-surfaces' + (share.seeOff ? '-0' : '');
   return m;
 }
 const mat = surfaces();
@@ -191,5 +200,5 @@ class Post {
   dispose() { this.free(); for (const q of [this.first, this.down, this.upp, this.shade, this.soft, this.last]) q.dispose(); }
 }
 
-window.AXStage = { S, share, mat, clean, surfaces, merge, put, as, rbox, lump, smooth, textures, bind, swap, SIDES, V_IN, V_SET, RIM, NOISE, Post, Quad, pass };
+window.AXStage = { S, SEE, see, share, mat, clean, surfaces, merge, put, as, rbox, lump, smooth, textures, bind, swap, SIDES, V_IN, V_SET, RIM, NOISE, Post, Quad, pass };
 })();

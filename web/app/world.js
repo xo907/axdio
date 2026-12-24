@@ -119,6 +119,7 @@ class World {
     this.hour = HOURS[hour]; this.name = hour; this.seed = seed; this.sound = sound; this.mobile = matchMedia('(pointer: coarse)').matches;
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
     this.level = wish || this.guess(); this.L = { ...LEVELS[this.level] }; r.toneMapping = T.NoToneMapping; r.info.autoReset = false;
+    { const off = this.level < 2; if (!!share.seeOff !== off) { share.seeOff = off; G.mat.needsUpdate = G.clean.needsUpdate = true; } }        // see-through (stage.js) costs too much on the slowest
     this.ratio = min(devicePixelRatio || 1, this.L.ratio); r.setPixelRatio(this.ratio); r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap;
     this.scene = new T.Scene(); this.cam = new T.PerspectiveCamera(46, 1, .1, 260); this.trash = [G.textures(r, this.level > 1 ? 512 : 256)];
     this.ticks = []; this.solids = []; this.seats = []; this.things = []; this.pads = []; this.hops = []; this.lights3 = [];
@@ -167,8 +168,8 @@ class World {
         o += instanceMatrix[3].xyz;
 #endif
         transformed += normal * sin(axTime * 1.9 + dot(o, vec3(2.1, 1.3, 2.7))) * .022 + vec3(sin(axTime * 1.2 + o.z * 1.7 + o.y), 0., cos(axTime * 1.05 + o.x * 1.9)) * .02 * uv.y; }`]]);
-      sh.fragmentShader = G.swap(sh.fragmentShader, [['#include <common>', '#include <common>\nuniform vec3 axRim; uniform float axSnow; const float axEdge = .95;'], ['#include <color_fragment>', '#include <color_fragment>\n  if (axSnow > 0.) { vec3 u = normalize(-vViewPosition - viewMatrix[3].xyz); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.86, .91, .98), axSnow * (.2 + .55 * smoothstep(.1, .8, abs(dot(normalize(vNormal), u))))); }'], ['#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'], ['#include <emissivemap_fragment>', G.RIM]]); };
-    m.customProgramCacheKey = () => 'ax-leaves'; return m;
+      sh.fragmentShader = G.swap(sh.fragmentShader, [['#include <common>', '#include <common>\nuniform vec3 axRim; uniform float axSnow; const float axEdge = .95;\n' + G.see()], ['#include <color_fragment>', 'axSeeThrough();\n#include <color_fragment>\n  if (axSnow > 0.) { vec3 u = normalize(-vViewPosition - viewMatrix[3].xyz); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.86, .91, .98), axSnow * (.2 + .55 * smoothstep(.1, .8, abs(dot(normalize(vNormal), u))))); }'], ['#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'], ['#include <emissivemap_fragment>', G.RIM]]); };
+    m.customProgramCacheKey = () => 'ax-leaves' + (share.seeOff ? '-0' : ''); return m;
   }
   // Many of the same thing around the planet: only those on this side of it are drawn.
   strewn(m, list) { m.frustumCulled = false; this.scene.add(m); (this.crowd = this.crowd || []).push({ m, list }); return m; }
@@ -176,7 +177,7 @@ class World {
     const l = cam.position.length(); CD.copy(cam.position).divideScalar(l); const see = cos(min(PI, Math.acos(min(1, (R - .6) / max(l, R))) + 3 / R)); if (this.thinAt && this.thinAt.dot(CD) > .9995 && abs(this.thinL - l) < .4) return; this.thinAt = (this.thinAt || new V3()).copy(CD); this.thinL = l;
     for (const { m, list } of this.crowd || []) { let c = 0; for (const e of list) if (e.d.dot(CD) > see) { m.setMatrixAt(c, e.M); if (e.c) m.setColorAt(c, e.c); c++; } m.count = c; m.visible = c > 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; } this.see = see;
   }
-  crown(blobs, per, size, seed, kind, color, o) { const m = new T.Mesh(cards(blobs, per, size, seed, kind === 0), this.leafMat(kind).clone()); m.material.onBeforeCompile = this.leafMat(kind).onBeforeCompile; m.material.customProgramCacheKey = () => 'ax-leaves'; m.material.color.set(color); m.castShadow = m.receiveShadow = true; o.add(m); return m; }
+  crown(blobs, per, size, seed, kind, color, o) { const m = new T.Mesh(cards(blobs, per, size, seed, kind === 0), this.leafMat(kind).clone()); m.material.onBeforeCompile = this.leafMat(kind).onBeforeCompile; m.material.customProgramCacheKey = this.leafMat(kind).customProgramCacheKey; m.material.color.set(color); m.castShadow = m.receiveShadow = true; o.add(m); return m; }
 
   /* ---- Light and sky ---- */
   light0() {
@@ -428,7 +429,7 @@ uniform float axTime, uPower, uFar, axSnow; uniform vec4 uWho[8], uWave; attribu
   }
   // The old tree with two swings.
   swings() {
-    const d = P.tree, f = toward(d, P.fire), g = this.spot(d, f); this.solids.push([d, .75, 3, .8]); const leaf = this.hour.tree, bark = '#7a5038', limb = (pts, r1, r2) => { const c = new T.CatmullRomCurve3(pts.map(p => new V3(...p))), t = new T.TubeGeometry(c, 22, 1, 18), p = t.attributes.position, e = new V3(); for (let i = 0; i < p.count; i++) { const k = floor(i / 19) / 22, r = r1 + (r2 - r1) * k; c.getPointAt(k, e); p.setXYZ(i, e.x + (p.getX(i) - e.x) * r, e.y + (p.getY(i) - e.y) * r, e.z + (p.getZ(i) - e.z) * r); } return { g: t, c: bark }; };
+    const d = P.tree, f = toward(d, P.fire), g = this.spot(d, f); this.solids.push([d, .75, 3, .8], [d, .75, 7.4, 3.1, 3]); const leaf = this.hour.tree, bark = '#7a5038', limb = (pts, r1, r2) => { const c = new T.CatmullRomCurve3(pts.map(p => new V3(...p))), t = new T.TubeGeometry(c, 22, 1, 18), p = t.attributes.position, e = new V3(); for (let i = 0; i < p.count; i++) { const k = floor(i / 19) / 22, r = r1 + (r2 - r1) * k; c.getPointAt(k, e); p.setXYZ(i, e.x + (p.getX(i) - e.x) * r, e.y + (p.getY(i) - e.y) * r, e.z + (p.getZ(i) - e.z) * r); } return { g: t, c: bark }; };
     const roots = Array.from({ length: 7 }, (_, i) => { const a = i / 7 * TAU + .3, l = 1.05 + (i % 3) * .22; return limb([[cos(a) * .25, .75, sin(a) * .25], [cos(a) * .55, .22, sin(a) * .55], [cos(a) * l, -.06, sin(a) * l]], .26, .06); });
     this.solid(g, [limb([[0, -.2, 0], [.08, 1, .04], [-.06, 2.2, -.03], [0, 3.6, 0], [.05, 4.8, 0]], .6, .3), roots, limb([[-.1, 2.6, 0], [-1.2, 3.02, .08], [-2.2, 3.05, .1], [-2.9, 3.4, .1]], .26, .1), limb([[.1, 2.6, 0], [1.2, 3.02, .08], [2.2, 3.05, .1], [2.9, 3.4, .1]], .26, .1), limb([[0, 3, 0], [.5, 3.9, .8], [.6, 4.3, 1.5]], .2, .07), limb([[0, 3, 0], [-.5, 3.9, -.8], [-.6, 4.4, -1.5]], .2, .07)], { s: S.BARK });
     const blobs = [[0, 4.9, 0, 1.7], [1.6, 4.25, .2, 1.3], [-1.6, 4.3, -.2, 1.35], [.4, 4.4, 1.4, 1.15], [-.5, 4.5, -1.4, 1.25], [.1, 6, .1, 1.15], [2.65, 3.95, 0, .78], [-2.65, 3.95, .1, .8], [1.1, 5.3, -.8, 1], [-1, 5.4, .8, 1]]; this.solid(g, blobs.map(([x, y, z, r], i) => put(lump(r * .82, 7, .1, i), new T.Color(leaf[0]).multiplyScalar(.42), x, y, z)), { s: S.LEAF });
