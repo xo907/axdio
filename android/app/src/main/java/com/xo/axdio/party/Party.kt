@@ -355,7 +355,24 @@ object Party {
         else { hold(); toast("Paused on this phone. The party goes on") }
     }
     fun toggle() { val v = _view.value ?: return; if (!v.state.playing || _held.value) play() else pause() }
-    fun next() { control()?.let { send("next") } }
+    fun next() {
+        val v = _view.value ?: return
+        if (v.canControl || !v.canVote) { control()?.let { send("next") }; return }
+        if (v.skip?.mine == true) toast("You voted to skip this song already") else vote(true)
+    }
+    /** A vote to skip the song playing, or [on] false to take it back. The server skips it once half the party voted. */
+    fun vote(on: Boolean) {
+        val v = _view.value ?: return
+        val item = v.state.item ?: return
+        send("skip", "item" to item, "on" to on) {
+            val now = _view.value ?: return@send
+            val k = now.skip
+            when {
+                now.state.item != item -> toast("Skipped")
+                on && k != null -> toast(if (k.need > k.votes) "You voted to skip. ${k.need - k.votes} more and it's skipped" else "You voted to skip")
+            }
+        }
+    }
     fun prev() { control()?.let { send("prev") } }
     fun seek(sec: Double) { control()?.let { send("seek", "pos" to sec) } }
     fun jump(id: String) { control()?.let { if (id != it.state.item) send("jump", "id" to id) } }

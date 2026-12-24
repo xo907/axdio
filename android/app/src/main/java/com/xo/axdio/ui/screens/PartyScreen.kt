@@ -3,11 +3,13 @@ package com.xo.axdio.ui.screens
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,13 +86,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -104,6 +109,7 @@ import com.xo.axdio.chat.Person
 import com.xo.axdio.party.Party
 import com.xo.axdio.party.PartyEvent
 import com.xo.axdio.party.PartyMember
+import com.xo.axdio.party.PartySkip
 import com.xo.axdio.party.PartyView
 import com.xo.axdio.ui.LocalApp
 import com.xo.axdio.ui.components.Cover
@@ -257,11 +263,39 @@ private fun NowInParty(v: PartyView) {
         if (t != null) {
             LinearProgressIndicator({ prog }, Modifier.fillMaxWidth().padding(top = 14.dp).height(4.dp).clip(CircleShape), trackColor = Surface3, drawStopIndicator = {}, gapSize = 0.dp)
             if (held && v.state.playing) Button(onClick = { Party.along() }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp)) { Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("Listen along again") }
-            else Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                if (v.canControl) IconButton(onClick = { Party.prev() }, Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(30.dp)) }
-                IconButton(onClick = { Party.toggle() }, Modifier.size(56.dp)) { Icon(if (v.state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (v.state.playing) "Pause" else "Play", Modifier.size(36.dp)) }
-                if (v.canControl) IconButton(onClick = { Party.next() }, Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(30.dp)) }
+            else Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                    if (v.canControl) IconButton(onClick = { Party.prev() }, Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(30.dp)) }
+                    IconButton(onClick = { Party.toggle() }, Modifier.size(56.dp)) { Icon(if (v.state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (v.state.playing) "Pause" else "Play", Modifier.size(36.dp)) }
+                    if (v.canControl) IconButton(onClick = { Party.next() }, Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(30.dp)) }
+                }
+                if (v.canVote) v.skip?.let { SkipVote(it, Modifier.align(Alignment.CenterEnd)) }
             }
+            // Whoever can skip sees how the vote stands.
+            v.skip?.takeIf { v.canControl && it.on && it.votes > 0 }?.let { k ->
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.SkipNext, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(" ${k.votes} of ${k.need} votes to skip this song", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/** For who can't skip: a pill that fills as votes come in. Pressed again, it takes the vote back. */
+@Composable
+private fun SkipVote(k: PartySkip, modifier: Modifier) {
+    val fill by animateFloatAsState(k.part, tween(350), label = "votes")
+    val pc = MaterialTheme.colorScheme.primary
+    val label = if (k.mine) "Take back your vote to skip" else "Vote to skip this song"
+    Box(modifier.heightIn(min = 48.dp).clip(CircleShape).clickable { Party.vote(!k.mine) }.semantics { contentDescription = "$label, ${k.votes} of ${k.need} votes"; selected = k.mine }, contentAlignment = Alignment.Center) {
+        Row(Modifier.height(36.dp).clip(CircleShape).border(1.dp, if (k.mine) pc else TextMid.copy(alpha = 0.45f), CircleShape)
+            .drawBehind { drawRect(pc.copy(alpha = 0.22f), size = Size(size.width * fill, size.height)) }.padding(start = 10.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val tint = if (k.mine) pc else TextHi
+            Icon(Icons.Rounded.SkipNext, null, Modifier.size(20.dp), tint = tint)
+            Text("Skip", color = tint, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
+            if (k.votes > 0) Text("${k.votes}/${k.need}", color = if (k.mine) pc else TextMid, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
         }
     }
 }
@@ -421,6 +455,7 @@ private fun PeopleTab(v: PartyView) {
             item { Setting("Name", v.name) { naming = true } }
             item { Toggle("Guests add songs", "Anyone can add to the queue", v.guestsAdd) { Party.settings("add", it) } }
             item { Toggle("Guests control playback", "Anyone can pause, skip and seek", v.guestsControl) { Party.settings("control", it) } }
+            v.skip?.let { k -> item { Toggle("Vote to skip", "Half the party can skip a song", k.on) { Party.settings("vote", it) } } }
             v.keepGoing?.let { on -> item { Toggle("Keep the music going", "Similar songs play when the queue runs out", on) { Party.settings("auto", it) } } }
             item { Toggle("Visible to friends", "Friends of people here can join", v.visible) { Party.settings("visible", it) } }
         }

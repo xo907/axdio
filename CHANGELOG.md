@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Android: in a party where only the host controls playback, you can now vote to skip the song playing. Tap Skip next to play (or Next on the lock screen); once half the party voted, it's skipped. Tap again to take your vote back. The host sees how the vote stands and can turn voting off in the party's settings.
+
 ## 2.102.0
 
 - Albums without cover art no longer all look the same grey square: each gets a cover of its own drawn from its name (colours and shapes, the same every time), and its page takes on that colour.

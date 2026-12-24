@@ -39,6 +39,17 @@ class PartyTest {
         assertNull(PartyView.of(Json.obj("""{"left":true}""")))
     }
 
+    @Test fun readsTheVoteToSkip() {
+        val old = PartyView.of(Json.obj(json))!!
+        assertNull(old.skip); assertTrue(!old.canVote)          // a server before 2.101: no voting, Next says the host controls playback
+        val v = PartyView.of(Json.obj(json.replace("\"items\":{", "\"skip\":{\"votes\":1,\"need\":2,\"mine\":true,\"on\":true},\"items\":{")))!!
+        assertEquals(PartySkip(1, 2, true, true), v.skip); assertTrue(v.canVote); assertEquals(0.5f, v.skip!!.part, 1e-6f)
+        assertTrue(!v.copy(canControl = true).canVote)          // whoever can skip just skips
+        assertTrue(!v.copy(skip = v.skip!!.copy(on = false)).canVote)
+        assertTrue(!v.copy(state = v.state.copy(rel = null)).canVote)
+        assertEquals(1f, PartySkip(3, 2, false, true).part, 1e-6f); assertEquals(0f, PartySkip(0, 0, false, true).part, 1e-6f)
+    }
+
     @Test fun findsTheCode() {
         assertEquals("ABC234", PartyView.codeIn(" abc 234 "))
         assertEquals("ABC234", PartyView.codeIn("Listen with me https://music.example.com/party/abc234 now"))

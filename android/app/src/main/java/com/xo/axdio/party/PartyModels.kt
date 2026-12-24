@@ -26,6 +26,11 @@ data class PartyState(val rel: String?, val item: String?, val by: String, val p
     /** The same for as long as nobody pauses or seeks (the server sends a fresh pos and at every time). */
     val start: Double get() = if (playing) at - pos else -pos
 }
+/** Votes to skip the song playing: half the party ([need]) skips it. [on]: the host allows voting. */
+data class PartySkip(val votes: Int, val need: Int, val mine: Boolean, val on: Boolean) {
+    /** How full the Skip button is, 0 to 1. */
+    val part: Float get() = if (need <= 0) 0f else (votes.toFloat() / need).coerceIn(0f, 1f)
+}
 data class LiveParty(val id: String, val code: String, val name: String, val host: String, val members: Int, val rel: String?)
 
 data class PartyView(
@@ -37,7 +42,12 @@ data class PartyView(
     val items: Map<String, String>,
     /** Similar music plays when the queue runs out; null on a server that can't (before 2.64). */
     val keepGoing: Boolean? = null,
+    /** Voting to skip; null on a server that can't (before 2.101). */
+    val skip: PartySkip? = null,
 ) {
+    /** This listener can't skip the song but may vote to. */
+    val canVote: Boolean get() = !canControl && state.rel != null && skip?.on == true
+
     fun member(u: String) = members.firstOrNull { it.user == u }
     fun nameOf(u: String) = member(u)?.name ?: u
 
@@ -69,7 +79,8 @@ data class PartyView(
                 m.list("planet").strings(), m.list("queue").maps().map { PartyItem(it.str("id").orEmpty(), it.str("r").orEmpty(), it.str("by").orEmpty(), it["auto"] == true) },
                 m.num("queue_len").toInt(), events(m, "feed"), m.list("reactions").strings(),
                 (m.map("items") ?: emptyMap()).mapNotNull { (k, v) -> if (v is Map<*, *>) k to Json.stringify(v) else null }.toMap(),
-                perm["auto"] as? Boolean)
+                perm["auto"] as? Boolean,
+                m.map("skip")?.let { k -> PartySkip(k.num("votes").toInt(), k.num("need").toInt().coerceAtLeast(1), k["mine"] == true, k["on"] != false) })
         }
 
         private val LINK = Regex("/party/([A-Za-z0-9]{6})(?![A-Za-z0-9])")
