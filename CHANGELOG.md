@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.92.1
 
 - Big libraries: after a scan, Release Radar, similar artists, share links and Subsonic apps are ready straight away instead of taking a second or two the first time (they're made again in the background, only the ones that are used). Discover no longer holds up songs that are starting to play while it gets ready.
 
