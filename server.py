@@ -17756,6 +17756,10 @@ PARTY_REACTIONS = ["🔥", "❤️", "😂", "🎉", "👏", "🙌", "😭", "�
 PARTY_MAX_MEMBERS = 50
 PARTY_CHAT_KEPT = 500      # messages of a party that can be read back (while it lasts)
 PARTY_TYPING_FOR = 6       # seconds "… is typing" shows after the last keystroke the app reported
+
+def party_skip_need(n):
+    """Votes that skip a song in a party of n: half of it, rounded up (one alone in a pair, two of three or four…)."""
+    return max(1, (n + 1) // 2)
 _parties = {}             # id -> party
 _party_by_code = {}       # join code -> id
 _party_of = {}            # username -> party id
@@ -18111,6 +18115,7 @@ def _party_leave(p, u, quiet=False):
         p["host"] = min((x for x in p["members"] if x not in _party_guests), key=lambda x: p["members"][x]["joined"])
         _party_event(p, "system", text=f"{_party_name(p['host'])} is the host now.")
     if not quiet: _party_event(p, "system", text=f"{guest['name']} left.") if guest else _party_event(p, "leave", u)
+    _party_skip_check(p)              # fewer people: the votes there are may be enough now
     _party_changed(p)
 
 
@@ -18157,9 +18162,28 @@ def party_view(p, me):
             # Reactions on chat messages, by message (the feed is short and the chat isn't sent each time).
             "rx": {e["id"]: e["re"] for e in p.get("chat", ()) if e.get("re")},
             # Who is writing a message right now, and for how many more seconds that shows.
+            # Votes to skip the song playing: how many, how many skip it, and whether mine is one.
+            "skip": _party_skip_view(p, me),
             "typing": {w: round(t - now, 1) for w, t in p.get("typing", {}).items() if t > now and w != me and w in p["members"]},
             # The External songs among them, and the library's that this member doesn't have, as the apps show them.
             "items": {**{r: p["items"][r] for r in coming + [f.get("rel") for f in p["feed"]] if r in p.get("items", {})}, **lent}}
+
+
+def _party_skip_check(p):
+    """Skip the song playing when half the party voted to (party_op "skip")."""
+    sk = p.get("skip") or {}
+    if sk.get("item") != p["state"]["item"] or not p["state"]["rel"] or not p["perm"].get("vote", True): return
+    votes, n = [w for w in sk["who"] if w in p["members"]], len(p["members"])
+    if not votes or len(votes) < party_skip_need(n): return
+    p.pop("skip", None)
+    _party_next(p)
+    _party_event(p, "system", text="Skipped by vote." if n < 2 else f"Skipped by vote ({len(votes)} of {n}).")
+
+
+def _party_skip_view(p, me):
+    sk = p.get("skip") or {}
+    who = [w for w in sk.get("who", ()) if w in p["members"]] if sk.get("item") == p["state"]["item"] and p["state"]["rel"] else []
+    return {"votes": len(who), "need": party_skip_need(len(p["members"])), "mine": me in who, "on": p["perm"].get("vote", True)}
 
 
 def _party_for(pid, u):
@@ -18236,7 +18260,7 @@ def party_home():
             name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:60] or f"{_party_name(u)}'s party"
             pid = "pty_" + secrets.token_urlsafe(9)
             p = {"id": pid, "code": _party_code(), "name": name, "host": u, "created": time.time(), "members": {}, "rev": 0, "keyv": 0, "wraps": {},
-                 "perm": {"add": True, "control": False, "auto": True}, "visible": True, "queue": [], "played": [], "items": {},
+                 "perm": {"add": True, "control": False, "auto": True, "vote": True}, "visible": True, "queue": [], "played": [], "items": {},
                  "feed": collections.deque(maxlen=80), "ended": False,
                  "state": {"rel": None, "item": None, "by": None, "playing": False, "pos": 0.0, "at": time.time(), "dur": 0.0}}
             _parties[pid] = p
@@ -18311,7 +18335,7 @@ def party_op(pid):
     op = str(d.get("op") or "")
     with _party_cv:
         p = _party_for(pid, u)
-        if u in _party_guests and op not in ("react", "leave", "chat", "keys", "typing"):
+        if u in _party_guests and op not in ("react", "leave", "chat", "keys", "typing", "skip"):
             if op in ("ended", "duration"): return jsonify(party_view(p, u))       # an account's app tells
             return jsonify({"error": "Sign in to do that in the party."}), 403
         host = p["host"] == u
@@ -18399,6 +18423,19 @@ def party_op(pid):
             if to is not None and not any(e["id"] == to for e in p.get("chat", ())): to = None
             _party_event(p, "chat", u, v=v, iv=d["iv"], ct=d["ct"], **({"to": to} if to else {}))
             p.get("typing", {}).pop(u, None)
+        elif op == "skip":
+            # A vote to skip the song playing (for who can't skip it themselves). Half the party skips it; "on": false takes it back.
+            if not p["perm"].get("vote", True): return jsonify({"error": "The host turned off voting to skip."}), 403
+            if not st["rel"] or d.get("item") not in (None, st["item"]): return jsonify(party_view(p, u))      # that song is over already
+            if not rate_ok(("party-skip", u), 10, 30): return jsonify({"error": "Slow down a little."}), 429
+            sk = p.get("skip") if (p.get("skip") or {}).get("item") == st["item"] else None
+            if not sk: sk = p["skip"] = {"item": st["item"], "who": []}
+            if d.get("on", True):
+                if u in sk["who"]: return jsonify(party_view(p, u))
+                sk["who"].append(u)
+            elif u in sk["who"]: sk["who"].remove(u)
+            else: return jsonify(party_view(p, u))
+            _party_skip_check(p)
         elif op == "typing":
             # Someone is writing a message (only that, never what). It shows for a few seconds unless they say it again.
             ty = p.setdefault("typing", {})
@@ -18423,7 +18460,7 @@ def party_op(pid):
             else:
                 return jsonify({"error": "The party's key just changed.", "stale": True}), 409
         elif op == "settings":
-            for k in ("add", "control", "auto"):
+            for k in ("add", "control", "auto", "vote"):
                 if k in d: p["perm"][k] = bool(d[k])
             if not p["perm"]["auto"]: p["queue"], p["dry"] = [it for it in p["queue"] if not it.get("auto")], False
             if "visible" in d: p["visible"] = bool(d["visible"])

@@ -567,6 +567,26 @@ const Party = {
 
   /* ---- The panel ---- */
   mounts: new Set(),
+  /* ---- Voting to skip: for who can't skip the song themselves (the server skips it once half the party voted) ---- */
+  canVote() { const v = this.v; return !!(v && v.state.rel && !v.can_control && v.skip && v.skip.on); },
+  skipBtn() {
+    if (!this.canVote()) return '';
+    const k = this.v.skip, label = k.mine ? 'Take back your vote to skip' : 'Vote to skip this song';
+    return `<button type="button" class="pq-skip${k.mine ? ' on' : ''}" data-pa="skip" aria-pressed="${k.mine}" aria-label="${label}, ${k.votes} of ${k.need} votes" title="${label}"><i style="--f:${Math.min(1, k.votes / k.need)}"></i>${ic('next', 'sm')}<span>Skip</span>${k.votes ? `<b>${k.votes}/${k.need}</b>` : ''}</button>`;
+  },
+  skipNote() {
+    const k = this.v.skip;
+    if (!k || !k.votes || this.canVote()) return '';
+    return `<p class="pq-skipn">${ic('next', 'sm')}${k.votes} of ${k.need} votes to skip this song</p>`;
+  },
+  async vote(on) {
+    const v = this.v; if (!v) return;
+    const r = await this.op('skip', { item: v.state.item, on });
+    if (!r || !r.skip) return;
+    if (r.state.item !== v.state.item) UI.toast('Skipped');
+    else if (on) UI.toast(r.skip.need - r.skip.votes > 0 ? `You voted to skip. ${r.skip.need - r.skip.votes} more and it's skipped` : 'You voted to skip');
+  },
+
   render(el) {
     this.mounts.add(el);
     el.classList.add('party-host');
@@ -636,7 +656,7 @@ const Party = {
     let body = '', cls = '';
     if (this.tab === 'queue') {
       cls = ' pq';
-      const now = t ? `<div class="pq-label">Now playing</div><div class="pq-row now">${rowCover(t)}<div class="flex1"><b>${esc(t.title)}</b><span>${esc(t.artist)}${st.by ? ` · picked by ${esc(who(st.by))}` : ''}</span></div>${st.playing ? `<span class="pq-eq">${AX.EQB || ''}</span>` : ''}</div>` : '';
+      const now = t ? `<div class="pq-label">Now playing</div><div class="pq-row now">${rowCover(t)}<div class="flex1"><b>${esc(t.title)}</b><span>${esc(t.artist)}${st.by ? ` · picked by ${esc(who(st.by))}` : ''}</span></div>${st.playing ? `<span class="pq-eq">${AX.EQB || ''}</span>` : ''}${this.skipBtn()}</div>${this.skipNote()}` : '';
       const rows = v.queue.map((q, i) => { const qt = trackOf(q.r); if (!qt) return ''; const mine = q.by === U.username;
         return `<div class="pq-row">${rowCover(qt)}<div class="flex1"><b>${esc(qt.title)}</b><span>${esc(qt.artist)} · ${q.auto ? 'similar music' : esc(who(q.by))}</span></div><div class="pq-act">`
           + (v.can_control ? `<button data-pa="jump" data-id="${q.id}" title="Play now" aria-label="Play now">${ic('play', 'sm')}</button>${i ? `<button data-pa="up" data-id="${q.id}" data-i="${i}" title="Move up" aria-label="Move up">${ic('up', 'sm')}</button>` : ''}` : '')
@@ -687,6 +707,7 @@ const Party = {
       body = `<form class="ps-name" data-pf="rename"><input id="party-name" maxlength="60" value="${esc(v.name)}" aria-label="Party name"><button>Rename</button></form>`
         + tog('add', 'Guests add songs', 'Anyone can add to the queue', v.perm.add)
         + tog('control', 'Guests control playback', 'Anyone can pause, skip and seek', v.perm.control)
+        + tog('vote', 'Vote to skip', 'Half the party can skip a song', v.perm.vote !== false)
         + tog('auto', 'Keep the music going', 'Similar songs play when the queue runs out', v.perm.auto !== false)
         + tog('visible', 'Visible to friends', 'Friends of people here can join', v.visible)
         + `<button class="pp-leave" data-pa="end">End the party for everyone</button>`;
@@ -734,6 +755,7 @@ const Party = {
     else if (a === 'react') { float(b.dataset.e, ''); this.op('react', { emoji: b.dataset.e }); }
     else if (a === 'toggle') this.op(this.v.state.playing ? 'pause' : 'resume');
     else if (a === 'next') this.op('next');
+    else if (a === 'skip') this.vote(b.getAttribute('aria-pressed') !== 'true');
     else if (a === 'prev') this.op('prev');
     else if (a === 'jump') this.op('jump', { id });
     else if (a === 'remove') this.op('remove', { id });
@@ -766,7 +788,7 @@ const Party = {
 const deny = () => { UI.toast('The host controls playback in this party'); return true; };
 const HOOK = {
   toggle() { const v = Party.v; if (!v) return false; if (Party.blocked || (v.state.playing && D.a.paused)) { Party.listenAlong(); return true; } if (!v.can_control) return deny(); Party.op(v.state.playing ? 'pause' : 'resume'); return true; },
-  next(auto, failed) { const v = Party.v; if (!v) return; if (failed) { if (D.a.error || !D.a.readyState) { Party.item = null; Party.follow(); } return; } if (auto) return; if (!v.can_control) { deny(); return; } Party.op('next'); },
+  next(auto, failed) { const v = Party.v; if (!v) return; if (failed) { if (D.a.error || !D.a.readyState) { Party.item = null; Party.follow(); } return; } if (auto) return; if (!v.can_control) { if (!Party.canVote()) deny(); else if (v.skip.mine) UI.toast('You voted to skip this song already'); else Party.vote(true); return; } Party.op('next'); },
   prev() { const v = Party.v; if (!v) return; if (!v.can_control) { deny(); return; } Party.op('prev'); },
   seek(sec) { const v = Party.v; if (!v) return false; if (!v.can_control) return deny(); Party.op('seek', { pos: sec }); return true; },
   ended() {
@@ -910,6 +932,16 @@ const css = `
 @media (hover: none) { .pq-act { opacity: 1; } }
 .pq-act button { width: 30px; height: 30px; border: 0; border-radius: 50%; background: none; color: var(--text-2, #bbb); display: grid; place-items: center; cursor: pointer; }
 .pq-act button:hover { background: rgba(255,255,255,.08); color: #fff; }
+.pq-skip { position: relative; overflow: hidden; flex: none; display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border: 1px solid rgba(255,255,255,.18); border-radius: 99px; background: none; color: var(--text-2, #ccc); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.pq-skip > i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--f, 0)); background: color-mix(in srgb, var(--pc) 22%, transparent); transition: transform .35s ease; }
+.pq-skip > * { position: relative; }
+.pq-skip b { font-size: 11.5px; font-weight: 700; color: var(--text-3, #999); font-variant-numeric: tabular-nums; }
+.pq-skip:hover { border-color: rgba(255,255,255,.35); color: #fff; }
+.pq-skip.on { border-color: var(--pc); color: var(--pc); }
+.pq-skip.on b { color: inherit; }
+.pq-skipn { display: flex; align-items: center; gap: 6px; margin: -8px 0 14px; font-size: 12.5px; color: var(--text-3, #999); }
+.pq-skipn .i { color: var(--pc); }
+@media (prefers-reduced-motion: reduce) { .pq-skip > i { transition: none; } }
 .pq-empty { font-size: 13px; line-height: 1.55; color: var(--text-3, #999); margin: 6px 0; }
 
 /* Chat */

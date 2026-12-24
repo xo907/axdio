@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- **Vote to skip in parties.** Not your song? Press Skip next to it in the party queue (or Next in the player): once half the party voted, it's skipped for everyone, and the chat says so. Everyone sees how many votes there are, you can take yours back, and the host can turn it off in the party settings.
+
 ## 2.100.0
 
 - **A planet book.** Everything you've found and done on the party planet in one book (B, or the book button at the top): 22 stamps to collect, each with a hint until you have it (first catch, the old boot, all ten golden notes, a falling star, streaks on the beat, beating a friend at the tables, a bird on your head, snowmen and more), the fish, and your records: best streak, biggest fish, your own stars in the sky, the hats from presents. A new stamp pops up the moment you earn it. With an account the book is kept on the server, so it follows you to your phone and back; guests keep theirs in the browser.

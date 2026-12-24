@@ -2957,6 +2957,41 @@ class TestParties(Social):
         self.op(pid, hb, op="leave")
         self.assertEqual(self.op(pid, ha, op="pause").get_json()["typing"], {})
 
+    def test_party_vote_to_skip(self):
+        """Who can't skip can vote to: half the party skips the song; votes are per song, can be taken back, and the host can turn it off."""
+        ha, hb, hc, hd = (self.user(n) for n in ("vs_host", "vs_b", "vs_c", "vs_d"))
+        r1, r2, r3 = self.rels()
+        v = self.c.post("/api/party", json={}, headers=ha).get_json()
+        pid = v["id"]
+        for h in (hb, hc, hd): self.c.post("/api/party/join", json={"code": v["code"]}, headers=h)
+        self.op(pid, ha, op="play", rel=r1)
+        st = self.op(pid, ha, op="add", rels=[r2, r3]).get_json()
+        self.assertEqual(st["skip"], {"votes": 0, "need": 2, "mine": False, "on": True})
+        self.assertEqual(self.op(pid, hb, op="next").status_code, 403)          # can't skip by themselves
+        item = st["state"]["item"]
+        r = self.op(pid, hb, op="skip", item=item).get_json()
+        self.assertEqual((r["state"]["rel"], r["skip"]), (r1, {"votes": 1, "need": 2, "mine": True, "on": True}))
+        self.assertEqual(self.op(pid, hb, op="skip", item=item).get_json()["skip"]["votes"], 1)      # once per person
+        self.assertEqual(self.op(pid, hc, op="pause").status_code, 403)
+        self.assertFalse(self.op(pid, hb, op="skip", item=item, on=False).get_json()["skip"]["mine"])     # taken back
+        self.op(pid, hb, op="skip", item=item)
+        r = self.op(pid, hc, op="skip", item=item).get_json()
+        self.assertEqual((r["state"]["rel"], r["skip"]["votes"]), (r2, 0))          # 2 of 4: skipped, and the count starts again
+        self.assertIn("Skipped by vote (2 of 4).", [f.get("text") for f in r["feed"]])
+        self.assertEqual(self.op(pid, hd, op="skip", item=item).get_json()["state"]["rel"], r2)     # a vote for the song before
+        # Someone leaving can make the votes there are enough.
+        item = r["state"]["item"]
+        self.op(pid, hb, op="skip", item=item)
+        self.op(pid, hc, op="leave")
+        self.op(pid, hd, op="leave")
+        self.assertEqual(self.op(pid, ha, op="pause").get_json()["state"]["rel"], r3)      # 1 of 2
+        # The host turns it off.
+        self.op(pid, ha, op="settings", vote=False)
+        r = self.op(pid, hb, op="skip")
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(self.op(pid, ha, op="pause").get_json()["skip"]["on"])
+        self.assertEqual(self.op(pid, hb, op="settings", vote=True).status_code, 403)
+
     def test_planet_page_for_the_app(self):
         r = self.c.get("/planet")
         self.assertEqual((r.status_code, r.headers["Cache-Control"].split(",")[0]), (200, "no-store"))
