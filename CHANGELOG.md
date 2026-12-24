@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.101.1
 
 - Big libraries: picking artists you like and Release Radar answer about 10 times quicker (100 ms down to 5–10 ms on 50,000 songs), and the first Release Radar after a library change takes half as long. With nothing followed or played yet, Release Radar now starts from the artists you have the most songs of, not the first ones in the folder.
 
