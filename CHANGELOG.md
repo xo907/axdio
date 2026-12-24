@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.104.0
 
 - Splat Arena has a killcam: when you're out in search and destroy, you see the last few seconds again over the shoulder of whoever splatted you, slowed down for the shot. The splat that wins a match or a round is played back for everyone. Skip with Space, a click or the Skip button; turn it off in Settings.
 
