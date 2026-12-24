@@ -3295,6 +3295,59 @@ class TestParties(Social):
         self.assertEqual((r["stale"], r["v"], r["book"]), (True, v + 1, {"groove": "33"}))
         self.assertEqual(server.users_data["book1"]["planet_book"], {"groove": "33"})
 
+    def test_band_notes_from_the_song(self):
+        """The band on the planet: notes from the song's own attacks and beat, the same for everyone, only for what the party plays."""
+        f = TMP / "band.flac"
+        # 16 s at 120 a minute: a low thump on each beat, a high tick halfway between, louder after 8 s.
+        kick = "sin(2*PI*(50+90*exp(-30*mod(t,0.5)))*mod(t,0.5))*exp(-9*mod(t,0.5))"
+        tick = "if(gte(mod(t,0.5),0.25),(random(0)-0.5)*exp(-60*(mod(t,0.5)-0.25)),0)"
+        expr = f"if(lt(t,8),0.4,0.9)*(0.8*{kick}+0.5*{tick})"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=" + expr.replace(",", "\\,") + ":s=22050:d=16", str(f)], check=True)
+        c = server.band_song(f)
+        self.assertAlmostEqual(c["bpm"], 120, delta=1.5)
+        beats = c["beats"]
+        self.assertTrue(28 <= len(beats) <= 33, beats)
+        self.assertTrue(all(min(b % 500, 500 - b % 500) <= 40 for b in beats[2:]), beats)         # on the thumps
+        self.assertEqual(len(c["energy"]), 16)
+        self.assertLess(int(c["energy"][3]), int(c["energy"][12]))
+        self.assertEqual(set(c["parts"]), set(server.BAND_PARTS))
+        drums = c["parts"]["drums"]
+        times, codes = drums[0::2], drums[1::2]
+        self.assertEqual(times, sorted(times))
+        self.assertTrue(all(0 <= x < 12 for x in codes))
+        easy = [t for t, x in zip(times, codes) if x // 4 == 0]
+        hard = [t for t, x in zip(times, codes) if x // 4 <= 2]
+        self.assertTrue(4 <= len(easy) < len(hard), (len(easy), len(hard)))
+        self.assertTrue(all(b - a >= 470 for a, b in zip(easy, easy[1:])), easy)           # easy: room between notes
+        self.assertGreater(sum(1 for t in hard if min(t % 250, 250 - t % 250) <= 30) / len(hard), .9)     # notes are where the sounds are
+        self.assertEqual(server.band_song(f), c)                                                  # the same every time
+        self.assertEqual(server.band_chart([array.array("f")] * 6)["parts"]["drums"], [])          # nothing to go on
+        # Through the party: only songs it plays, made in the background and kept.
+        ha, hb, hc = self.user("band_host"), self.user("band_friend"), self.user("band_outsider")
+        v = self.c.post("/api/party", json={}, headers=ha).get_json()
+        pid = v["id"]
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
+        r1, r2, r3 = self.rels()
+        self.op(pid, ha, op="play", rel=r1)
+        self.op(pid, ha, op="add", rels=[r2, r3])
+        with server._db_lock: server.db().execute("DELETE FROM band")
+        first = self.c.get(f"/api/party/{pid}/band", query_string={"rel": r1}, headers=hb).get_json()
+        self.assertTrue(first.get("pending") or first.get("chart"), first)
+        for _ in range(60):
+            got = self.c.get(f"/api/party/{pid}/band", query_string={"rel": r1}, headers=hb).get_json()
+            if "pending" not in got: break
+            time.sleep(.5)
+        self.assertIn("chart", got)
+        with server._db_lock: self.assertIsNotNone(server.db().execute("SELECT data FROM band WHERE rel = ?", (r1,)).fetchone())
+        self.assertEqual(self.c.get(f"/api/party/{pid}/band", query_string={"rel": r2}, headers=hb).status_code, 200)   # up next
+        self.assertEqual(self.c.get(f"/api/party/{pid}/band", query_string={"rel": "nope.flac"}, headers=hb).status_code, 404)
+        self.assertEqual(self.c.get(f"/api/party/{pid}/band", query_string={"rel": r1}, headers=hc).status_code, 410)
+        try:
+            self.settings(party_planet=False)
+            self.assertEqual(self.c.get(f"/api/party/{pid}/band", query_string={"rel": r1}, headers=hb).status_code, 403)
+        finally:
+            self.settings(party_planet=True)
+
 class TestPrivateMedia(Social):
     def chat(self, a, b):
         ha, hb = self.friends(a, b)

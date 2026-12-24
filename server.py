@@ -7030,6 +7030,8 @@ def db():
         _db_conn.execute("CREATE TABLE IF NOT EXISTS analysis (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
         # The waveform seek bar's outline of each song.
         _db_conn.execute("CREATE TABLE IF NOT EXISTS waveform (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
+        # The notes for the band on the planet (web/app/band.js), from each song.
+        _db_conn.execute("CREATE TABLE IF NOT EXISTS band (rel TEXT PRIMARY KEY, mtime REAL NOT NULL, data TEXT NOT NULL)")
         # Search by lyrics: each library song's lyrics as plain text (see SEARCH BY LYRICS).
         _db_conn.execute("CREATE TABLE IF NOT EXISTS lyrics_index (rel TEXT PRIMARY KEY, sig TEXT NOT NULL, text TEXT NOT NULL, norm TEXT NOT NULL)")
         _db_conn.execute("CREATE TABLE IF NOT EXISTS events (user TEXT NOT NULL, ts REAL NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '')")
@@ -21776,6 +21778,250 @@ def api_waveform():
     return jsonify({"peaks": None, "pending": True})
 
 # ============================================================
+# THE BAND ON THE PLANET: notes from the song that plays
+# ============================================================
+# web/app/band.js lets people play along on a stage on the party planet, each on an instrument, to the song the party
+# plays. The notes come from the song itself: ffmpeg splits it into six bands (kick, bass, low, middle, high middle,
+# cymbals), and the attacks in each band, how strong they are, where the sound sits and the song's beat make each
+# instrument's part. Everyone at the party gets the same notes. Made once a song in the background, kept in axdio.db.
+BAND_VERSION = 1
+BAND_RATE, BAND_HOP = 16000, 80            # 200 envelope frames a second
+BAND_FPS = BAND_RATE // BAND_HOP
+BAND_FILTERS = ("lowpass=f=100,lowpass=f=100", "bandpass=f=160:width_type=o:w=1.3", "bandpass=f=390:width_type=o:w=1.3",
+                "bandpass=f=950:width_type=o:w=1.3", "bandpass=f=2450:width_type=o:w=1.4", "highpass=f=6000,highpass=f=6000")
+BAND_PICK = ((4, 16), (4, 16), (2, 12), (2, 12), (1, 10), (1, 8))    # per band: frames to smooth over, fewest frames between attacks
+BAND_PARTS = ("drums", "bass", "guitar", "keys")
+# Per difficulty (easy, normal, hard): least time between notes (s), how strong an attack must be, most notes a second.
+BAND_TIERS = ((.48, .55, 1.3), (.22, .38, 3.2), (.12, .2, 6.5))
+
+
+def band_envelopes(chunks, n=len(BAND_FILTERS), hop=BAND_HOP):
+    """Each band's loudness, 200 times a second, from 16-bit PCM with one channel per band."""
+    env = [array.array("f") for _ in range(n)]
+    step, carry = hop * n * 2, b""
+    for chunk in chunks:
+        buf = carry + chunk
+        use = len(buf) - len(buf) % step
+        carry = buf[use:]
+        if not use: continue
+        a = array.array("h"); a.frombytes(buf[:use])
+        if sys.byteorder != "little": a.byteswap()
+        for c in range(n):
+            ch, e = a[c::n], env[c]
+            for i in range(0, len(ch), hop):
+                w = ch[i:i + hop]; e.append(max(max(w), -min(w)))
+    return env
+
+
+def _band_onsets(env, smooth, gap):
+    """The attacks in one band: [(frame, strength)], and how sharply it rose at each frame."""
+    n = len(env)
+    e = [max(env[max(0, i - smooth + 1):i + 1]) for i in range(n)] if smooth > 1 else env
+    lg = [math.log10(x + 30.0) for x in e]
+    nov = [0.0] * n
+    for i in range(4, n): nov[i] = max(0.0, lg[i] - max(lg[i - 3], lg[i - 4]))
+    if n < 10: return [], nov
+    W, pre = int(BAND_FPS * .3), [0.0]
+    for x in nov: pre.append(pre[-1] + x)
+    loud = sorted(lg)[int(n * .97)]
+    out = []
+    for i in range(1, n - 1):
+        v = nov[i]
+        if v <= .06 or v < nov[i - 1] or v < nov[i + 1] or lg[i] < loud - 1.6: continue
+        lo, hi = max(0, i - W), min(n, i + W)
+        if v < (pre[hi] - pre[lo]) / (hi - lo) * 2.2 + .04: continue     # stands out from what's around it
+        if out and i - out[-1][0] < gap:
+            if v > out[-1][1]: out[-1] = (i, v)
+            continue
+        out.append((i, v))
+    return out, nov
+
+
+def _band_beat(novs, n):
+    """The beat: its length in frames and the frames it falls on (a steady pulse, nudged toward the attacks)."""
+    m = n // 2; s = [0.0] * m                               # every band's attacks together, 100 a second
+    if m < 300: return 100.0, []
+    for nov in novs:
+        top = sorted(nov)[int(len(nov) * .995)] or 1.0
+        for i in range(m): s[i] += min(1.0, (nov[2 * i] + nov[2 * i + 1]) / top)
+    mean = sum(s) / m; s = [x - mean for x in s]
+    seg, cs = s[:9000], {}
+    for lag in range(29, 102):                              # 60 to 200 beats a minute
+        cs[lag] = sum(a * b for a, b in zip(seg, seg[lag:])) / (len(seg) - lag) * math.exp(-.5 * (math.log2(6000 / lag / 120) / .9) ** 2)
+    lag = max(range(30, 101), key=lambda k: cs[k])
+    a, b, c = cs[lag - 1], cs[lag], cs[lag + 1]
+    P = lag + (.5 * (a - c) / (a - 2 * b + c) if a - 2 * b + c < 0 else 0)
+    ph = max(range(int(P)), key=lambda p0: sum(max(0.0, s[int(k)]) for k in frange(p0, min(m, 3000), P)))
+    out, t = [], float(ph)
+    while t < m:
+        i, w = int(round(t)), max(1, int(P * .12))
+        lo, hi = max(0, i - w), min(m, i + w + 1)
+        if hi > lo:
+            j = max(range(lo, hi), key=lambda x: s[x])
+            if s[j] > .3: t += (j - t) * .35
+        out.append(t * 2); t += P
+    return P * 2, out
+
+
+def frange(a, b, step):
+    while a < b: yield a; a += step
+
+
+def band_chart(env, dur=None):
+    """Every instrument's notes from the bands' loudness: {"bpm", "beats" (ms), "energy" (0-9 a second), "parts": {part:
+    [ms, lane + 4 * difficulty, ...]}}. A note's difficulty is the easiest one that has it: easy (0) is in all three."""
+    n = len(env[0]) if env else 0
+    picked = [_band_onsets(env[b], *BAND_PICK[b]) for b in range(len(env))]
+    period, beats = _band_beat([x[1] for x in picked], n)
+    # How loud each second is, against the song's loudest: quiet parts get fewer notes, loud ones more.
+    total = [sum(env[b][i] for b in range(len(env))) for i in range(n)]
+    sec = [sum(total[i:i + BAND_FPS]) / max(1, len(total[i:i + BAND_FPS])) for i in range(0, n, BAND_FPS)]
+    top = sorted(sec)[int(len(sec) * .9)] if sec else 1.0
+    energy = [min(1.0, x / top) if top else 0.0 for x in sec]
+    # Where the sound sits at each attack: each band's level against its usual level.
+    med = [sorted(e)[len(e) // 2] + 30.0 if len(e) else 30.0 for e in env]
+    def shape(i, bands):
+        lv = [math.log10(max(env[b][min(n - 1, i + k)] for k in range(1, 7)) + 30.0) - math.log10(med[b]) for b in bands]
+        lo = min(lv); w = [x - lo + .05 for x in lv]
+        return sum(k * x for k, x in enumerate(w)) / sum(w)
+    tops = [sorted(v for _, v in x[0])[int(len(x[0]) * .9)] if x[0] else 1.0 for x in picked]
+    def attacks(bands):
+        got = sorted((i, min(1.5, v / tops[b]), b) for b in bands for i, v in picked[b][0])
+        out = []
+        for i, v, b in got:                                  # one note for attacks in several bands at once
+            if out and i - out[-1][0] <= 5:
+                if v > out[-1][1]: out[-1] = (out[-1][0], v, b)
+                continue
+            out.append((i, v, b))
+        return out
+    grid = sorted(beats + [(a + b) / 2 for a, b in zip(beats, beats[1:])])
+    def on_grid(i, tol):
+        k = bisect.bisect_left(grid, i)
+        return any(0 <= j < len(grid) and abs(grid[j] - i) <= tol for j in (k - 1, k))
+    parts = {}
+    for name, bands, look in (("drums", (0, 2, 3, 5), None), ("bass", (0, 1), (0, 1, 2)), ("guitar", (3, 4), (2, 3, 4, 5)), ("keys", (2, 3), (1, 2, 3, 4))):
+        notes = attacks(bands)
+        if look:                                            # higher sounds to the right: lanes by where the sound sits
+            sh = [shape(i, look) for i, _, _ in notes]
+            qs = sorted(sh); cut = [qs[len(qs) * k // 4] for k in (1, 2, 3)] if qs else [0, 0, 0]
+            lanes = [sum(x > c for c in cut) for x in sh]
+        else:                                               # kick, snare, hi-hat; the strongest crashes
+            hard = sorted(v for _, v, _ in notes)[int(len(notes) * .97)] if notes else 9
+            lanes = [0 if b == 0 else 2 if b == 5 and v < hard else 3 if v >= hard else 1 for _, v, b in notes]
+        tier = [3] * len(notes)
+        taken = []
+        for t, (gap, need, most) in enumerate(BAND_TIERS):
+            g = gap * BAND_FPS
+            order = sorted(range(len(notes)), key=lambda k: -notes[k][1] * (1.25 if on_grid(notes[k][0], 8) else 1))
+            for k in order:
+                i, v, _ = notes[k]
+                if tier[k] <= t: continue
+                e = energy[min(len(energy) - 1, i // BAND_FPS)] if energy else 1
+                if v < need * (1.3 - .5 * e) or (t == 0 and not on_grid(i, 9)): continue
+                j = bisect.bisect_left(taken, i - g + 1)
+                if j < len(taken) and taken[j] < i + g: continue
+                # no more than "most" notes a second (fewer where it's quiet)
+                lo, hi = bisect.bisect_left(taken, i - BAND_FPS / 2), bisect.bisect_left(taken, i + BAND_FPS / 2)
+                if hi - lo >= most * (.45 + .55 * e): continue
+                bisect.insort(taken, i); tier[k] = t
+        out = []
+        for k, (i, v, b) in enumerate(notes):
+            if tier[k] < 3: out += [int(round(i * 1000 / BAND_FPS)), lanes[k] + 4 * tier[k]]
+        parts[name] = out
+    return {"v": BAND_VERSION, "bpm": round(60 * BAND_FPS / period, 1), "beats": [int(round(b * 1000 / BAND_FPS)) for b in beats],
+            "energy": "".join(str(min(9, int(e * 9.99))) for e in energy), "parts": parts}
+
+
+def band_song(path):
+    n = len(BAND_FILTERS)
+    graph = (f"[0:a:0]aformat=channel_layouts=mono,aresample={BAND_RATE},asplit={n}" + "".join(f"[s{i}]" for i in range(n)) + ";"
+             + ";".join(f"[s{i}]{f}[b{i}]" for i, f in enumerate(BAND_FILTERS)) + ";" + "".join(f"[b{i}]" for i in range(n))
+             + f"join=inputs={n}:channel_layout=6.0[o]")
+    cmd = ["nice", "-n", "15", "ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-v", "error", "-i", str(path),
+           "-filter_complex", graph, "-map", "[o]", "-t", "1200", "-f", "s16le", "-acodec", "pcm_s16le", "-"]
+    if shutil.which("ionice"): cmd = ["ionice", "-c", "3"] + cmd
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    started = time.time()
+    def read():
+        while True:
+            if time.time() - started > 600: raise TimeoutError("the band's notes took too long")
+            chunk = p.stdout.read(1 << 17)
+            if not chunk: return
+            yield chunk
+    try: env = band_envelopes(read())
+    finally:
+        try: p.kill()
+        except Exception: pass
+        p.wait(); p.stdout.close()
+    return band_chart(env) if len(env[0]) > BAND_FPS * 5 else None
+
+
+_bd_queue = collections.deque()
+_bd_waiting = set()
+_bd_lock = threading.Lock()
+_bd_wake = threading.Event()
+
+
+def band_cached(rel):
+    path = resolve_safe_music_file(rel)
+    if not path or not path.is_file(): return None, None
+    mtime = path.stat().st_mtime
+    with _db_lock: row = db().execute("SELECT mtime, data FROM band WHERE rel = ?", (rel,)).fetchone()
+    if row and abs(row[0] - mtime) < 1:
+        d = json.loads(row[1])
+        if d.get("v") == BAND_VERSION: return d, path
+    return None, path
+
+
+def band_worker():
+    while True:
+        _bd_wake.wait()
+        with _bd_lock:
+            if not _bd_queue: _bd_wake.clear(); continue
+            rel = _bd_queue.popleft()
+        try:
+            data, path = band_cached(rel)
+            if path and not data:
+                for _ in range(20):                      # like the waveform: the song that just started goes first on the disk
+                    wait = 3 - (time.time() - _last_stream[0])
+                    if wait <= 0: break
+                    time.sleep(min(wait, 1))
+                mtime = path.stat().st_mtime
+                data = band_song(path) or {"v": BAND_VERSION, "failed": True}
+                with _db_lock:
+                    db().execute("INSERT OR REPLACE INTO band (rel, mtime, data) VALUES (?, ?, ?)", (rel, mtime, json.dumps(data, separators=(",", ":"))))
+        except Exception as ex:
+            print(f"[WARN] Couldn't find the band's notes in {rel}: {ex}")
+        finally:
+            with _bd_lock: _bd_waiting.discard(rel)
+
+
+@app.route("/api/party/<pid>/band")
+def party_band(pid):
+    """The notes for the band on the planet, for the song the party plays or one of the next two: {"chart": {...}}. Not
+    made yet: {"chart": null, "pending": true} (ask again in a few seconds). Songs that aren't files here: {"chart": null}."""
+    u = _party_me()
+    if not planet_on(): return jsonify({"error": "The planet is turned off on this server.", "disabled": True}), 403
+    rel = request.args.get("rel") or ""
+    with _party_cv:
+        p = _party_for(pid, u)
+        now = bool(rel) and rel == p["state"].get("rel")
+        ok = now or (rel and rel in [q.get("r") for q in p["queue"][:2]])
+    if not ok: return jsonify({"error": "That song isn't playing in this party."}), 404
+    if FED_REMOTE_RE.match(rel): return jsonify({"chart": None})
+    data, path = band_cached(rel)
+    if data: return jsonify({"chart": None if data.get("failed") else data}), 200, {"Cache-Control": "private, max-age=86400"}
+    if not path: return jsonify({"chart": None})
+    with _bd_lock:
+        if rel in _bd_waiting:
+            if now and rel in _bd_queue: _bd_queue.remove(rel); _bd_queue.appendleft(rel)
+        elif len(_bd_queue) < 20:
+            _bd_waiting.add(rel); (_bd_queue.appendleft if now else _bd_queue.append)(rel); _bd_wake.set()
+        else: return jsonify({"chart": None, "busy": True})
+    return jsonify({"chart": None, "pending": True})
+
+
+# ============================================================
 # AXDIO DAILY: name today's song
 # ============================================================
 # One song a day for everyone on the server (by UTC date), picked from what's popular here. Listeners hear 1 second
@@ -24842,6 +25088,7 @@ threading.Thread(target=social_janitor, daemon=True, name="social-janitor").star
 threading.Thread(target=chat_expiry, daemon=True, name="chat-expiry").start()
 threading.Thread(target=analysis_worker, daemon=True, name="song-analysis").start()
 threading.Thread(target=waveform_worker, daemon=True, name="waveforms").start()
+threading.Thread(target=band_worker, daemon=True, name="band").start()
 threading.Thread(target=lyrics_indexer, daemon=True, name="lyrics-index").start()
 threading.Thread(target=start_cache_worker, daemon=True, name="start-cache").start()
 threading.Thread(target=rewind_backfill, daemon=True, name="rewind-backfill").start()
