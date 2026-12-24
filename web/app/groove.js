@@ -28,7 +28,7 @@ const Groove = {
     if (this.el) this.el.remove(); this.el = null; this.pl = null; this.parts = null;
   },
   // Dancing, standing, while music plays.
-  on() { const m = this.pl && this.pl.me; return !!m && typeof m.act === 'string' && m.act.startsWith('dance') && m.seat < 0 && m.z < .2 && Beat.level > .6; },
+  on() { const m = this.pl && this.pl.me; return !!m && typeof m.act === 'string' && m.act.startsWith('dance') && m.seat < 0 && Beat.level > .6; },
   ask(m) { return this.on() ? { groove: true, label: 'Step on the beat' } : null; },
   // For the server: how well one dances now.
   g() { return this.on() ? this.tier : 0; },
