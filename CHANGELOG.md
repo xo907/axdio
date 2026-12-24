@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.90.1
 
 - Party planet: a page left open from before an update no longer stops working on the planet when it meets a game table it doesn't know, like the new four in a row.
 
