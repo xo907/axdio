@@ -10,6 +10,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -19,6 +20,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -94,7 +97,12 @@ class PlaybackService : MediaLibraryService() {
                     .setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()
         }
         player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            // A dropped connection is tried again six times (over about 15 s) before the song counts as failed; the
+            // music read ahead plays on meanwhile, so a short drop isn't heard at all. A song that isn't there: at once.
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource).setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(6) {
+                override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+                    if (Recover.kind(0, Recover.httpStatus(info.exception)) == Recover.Kind.RETRY) super.getRetryDelayMsFor(info) else C.TIME_UNSET
+            }))
             // Start once a second of audio is in (instead of 2.5 s; 2 s instead of 5 after running dry), still reading
             // up to 50 s ahead.
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(
@@ -118,7 +126,9 @@ class PlaybackService : MediaLibraryService() {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (isPlaying) playingSince = now else if (playingSince > 0) { listenedMs += now - playingSince; playingSince = 0 }
                 if (!isPlaying) podSave()
+                main.removeCallbacks(playedFine); if (isPlaying) main.postDelayed(playedFine, 10_000)
             }
+            override fun onPlayerError(error: PlaybackException) = recoverFrom(error)
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) podSave(ended = true) }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 podLeft(reason)
@@ -214,6 +224,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { app.repo.sources.likes.collect { showLike() } }
         com.xo.axdio.widget.Widget.attach(player)   // the home screen widget
         Party.attach(player, ::resolve)
+        runCatching { getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(online) }
         Connect.start(shared, ::resolve)          // the account's other devices see this phone, and can control it
     }
 
@@ -382,6 +393,35 @@ class PlaybackService : MediaLibraryService() {
         playingSince = if (player.isPlaying) android.os.SystemClock.elapsedRealtime() else 0
     }
 
+    // --- When a song can't be played (see Recover.kt) ---
+    private val recover = Recover()
+    private var retry: Runnable? = null
+    private val playedFine = Runnable { if (player.isPlaying) recover.fine() }
+    private val online = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) { main.post { if (retry != null) retryNow() } }
+    }
+
+    private fun recoverFrom(e: PlaybackException) {
+        retry?.let(main::removeCallbacks); retry = null
+        // In a party it follows the party by itself; paused, it's up to whoever holds the phone.
+        if (Party.active || !player.playWhenReady || player.mediaItemCount == 0) return
+        when (val d = recover.decide(e.errorCode, Recover.httpStatus(e), player.hasNextMediaItem(), android.os.SystemClock.elapsedRealtime())) {
+            is Recover.Do.Retry -> Runnable { retryNow() }.let { retry = it; main.postDelayed(it, d.inMs) }
+            Recover.Do.Skip -> {
+                app.repo.toast("Couldn't play ${player.currentMediaItem?.mediaMetadata?.title ?: "a song"}, so on to the next")
+                player.seekToNextMediaItem(); player.prepare()
+            }
+            Recover.Do.Stop -> player.pause()            // given up: says what went wrong, and play tries again
+        }
+    }
+
+    private fun retryNow() {
+        retry?.let(main::removeCallbacks); retry = null
+        // Pressed play (or another song) meanwhile, or paused: nothing to do.
+        if (Party.active || !player.playWhenReady || player.playbackState != Player.STATE_IDLE || player.playerError == null) return
+        player.prepare()                                  // from where it stopped
+    }
+
     // --- The queue, kept for next time ---
     private val resume by lazy { getSharedPreferences("resume", MODE_PRIVATE) }
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -469,6 +509,8 @@ class PlaybackService : MediaLibraryService() {
         main.removeCallbacks(keepPosition)
         main.removeCallbacks(podTick)
         main.removeCallbacks(countTick)
+        main.removeCallbacks(playedFine); retry?.let(main::removeCallbacks)
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(online) }
         podSave()
         if (player.mediaItemCount > 0) saveQueue()
         session?.run { player.release(); release() }

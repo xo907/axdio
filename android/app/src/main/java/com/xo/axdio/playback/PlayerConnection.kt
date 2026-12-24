@@ -99,7 +99,10 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
             repeat = c.repeatMode,
             queue = order, index = orderIdx,
             hasNext = c.hasNextMediaItem(),
-            error = c.playerError?.let { "Couldn't play this song (${it.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')})" },
+            error = c.playerError?.let {
+                if (Recover.kind(it.errorCode, 0) == Recover.Kind.RETRY && c.playWhenReady) "Lost the connection. Trying again…"
+                else "Couldn't play this song (${it.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')})"
+            },
         )
         refresh()
     }
