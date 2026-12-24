@@ -6866,6 +6866,18 @@ class TestSplatArena(Social):
         self.assertEqual((v["st"]["runner"], v["st"]["captain"], len(v["rows"])), ("gamer_two", "gamer_two", 6))      # a bot takes the empty place
         self.assertEqual(self.op(self.k, "sync", since=v["en"], sv=v["st"]["sv"]).get("st"), None)
 
+    def test_picnic_park(self):
+        """The fourth place: chosen like the others, people start on its own spots, its bomb sites work."""
+        self.play(mode="snd", bots=False, size=1, map="park")
+        self.assertEqual(self.a["map"], "park")
+        m = server.arena_maps()["park"]; spots = {tuple(s) for s in m["spawns"]} | {(-x, -z) for x, z in m["spawns"]}
+        for e in self.a["ents"].values(): self.assertIn((round(e["p"][0], 1), round(e["p"][2], 1)), spots)
+        att = next(k for k, e in self.a["ents"].items() if e["team"] == 0); H = {"gamer_one": self.h, "gamer_two": self.k}
+        for _ in range(3):
+            self.op(H[att], "sync", me=self.me(att, *m["sites"][0], u="plant"))
+            if self.a["ents"][att]["use"]: self.a["ents"][att]["use"][1] -= 2
+        self.assertEqual(self.a["bomb"]["site"], 0)
+
     def test_search_and_destroy(self):
         self.play(mode="snd", bots=False, size=1, map="snow")
         att = next(k for k, e in self.a["ents"].items() if e["team"] == 0); dfn = "gamer_two" if att == "gamer_one" else "gamer_one"
