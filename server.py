@@ -846,6 +846,7 @@ def api_library_version():
 # "Music nobody owns is everyone's" (and always when no library source can Get songs: else nobody could reach them). An admin turns this off with
 # "Each listener has their own library", and gives or shares songs on the Library page (/api/admin/library/owners).
 _owners = {"map": None, "rev": 0}        # rel -> set of usernames; rev: when anything changed (ms)
+_foreign_cache = collections.OrderedDict()   # user -> (key, frozenset): see foreign_rels
 _owners_lock = threading.RLock()
 _acting = threading.local()              # who a plugin is bringing songs in for, on this thread (library_acting_for)
 _wants = collections.deque(maxlen=300)   # (time, user, {artist keys}) from Get, for downloads that land later
@@ -958,11 +959,21 @@ def visible_to(rel, user):
 def foreign_rels(user):
     """Songs on this server that aren't in this listener's library: other listeners', and nobody's (unless those are
     everyone's)."""
-    if not owners_on(): return set()
+    if not owners_on(): return frozenset()
+    shared = unowned_shared()
+    # Kept per listener until owners or the library change: making it walks every song (30 ms on 50,000), and the
+    # players' version poll, Subsonic apps, Discover and Vibe ask on every request. Songs added straight into the
+    # library before its index is made again change its length, so those count too.
+    key = (_owners["rev"], library_version, len(library_cache_data), shared)
+    hit = _foreign_cache.get(user or "")
+    if hit and hit[0] == key: return hit[1]
     m = _owners_map()
-    out = {r for r, have in m.items() if EVERYONE not in have and (not user or user not in have)}
-    if not unowned_shared():
+    with _owners_lock: out = {r for r, have in m.items() if EVERYONE not in have and (not user or user not in have)}
+    if not shared:
         with library_cache_lock: out.update(r for r in library_cache_data if not r.startswith("@") and r not in m)
+    out = frozenset(out)
+    _foreign_cache[user or ""] = (key, out)
+    while len(_foreign_cache) > 32: _foreign_cache.popitem(last=False)
     return out
 
 def library_share(rels):
@@ -22098,17 +22109,20 @@ def api_taste_genres():
     counts = Counter()
     canon = {}
     foreign = foreign_rels(get_current_user())          # the genres of this listener's own library
+    tags = Counter()                                    # each genre tag once, however many songs have it
     with library_cache_lock:
         for rel, m in library_cache_data.items():
-            if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book") or rel in foreign: continue
-            g = (m.get("genre") or "").strip()
-            if not g: continue
-            for part in _TASTE_GENRE_SPLIT.split(g):
-                s = re.sub(r"\s+", " ", part.strip())[:48]
-                if not s or len(s) < 2 or s.lower() in ("unknown", "other", "none", "n/a", "misc"): continue
-                k = s.lower()
-                counts[k] += 1
-                if k not in canon: canon[k] = s
+            if not isinstance(m, dict) or m.get("book") or rel in foreign or not m.get("genre") or FED_REMOTE_RE.match(rel): continue
+            tags[m["genre"]] += 1
+    for g, n in tags.items():
+        g = g.strip() if isinstance(g, str) else ""
+        if not g: continue
+        for part in _TASTE_GENRE_SPLIT.split(g):
+            s = re.sub(r"\s+", " ", part.strip())[:48]
+            if not s or len(s) < 2 or s.lower() in ("unknown", "other", "none", "n/a", "misc"): continue
+            k = s.lower()
+            counts[k] += n
+            if k not in canon: canon[k] = s
     seen, out = set(), []
     for k, c in counts.most_common(40):
         seen.add(k); out.append({"name": canon[k], "count": c})

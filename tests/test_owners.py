@@ -77,6 +77,31 @@ class TestOwnLibraries(_Owners):
         self.assertIn(rel, self.library_rels(self.country))
         self.assertNotEqual(self.c.get("/api/library/version", headers=self.country).get_json()["version"], before)
 
+    def test_foreign_songs_follow_every_change(self):
+        """foreign_rels is kept per listener between changes; each kind of change shows at once."""
+        rel, opening = "Rap Star/Big Album/01 - Loud.flac", self.rel("Opening")
+        self.download_as("rapfan", rel)
+        f = server.foreign_rels
+        self.assertIn(rel, f("countryfan")); self.assertNotIn(opening, f("countryfan"))   # nobody's is everyone's here
+        self.assertIs(f("countryfan"), f("countryfan"))                                  # kept, not made again
+        self.settings(library_unowned_shared=False)
+        self.assertIn(opening, f("countryfan")); self.assertIn(opening, f(None))
+        server.library_claim([rel], "countryfan", "admin")
+        self.assertNotIn(rel, f("countryfan"))
+        server.library_unclaim([rel], "countryfan")
+        self.assertIn(rel, f("countryfan"))
+        server.library_share([opening])
+        self.assertNotIn(opening, f("countryfan")); self.assertNotIn(opening, f(None))
+        server.library_unclaim([opening])
+        self.assertIn(opening, f("countryfan"))
+        new = "Fresh/Fresh/01 - Fresh.flac"                                 # in the library before its index is made again
+        with server.library_cache_lock: server.library_cache_data[new] = {"title": "Fresh", "artist": "Fresh"}
+        self.addCleanup(server.forget_library_paths, [new])
+        self.assertIn(new, f("countryfan"))
+        with self.assertRaises(AttributeError): f("countryfan").add("x")    # callers can't change the kept copy
+        self.settings(library_per_listener=False)
+        self.assertEqual(f("countryfan"), frozenset())
+
     def test_changes_in_the_same_millisecond_each_get_a_version(self):
         """Players fetch the library again only when its version differs, however fast two changes follow each other."""
         rel = "Rap Star/Big Album/01 - Loud.flac"
