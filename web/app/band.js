@@ -419,6 +419,7 @@ const Band = {
   watch(now) {
     const pl = this.pl; if (!pl.el) return; const A = AX.Arena, show = !this.on && !(A && A.on) && this.near() && (this.crew.length || (this.after && now - this.after.at < 12000));
     let e = this.wel;
+    pl.el.classList.toggle('bdwatch', !!show);           // (a new stamp shows below the card, not over its Cheer button)
     if (!show) { if (e && !e.hidden) e.hidden = true; return; }
     if (!e) {
       e = this.wel = document.createElement('div'); e.className = 'pl-bdw'; e.setAttribute('aria-live', 'off');
@@ -559,6 +560,7 @@ const css = `
 @keyframes pl-bwh { to { transform: scale(1.08); } }
 #planet.banding .pl-bdw { display: none; }
 #planet.banding .pb-pop { top: max(150px, calc(var(--pl-t, 0px) + 146px)); }
+#planet.bdwatch:not(.banding) .pb-pop { top: max(200px, calc(var(--pl-t, 0px) + 196px)); }
 #planet .pl-tag .pl-bdc { display: block; margin-top: 2px; padding: 2px 8px; border-radius: 10px; background: rgba(255,92,138,.85); color: #fff; font-size: 12px; font-weight: 800; white-space: nowrap; text-align: center; }
 #planet .pl-tag .pl-bdc[hidden] { display: none; } #planet .pl-tag .pl-bdc.star { background: linear-gradient(90deg, #ff5c8a, #ffb23e, #4fe0a0, #5aa8ff); }
 #planet .pl-tag .pl-bdc.pop { animation: pl-bdp .7s ease-out; }
