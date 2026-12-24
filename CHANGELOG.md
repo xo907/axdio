@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.106.0
 
 - A mic on the party planet's stage: sing along to the song at the front of the stage. Its notes follow the singing in the song (or the tune, when nobody sings), and the long ones are held, with a tail to hold down to its end. Everyone sees the singer take the mic and the light stay on while a note is held.
 - Before a song starts on stage you see your best for it (on that instrument and difficulty), and "New best!" the moment you pass it.
