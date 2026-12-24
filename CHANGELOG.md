@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Splat Arena has a killcam: when you're out in search and destroy, you see the last few seconds again over the shoulder of whoever splatted you, slowed down for the shot. The splat that wins a match or a round is played back for everyone. Skip with Space, a click or the Skip button; turn it off in Settings.
+
 ## 2.103.0
 
 - **A hot-air balloon on the party planet.** It waits on its own field past the game tables, burner ticking over. Climb into the basket (four seats) and every five minutes it rises and drifts slowly round the whole planet, over the tables, the fire, the record, the pond and the moon, through the clouds, and lands where it started. Up there the camera pulls back to show the planet below, and E (or the button) fires the burner: a roar, a flame, the balloon glows and lifts a little, and everyone sees and hears it. Its times are the same for everyone in the party, so the people in it ride along for everyone. Near the empty field it says when it's back.
