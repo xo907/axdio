@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.96.0
 
 - **Party chat shows who's typing.** "Ana is typing" with three dots appears under the last message while someone writes, and goes once they send or stop. Only that they type is shared, never what.
 - Phone player: Crossfade (off to 12 seconds) and Gapless playback are now in Settings › Playback, as on the desktop.
