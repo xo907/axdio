@@ -1,8 +1,11 @@
 # Changelog
 
-## 2.101.1
+## Next
 
 - Albums without cover art no longer all look the same grey square: each gets a cover of its own drawn from its name (colours and shapes, the same every time), and its page takes on that colour.
+
+## 2.101.1
+
 - Big libraries: picking artists you like and Release Radar answer about 10 times quicker (100 ms down to 5–10 ms on 50,000 songs), and the first Release Radar after a library change takes half as long. With nothing followed or played yet, Release Radar now starts from the artists you have the most songs of, not the first ones in the folder.
 
 ## 2.101.0
