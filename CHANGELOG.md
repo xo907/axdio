@@ -1,10 +1,13 @@
 # Changelog
 
+## Next
+
+- Party planet: at night an owl sits in the big tree with the swings (a snowy owl in winter). It watches you walk round the tree, blinks, bobs to the music and hoots now and then. Hoot to it (E) and it hoots a little tune: hoot it back in the same rhythm. Three right and it flies a round over your head and leaves you a feather.
+
 ## 2.96.0
 
 - **Party chat shows who's typing.** "Ana is typing" with three dots appears under the last message while someone writes, and goes once they send or stop. Only that they type is shared, never what.
 - Phone player: Crossfade (off to 12 seconds) and Gapless playback are now in Settings › Playback, as on the desktop.
-- Party planet: at night an owl sits in the big tree with the swings (a snowy owl in winter). It watches you walk round the tree, blinks, bobs to the music and hoots now and then. Hoot to it (E) and it hoots a little tune: hoot it back in the same rhythm. Three right and it flies a round over your head and leaves you a feather.
 
 ## 2.95.2
 
