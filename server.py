@@ -18632,7 +18632,7 @@ def party_world(pid):
         if not isinstance(seat, int) or isinstance(seat, bool) or not 0 <= seat < PLANET_SEATS: seat = -1
         if seat >= 0 and any(x != u and o["s"] == seat for x, o in world.items()): seat = -1       # somebody was faster
         w["s"] = seat
-        if w["s"] < 0: w["j"] = None             # (which seats those are only the apps know: the last ones)
+        if w["s"] < 0: w["j"] = None             # (which seats those are only the apps know: web/app/band.js)
         if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w["b"], w["k"], w["q"], w["g"]) or w["j"] != was_j: _world_changed(p, w)
         if isinstance(d.get("pile"), dict) and rate_ok(("party-pile", u), 8, 10): _snow_pile(p, u, d["pile"], now)
         for x, o in world.items():
