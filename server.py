@@ -21501,6 +21501,7 @@ def analysis_worker():
                 data = measure_song(path) or {"v": ANALYSIS_VERSION, "failed": True}
                 with _db_lock:
                     db().execute("INSERT OR REPLACE INTO analysis (rel, mtime, data) VALUES (?, ?, ?)", (rel, mtime, json.dumps(data)))
+                analysis_note(rel, data)
         except Exception as ex:
             print(f"[WARN] Couldn't measure {rel}: {ex}")
         finally:
@@ -21855,15 +21856,18 @@ def discover_on(): return bool(cfg().get("feature_discover", True))
 _disc_songs = {"key": None}
 
 def _discover_songs():
-    """(every, lib) for Discover, worked out once per library version: every local song as rel -> (meta, main artist),
-    and lib, the same without songs under 30 seconds (unless that leaves fewer than 10)."""
+    """(every, lib) for Discover, worked out once per library version: every local song as rel -> (meta, main artist,
+    its _norm), and lib, the same without songs under 30 seconds (unless that leaves fewer than 10)."""
     with library_cache_lock:
         if _disc_songs["key"] == library_version and _disc_songs.get("tree") is cached_prebuilt_tree:
             return _disc_songs["every"], _disc_songs["lib"]
         version, tree, items = library_version, cached_prebuilt_tree, list(library_cache_data.items())
     # made outside the lock (0.3 s on 50,000 songs): streams and scans need it meanwhile
-    every = {r: (m, extract_primary_artist(m.get("artist"), m.get("album_artist")))
-             for r, m in items if isinstance(m, dict) and not FED_REMOTE_RE.match(r)}
+    every = {}
+    for r, m in items:
+        if isinstance(m, dict) and not FED_REMOTE_RE.match(r):
+            a = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+            every[r] = (m, a, _norm(a))
     lib = {r: v for r, v in every.items() if float(v[0].get("duration") or 0) >= 30}
     lib = lib if len(lib) >= 10 else every
     with library_cache_lock:
@@ -21888,13 +21892,10 @@ def api_discover():
         taste = clean_taste(prefs.get("taste")) if isinstance(prefs.get("taste"), dict) else {}
     play_key = f"{u}:{pid}" if pid else u
     every, lib = _discover_songs()
-    foreign = foreign_rels(u)                         # only songs in this listener's library
-    if foreign:
-        every = {r: v for r, v in every.items() if r not in foreign}
-        lib = {r: v for r, v in lib.items() if r not in foreign}
+    foreign = foreign_rels(u)                         # only songs in this listener's library: left out of the pool below
     fav = Counter()
     for r in likes:
-        if r in every: fav[every[r][1]] += 3
+        if r in every and r not in foreign: fav[every[r][1]] += 3
     with _db_lock:
         mine = db().execute("SELECT rel, SUM(n) FROM plays WHERE user = ? GROUP BY rel", (play_key,)).fetchall()
         hot = []
@@ -21904,7 +21905,7 @@ def api_discover():
                                friends + [time.time() - 90 * 86400]).fetchall()
     for r, c in mine:
         known.add(r)
-        if r in every: fav[every[r][1]] += c
+        if r in every and r not in foreign: fav[every[r][1]] += c
     fav.pop("Unknown Artist", None)
     loved = {a for a, _ in fav.most_common(25)}
     taste_artists = {_norm(a.get("name")) for a in (taste.get("artists") or []) if a.get("name")}
@@ -21914,26 +21915,48 @@ def api_discover():
         if r not in by_friend or c > by_friend[r][1]: by_friend[r] = (f, c)
     shown = _disc_shown.setdefault(play_key, collections.deque(maxlen=800))
     seen = set(shown)
-    pool = [r for r in lib if r not in known and r not in seen and not (clean_mode and lib[r][0].get("explicit"))]
+    if foreign: lib = {r: v for r, v in lib.items() if r not in foreign}
+    if clean_mode: lib = {r: v for r, v in lib.items() if not v[0].get("explicit")}
+    pool = [r for r in lib if r not in known and r not in seen]
     if len(pool) < n:           # heard or seen everything: go round again
         shown.clear()
-        pool = [r for r in lib if r not in known and not (clean_mode and lib[r][0].get("explicit"))] or [r for r in lib if not (clean_mode and lib[r][0].get("explicit"))] or list(lib)
-    rng, scored = random.Random(), []
+        pool = [r for r in lib if r not in known] or list(lib)
+    # A weighted draw without replacement: each song gets random() ** (1 / weight) and the biggest win. Only the reason
+    # of the songs that come out on top is written down.
+    rng, gmatch, scored = random.Random(), {}, []
+    rnd = rng.random
     for r in pool:
-        m, a = lib[r][0], lib[r][1]
-        if r in by_friend: w, why = 6.0, {"kind": "friend", "text": f"{names[by_friend[r][0]]} has it on repeat", "user": by_friend[r][0]}
-        elif _norm(a) in taste_artists: w, why = 4.5, {"kind": "artist", "text": f"Because you like {a}"}
-        elif a in loved: w, why = 4.0, {"kind": "artist", "text": f"More from {a}"}
-        elif taste_gterms and _taste_matches_genre(m.get("genre"), taste_gterms):
-            w, why = 3.5, {"kind": "genre", "text": f"Matches your taste · {m.get('genre') or 'Genre'}"}
-        else: w, why = 1.0, {"kind": "new", "text": "Something new for you"}
-        scored.append((rng.random() ** (1 / w), r, a, why))     # a weighted draw without replacement
-    scored.sort(reverse=True)
+        m, a, na = lib[r]
+        if r in by_friend: w = 6.0
+        elif na in taste_artists: w = 4.5
+        elif a in loved: w = 4.0
+        elif taste_gterms:
+            g = m.get("genre")
+            hit = gmatch.get(g) if type(g) is str else None
+            if hit is None:
+                hit = _taste_matches_genre(g, taste_gterms)
+                if type(g) is str: gmatch[g] = hit
+            w = 3.5 if hit else 1.0
+        else: w = 1.0
+        scored.append((rnd() if w == 1.0 else rnd() ** (1 / w), r))
+    def why_of(r):
+        m, a, na = lib[r]
+        if r in by_friend: return {"kind": "friend", "text": f"{names[by_friend[r][0]]} has it on repeat", "user": by_friend[r][0]}
+        if na in taste_artists: return {"kind": "artist", "text": f"Because you like {a}"}
+        if a in loved: return {"kind": "artist", "text": f"More from {a}"}
+        if taste_gterms and _taste_matches_genre(m.get("genre"), taste_gterms):
+            return {"kind": "genre", "text": f"Matches your taste · {m.get('genre') or 'Genre'}"}
+        return {"kind": "new", "text": "Something new for you"}
+    # At most two songs an artist: the top 40 per card nearly always give enough; all are sorted only when they don't.
+    top = heapq.nlargest(n * 40, scored)
+    if len(top) < len(scored) and sum(min(2, k) for k in Counter(lib[r][1] for _, r in top).values()) < n:
+        top = sorted(scored, reverse=True)
     out, per_artist = [], Counter()
-    for _, r, a, why in scored:
+    for _, r in top:
+        a = lib[r][1]
         if per_artist[a] >= 2: continue
         per_artist[a] += 1
-        m, (an, _) = lib[r][0], analysis_cached(r)
+        m, (an, _), why = lib[r][0], analysis_cached(r), why_of(r)
         dur = float(m.get("duration") or (an or {}).get("dur") or 0)
         hook = (an or {}).get("hook")
         if hook is None: analysis_enqueue(r)
@@ -22437,6 +22460,38 @@ VIBE_PRESETS = {
                   "lufs": (-14.0, -5.0), "ext_q": "feel good upbeat indie pop"},
 }
 
+_lufs = {"made": 0.0, "map": None, "since": None}
+
+def _lufs_map():
+    """rel -> loudness (LUFS) of every song measured so far. Read from the database once and kept: a new measurement
+    adds itself (analysis_note); read again after 10 minutes in case the table changed some other way."""
+    with _an_lock:
+        if _lufs["map"] is not None and time.time() - _lufs["made"] < 600: return _lufs["map"]
+        since = _lufs["since"] = {}                 # measurements that come in while the table is read
+    out = {}
+    with _db_lock: rows = db().execute("SELECT rel, data FROM analysis").fetchall()
+    for rel, data_s in rows:
+        try:
+            v = json.loads(data_s).get("lufs")
+            if isinstance(v, (int, float)): out[rel] = float(v)
+        except Exception:
+            pass
+    with _an_lock:
+        for rel, v in since.items():
+            if v is None: out.pop(rel, None)
+            else: out[rel] = v
+        if _lufs["since"] is since: _lufs.update(map=out, made=time.time(), since=None)
+    return out
+
+def analysis_note(rel, data):
+    v = data.get("lufs") if isinstance(data, dict) else None
+    v = float(v) if isinstance(v, (int, float)) else None
+    with _an_lock:
+        for d in (_lufs["map"], _lufs["since"]):
+            if d is None: continue
+            if v is None: d.pop(rel, None)
+            else: d[rel] = v
+
 @app.route("/api/vibe", methods=["GET", "POST"])
 def api_vibe():
     """Build a dynamic Vibe Radio tracklist from a mood preset or custom Energy/Tempo sliders (+ optional external music)."""
@@ -22476,26 +22531,14 @@ def api_vibe():
         label = f"Custom Vibe (Energy {energy}/5)"
         desc = f"Energy {energy}/5" + (f" · {tempo} pace" if tempo in ("slow", "mid", "fast") else "")
 
-    # Load cached EBU R128 loudness values from analysis table in one fast query
-    lufs_map = {}
-    with _db_lock:
-        for rel, data_s in db().execute("SELECT rel, data FROM analysis").fetchall():
-            try:
-                d = json.loads(data_s)
-                if isinstance(d.get("lufs"), (int, float)): lufs_map[rel] = float(d["lufs"])
-            except Exception:
-                pass
-
-    with library_cache_lock:
-        items = list(library_cache_data.items())
+    lufs_map = _lufs_map()
+    every, _ = _discover_songs()
     foreign = foreign_rels(get_current_user())
-    if foreign: items = [(r, m) for r, m in items if r not in foreign]
 
-    rng = random.Random()
+    rnd = random.Random().random
     scored, gmatch = [], {}
-    for rel, m in items:
-        if not isinstance(m, dict) or FED_REMOTE_RE.match(rel) or m.get("book"): continue
-        if rel in hidden or (clean_mode and m.get("explicit")): continue
+    for rel, (m, pa, na) in every.items():
+        if m.get("book") or rel in hidden or (clean_mode and m.get("explicit")) or rel in foreign: continue
         score = 1.0
         g = m.get("genre")
         hit = gmatch.get(g) if type(g) is str else None
@@ -22507,16 +22550,19 @@ def api_vibe():
         if lu is not None:
             if lufs_lo <= lu <= lufs_hi: score += 5.0
             else: score += max(0.0, 2.5 - min(abs(lu - lufs_lo), abs(lu - lufs_hi)) * 0.35)
-        dur = float(m.get("duration") or 0)
-        if tempo == "fast" and 90 <= dur <= 225: score += 2.0
-        elif tempo == "slow" and dur >= 210: score += 2.0
-        pa = extract_primary_artist(m.get("artist"), m.get("album_artist"))
-        if _norm(pa) in taste_artists: score += 3.0
-        scored.append((score + rng.random() * 2.2, rel, pa))
+        if tempo == "fast" or tempo == "slow":
+            dur = float(m.get("duration") or 0)
+            if tempo == "fast" and 90 <= dur <= 225: score += 2.0
+            elif tempo == "slow" and dur >= 210: score += 2.0
+        if na in taste_artists: score += 3.0
+        scored.append((score + rnd() * 2.2, rel, pa))
 
-    scored.sort(key=lambda x: -x[0])
+    # At most three songs an artist: the top 1,000 nearly always give 35; all are sorted only when they don't.
+    top = heapq.nlargest(1000, scored, key=lambda x: x[0])
+    if len(top) < len(scored) and sum(min(3, k) for k in Counter(pa for _, _, pa in top).values()) < 35:
+        top = sorted(scored, key=lambda x: -x[0])
     tracks, per_art = [], Counter()
-    for _, rel, pa in scored:
+    for _, rel, pa in top:
         if per_art[pa] >= 3: continue
         per_art[pa] += 1
         tracks.append(rel)

@@ -7641,7 +7641,8 @@ class TestFastLibraryHelpers(Base):
         every, lib = server._discover_songs()
         self.assertIs(server._discover_songs()[0], every)                 # same library: worked out once
         rel = self.rel("Opening")
-        self.assertEqual(every[rel], (server.library_cache_data[rel], f(server.library_cache_data[rel].get("artist"), server.library_cache_data[rel].get("album_artist"))))
+        pa = f(server.library_cache_data[rel].get("artist"), server.library_cache_data[rel].get("album_artist"))
+        self.assertEqual(every[rel], (server.library_cache_data[rel], pa, server._norm(pa)))
         old = server.library_cache_data[rel].get("album_artist")
         try:
             server.library_cache_data[rel]["album_artist"] = "Somebody New feat. X"
@@ -7736,6 +7737,57 @@ class TestFastLibraryHelpers(Base):
             self.assertEqual(server._SHARE["version"], server.library_version)
         finally:
             for b, d in saved.items(): getattr(server, b).clear(); getattr(server, b).update(d)
+
+    def test_discover_and_vibe_on_a_lopsided_library(self):
+        from collections import Counter
+        """Discover and Vibe look only at the best-scored songs first; when those are nearly all one artist's they still
+        fill the list from everyone, two (Discover) or three (Vibe) songs an artist at most."""
+        self.register("lopsided")
+        h = {"X-Auth-Token": self.token("lopsided")}
+        songs = {f"Mono/Album/{i:03d}.mp3": {"title": f"Mono {i}", "artist": "Mono", "album": "Album", "duration": 200,
+                  "genre": "Lo-Fi"} for i in range(1100)}                 # Mono's all fit the Chill vibe, the others' don't
+        songs.update({f"Other {k}/A/1.mp3": {"title": f"Other {k}", "artist": f"Other {k}", "album": "A", "duration": 200} for k in range(14)})
+        every = {r: (m, server.extract_primary_artist(m["artist"]), server._norm(m["artist"])) for r, m in songs.items()}
+        with unittest.mock.patch.object(server, "_discover_songs", lambda: (every, every)), \
+             unittest.mock.patch.object(server, "clip_ok", lambda rel: False):
+            for _ in range(3):
+                server._disc_shown.clear()
+                items = self.c.get("/api/discover?n=12", headers=h).get_json()["items"]
+                self.assertEqual(len(items), 12)
+                per = Counter(it["artist"] for it in items)
+                self.assertLessEqual(max(per.values()), 2, per)
+                self.assertEqual(len(set(it["rel"] for it in items)), 12)
+            d = self.c.get("/api/vibe?mood=chill&ext=0", headers=h).get_json()
+            per = Counter(songs[r]["artist"] for r in d["tracks"])
+            self.assertEqual(len(d["tracks"]), 17)                 # 3 of Mono's and the 14 others'
+            self.assertEqual(per["Mono"], 3)
+
+    def test_loudness_for_vibe_is_kept(self):
+        """Vibe reads every song's loudness once, then new measurements add themselves; the table is read again later."""
+        saved = dict(server._lufs)
+        try:
+            server._lufs.update(map=None, since=None, made=0.0)
+            with server._db_lock:
+                server.db().execute("INSERT OR REPLACE INTO analysis (rel, mtime, data) VALUES (?, ?, ?)", ("lu/a.mp3", 1, json.dumps({"lufs": -9.5})))
+            m = server._lufs_map()
+            self.assertEqual(m.get("lu/a.mp3"), -9.5)
+            with server._db_lock:
+                server.db().execute("INSERT OR REPLACE INTO analysis (rel, mtime, data) VALUES (?, ?, ?)", ("lu/b.mp3", 1, json.dumps({"lufs": -12})))
+                server.db().execute("INSERT OR REPLACE INTO analysis (rel, mtime, data) VALUES (?, ?, ?)", ("lu/c.mp3", 1, "not json"))
+            self.assertIs(server._lufs_map(), m)                    # kept: not read again
+            self.assertNotIn("lu/b.mp3", m)
+            server.analysis_note("lu/b.mp3", {"lufs": -12})
+            server.analysis_note("lu/a.mp3", {"failed": True})
+            self.assertEqual(server._lufs_map().get("lu/b.mp3"), -12.0)
+            self.assertNotIn("lu/a.mp3", server._lufs_map())
+            server._lufs["made"] -= 601                               # ten minutes on: read again
+            m2 = server._lufs_map()
+            self.assertIsNot(m2, m)
+            self.assertEqual((m2.get("lu/a.mp3"), m2.get("lu/b.mp3")), (-9.5, -12.0))
+            self.assertNotIn("lu/c.mp3", m2)
+        finally:
+            with server._db_lock: server.db().execute("DELETE FROM analysis WHERE rel LIKE 'lu/%'")
+            server._lufs.clear(); server._lufs.update(saved)
 
     def test_rescan_still_sees_changes(self):
         rel = self.rel("Opening")
