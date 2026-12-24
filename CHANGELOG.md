@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.95.1
 
 - Big libraries: after a scan or a tag edit the library is ready about twice as quick (50,000 songs: 1 s → 0.55 s), and the server stalls less for others meanwhile.
 
