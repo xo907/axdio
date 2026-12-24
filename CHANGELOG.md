@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## Axdio for Android 1.24.0
 
 - Android: in a party where only the host controls playback, you can now vote to skip the song playing. Tap Skip next to play (or Next on the lock screen); once half the party voted, it's skipped. Tap again to take your vote back. The host sees how the vote stands and can turn voting off in the party's settings.
 
