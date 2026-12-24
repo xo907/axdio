@@ -8,7 +8,7 @@ def get_app_template():
     is_mob = any(k in ua for k in ['iphone', 'android', 'mobile', 'touch', 'ipod'])
     return 'mobile.html' if is_mob else 'app.html'
 
-import os, sys, re, json, time, threading, subprocess, shutil, base64, urllib.parse, urllib.request, io, hashlib, secrets, ssl, hmac, gzip, random, heapq, contextlib, collections
+import os, sys, re, json, time, threading, subprocess, shutil, base64, urllib.parse, urllib.request, io, hashlib, secrets, ssl, hmac, gzip, random, heapq, contextlib, collections, gc
 from pathlib import Path
 from datetime import datetime
 from functools import wraps
@@ -213,9 +213,11 @@ def resolve_safe_music_file(rel_path):
 
 def to_clean_str(val, fallback=""):
     if val is None: return fallback
-    if isinstance(val, (list, tuple)):
-        return " / ".join(str(v).strip() for v in val if v) if val else fallback
-    return str(val).strip() if str(val).strip() else fallback
+    if type(val) is not str:
+        if isinstance(val, (list, tuple)):
+            return " / ".join(str(v).strip() for v in val if v) if val else fallback
+        val = str(val)
+    return val.strip() or fallback
 
 _TITLE_JUNK = re.compile(r'(?i)[\(\[](?:official\s*(?:video|audio|music\s*video|visualizer|lyric\s*video|hd|4k)|lyrics?|explicit|remastered|audio|video|prod\.[^\)\]]+)[\)\]]')
 _LEAD_NUM = re.compile(r'^(\d{1,3})[\s\.\-_:]+(.+)$')
@@ -282,14 +284,14 @@ def next_version():
 
 def _track_int(v, missing=999):
     """A track number as a number: "4/12" (track 4 of 12) is 4; nothing or no digits sorts last."""
-    m = re.match(r"\s*(\d{1,6})", str(v or ""))
+    m = _TRACK_INT.match(v if type(v) is str else str(v or ""))
     return int(m.group(1)) if m else missing
+_TRACK_INT = re.compile(r"\s*(\d{1,6})")
 
 _tree_seq = [0, 0]                       # copies taken, newest copy in place
 
 def rebuild_in_memory_tree():
     global cached_prebuilt_tree, cached_prebuilt_count, library_version
-    artists = {}
     # Music other servers share with this one joins the index (see LIBRARY SHARING BETWEEN SERVERS). The first
     # build runs at Startup, when every section exists; the checks below keep an early call working.
     shared = fed_library_entries() if "fed_library_entries" in globals() else []
@@ -297,48 +299,61 @@ def rebuild_in_memory_tree():
     with library_cache_lock:          # the index is made from a copy, outside the lock: streams and scans need it meanwhile
         _tree_seq[0] += 1
         seq, count, items = _tree_seq[0], len(library_cache_data), list(library_cache_data.items())
-    for rel_path, item in items + shared:
-        if not isinstance(item, dict): continue
-        raw_art = to_clean_str(item.get("artist"), "Unknown Artist")
-        alb_art = to_clean_str(item.get("album_artist"), "")
-        main_art = extract_primary_artist(raw_art, alb_art)
-        alb = to_clean_str(item.get("album"), "Singles")
-        clean_title, inferred_num = sanitize_title_and_extract_num(to_clean_str(item.get("title"), _stem(rel_path)), rel_path)
-
-        artists.setdefault(main_art, {}).setdefault(alb, [])
-        track_entry = dict(item)
-        track_entry.update({
-            "title": clean_title,
-            "display_artist": raw_art,
-            "artist": main_art,
-            "album": alb,
-            "track_number": item.get("track_number") or inferred_num,
-            "rel_path": rel_path,
-            "share_token": item.get("share_token", encode_rel_path(rel_path))
-        })
-        track_entry.pop("art_file", None)                    # where a found cover is kept: only the server needs it
-        if books and is_book(rel_path, item, books): track_entry["book"] = True
-        artists[main_art][alb].append(track_entry)
-
-    tree = []
-    for art in sorted(artists.keys(), key=lambda s: str(s).lower()):
-        album_list = []
-        for alb in sorted(artists[art].keys(), key=lambda s: str(s).lower()):
-            sorted_tracks = sorted(
-                artists[art][alb],
-                key=lambda t: (_track_int(t.get("track_number")), str(t.get("title", "")).lower())
-            )
-            album_list.append({"name": alb, "tracks": sorted_tracks})
-        entry = {"artist": art, "albums": album_list}
-        pic = artist_picture(art) if "artist_picture" in globals() else None
-        if pic: entry["pic"] = pic.get("v") or pic.get("at") or 1          # the app asks /api/artist-picture for it
-        tree.append(entry)
+    # Thousands of new dicts make Python's cycle collector walk the whole heap (the library and the old index) several
+    # times over; nothing here makes cycles, so it waits until the index is built (a quarter of the time on 50k songs).
+    gc_was = gc.isenabled(); gc.disable()
+    try: tree = _tree_from(items + shared, books)
+    finally:
+        if gc_was: gc.enable()
     with library_cache_lock:
         if seq < _tree_seq[1]: return            # one made from a newer copy is already in place
         _tree_seq[1] = seq
         cached_prebuilt_tree, cached_prebuilt_count = tree, count
         library_version = next_version()
     warm_soon()
+
+def _tree_from(items, books):
+    """The library index (artists → albums → songs, sorted) from (rel, entry) pairs."""
+    artists = {}
+    for rel_path, item in items:
+        if not isinstance(item, dict): continue
+        raw_art = to_clean_str(item.get("artist"), "Unknown Artist")
+        alb_art = to_clean_str(item.get("album_artist"), "")
+        main_art = extract_primary_artist(raw_art, alb_art)
+        alb = to_clean_str(item.get("album"), "Singles")
+        clean_title, inferred_num = sanitize_title_and_extract_num(to_clean_str(item.get("title")) or _stem(rel_path),
+                                                                     "" if item.get("track_number") else rel_path)
+
+        track_entry = dict(item)
+        num = item.get("track_number") or inferred_num
+        track_entry["title"] = clean_title
+        track_entry["display_artist"] = raw_art
+        track_entry["artist"] = main_art
+        track_entry["album"] = alb
+        track_entry["track_number"] = num
+        track_entry["rel_path"] = rel_path
+        if "share_token" not in item: track_entry["share_token"] = encode_rel_path(rel_path)
+        if "art_file" in track_entry: del track_entry["art_file"]     # where a found cover is kept: only the server needs it
+        if books and is_book(rel_path, item, books): track_entry["book"] = True
+        by_album = artists.get(main_art)
+        if by_album is None: by_album = artists[main_art] = {}
+        songs = by_album.get(alb)
+        if songs is None: songs = by_album[alb] = []
+        songs.append(((_track_int(num), clean_title.lower()), track_entry))     # sorted by this below
+
+    tree = []
+    first = lambda kv: kv[0]
+    for art in sorted(artists.keys(), key=lambda s: str(s).lower()):
+        album_list = []
+        for alb in sorted(artists[art].keys(), key=lambda s: str(s).lower()):
+            songs = artists[art][alb]
+            songs.sort(key=first)
+            album_list.append({"name": alb, "tracks": [t for _, t in songs]})
+        entry = {"artist": art, "albums": album_list}
+        pic = artist_picture(art) if "artist_picture" in globals() else None
+        if pic: entry["pic"] = pic.get("v") or pic.get("at") or 1          # the app asks /api/artist-picture for it
+        tree.append(entry)
+    return tree
 
 # After the library changes, the indexes made from it (the library download, share ids, Subsonic ids, Discover, Release
 # Radar, similar artists) are made again in the background, so the first listener after a scan doesn't wait seconds

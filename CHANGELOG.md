@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Big libraries: after a scan or a tag edit the library is ready about twice as quick (50,000 songs: 1 s → 0.55 s), and the server stalls less for others meanwhile.
+
 ## 2.95.0
 
 - Buttons in the accent colour are easier to read: the text turns black when white would be too faint (the admin panel's default green, and teal or orange accents in the player and on shared pages).

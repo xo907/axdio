@@ -7550,6 +7550,33 @@ class TestFastLibraryHelpers(Base):
         self.assertTrue(server.is_book("A/1.m4b", {}, rules))
         self.assertFalse(server.is_book("Audiobooks/1.mp3", {}, None))
 
+    def test_index_from_awkward_entries(self):
+        """_tree_from (the index the apps get): fallbacks, track numbers and order, as before it was made quicker."""
+        import gc
+        items = [("Ann/Al/03 - Third.mp3", {"title": "", "artist": "Ann", "album": "Al"}),
+                 ("Ann/Al/x.mp3", {"title": "02 Second (Official Video)", "artist": ["Ann", "Bob"], "album": "Al", "art_file": "c.jpg"}),
+                 ("Ann/Al/y.mp3", {"title": "first", "artist": "Ann feat. Cy", "album": "Al", "track_number": "1/12"}),
+                 ("Ann/Al/09 - z.mp3", {"title": "Zero", "artist": "Ann", "album": "Al", "track_number": 0}),
+                 ("Ann/Al/b.mp3", {"title": "b", "artist": "Ann", "album": "Al", "share_token": None}),
+                 ("Ann/Al/a.mp3", {"title": "B", "artist": "Ann", "album": "Al"}),
+                 ("Books/k.mp3", {"title": "K", "artist": None, "album": None, "genre": "Audiobook", "track_number": 5})]
+        tree = server._tree_from(items, {"folders": frozenset(), "genres": frozenset({"audiobook"})})
+        self.assertEqual([a["artist"] for a in tree], ["Ann", "Unknown Artist"])
+        t = tree[0]["albums"][0]["tracks"]
+        self.assertEqual([x["title"] for x in t], ["first", "Second", "Third", "Zero", "b", "B"])
+        self.assertEqual([x["track_number"] for x in t], ["1/12", 2, 3, 9, None, None])
+        self.assertEqual(t[2]["track_number"], 3)              # an empty title: the file's name, its number taken off
+        self.assertEqual(t[1]["display_artist"], "Ann / Bob")
+        self.assertNotIn("art_file", t[1])
+        self.assertIsNone(t[4]["share_token"])                  # one already there is kept as it is
+        self.assertEqual(server.decode_rel_path(t[5]["share_token"]), "Ann/Al/a.mp3")
+        k = tree[1]["albums"][0]
+        self.assertEqual((k["name"], k["tracks"][0]["book"], k["tracks"][0]["track_number"]), ("Singles", True, 5))
+        self.assertTrue(all(x["rel_path"] for x in t))
+        self.assertTrue(gc.isenabled())
+        server.rebuild_in_memory_tree()
+        self.assertTrue(gc.isenabled())                         # the build turns the collector back on
+
     def test_smart_words_cached_same(self):
         self.assertEqual(server._smart_words("Beyoncé & AC/DC"), "beyonce and ac dc")
         self.assertEqual(server._smart_words(None), "")
