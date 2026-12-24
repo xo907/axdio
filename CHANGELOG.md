@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.101.0
 
 - **Vote to skip in parties.** Not your song? Press Skip next to it in the party queue (or Next in the player): once half the party voted, it's skipped for everyone, and the chat says so. Everyone sees how many votes there are, you can take yours back, and the host can turn it off in the party settings.
 
