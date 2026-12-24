@@ -4,6 +4,7 @@
 import * as T from '/web/app/planet/lib/three.js';
 import { U, hook, into } from '/web/app/planet/core/share.js';
 import { GROUND } from '/web/app/planet/core/terrain.js';
+import { GU } from '/web/app/planet/core/grass.js';
 export const LAYERS = ['turf', 'meadow', 'litter', 'moss', 'cliff', 'scree', 'snow', 'ice', 'ash', 'slate', 'stubble', 'redrock', 'dune', 'beach', 'pebbles', 'path', 'cobble', 'seabed', 'mud', 'field'];
 const AVG = { turf: '#6b7f3a', meadow: '#8c8f4a', litter: '#6e5a3e', moss: '#5c6b32', cliff: '#8b8880', scree: '#8d8a82', snow: '#eef2f6', ice: '#c4dbe8', ash: '#4a4a52', slate: '#5b5d66', stubble: '#b99a5b', redrock: '#a8623f', dune: '#d0a878', beach: '#dccba6', pebbles: '#9a9284', path: '#9b7f5d', cobble: '#96918a', seabed: '#b9ad8c', mud: '#6d5a45', field: '#7d6245' };       // until the pictures are here
 // biome: [usual, tint], [patches, tint], [steep, tint], from how steep (metres up per metre), to, how much of the patches, their size (m)
@@ -25,10 +26,10 @@ export function dress(colour, shape, layers) { for (const t of [colour, shape]) 
 
 export function ground(m, shape, q) {
   return hook(m, s => {
-    Object.assign(s.uniforms, SURF); shape(s); const fine = q.tex >= 1024 || q.maps.length > 1;
+    Object.assign(s.uniforms, SURF, GU); shape(s); const fine = q.tex >= 1024 || q.maps.length > 1;
     s.fragmentShader = into(s.fragmentShader, '#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>
 varying vec3 vAb; ${GROUND}
-uniform highp sampler2DArray axGc, axGn; uniform vec4 axGT[24], axGB[8], axPaved[6]; uniform float axGS[${LAYERS.length}]; uniform vec2 axSnow;
+uniform highp sampler2DArray axGc, axGn; uniform vec4 axGT[24], axGB[8], axPaved[6]; uniform float axGS[${LAYERS.length}]; uniform vec2 axSnow; uniform vec4 gHow[8]; uniform vec3 gRoot[8], gTip[8];
 vec3 gC, gB; float gR, gO, gW, gH;                            // summed up: colour, bump, roughness, dark corners, weight; height of the last
 vec3 gD, gE, gF, gN; vec2 gM; float gFar, gHi;                // here: up, the face's two directions, the ground's normal; metres on the face; how far away; height
 void lay(vec4 l, float w, bool side) {
@@ -55,6 +56,10 @@ float t2 = w2 / max(w1 + w2, .001); t2 = smoothstep(.12, .5, t2) * .5;
 biome(i1, 1. - t2, steep, nz); if (t2 > .02) biome(i2, t2, steep, nz);
 float deep = smoothstep(-.6, -3.2, gHi + (nz.y - .5) * 2.); if (deep > .01) { float o = gW; vec3 oc = gC, ob = gB; float r = gR, oo = gO; gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., 1., .98, 17.), 1., false); float k = max(gW, 1e-4), h = max(o, 1e-4); gC = mix(oc / h, gC / k, deep); gB = mix(ob / h, gB / k, deep); gR = mix(r / h, gR / k, deep); gO = mix(oo / h, gO / k, deep); gW = 1.; }
 vec3 col = gC / gW, bump = gB / gW; float ro = gR / gW, ao = gO / gW, hold = gH;
+{ // under grass it's darker and has the grass's colour; further off than blades are drawn, it looks like them
+  float cl = texture(axNoise, gD * 600. * .043).r, pa = texture(axNoise, gD * 600. * .0091 + .4).r, k = mix(gHow[i1].x, gHow[i2].x, t2) * smoothstep(.95, .55, steep) * smoothstep(.5, .05, mk.r) * mk.a * smoothstep(.7, 1.6, gHi) * mix(1., smoothstep(.12, .5, cl * .7 + pa * .5), .75); vec3 ro3 = mix(gRoot[i1], gRoot[i2], t2), ti = mix(gTip[i1], gTip[i2], t2), all = mix(ro3, ti, .5) * (.86 + .3 * nz.z) * (1. + (nz.x - .5) * .4);
+  float l = dot(col, vec3(.3, .6, .1)); col = mix(col, mix(ro3 * (.55 + l * 1.2), all, smoothstep(12., 90., gFar)), min(1., k * 1.25) * mix(.72, .8, smoothstep(12., 90., gFar)));
+}
 { // what lies on top: roads and squares, banks, snow
   float road = mk.r, wet = mk.g * smoothstep(8., 1., steep * 8.); if (road > .02) { bool stone = false; for (int i = 0; i < 6; i++) if (dot(gD, axPaved[i].xyz) > axPaved[i].w) stone = true; gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., .97, .92, stone ? 16. : 15.), 1., false); float k = smoothstep(.3, .62, road + (gH - .5) * .3 + (nz.z - .5) * .3 - (1. - gH) * .1); col = mix(col, gC / gW, k); bump = mix(bump, gB / gW, k); ro = mix(ro, gR / gW, k); ao = mix(ao, gO / gW, k); }
   if (wet > .02) { gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., 1., .96, 14.), 1., false); float k = smoothstep(.35, .8, wet + (gH - .5) * .5); col = mix(col, gC / gW, k); bump = mix(bump, gB / gW, k); ro = mix(ro, gR / gW, k); }
@@ -62,6 +67,7 @@ vec3 col = gC / gW, bump = gB / gW; float ro = gR / gW, ao = gO / gW, hold = gH;
 }
 { float v = (nz.x - .5) * .5 + (nz.y - .5) * .34; col *= 1. + v; col = mix(col, col * vec3(1.1, 1.0, .82), clamp(nz.x * 2.2 - .9, 0., 1.) * .5 * (b0.x + b0.y + b1.y)); }
 float shore = smoothstep(1.1, .1, gHi + (nz.y - .5) * .7) * step(-3., gHi), damp = max(max(shore, smoothstep(.45, .95, mk.g)), axWet * .8); col *= mix(1., .56, damp); ro = mix(ro, .42, damp * .85);
+if (gHi < .2) { vec3 q = vAxP.xyz; float t = axTime * .35, a = texture(axNoise, q / 5.3 + vec3(t * .06, t * .04, 0.)).g, b = texture(axNoise, q / 4.7 - vec3(0., t * .05, t * .06) + .4).g; col *= 1. + pow(1. - abs(a - b), 9.) * 1.5 * exp(gHi * .28) * smoothstep(.2, -.35, gHi); }       // light dancing on the sea floor
 diffuseColor.rgb = col; axOcc = ao * mix(.5, 1., mk.b);`, '#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(ro, .08, 1.);', '#include <normal_fragment_maps>', `
 { vec3 up = normalize(vAxW + axC / axK), t = gD + up, n = normalize(gN + bump * ${fine ? '.95' : '.8'}); n = n - t * (dot(t, n) / (1. + dot(gD, up))) + up * (2. * dot(gD, n)); normal = normalize(mat3(viewMatrix) * n); }`, '#include <normal_fragment_begin>', 'vec3 normal = vec3(0., 0., 1.), nonPerturbedNormal = normal; float faceDirection = 1.;');
   }, 'ground' + q.tex);

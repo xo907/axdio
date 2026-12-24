@@ -5,15 +5,15 @@ import * as T from '/web/app/planet/lib/three.js';
 import { TONE } from '/web/app/planet/core/tone.js';
 import { paint, run, target } from '/web/app/planet/core/pass.js';
 const DEPTH = `uniform highp sampler2D depth; uniform vec4 lens; uniform vec2 full; // near, far, half width and height of the view at 1 m; pixels
-// Where the pixel at u is, seen from the eye: always the middle of a pixel, or flat ground would shade itself.
-vec3 spot(vec2 u) { ivec2 i = clamp(ivec2(u * full), ivec2(0), ivec2(full) - 1); float d = texelFetch(depth, i, 0).r * 2. - 1., z = 2. * lens.x * lens.y / (lens.y + lens.x - d * (lens.y - lens.x)); return vec3(((vec2(i) + .5) / full * 2. - 1.) * lens.zw * z, -z); }`;
+// Where pixel i is, seen from the eye: always the middle of a pixel, or flat ground would shade itself.
+vec3 spot(ivec2 i) { i = clamp(i, ivec2(0), ivec2(full) - 1); float d = texelFetch(depth, i, 0).r * 2. - 1., z = 2. * lens.x * lens.y / (lens.y + lens.x - d * (lens.y - lens.x)); return vec3(((vec2(i) + .5) / full * 2. - 1.) * lens.zw * z, -z); }`;
 const AO = `${DEPTH} uniform float reach;
 void main() {
-  vec2 px = 1. / full; vec3 P = spot(uv0); float z = -P.z; if (z > 260.) { gl_FragColor = vec4(1., z, 0., 1.); return; } vec3 l = spot(uv0 - vec2(px.x, 0.)), r = spot(uv0 + vec2(px.x, 0.)), b = spot(uv0 - vec2(0., px.y)), t = spot(uv0 + vec2(0., px.y));
+  ivec2 at = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(1), ivec2(full) - 2); vec3 P = spot(at); float z = -P.z; if (z > 260.) { gl_FragColor = vec4(1., z, 0., 1.); return; } vec3 l = spot(at - ivec2(1, 0)), r = spot(at + ivec2(1, 0)), b = spot(at - ivec2(0, 1)), t = spot(at + ivec2(0, 1));
   vec3 dx = abs(r.z - P.z) < abs(l.z - P.z) ? r - P : P - l, dy = abs(t.z - P.z) < abs(b.z - P.z) ? t - P : P - b, N = normalize(cross(dx, dy)), V = normalize(-P); float size = reach * (1. + z * .035), rad = min(size / (lens.w * z) * .5, .16), n1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))), n2 = fract(n1 * 7.31 + .37), sum = 0.; vec2 asp = vec2(lens.w / lens.z, 1.);
   for (int i = 0; i < 2; i++) {
     float ph = (float(i) + n1) * 1.5707963; vec2 w = vec2(cos(ph), sin(ph)); vec3 d = vec3(w, 0.), o = d - dot(d, V) * V, ax = normalize(cross(d, V)), pn = N - ax * dot(N, ax); float pl = length(pn), cn = clamp(dot(pn, V) / max(pl, 1e-4), 0., 1.), n = sign(dot(o, pn)) * acos(cn), lo0 = cos(n + 1.5707963), lo1 = cos(n - 1.5707963), h0 = lo0, h1 = lo1;
-    for (int j = 0; j < 4; j++) { float s = (float(j) + n2) / 4.; s = s * s + .012; vec2 u = w * asp * rad * s; vec3 a = spot(uv0 + u) - P, c = spot(uv0 - u) - P; float la = length(a), lc = length(c); h0 = max(h0, mix(lo0, dot(a / la, V), clamp(1.6 - la / size * 1.6, 0., 1.))); h1 = max(h1, mix(lo1, dot(c / lc, V), clamp(1.6 - lc / size * 1.6, 0., 1.))); }
+    for (int j = 0; j < 4; j++) { float s = (float(j) + n2) / 4.; s = s * s + .012; ivec2 u = ivec2(round(w * asp * rad * s * full)); ivec2 p = at + u, q = at - u, e = ivec2(full); vec3 a = spot(p) - P, c = spot(q) - P; float la = length(a), lc = length(c); if (p.x > 0 && p.y > 0 && p.x < e.x && p.y < e.y) h0 = max(h0, mix(lo0, dot(a / la, V), clamp(1.6 - la / size * 1.6, 0., 1.))); if (q.x > 0 && q.y > 0 && q.x < e.x && q.y < e.y) h1 = max(h1, mix(lo1, dot(c / lc, V), clamp(1.6 - lc / size * 1.6, 0., 1.))); }
     float a0 = -acos(clamp(h1, -1., 1.)), a1 = acos(clamp(h0, -1., 1.)); sum += pl * ((cn + 2. * a0 * sin(n) - cos(2. * a0 - n)) + (cn + 2. * a1 * sin(n) - cos(2. * a1 - n))) * .25;
   }
   gl_FragColor = vec4(clamp(sum * .5, 0., 1.), z, 0., 1.);

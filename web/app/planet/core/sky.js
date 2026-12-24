@@ -48,7 +48,7 @@ float body(vec3 d, float hh, float t) {                    // how thick the clou
   if (hh <= 0. || hh >= 1.) return 0.; vec3 q = axCloudR * d; float a = texture(axNoise, q * .83 + .5).r, b = texture(axNoise, q * 2.9 + .21).r, k = smoothstep(1. - axCloud.x, 1. - axCloud.x + .34, a * .6 + b * .32 + .07); if (k <= .01) return 0.;
   float top = hh / (.3 + .7 * k), g = smoothstep(0., .09, hh) * (1. - smoothstep(.3, 1., top)); if (g <= .01) return 0.;
   vec3 p = q * (600. + ${LOW}. + hh * ${THICK}.) * 1.0; float n = texture(axNoise, p / 610. + vec3(0., axTime * .0004, 0.)).r * .78 + texture(axNoise, p / 211. + .4).g * .22, s = clamp((n * g - (1. - k * .92)) / max(k * .92, .01), 0., 1.) * k; if (s <= .003) return 0.;
-  float w = texture(axNoise, p / 118. - vec3(0., axTime * .0012, 0.)).g; if (t < 2400.) w = w * .66 + texture(axNoise, p / 41. + vec3(axTime * .002, 0., 0.)).g * .34; w = mix(1. - w, w, .25 * clamp(1. - hh * 6., 0., 1.)); return clamp((s - w * .34 * (1. - s)) * 3.2, 0., 1.);
+  float w = texture(axNoise, p / 118. - vec3(0., axTime * .0012, 0.)).g; if (t < 2400.) w = w * .66 + texture(axNoise, p / 41. + vec3(axTime * .002, 0., 0.)).g * .34; w = mix(1. - w, w, .25 * clamp(1. - hh * 6., 0., 1.)); return clamp((s - w * .36 * (1. - s)) * 1.7, 0., 1.);
 }
 float hg(float c, float g) { return (1. - g * g) / (4. * 3.14159265 * pow(1. + g * g - 2. * g * c, 1.5)); }
 void main() {
@@ -59,7 +59,7 @@ void main() {
     if (t > t1 || T < .012) break; float x = t * l, y = r0 + t * mu, r = sqrt(x * x + y * y), al = atan(x, y) * W / AX_R, hh = (r - W - ${LOW}.) / ${THICK}.; if (al > 2.9) break; vec3 d = axC * cos(al) + side * sin(al); float k = body(d, hh, t);
     if (k < .01) { if (full > 0.) { full -= 1.; t += dt * .34; } else t += dt; continue; } if (full <= 0.) { full = 3.; t -= dt * .66; continue; } full = 3.;
     float tau = 0., st1 = dt * .34; for (float j = 1.; j < 6.; j++) { float m = j * j * 8.; vec3 e = normalize(d + lamp * (m / AX_R)); float h2 = hh + m * max(dot(lamp, d), .12) / ${THICK}.; if (h2 > 1.) break; tau += body(e, h2, t) * (2. * j - 1.) * 8.; }
-    float sg = .038, od = k * sg * st1, st = exp(-od); vec3 sun = lampC * (ph0 * exp(-sg * tau) + .5 * ph1 * exp(-sg * .32 * tau) + .25 * ph2 * exp(-sg * .1 * tau)) * (1. - .5 * exp(-k * 8. - tau * .05)) * 6.4, S = sun + mix(ambLo, ambHi, .3 + .7 * hh) * (.5 + .5 * (1. - k)) * 1.15;
+    float sg = .038, od = k * sg * st1, st = exp(-od); vec3 sun = lampC * (ph0 * exp(-sg * tau) + .5 * ph1 * exp(-sg * .32 * tau) + .25 * ph2 * exp(-sg * .1 * tau)) * (1. - .5 * exp(-k * 8. - tau * .05)) * 2.7, S = sun + mix(ambLo, ambHi, .3 + .7 * hh) * (.5 + .5 * (1. - k)) * 1.15;
     L += T * S * (1. - st); far += t * T * (1. - st); fw += T * (1. - st); T *= st; t += st1;
   }
   if (T < .012) T = 0.;
@@ -107,7 +107,7 @@ export class Sky {
     U.axSkyV.value = this.t3.texture; U.axEnv.value = this.env.texture; this.sh = Array.from({ length: 9 }, () => new T.Vector3()); this.age = 1e9; this.first = true; this.lum = 5; this.lightning = 0;
   }
   /* The noise block is made away from the page; until it's there the sky is clear. */
-  noise() { return this._noise ||= new Promise(done => { const w = new Worker('/web/app/planet/core/noisework.js', { type: 'module' }); w.onmessage = ({ data }) => { w.terminate(); const t = new T.Data3DTexture(data, 64, 64, 64); t.format = T.RGBAFormat; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.wrapS = t.wrapT = t.wrapR = T.RepeatWrapping; t.generateMipmaps = true; t.needsUpdate = true; U.axNoise.value = t; done(); }; w.onerror = () => { w.terminate(); done(); }; }); }
+  noise() { return this._noise ||= new Promise(done => { const w = new Worker('/web/app/planet/core/noisework.js', { type: 'module' }); w.onmessage = ({ data }) => { w.terminate(); for (const [k, d] of [['axNoise', data.noise], ['axWave', data.wave]]) { const t = new T.Data3DTexture(d, 64, 64, 64); t.format = T.RGBAFormat; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter; t.wrapS = t.wrapT = t.wrapR = T.RepeatWrapping; t.generateMipmaps = true; t.needsUpdate = true; U[k].value = t; } done(); }; w.onerror = () => { w.terminate(); done(); }; }); }
   frameOf(p, c) { p.C.copy(c); p.E.set(Math.abs(c.y) < .9 ? 0 : 1, Math.abs(c.y) < .9 ? 1 : 0, 0); p.E.addScaledVector(c, -p.E.dot(c)).normalize(); p.N.crossVectors(c, p.E); }
   /* Where the sun is and what the weather's like, for someone at c. Call it every frame; it does the work bit by bit. */
   frame(dt, c, sun, up, o = {}) {

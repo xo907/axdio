@@ -16,7 +16,7 @@ export const U = {
   axSM: val(Array.from({ length: 4 }, () => new T.Matrix4())), axSB: val(Array.from({ length: 4 }, () => new V4(0, 0, 0, 0))),       // the shadow maps: where, and (along the normal, in depth, size of a texel, unused)
   axSH: val(Array.from({ length: 9 }, () => new V3())), axEnv: val(cube), axEnvK: val(1),       // light from the sky: smooth all round, and sharp for reflections
   axSkyV: val(black), axSkyX: val(new V3(1, 0, 0)), axAir: val(new V4(0, 0, 90, 0)), axAirC: val(new T.Color(1, 1, 1)),       // the sky as a picture (azimuth from the sun, height), the way to the sun along the ground; air: thin haze and mist per metre, how high the mist reaches
-  axNoise: val(noise), axCloud: val(new V4(0, 0, 0, 0)), axCloudR: val(new T.Matrix3()), axWet: val(0),       // clouds: how much sky they cover, how dark their shadows are, how high they are; where they've moved to
+  axNoise: val(noise), axWave: val(noise), axCloud: val(new V4(0, 0, 0, 0)), axCloudR: val(new T.Matrix3()), axWet: val(0),       // clouds: how much sky they cover, how dark their shadows are, how high they are; where they've moved to
   axGlow: val(1),                                                       // how bright lamps and glowing things look now (more at night)
 };
 export const GLSL = { warp: /* glsl */`

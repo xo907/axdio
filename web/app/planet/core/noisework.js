@@ -19,4 +19,7 @@ for (let z = 0, o = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x
 }
 // Every kind spread evenly from 0 to 1, so "more than .7" is always three tenths of the whole.
 for (let c = 0; c < 4; c++) { let lo = 1e9, hi = -1e9; for (let i = c; i < n * 4; i += 4) { lo = Math.min(lo, f[i]); hi = Math.max(hi, f[i]); } const bins = new Uint32Array(4096), k = 4095 / (hi - lo); for (let i = c; i < n * 4; i += 4) bins[(f[i] - lo) * k | 0]++; for (let i = 1; i < 4096; i++) bins[i] += bins[i - 1]; for (let i = c; i < n * 4; i += 4) { const p = (f[i] - lo) * k, j = p | 0, a = j ? bins[j - 1] : 0; out[i] = Math.round((a + (bins[j] - a) * (p - j)) / n * 255); } }
-self.postMessage(out, [out.buffer]);
+// Little waves for water: which way they rise (r, g, b) and how high they are (a).
+const wave = new Uint8Array(n * 4), at = (x, y, z) => f[(((z & 63) * N + (y & 63)) * N + (x & 63)) * 4 + 2]; let top = 0; for (let i = 2; i < n * 4; i += 4) top = Math.max(top, Math.abs(f[i]));
+for (let z = 0, o = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++, o += 4) { const g = [at(x + 1, y, z) - at(x - 1, y, z), at(x, y + 1, z) - at(x, y - 1, z), at(x, y, z + 1) - at(x, y, z - 1)]; for (let c = 0; c < 3; c++) wave[o + c] = Math.max(0, Math.min(255, Math.round(127.5 + g[c] / top * 230))); wave[o + 3] = Math.round((at(x, y, z) / top * .5 + .5) * 255); }
+self.postMessage({ noise: out, wave }, [out.buffer, wave.buffer]);

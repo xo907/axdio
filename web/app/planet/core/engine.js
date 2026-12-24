@@ -8,13 +8,17 @@ import { Terrain } from '/web/app/planet/core/terrain.js';
 import { Sky } from '/web/app/planet/core/sky.js';
 import { Light } from '/web/app/planet/core/light.js';
 import { Post } from '/web/app/planet/core/post.js';
+import { Grass } from '/web/app/planet/core/grass.js';
+import { Water, WATER } from '/web/app/planet/core/water.js';
 export class Engine {
   constructor(canvas, level = 3, urls, more = {}) {
     install(level); this.level = level; const q = this.q = { ...LEVELS[level], ...more }; this.canvas = canvas;
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, depth: false, powerPreference: 'high-performance' }); r.toneMapping = T.NoToneMapping; r.outputColorSpace = T.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap; r.info.autoReset = false; r.setPixelRatio(1);
     this.scene = new T.Scene(); this.camera = new T.PerspectiveCamera(55, 1, .15, 9000); this.camera.layers.mask = 5; this.c = new T.Vector3(0, 1, 0); this.sun = new T.Vector3(); this.scale = 1; this.weather = {}; this.each = new Set();       // things with frame(dt, engine)
-    this.terrain = new Terrain(q, urls); this.sky = new Sky(r, q); this.light = new Light(this.scene, q); this.post = new Post(r, q); this.scene.add(this.terrain.group, this.sky.dome);
+    this.terrain = new Terrain(q, urls); this.sky = new Sky(r, q); this.light = new Light(this.scene, q); this.post = new Post(r, q); this.grass = new Grass(q, this.terrain); this.each.add(this.grass); this.scene.add(this.terrain.group, this.grass.group, this.sky.dome);
   }
+  // Lakes and rivers come from places.json.
+  waters(places) { this.water = new Water(this.q, places); this.each.add(this.water); this.scene.add(this.water.group); }
   load(where, step) { return Promise.all([this.terrain.load(where, step), this.sky.noise()]); }
   size(w = this.canvas.clientWidth, h = this.canvas.clientHeight, dpr = devicePixelRatio) { const px = Math.min(dpr, this.q.px); this.r.setSize(Math.round(w * dpr), Math.round(h * dpr), false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.post.size(w * px * this.scale, h * px * this.scale); this.cw = w; this.ch = h; }
   /* One picture. now: the planet's time in seconds. The camera stands in the drawn world, c is where the player is. */
@@ -23,7 +27,9 @@ export class Engine {
     const air = U.axAir.value, w = this.weather; air.set((w.haze ?? .00042), (w.mist ?? .00055), w.mistUp ?? 42, 0);
     if (first) this.sky.settle(this.c, this.sun, up, w); else this.sky.frame(dt, this.c, this.sun, up, w);
     this.terrain.frame(cam, this.c); for (const o of this.each) o.frame(dt, this); this.light.first ||= first; this.light.frame(cam, this.c, this.sky.lamp, 1);
-    this.r.info.reset(); this.r.setRenderTarget(this.post.hdr); this.r.render(this.scene, cam); this.post.show(cam, this.sky.exposure * (this.bright || 1), { fade: this.fade ?? 1 });
+    const r = this.r; r.info.reset(); r.setRenderTarget(this.post.hdr); r.render(this.scene, cam);
+    if (this.water) { const was = cam.layers.mask; cam.layers.set(WATER); r.autoClear = false; r.shadowMap.autoUpdate = false; r.setRenderTarget(this.post.hdr); r.render(this.scene, cam); r.autoClear = true; r.shadowMap.autoUpdate = true; cam.layers.mask = was; }       // water and whatever is see-through, over a copy of the rest
+    this.post.show(cam, this.sky.exposure * (this.bright || 1), { fade: this.fade ?? 1 });
   }
   dispose() { for (const o of this.each) o.dispose?.(); this.terrain.dispose(); this.sky.dispose(); this.light.dispose(); this.post.dispose(); this.r.dispose(); Warp.off(); }
 }
