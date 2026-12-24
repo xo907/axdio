@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.106.1
 
 - Stage: setting the sound delay is easier. Listen and tap on ten beats of the song; each tap shows how early or late it was, the notes step aside meanwhile (nothing counts as missed), and "Set to 0" undoes it.
 - Stage: when someone seeks back, the notes there can be played again; seeking ahead or pausing no longer counts notes as missed. A song that jumped doesn't count as a best, and the results say why.
