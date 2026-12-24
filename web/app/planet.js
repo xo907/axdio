@@ -16,7 +16,7 @@ const Owl = AX.Owl || { open() {}, shut() {}, tick() {}, ask() { return null; },
 const Weather = AX.Weather || { open() {}, shut() {}, tick() {} };
 const Balloon = AX.Balloon || { open() {}, shut() {}, tick() {}, ask() { return null; }, use() {}, seen() {}, aloft() { return false; }, wide() { return 0; } };
 const Book = AX.PlanetBook || { open() {}, shut() {}, tick() {}, mark() {}, show() { Fishing.book(); } };
-const Groove = AX.Groove || { open() {}, shut() {}, tick() {}, ask() { return null; }, hit() {}, g() { return 0; } };
+const Groove = AX.Groove || { open() {}, shut() {}, tick() {}, ask() { return null; }, hit() {}, g() { return 0; } }; const Band = AX.Band || { on: false, open() {}, shut() {}, tick() {}, key() { return false; }, enter() {}, j() { return null; }, heard() {} };
 const Photo = AX.Photo || { on: false, open() {}, shut() {}, toggle() {}, key() { return false; }, down() { return false; }, move() { return false; }, up() { return false; }, tick() {}, after() {}, q() { return 0; }, heard() {}, follow() {}, seen() {} };
 const WALK = 4.7, RUN = 7.4, xa = new V3(), V = new V3(), V2 = new V3(), Q2 = new T.Quaternion(), SC = new V3();
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
@@ -78,7 +78,7 @@ const Planet = {
     this.view = { yaw: 0, pitch: .46, far: 7.6, fly: REDUCED.matches ? 1 : 0, shift: 0, up: 0 };
     if (AX.Vis) AX.Vis.E.attach(); Sound.open();
     this.last = performance.now(); this.t0 = this.last; this.slow = 0; this.frames = 0;
-    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Weather.open(this); Balloon.open(this); Groove.open(this); Book.open(this);
+    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Weather.open(this); Balloon.open(this); Groove.open(this); Band.open(this); Book.open(this);
     this.el.classList.add('ready');
     if (this.first) setTimeout(() => this.open && !Games.at && !Arena.on && this.panel !== 'maker' && this.maker(), REDUCED.matches ? 200 : 2700); else if (store.get('axdio_planet_seen') !== '1') this.help(true);
   },
@@ -89,7 +89,7 @@ const Planet = {
     if (Party.active && Party.v.id === this.id) api(`/api/party/${this.id}/world`, { leave: true }).catch(() => {});
     this.off.forEach(f => f()); this.away(null); this.awayAt = -1; Sound.close(); document.body.classList.remove('on-planet');
     for (const p of this.people.values()) AV.dispose(p.av); this.people.clear(); this.keys.clear();
-    this.see(0, true); Book.shut(); Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Owl.shut(); Weather.shut(); Balloon.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
+    this.see(0, true); Book.shut(); Band.shut(); Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Owl.shut(); Weather.shut(); Balloon.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
     if (this.lastFocus && this.lastFocus.isConnected) this.lastFocus.focus({ preventScroll: true });
     Party.paint();
   },
@@ -148,6 +148,7 @@ const Planet = {
     if (focused && (c === 'Enter' || c === 'Space')) return;            // a focused button is pressed
     if (/^(Arrow|Space)/.test(c)) e.preventDefault();
     if (Games.at && Games.key(e, true)) return;
+    if (Band.on && Band.key(e, true)) return;
     if (/^(Key[WASD]|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(c)) { this.keys.add(c); if (!c.startsWith('Shift')) this.go = null; return; }
     if (e.repeat) return;
     if (Photo.on && Photo.key(c)) { e.preventDefault(); return; }
@@ -177,7 +178,7 @@ const Planet = {
     for (const p of this.people.values()) if (!p.mine) { V2.copy(p.av.group.position).addScaledVector(p.d, .75).sub(o); const k = V2.dot(dir); if (k > 0 && V2.addScaledVector(dir, -k).length() < .6) { this.go = { d: p.d.clone(), person: p.user, t: 0 }; return; } }
     const b = o.dot(dir), c = o.lengthSq() - (R + .1) ** 2, q = b * b - c; if (q < 0) return; const d = o.clone().addScaledVector(dir, -b - sqrt(q)).normalize();
     let seat = null, best = .85; for (const s of this.w.seats) { const k = dist(s.d, d); if (k < best && !s.taken && !s.off) { best = k; seat = s; } }
-    this.go = { d: seat ? seat.d.clone() : d, seat, t: 0 };
+    this.go = { d: seat ? (seat.at || seat.d).clone() : d, seat, t: 0 };
   },
 
   /* ---- What one can do ---- */
@@ -186,8 +187,9 @@ const Planet = {
   act(a) { const m = this.me; if (!m) return; if (m.act === a && a.startsWith('dance')) { m.act = 'idle'; } else { if (m.seat >= 0 || m.act === 'sit') this.stand(); m.act = a; m.until = a.startsWith('dance') ? 0 : performance.now() + 2300; } this.go = null; this.poke(); },
   sit(seat) {
     const m = this.me; if (!m) return; if (m.seat >= 0 || m.act === 'sit') { this.stand(); this.poke(); return; }
-    if (!seat) { let best = 1.7; for (const s of this.w.seats) if (!s.taken && !s.off && dist(s.d, m.d) < best) { best = dist(s.d, m.d); seat = s; } }
+    if (!seat) { let best = 1.7; for (const s of this.w.seats) if (!s.taken && !s.off && dist(s.at || s.d, m.d) < best) { best = dist(s.at || s.d, m.d); seat = s; } }
     if (seat && seat.game) { this.go = null; Games.enter(seat.game, seat.side); return; }
+    if (seat && seat.band != null) { this.go = null; Band.enter(seat); return; }
     m.act = 'sit'; m.until = 0; this.go = null; if (seat && !seat.taken && !seat.off) { m.seat = seat.i; seat.taken = m.user; Sound.play(220, .25, .25); } this.poke();
   },
   jump() { const m = this.me; if (!m || Balloon.aloft(m)) return; if (m.seat >= 0 || m.act === 'sit' || m.act === 'angel') this.stand(); if (m.z > .02) { this.jumpSoon = this.last + 240; return; } this.jumpSoon = 0; m.vz = 6.4; m.air = true; Sound.play(300, .22, .35, 'sine', 560); this.events.push({ k: 'jump' }); this.poke(); },
@@ -277,9 +279,9 @@ const Planet = {
   gold() { const m = this.me; for (const g of this.w.gold) if (!g.got && dist(g.d, m.d) < .85 && m.z < 1.6) { g.got = true; g.g.visible = false; this.goldN++; this.w.burst(g.g.position, 34, ['#ffd45a', '#fff3c0'], 3.2, .9); Sound.chord([SCALE[this.goldN % 8] * 2, SCALE[(this.goldN + 2) % 8] * 2, SCALE[(this.goldN + 4) % 8] * 2], .06, .6); haptic(20); const e = this.el.querySelector('.pl-gold'), all = this.w.gold.length; e.hidden = false; e.textContent = `♪ ${this.goldN} of ${all}`; if (this.goldN === all) { e.textContent = '♪ All found!'; Book.mark('gold'); this.act('cheer'); this.happens('stars', m); this.events.push({ k: 'stars' }); this.poke(); setTimeout(() => { if (!this.open) return; this.goldN = 0; e.hidden = true; this.w.gold.forEach(x => { x.got = false; x.g.visible = true; }); }, 45000); } } },
   prompt() {
     const m = this.me; let a = null, best = 99;
-    if (this.maker.on || Games.at) a = null; else if (m.seat >= 0) a = Balloon.ask(m) || { act: 'stand', label: 'Stand up' };
+    if (this.maker.on || Games.at || Band.on) a = null; else if (m.seat >= 0) a = Balloon.ask(m) || { act: 'stand', label: 'Stand up' };
     else {
-      for (const s of this.w.seats) { const k = dist(s.d, m.d); if (!s.game && !s.taken && !s.off && k < 1.8 && k < best) { best = k; a = { seat: s, label: s.name }; } }
+      for (const s of this.w.seats) { const k = dist(s.at || s.d, m.d); if (!s.game && !s.taken && !s.off && k < (s.at ? 1.2 : 1.8) && k < best) { best = k; a = { seat: s, label: s.name }; } }
       for (const t of this.w.things) { const k = dist(t.d, m.d); if (k < t.r && k < best) { best = k; a = { act: t.act, label: t.label }; } }
       for (const t of Object.values(this.w.tables)) { const k = dist(t.d, m.d); if (k < (t.k === 'pool' ? 2.3 : 1.75) && k < best) { best = k; a = { game: t.k, label: Games.label(t.k) }; } }
       for (const p of this.people.values()) if (!p.mine && !p.z0) { const k = dist(p.d, m.d); if (k < 1.65 && k < best + .3) { best = k; a = { person: p.user, label: `High five ${Party.nameOf(p.user)}` }; } }
@@ -309,11 +311,11 @@ const Planet = {
       else { g.position.copy(p.d).multiplyScalar(p.floor + p.z); face(g.quaternion, p.d, p.f); if (p.air || p.z > .12) pose = p.spinning ? 'spin' : 'air'; else if (p.speed > .4) pose = p.ice ? p.mine && !p.push ? 'glide' : 'skate' : 'walk';
         // A jump on the ice turns round and round, and lands facing the way it began.
         if (p.spinning) p.spin = (p.spin || 0) + dt * 15; else if (p.spin) { const to = Math.round(p.spin / (PI * 2)) * PI * 2; p.spin += (to - p.spin) * min(1, dt * 14); if (abs(to - p.spin) < .02) p.spin = 0; } if (p.spin) g.rotateY(p.spin); }
-      if (pose === 'idle' && p.spk) pose = p.pen ? 'draw' : p.spkTo ? 'sparkto' : 'spark'; p.av.pen = p.pen; if (p.five > now) pose = 'cheer'; p.stride += p.speed * dt * 2.5;
+      if (pose === 'idle' && p.spk) pose = p.pen ? 'draw' : p.spkTo ? 'sparkto' : 'spark'; if (p.band && (pose === 'sit' || pose === 'idle')) pose = p.band.pose; p.av.pen = p.pen; if (p.five > now) pose = 'cheer'; p.stride += p.speed * dt * 2.5;
       AV.pose(p.av, pose, dt, t + (p.off || 0), Beat.n, Beat.level * (REDUCED.matches ? .3 : 1), clamp(p.speed / WALK, 0, 1.25), p.stride);
       if (bloom && pose.startsWith('dance')) w.bloom(p.d); if (p.wet && p.speed > 1 && Math.random() < dt * 9) { w.burst(V.copy(p.d).multiplyScalar(R), 2, '#bfeaff', 1.6, .5, 4); if (Math.random() < .3) w.ripple(p.av.group.position); }
     }
-    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Owl.tick(dt, now); Weather.tick(dt, now); Balloon.tick(dt, now); Groove.tick(dt, now); Book.tick(dt); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); this.see(dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
+    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Owl.tick(dt, now); Weather.tick(dt, now); Balloon.tick(dt, now); Groove.tick(dt, now); Band.tick(dt, now); Book.tick(dt); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); this.see(dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
   },
   // The music comes from the speakers by the record: walking away it fades and echoes, on the far side it's a party in the
   // distance. In the Android app, the app does that to its own sound.
@@ -380,13 +382,13 @@ const Planet = {
   async exchange() {
     clearTimeout(this.net); if (!this.open || !this.me) return; if (this.flying) { this.again = true; return; } this.flying = true; this.again = false; const m = this.me, id = this.id, sent = this.events.splice(0, 4), pile = this.w.winter ? Winter.outgoing() : null, away = document.hidden, r = v => [+v.x.toFixed(4), +v.y.toFixed(4), +v.z.toFixed(4)]; let wait = 700;
     try {
-      const v = await api(`/api/party/${id}/world`, { since: this.since, events: sent, me: { d: r(m.d), f: r(m.f), m: m.moving ? 1 : 0, a: m.act, s: m.seat, z: away, b: Winter.cm(), k: Fireworks.lit(), q: Photo.q(), g: Groove.g() }, ...(this.w.winter ? { pn: Winter.pn == null ? -1 : Winter.pn, ...(pile ? { pile } : {}) } : {}) }); this.fails = 0; if (!this.open || this.id !== id) { this.flying = false; return; }
+      const v = await api(`/api/party/${id}/world`, { since: this.since, events: sent, me: { d: r(m.d), f: r(m.f), m: m.moving ? 1 : 0, a: m.act, s: m.seat, z: away, b: Winter.cm(), k: Fireworks.lit(), q: Photo.q(), g: Groove.g(), j: Band.j() }, ...(this.w.winter ? { pn: Winter.pn == null ? -1 : Winter.pn, ...(pile ? { pile } : {}) } : {}) }); this.fails = 0; if (!this.open || this.id !== id) { this.flying = false; return; }
       this.since = v.n; const now = performance.now(); if (v.piles) Winter.heard(v.piles, v.pn); else Winter.sending = null;
       for (const [u, x] of Object.entries(v.people)) {
         let p = this.people.get(u); if (p && p.mine) continue; const d = new V3(...x.d), f = tangent(new V3(...x.f), d);
         if (!p) { p = { user: u, av: AV.make(x.look || AV.fromName(u)), d: d.clone(), f: f.clone(), gd: d, gf: f, z: 0, vz: 0, seat: -1, stride: 0, speed: 0, floor: R + 4, off: Math.random() * 6 }; this.w.scene.add(p.av.group); this.tag(p); this.people.set(u, p); this.w.burst(d.clone().multiplyScalar(R + 1), 30, ['#fff', '#ffd166'], 2.5, .9); }
         else AV.dress(p.av, x.look || AV.fromName(u));
-        p.gd.copy(d); p.gf.copy(f); p.m = x.m; p.b = x.b || 0; p.k = x.k || 0; p.g = x.g || 0; Photo.heard(p, x.q, now); p.act = x.a; p.z0 = x.z; p.heard = now; if (p.seat !== x.s) { if (p.seat >= 0 && this.w.seats[p.seat].taken === u) this.w.seats[p.seat].taken = null; p.seat = x.s < this.w.seats.length ? x.s : -1; if (p.seat >= 0) this.w.seats[p.seat].taken = u; }
+        p.gd.copy(d); p.gf.copy(f); p.m = x.m; p.b = x.b || 0; p.k = x.k || 0; p.g = x.g || 0; Band.heard(p, x.j); Photo.heard(p, x.q, now); p.act = x.a; p.z0 = x.z; p.heard = now; if (p.seat !== x.s) { if (p.seat >= 0 && this.w.seats[p.seat].taken === u) this.w.seats[p.seat].taken = null; p.seat = x.s < this.w.seats.length ? x.s : -1; if (p.seat >= 0) this.w.seats[p.seat].taken = u; }
         if (x.m || x.q) this.busyUntil = max(this.busyUntil, now + 1200);
       }
       for (const [u, p] of this.people) if (!p.mine && !v.who.includes(u)) { if (p.seat >= 0) this.w.seats[p.seat].taken = null; AV.dispose(p.av); p.tag.remove(); if (p.ball) p.ball.removeFromParent(); this.people.delete(u); }

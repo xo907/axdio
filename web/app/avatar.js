@@ -202,7 +202,7 @@ function dress(a, look) {
 }
 function dispose(a) { for (const k in a.limbs) a.limbs[k].geometry.dispose(); a.group.removeFromParent(); }
 
-const { sin, cos, PI, abs, max, min, floor } = Math;
+const { sin, cos, PI, abs, max, min, floor, exp } = Math;
 // Where every joint should be. t: seconds; b: beats so far (whole numbers land on the beat); v: walking speed 0..1.
 const POSES = {
   idle: (o, t, b, v, bop) => { o.y = sin(t * 2.2) * .008 + bop * abs(sin(b * PI)) * .035; o.hz = bop * sin(b * PI) * .07; o.hx = bop * .05 * cos(b * PI * 2); o.alz = -.16 - sin(t * 2.2) * .03; o.arz = .16 + sin(t * 2.2) * .03; },
@@ -224,6 +224,16 @@ const POSES = {
   draw: (o, t, b, v, bop, w, a) => { const q = a.pen || { x: -1, z: 1 }; o.arx = q.x; o.arz = q.z; o.alz = -.2; o.y = sin(t * 2.2) * .006; o.hx = -.06; },
   sparkto: (o, t) => { o.y = sin(t * 2.2) * .008; o.arx = -1.45 + sin(t * 5) * .06; o.arz = .22 + sin(t * 3.1) * .05; o.alz = -.2; o.lean = .07; o.hx = .06; },     // holding it out to a friend's
   sleep: (o, t) => { o.y = -.12; o.llx = -1.45; o.lrx = -1.45; o.alz = -.1; o.arz = .1; o.alx = -.3; o.arx = -.3; o.hx = .32 + sin(t * 1.5) * .05; o.hz = .2; o.lean = .06; },
+  // Playing in the band (band.js): a.band.since is how long ago the last note was hit (s), .lane which, .miss how long
+  // ago one was missed, .star a big moment. Drums sitting, sticks coming down on each note; guitar and bass strumming
+  // with the other hand along the neck; keys with both hands down on the keyboard.
+  band0: (o, t, b, v, bop, w, a) => { const q = a.band || {}, k = exp(-max(0, q.since ?? 9) * 14), l = q.lane | 0, up = 1 - k; o.y = -.1; o.llx = -1.45; o.lrx = -1.45 + (l === 0 ? k * .3 : 0); o.alz = -.25; o.arz = .25 + (l === 3 ? .7 * (1 - up * .5) : 0);
+    o.alx = -.75 - (l === 1 ? up * .55 : .35) - (l === 0 ? (1 - k) * .1 : 0); o.arx = -.75 - (l === 2 || l === 3 ? up * .55 : .35); o.hx = .08 + bop * abs(sin(b * PI)) * .14 + (q.star ? abs(sin(b * PI)) * .2 : 0) + exp(-(q.miss ?? 9) * 3) * .2; o.hz = sin(b * PI) * .06 * bop; o.lean = .06; },
+  band1: (o, t, b, v, bop, w, a) => POSES.band2(o, t, b, v, bop * .7, w, a, .6),
+  band2: (o, t, b, v, bop, w, a, soft = 1) => { const q = a.band || {}, k = exp(-max(0, q.since ?? 9) * 11), l = q.lane | 0, s = sin(b * PI); o.y = bop * abs(s) * .03; o.sway = s * .03 * bop; o.arx = -.55 - k * .35 * soft; o.arz = .45 - k * .2; o.alx = -1.15 + l * .06; o.alz = -.55 - l * .09;
+    o.lean = q.star ? -.14 : .04; o.hx = q.star ? -.2 + abs(s) * .45 : .1 + bop * abs(s) * .08 + exp(-(q.miss ?? 9) * 3) * .22; o.hz = -.12 + s * .05; o.llx = q.star ? max(0, s) * -.25 : 0; },
+  band3: (o, t, b, v, bop, w, a) => { const q = a.band || {}, k = exp(-max(0, q.since ?? 9) * 14), l = q.lane | 0, s = sin(b * PI); o.y = bop * abs(s) * .025; o.alx = -1.05 + (l < 2 ? k * .22 : 0); o.arx = -1.05 + (l >= 2 ? k * .22 : 0); o.alz = .05 + (l === 0 ? -.12 : 0); o.arz = -.05 + (l === 3 ? .12 : 0);
+    o.hx = .18 + bop * abs(s) * .1 + exp(-(q.miss ?? 9) * 3) * .2; o.hz = s * .08 * bop; o.sway = s * .03 * bop; o.lean = q.star ? -.1 : .05; },
   // The bop
   dance1: (o, t, b) => { const k = abs(sin(b * PI)), s = sin(b * PI); o.y = k * .11 - .03; o.sq = (1 - k) * .1; o.sway = s * .09; o.roll = -s * .1; o.hz = s * .16; o.alz = -.9 - k * .5; o.arz = .9 + k * .5; o.alx = -.6 * k; o.arx = -.6 * k; },
   // Hands in the air
@@ -241,7 +251,7 @@ const goal = {};
 function pose(a, name, dt, t, beat, bop = 1, speed = 0, stride = 0) {
   for (const k of JOINTS) goal[k] = 0;
   (POSES[name] || POSES.idle)(goal, t, beat, speed, bop, stride, a);
-  const j = a.j, fast = 1 - Math.exp(-dt * (name === 'draw' ? 30 : name === 'walk' || name === 'dance4' ? 24 : 15));
+  const j = a.j, fast = 1 - Math.exp(-dt * (name === 'draw' ? 30 : name === 'walk' || name === 'dance4' || name.startsWith('band') ? 24 : 15));
   // A twirl ends where it began: no unwinding.
   if (abs(goal.turn - j.turn) > PI) j.turn += goal.turn > j.turn ? PI * 2 : -PI * 2;
   for (const k of JOINTS) j[k] += (goal[k] - j[k]) * fast;

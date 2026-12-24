@@ -18614,6 +18614,7 @@ def party_world(pid):
             _party_changed(p)                                  # the panel shows who's there
         w["seen"] = now
         before = (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w.get("b", 0), w.get("k", 0), w.get("q", 0), w.get("g", 0))
+        was_j = w.get("j")
         me = d.get("me") if isinstance(d.get("me"), dict) else {}
         w["d"], w["f"] = _unit(me.get("d")) or w["d"], _unit(me.get("f")) or w["f"]
         w["m"] = 1 if me.get("m") else 0
@@ -18626,11 +18627,13 @@ def party_world(pid):
         w["q"] = q if w["k"] and isinstance(q, list) and len(q) == 3 and all(isinstance(x, int) and not isinstance(x, bool) for x in q) and -320 <= q[0] <= 320 and -320 <= q[1] <= 320 and q[2] in (0, 1) else 0
         g = me.get("g")                          # dancing to the beat (web/app/groove.js): how well, 1 to 3, only while dancing
         w["g"] = g if w["a"].startswith("dance") and isinstance(g, int) and not isinstance(g, bool) and 1 <= g <= 3 else 0
+        w["j"] = _band_play(me.get("j"))         # playing in the band (web/app/band.js): only on one of its seats, see below
         seat = me.get("s")
         if not isinstance(seat, int) or isinstance(seat, bool) or not 0 <= seat < PLANET_SEATS: seat = -1
         if seat >= 0 and any(x != u and o["s"] == seat for x, o in world.items()): seat = -1       # somebody was faster
         w["s"] = seat
-        if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w["b"], w["k"], w["q"], w["g"]): _world_changed(p, w)
+        if w["s"] < 0: w["j"] = None             # (which seats those are only the apps know: the last ones)
+        if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w["b"], w["k"], w["q"], w["g"]) or w["j"] != was_j: _world_changed(p, w)
         if isinstance(d.get("pile"), dict) and rate_ok(("party-pile", u), 8, 10): _snow_pile(p, u, d["pile"], now)
         for x, o in world.items():
             if not o["doze"] and now - o["seen"] > PLANET_DOZE:
@@ -18661,13 +18664,26 @@ def party_world(pid):
             p["world_n"] = p.get("world_n", 0) + 1
             events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None, **more})
         since = d.get("since") if isinstance(d.get("since"), int) else -1
-        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "b": o.get("b", 0), "k": o.get("k", 0), "q": o.get("q", 0), "g": o.get("g", 0), "look": _party_look(x)}
+        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "b": o.get("b", 0), "k": o.get("k", 0), "q": o.get("q", 0), "g": o.get("g", 0), "j": o.get("j"), "look": _party_look(x)}
                   for x, o in world.items() if x != u and o["n"] > since}
         out = {"n": p.get("world_n", 0), "who": sorted(world), "people": people, "seat": seat,
                "events": [e for e in events if e["n"] > since and e["u"] != u and now - e["at"] < 10] if since >= 0 else []}
         if "pn" in d and (d["pn"] != p.get("piles_n", 0) or "pile" in d):    # the snow piles, when they changed since the last look
             out["pn"], out["piles"] = p.get("piles_n", 0), [{k: x[k] for k in ("i", "d", "f", "b", "by")} for x in p.get("piles", [])]
         return jsonify(out)
+
+
+def _band_play(j):
+    """Someone playing in the band on the planet, as the others see it: instrument "i" (0-3), difficulty "l" (0-2), the
+    combo "c", "s" 1 in a big moment, the song "k" (the party's item), and the last notes played "h": [[note, 0 missed,
+    1 good, 2 perfect], ...]."""
+    if not isinstance(j, dict): return None
+    num = lambda v, hi: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= hi
+    if not (num(j.get("i"), 3) and num(j.get("l"), 2) and num(j.get("c"), 99999)): return None
+    h = j.get("h") if isinstance(j.get("h"), list) else []
+    k = j.get("k")
+    return {"i": j["i"], "l": j["l"], "c": j["c"], "s": 1 if j.get("s") == 1 else 0, "k": k if isinstance(k, (str, int)) and not isinstance(k, bool) and len(str(k)) <= 64 else None,
+            "h": [[x[0], x[1]] for x in h[:12] if isinstance(x, list) and len(x) == 2 and num(x[0], 100000) and num(x[1], 2)]}
 
 
 def _snow_pile(p, u, q, now):
@@ -21885,12 +21901,13 @@ def band_chart(env, dur=None):
         lo = min(lv); w = [x - lo + .05 for x in lv]
         return sum(k * x for k, x in enumerate(w)) / sum(w)
     tops = [sorted(v for _, v in x[0])[int(len(x[0]) * .9)] if x[0] else 1.0 for x in picked]
-    def attacks(bands):
+    def attacks(bands, kick=False):
         got = sorted((i, min(1.5, v / tops[b]), b) for b in bands for i, v in picked[b][0])
         out = []
+        w = lambda v, b: v * (1.8 if kick and b == 0 else 1)  # the drums: a kick under a hi-hat is the kick
         for i, v, b in got:                                  # one note for attacks in several bands at once
             if out and i - out[-1][0] <= 5:
-                if v > out[-1][1]: out[-1] = (out[-1][0], v, b)
+                if w(v, b) > w(out[-1][1], out[-1][2]): out[-1] = (out[-1][0], v, b)
                 continue
             out.append((i, v, b))
         return out
@@ -21900,7 +21917,7 @@ def band_chart(env, dur=None):
         return any(0 <= j < len(grid) and abs(grid[j] - i) <= tol for j in (k - 1, k))
     parts = {}
     for name, bands, look in (("drums", (0, 2, 3, 5), None), ("bass", (0, 1), (0, 1, 2)), ("guitar", (3, 4), (2, 3, 4, 5)), ("keys", (2, 3), (1, 2, 3, 4))):
-        notes = attacks(bands)
+        notes = attacks(bands, look is None)
         if look:                                            # higher sounds to the right: lanes by where the sound sits
             sh = [shape(i, look) for i, _, _ in notes]
             qs = sorted(sh); cut = [qs[len(qs) * k // 4] for k in (1, 2, 3)] if qs else [0, 0, 0]

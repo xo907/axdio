@@ -3211,6 +3211,18 @@ class TestParties(Social):
         at(ha, me={"a": "wave", "g": 3})
         self.assertEqual(server._parties[pid]["world"]["plan1"]["g"], 0)
         at(ha, me={"a": "idle"})
+        # Playing in the band (band.js): seen by the others, only on a seat, and only well-formed.
+        j = {"i": 2, "l": 1, "c": 14, "s": 1, "k": "it7", "h": [[3, 2], [4, 0], [5, 1]]}
+        at(ha, me={"s": 22, "j": j})
+        got = at(hb, since=got["n"]).get_json()
+        self.assertEqual(got["people"]["plan1"]["j"], j)
+        at(ha, me={"s": 22, "j": dict(j, h=[[1, 2], [2, 7], "x", [True, 1]] + [[9, 1]] * 20)})
+        self.assertEqual(server._parties[pid]["world"]["plan1"]["j"]["h"], [[1, 2]] + [[9, 1]] * 8)
+        for bad in ({"i": 4, "l": 1, "c": 0}, {"i": 1, "l": 3, "c": 0}, {"i": 1, "l": 1, "c": -1}, {"i": True, "l": 1, "c": 0}, "j", [1]):
+            at(ha, me={"s": 22, "j": bad})
+            self.assertIsNone(server._parties[pid]["world"]["plan1"]["j"], bad)
+        at(ha, me={"s": -1, "j": j})
+        self.assertIsNone(server._parties[pid]["world"]["plan1"]["j"])
         # Snow:the ball one rolls is seen by the others; left lying, three stacked make a snowman, kept with the party.
         at(ha, me={"b": 31})
         got = at(hb, since=got["n"]).get_json()
@@ -6857,7 +6869,7 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("planetbook.js", "this|Book"), ("birds.js", "this|Birds"), ("owl.js", "this|Owl"), ("balloon.js", "this|Balloon")):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("band.js", "this|Band"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("planetbook.js", "this|Book"), ("birds.js", "this|Birds"), ("owl.js", "this|Owl"), ("balloon.js", "this|Balloon")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             names = re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)
             # A second method of the same name quietly replaces the first (winter.js had two seen(): others' snowballs never flew).

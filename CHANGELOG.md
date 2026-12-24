@@ -3,6 +3,9 @@
 ## Next
 
 - **A hot-air balloon on the party planet.** It waits on its own field past the game tables, burner ticking over. Climb into the basket (four seats) and every five minutes it rises and drifts slowly round the whole planet, over the tables, the fire, the record, the pond and the moon, through the clouds, and lands where it started. Up there the camera pulls back to show the planet below, and E (or the button) fires the burner: a roar, a flame, the balloon glows and lifts a little, and everyone sees and hears it. Its times are the same for everyone in the party, so the people in it ride along for everyone. Near the empty field it says when it's back.
+- The party planet has a stage by the record, with drums, bass, guitar and keys. Step up to one and play along to the song the party is playing: the notes come from the song itself (its beat and the hits in each instrument's sound), so every song has its own, quiet parts are calmer and loud ones busier, and everybody gets the same notes. Easy, Normal and Hard; D F J K or the arrow keys, a gamepad, or tap the lanes. Results with stars at the end of each song, and your best for each song is kept.
+- Everyone on the planet sees the band play in time with the music: the players move to their notes, the guitar and bass go with whoever plays them, a lamp over each player flashes with every hit, and big combos show over their heads. Cheering in front of the stage fills the players' power for a "big moment" with double points.
+- "Sound delay" on the stage: tap along with the beat once if your headphones or speakers lag (Bluetooth), so hits are judged against what you hear.
 
 ## Axdio for Android 1.24.0
 
