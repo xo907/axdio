@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.97.0
 
 - Party planet: at night an owl sits in the big tree with the swings (a snowy owl in winter). It watches you walk round the tree, blinks, bobs to the music and hoots now and then. Hoot to it (E) and it hoots a little tune: hoot it back in the same rhythm. Three right and it flies a round over your head and leaves you a feather.
 
