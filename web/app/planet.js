@@ -13,6 +13,7 @@ const { World, Beat, HOURS, hourName, at, tangent, toward, dist, near, face, hei
 const Stars = AX.Stars || { open() {}, shut() {}, tick() {}, ask() { return null; }, take() {} };
 const Birds = AX.Birds || { open() {}, shut() {}, tick() {}, ask() { return null; }, feed() {} };
 const Owl = AX.Owl || { open() {}, shut() {}, tick() {}, ask() { return null; }, use() {} };
+const Weather = AX.Weather || { open() {}, shut() {}, tick() {} };
 const Book = AX.PlanetBook || { open() {}, shut() {}, tick() {}, mark() {}, show() { Fishing.book(); } };
 const Groove = AX.Groove || { open() {}, shut() {}, tick() {}, ask() { return null; }, hit() {}, g() { return 0; } };
 const Photo = AX.Photo || { on: false, open() {}, shut() {}, toggle() {}, key() { return false; }, down() { return false; }, move() { return false; }, up() { return false; }, tick() {}, after() {}, q() { return 0; }, heard() {}, follow() {}, seen() {} };
@@ -76,7 +77,7 @@ const Planet = {
     this.view = { yaw: 0, pitch: .46, far: 7.6, fly: REDUCED.matches ? 1 : 0, shift: 0, up: 0 };
     if (AX.Vis) AX.Vis.E.attach(); Sound.open();
     this.last = performance.now(); this.t0 = this.last; this.slow = 0; this.frames = 0;
-    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Groove.open(this); Book.open(this);
+    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Weather.open(this); Groove.open(this); Book.open(this);
     this.el.classList.add('ready');
     if (this.first) setTimeout(() => this.open && !Games.at && !Arena.on && this.panel !== 'maker' && this.maker(), REDUCED.matches ? 200 : 2700); else if (store.get('axdio_planet_seen') !== '1') this.help(true);
   },
@@ -87,7 +88,7 @@ const Planet = {
     if (Party.active && Party.v.id === this.id) api(`/api/party/${this.id}/world`, { leave: true }).catch(() => {});
     this.off.forEach(f => f()); this.away(null); this.awayAt = -1; Sound.close(); document.body.classList.remove('on-planet');
     for (const p of this.people.values()) AV.dispose(p.av); this.people.clear(); this.keys.clear();
-    this.see(0, true); Book.shut(); Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Owl.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
+    this.see(0, true); Book.shut(); Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Owl.shut(); Weather.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
     if (this.lastFocus && this.lastFocus.isConnected) this.lastFocus.focus({ preventScroll: true });
     Party.paint();
   },
@@ -309,7 +310,7 @@ const Planet = {
       AV.pose(p.av, pose, dt, t + (p.off || 0), Beat.n, Beat.level * (REDUCED.matches ? .3 : 1), clamp(p.speed / WALK, 0, 1.25), p.stride);
       if (bloom && pose.startsWith('dance')) w.bloom(p.d); if (p.wet && p.speed > 1 && Math.random() < dt * 9) { w.burst(V.copy(p.d).multiplyScalar(R), 2, '#bfeaff', 1.6, .5, 4); if (Math.random() < .3) w.ripple(p.av.group.position); }
     }
-    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Owl.tick(dt, now); Groove.tick(dt, now); Book.tick(dt); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); this.see(dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
+    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Owl.tick(dt, now); Weather.tick(dt, now); Groove.tick(dt, now); Book.tick(dt); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); this.see(dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
   },
   // The music comes from the speakers by the record: walking away it fades and echoes, on the far side it's a party in the
   // distance. In the Android app, the app does that to its own sound.

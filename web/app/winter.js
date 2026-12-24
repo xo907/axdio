@@ -297,19 +297,19 @@ const Winter = {
     const n = Math.round((w.level > 2 ? 2200 : w.level > 1 ? 1300 : 600) * (REDUCED.matches ? .4 : 1)), at = new Float32Array(n * 3), rnd = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) { at.set([random() * BOX, random() * BOX, random() * BOX], i * 3); rnd.set([random(), random()], i * 2); }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(at, 3)); g.setAttribute('aR', new T.BufferAttribute(rnd, 2));
-    const u = { uC: { value: new V3() }, uDrift: { value: new V3() }, uT: share.time, uScale: { value: 500 }, uOp: { value: w.hour.stars ? .95 : .85 }, uCol: { value: new T.Color(w.hour.stars ? '#dfe6ff' : '#ffffff') } };
+    const u = { uC: { value: new V3() }, uDrift: { value: new V3() }, uT: share.time, uScale: { value: 500 }, uOp: { value: w.hour.stars ? .95 : .85 }, uDense: { value: 1 }, uCol: { value: new T.Color(w.hour.stars ? '#dfe6ff' : '#ffffff') } };
     const m = new T.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false,
-      vertexShader: `attribute vec2 aR; uniform vec3 uC, uDrift; uniform float uT, uScale; varying float vA;
+      vertexShader: `attribute vec2 aR; uniform vec3 uC, uDrift; uniform float uT, uScale, uDense; varying float vA;
         void main(){ vec3 b = position - uDrift + vec3(sin(uT * .7 + aR.y * 6.3), 0., cos(uT * .6 + aR.y * 9.1)) * .3; vec3 q = fract((b - uC) / ${BOX}. + .5) - .5, p = uC + q * ${BOX}.;
-          float r = length(q) * 2.; vA = (1. - smoothstep(.62, 1., r)) * smoothstep(${R - .1}, ${R + .35}, length(p)); vec4 mv = viewMatrix * vec4(p, 1.);
+          float r = length(q) * 2.; vA = (1. - smoothstep(.62, 1., r)) * smoothstep(${R - .1}, ${R + .35}, length(p)) * step(fract(aR.y * 7.31), uDense); vec4 mv = viewMatrix * vec4(p, 1.);
           gl_PointSize = max(1., uScale * (.045 + aR.x * .05) / -mv.z); vA *= smoothstep(.3, 1.2, -mv.z); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: 'uniform float uOp; uniform vec3 uCol; varying float vA; void main(){ float d = length(gl_PointCoord - .5); gl_FragColor = vec4(uCol, smoothstep(.5, .1, d) * vA * uOp); }' });
     const pts = new T.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 46; w.scene.add(pts);
-    const down = new V3(), speed = REDUCED.matches ? .35 : 1.05;
+    const down = new V3(), speed = REDUCED.matches ? .35 : 1.05, sf = w.snowFall = { u, fast: 1, big: 1, wind: new V3() };        // weather.js thickens it and blows it about
     w.ticks.push((t, dt, up) => {
       if (!up) return; const c = w.cam; u.uC.value.copy(c.position).lerp(V.copy(up).multiplyScalar(R + 2.5), .5);
-      down.copy(u.uC.value).normalize(); u.uDrift.value.addScaledVector(down, speed * dt); const d = u.uDrift.value; d.set(d.x % BOX, d.y % BOX, d.z % BOX);
-      u.uScale.value = w.r.domElement.height / (2 * Math.tan(c.fov * PI / 360));
+      down.copy(u.uC.value).normalize(); u.uDrift.value.addScaledVector(down, speed * sf.fast * dt).addScaledVector(sf.wind, -dt); const d = u.uDrift.value; d.set(d.x % BOX, d.y % BOX, d.z % BOX);
+      u.uScale.value = w.r.domElement.height / (2 * Math.tan(c.fov * PI / 360)) * sf.big;
     });
   },
   // Coloured bulbs along the house's eaves and gable, and round the big tree, twinkling with the music; a star on the tree.
