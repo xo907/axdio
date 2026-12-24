@@ -459,8 +459,8 @@ function applyAccent(color) {
   if (!/^#[0-9a-f]{6}$/i.test(color || '')) return;
   const root = document.documentElement.style;
   root.setProperty('--accent', color);
-  const n = parseInt(color.slice(1), 16), lum = (.299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255)) / 255;
-  root.setProperty('--on-accent', lum > .55 ? '#000' : '#fff');
+  const n = parseInt(color.slice(1), 16), lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4, lum = .2126 * lin(n >> 16) + .7152 * lin((n >> 8) & 255) + .0722 * lin(n & 255);   // black once white text would be under 3:1
+  root.setProperty('--on-accent', lum > .3 ? '#000' : '#fff');
 }
 const ACCENTS = ['#1ed760', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#f43f5e', '#f59e0b', '#14b8a6', '#ffffff'];
 function setAccent(c) { applyAccent(c); LS.setRaw(K.accent, c); pushPrefs(); UI.dirty(['settings'], true); }

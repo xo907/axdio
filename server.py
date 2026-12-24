@@ -11344,12 +11344,20 @@ def _share_missing():
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
+def on_accent(hex_color):
+    """Text colour for buttons in the accent colour: black once white would be under 3:1 (WCAG relative luminance > .3)."""
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(hex_color or "")): return "#000"
+    n = int(hex_color[1:], 16)
+    lin = lambda v: v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+    lum = .2126 * lin((n >> 16) / 255) + .7152 * lin(((n >> 8) & 255) / 255) + .0722 * lin((n & 255) / 255)
+    return "#000" if lum > .3 else "#fff"
+
+app.jinja_env.globals["on_accent"] = on_accent
+
 def _share_site(c):
     accent = c.get("accent_color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c.get("accent_color") or "")) else "#22c55e"
-    n = int(accent[1:], 16)
-    lum = (.299 * (n >> 16) + .587 * ((n >> 8) & 255) + .114 * (n & 255)) / 255
     logo = c.get("custom_logo_url") or ""
-    return {"title": str(c.get("site_title") or "Axdio"), "accent": accent, "on_accent": "#000" if lum > .55 else "#fff",
+    return {"title": str(c.get("site_title") or "Axdio"), "accent": accent, "on_accent": on_accent(accent),
             "logo": logo if re.match(r"(https?:)?/", logo) else ""}
 
 # --- Shared External music ---

@@ -278,6 +278,18 @@ class TestAdmin(Base):
         self.assertNotIn("scan_interval", raw)   # defaults aren't frozen into the file
         self.assertEqual(self.c.get("/api/branding").get_json()["settings"]["site_title"], "Test Server")
 
+    def test_text_on_the_accent_colour_is_readable(self):
+        # black once white would be under 3:1; the default green used to get white text (2.3:1)
+        for accent, ink in (("#22c55e", "#000"), ("#1ed760", "#000"), ("#14b8a6", "#000"), ("#f97316", "#000"), ("#f5f5f5", "#000"),
+                            ("#3b82f6", "#fff"), ("#8b5cf6", "#fff"), ("#f43f5e", "#fff"), ("#1e3a8a", "#fff"), ("red", "#000"), (None, "#000")):
+            self.assertEqual(server.on_accent(accent), ink, accent)
+        self.settings(accent_color="#3b82f6")
+        try:
+            page = self.c.get("/admin/login").get_data(as_text=True)
+            self.assertIn("--on-accent: #fff", page)
+        finally:
+            self.settings(accent_color="#22c55e")
+
     def test_maintenance_mode(self):
         admin = self.admin()
         self.settings(maintenance_mode=True)

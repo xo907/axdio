@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- Buttons in the accent colour are easier to read: the text turns black when white would be too faint (the admin panel's default green, and teal or orange accents in the player and on shared pages).
+- Admin panel: every setting is announced by its name and help text to screen readers, and clicking a setting's name puts the cursor in its box. Clearer focus outline on text boxes, a "Skip to the page" button for keyboard users, brighter grey text, bigger colour swatches, and checkboxes that no longer get squeezed on phones.
+
 ## 2.94.0
 
 - Big libraries: Discover and Vibe Radio answer 5 to 8 times quicker (on 50,000 songs: Discover 0.4 s → 0.07 s, Vibe 0.7–0.9 s → 0.1 s), so the server doesn't stall for others meanwhile.

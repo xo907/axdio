@@ -294,8 +294,8 @@ function discardDraft() {
 function applyAccent(c) {
   if (!c) return;
   document.documentElement.style.setProperty('--accent', c);
-  const n = parseInt(c.slice(1), 16), lum = (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
-  document.documentElement.style.setProperty('--on-accent', lum > 0.6 ? '#000' : '#fff');
+  const n = parseInt(c.slice(1), 16), lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4, lum = .2126 * lin(n >> 16) + .7152 * lin((n >> 8) & 255) + .0722 * lin(n & 255);   // black once white text would be under 3:1
+  document.documentElement.style.setProperty('--on-accent', lum > .3 ? '#000' : '#fff');
 }
 function applyBrand() {
   const title = ST.values.site_title || ST.me.site_title || 'Axdio';
@@ -368,6 +368,23 @@ async function go(id) {
   document.body.classList.remove('nav-open');
   render();
 }
+/* Settings rows: give each row's control its row's name and help text (screen readers, and a click on the name focuses it). */
+let fieldSeq = 0;
+function linkFields(root) {
+  for (const row of root.querySelectorAll('.field')) {
+    const lab = row.querySelector('.lab'); if (!lab) continue;
+    const ctl = [...row.querySelectorAll('.ctl input:not([type=hidden]):not([type=color]):not([type=checkbox]):not([type=radio]), .ctl select, .ctl textarea')].filter(c => !c.hasAttribute('aria-label') && !c.hasAttribute('aria-labelledby') && !(c.labels && c.labels.length));
+    if (ctl.length !== 1) continue;
+    const c = ctl[0], help = row.querySelector('.help');
+    if (!lab.id) lab.id = 'fl' + (++fieldSeq);
+    c.setAttribute('aria-labelledby', lab.id);
+    if (help && !c.hasAttribute('aria-describedby')) { if (!help.id) help.id = 'fh' + (++fieldSeq); c.setAttribute('aria-describedby', help.id); }
+    if (!lab.dataset.linked) { lab.dataset.linked = '1'; lab.addEventListener('click', () => { if (!c.disabled) c.focus(); }); }
+  }
+}
+let linkQueued = false;
+new MutationObserver(() => { if (linkQueued) return; linkQueued = true; queueMicrotask(() => { linkQueued = false; linkFields(document.body); }); }).observe(document.body, { childList: true, subtree: true });
+
 window.addEventListener('popstate', () => go((location.hash.slice(2) || 'overview')));
 window.addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -2067,6 +2084,7 @@ document.addEventListener('click', async e => {
     case 'discard': discardDraft(); break;
     case 'nav-open': document.body.classList.add('nav-open'); break;
     case 'nav-close': document.body.classList.remove('nav-open'); break;
+    case 'skip': { const h = $('#page-title'); h.tabIndex = -1; h.focus(); break; }
     case 'reveal': { const inp = b.previousElementSibling; inp.type = inp.type === 'password' ? 'text' : 'password'; break; }
     case 'user-new': newUser(); break;
     case 'user-menu': userMenu(b); break;
