@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Big libraries: Discover and Vibe Radio answer 5 to 8 times quicker (on 50,000 songs: Discover 0.4 s → 0.07 s, Vibe 0.7–0.9 s → 0.1 s), so the server doesn't stall for others meanwhile.
+
 ## 2.93.1
 
 - **The party planet's camera no longer gets stuck in things.** A lamp post, a tree or a friend between the camera and you goes see-through, and so does anything right in front of the lens. Near the big tree the camera stays under its crown instead of ending up inside the leaves.
@@ -9,7 +13,6 @@
 - **@mentions in party chat.** Type @ and pick someone from the list (arrows and Enter, or tap). Their name stands out in the message, and they get a toast and an @ on the Chat tab when they aren't looking at the chat.
 - **Swipe to reply** on phones: drag a party chat message to the right.
 - Party chat: an update arriving while you type no longer moves the cursor to the end.
-- Big libraries: Discover and Vibe Radio answer 5 to 8 times quicker (on 50,000 songs: Discover 0.4 s → 0.07 s, Vibe 0.7–0.9 s → 0.1 s), so the server doesn't stall for others meanwhile.
 
 ## 2.92.1
 
