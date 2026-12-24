@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.100.0
 
 - **A planet book.** Everything you've found and done on the party planet in one book (B, or the book button at the top): 22 stamps to collect, each with a hint until you have it (first catch, the old boot, all ten golden notes, a falling star, streaks on the beat, beating a friend at the tables, a bird on your head, snowmen and more), the fish, and your records: best streak, biggest fish, your own stars in the sky, the hats from presents. A new stamp pops up the moment you earn it. With an account the book is kept on the server, so it follows you to your phone and back; guests keep theirs in the browser.
 - Party planet: weather. Now and then a shower comes over, the same for everyone in the party: the clouds grey, the light goes soft, rain streaks down and splashes on the ground and the pond, and it patters. By day a rainbow follows, over towards the pond. In winter it brings flurries instead: the snow thickens and the wind drives it, then it eases off.
