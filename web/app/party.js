@@ -309,13 +309,14 @@ const Party = {
     this.plain.set(f.id, text);
     return text;
   },
-  async say(text) {
+  async say(text, to) {
     const v = this.v, raw = v && this.keys.get(this.ctx(v.keyv));
-    if (!raw) { UI.toast(AX.E2EE && AX.E2EE.state === 'ready' ? 'Getting the chat key from the party. Try again in a moment' : window.AXGuest ? "This browser can't do encrypted chat" : 'Party chat is end-to-end encrypted: turn on private messages in Messages to join in'); return; }
+    if (!raw) { UI.toast(AX.E2EE && AX.E2EE.state === 'ready' ? 'Getting the chat key from the party. Try again in a moment' : window.AXGuest ? "This browser can't do encrypted chat" : 'Party chat is end-to-end encrypted: turn on private messages in Messages to join in'); return false; }
     const box = await AX.Sealer.encrypt(raw, text, this.aad(v.keyv, U.username));
-    const r = await this.op('chat', { v: v.keyv, iv: box.iv, ct: box.ct });
+    const r = await this.op('chat', { v: v.keyv, iv: box.iv, ct: box.ct, ...(to ? { to } : {}) });
     const mine = r && (r.feed || []).find(f => f.kind === 'chat' && f.ct === box.ct);
-    if (mine) { this.plain.set(mine.id, text); this.paint(); }
+    if (mine) { this.plain.set(mine.id, text); this.stick = true; this.paint(); this.stick = false; }      // your own message is always in view
+    return !!r;
   },
 
   /* ---- Reactions on a chat message: tap a message (or its smiley) to pick one, double-tap for a heart ---- */
@@ -325,7 +326,7 @@ const Party = {
       const me = us.includes(U.username), names = us.map(u => u === U.username ? 'you' : this.nameOf(u)).join(', ');
       return `<button type="button" class="pc-rx${me ? ' on' : ''}${this.pop === f.id + e ? ' pop' : ''}" data-pa="rx" data-id="${f.id}" data-e="${e}" aria-pressed="${me}" aria-label="${e} ${us.length}, from ${esc(names)}" title="${esc(names)}">${e}${us.length > 1 ? `<b>${us.length}</b>` : ''}</button>`;
     }).join('');
-    const pick = text && this.pick === f.id ? `<div class="pc-pick" role="group" aria-label="React">${(this.v.reactions || []).map(e => `<button type="button" data-pa="rx" data-id="${f.id}" data-e="${e}" aria-label="React ${e}"${(rx[e] || []).includes(U.username) ? ' class="on"' : ''}>${e}</button>`).join('')}</div>` : '';
+    const pick = text && this.pick === f.id ? `<div class="pc-pick" role="group" aria-label="React or reply">${(this.v.reactions || []).map(e => `<button type="button" data-pa="rx" data-id="${f.id}" data-e="${e}" aria-label="React ${e}"${(rx[e] || []).includes(U.username) ? ' class="on"' : ''}>${e}</button>`).join('')}<button type="button" class="pc-rep" data-pa="reply" data-id="${f.id}">${ic('reply', 'sm')}Reply</button></div>` : '';
     return pick + (chips ? `<div class="pc-rxs">${chips}</div>` : '');
   },
   openPick(el, id) {
@@ -343,12 +344,33 @@ const Party = {
     this.op('react', { emoji: e, to: id });
   },
 
+  /* ---- Replies: a reply names the message it answers, and shows a bit of it ---- */
+  quoteOf(id) {
+    const f = this.log.get(id), text = f && this.plain.get(id);
+    if (!f) return null;
+    if (text === undefined) this.reveal(f).then(r => { if (r !== undefined) this.paint(); });
+    return { name: f.user === U.username ? 'You' : this.nameOf(f.user), text: typeof text === 'string' ? text.replace(/\s+/g, ' ') : '' };
+  },
+  replyTo(el, id) {
+    this.reply = id; this.pick = null; this.paint();
+    for (const m of this.mounts) { const i = m.querySelector('#party-msg'); if (i && m.contains(el)) { i.focus(); break; } }
+  },
+  goTo(el, id) {
+    const m = el.querySelector(`.pc-msg[data-mid="${id}"]`); if (!m) return;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    m.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+    m.classList.remove('flash'); m.style.removeProperty('--fl'); void m.offsetWidth; m.classList.add('flash');
+    this.flash = { id, until: performance.now() + 1400 };
+    setTimeout(() => { if (this.flash && this.flash.id === id && this.flash.until <= performance.now() + 20) { this.flash = null; el.querySelectorAll('.pc-msg.flash').forEach(x => x.classList.remove('flash')); } }, 1400);
+  },
+
   /* ---- The panel ---- */
   mounts: new Set(),
   render(el) {
     this.mounts.add(el);
     el.classList.add('party-host');
-    if (!el._partyBound) { el._partyBound = true; el.addEventListener('click', e => this.click(e, el)); el.addEventListener('submit', e => this.submit(e)); el.addEventListener('input', e => this.input(e)); }
+    if (!el._partyBound) { el._partyBound = true; el.addEventListener('click', e => this.click(e, el)); el.addEventListener('submit', e => this.submit(e)); el.addEventListener('input', e => this.input(e));
+      el.addEventListener('keydown', e => { if (e.key === 'Escape' && this.reply && e.target.id === 'party-msg') { e.preventDefault(); e.stopPropagation(); this.reply = null; this.paint(); } }); }
     this.draw(el);
     if (UI.party) UI.party(this.v);                       // the unread count on the party buttons
   },
@@ -365,13 +387,25 @@ const Party = {
   draw(el) {
     const keep = el.querySelector('#party-msg');
     const typed = keep ? keep.value : '', focused = keep && document.activeElement === keep;
+    // A button with focus (keyboard users in the reaction picker) keeps it when an update redraws the panel.
+    const act = document.activeElement, was = !focused && act && el.contains(act) && act.dataset && act.dataset.pa ? `[data-pa="${act.dataset.pa}"]` + (act.dataset.id ? `[data-id="${act.dataset.id}"]` : '') + (act.dataset.e ? `[data-e="${act.dataset.e}"]` : '') + (act.dataset.tab ? `[data-tab="${act.dataset.tab}"]` : '') : '';
     const scroll = el.querySelector('.party-feed');
     const atBottom = !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
     el.innerHTML = this.v ? this.inside() : this.outside();
     const box = el.querySelector('#party-msg');
     if (box) { box.value = typed; if (focused) box.focus(); }
+    if (was) { try { const b = el.querySelector(was); if (b) b.focus({ preventScroll: true }); } catch (e) { /* an odd id */ } }
     const feed = el.querySelector('.party-feed');
-    if (feed && atBottom) feed.scrollTop = feed.scrollHeight;
+    if (feed && (atBottom || this.stick)) feed.scrollTop = feed.scrollHeight;
+    if (feed && this.flash && this.flash.until > performance.now()) {          // the message a quote led to stays lit through redraws
+      const m = feed.querySelector(`.pc-msg[data-mid="${this.flash.id}"]`);
+      if (m) { m.classList.add('flash'); m.style.setProperty('--fl', `${this.flash.until - 1400 - performance.now()}ms`); }
+    }
+  },
+  replyBar() {
+    const q = this.reply && this.quoteOf(this.reply);
+    if (!q) { this.reply = null; return ''; }
+    return `<div class="pc-replying">${ic('reply', 'sm')}<div class="flex1"><b>Replying to ${esc(q.name === 'You' ? 'yourself' : q.name)}</b><span>${esc(q.text.slice(0, 120)) || '…'}</span></div><button type="button" data-pa="unreply" aria-label="Don't reply" title="Don't reply (Esc)">${ic('close', 'sm')}</button></div>`;
   },
   outside() {
     if (!on()) return `<div class="party-ui"><div class="party-empty">${ic('people', 'xl')}<h3>Listening parties are off</h3><p>${U.token ? 'The server admin turned them off.' : 'Log in to listen together with friends.'}</p></div></div>`;
@@ -418,17 +452,20 @@ const Party = {
         const last = !next || next.kind !== 'chat' || next.user !== f.user || next.at - f.at > 300;
         const m = v.members.find(x => x.username === f.user) || { display_name: f.user };
         const inner = text === undefined ? '<i class="party-dots"><b></b><b></b><b></b></i>' : text === null ? `<em>${ic('lock', 'sm')} Sent before you had the key</em>` : linkify(esc(text));
-        return `<div class="pc-msg${mine ? ' mine' : ''}${first ? ' first' : ''}${last ? ' last' : ''}">`
+        const q = f.to ? this.quoteOf(f.to) : null;
+        const quote = !f.to ? '' : q ? `<button type="button" class="pc-quote" data-pa="goto" data-id="${f.to}" aria-label="In reply to ${esc(q.name)}${q.text ? ': ' + esc(q.text.slice(0, 80)) : ''}. Show that message"><b>${esc(q.name)}</b><span>${q.text ? esc(q.text.slice(0, 120)) : '…'}</span></button>`
+          : `<span class="pc-quote gone"><span>Reply to an earlier message</span></span>`;
+        return `<div class="pc-msg${mine ? ' mine' : ''}${first ? ' first' : ''}${last ? ' last' : ''}" data-mid="${f.id}">`
           + (!mine ? `<span class="pc-av">${last ? face(m) : ''}</span>` : '')
-          + `<div class="pc-col">${first && !mine ? `<span class="pc-name">${esc(m.display_name)}</span>` : ''}<div class="pc-line"><div class="pc-bub"${text ? ` data-pa="pick" data-id="${f.id}"` : ''}>${inner}</div>`
-          + (text ? `<button type="button" class="pc-add" data-pa="pick" data-id="${f.id}" aria-label="React to this message" title="React">${ic('smile', 'sm')}</button>` : '') + `</div>`
+          + `<div class="pc-col">${first && !mine ? `<span class="pc-name">${esc(m.display_name)}</span>` : ''}<div class="pc-line"><div class="pc-bub${quote ? ' re' : ''}"${text ? ` data-pa="pick" data-id="${f.id}"` : ''}>${quote}${inner}</div>`
+          + (text ? `<span class="pc-tools"><button type="button" class="pc-add" data-pa="pick" data-id="${f.id}" aria-label="React to this message" title="React">${ic('smile', 'sm')}</button><button type="button" class="pc-add" data-pa="reply" data-id="${f.id}" aria-label="Reply to this message" title="Reply">${ic('reply', 'sm')}</button></span>` : '') + `</div>`
           + this.reactsOn(f, text) + (last ? `<span class="pc-time">${time(f.at)}</span>` : '') + `</div></div>`;
       }).join('');
       body = `<div class="party-feed"><div class="pc-e2ee">${ic('lock', 'sm')} End-to-end encrypted</div>${lines || `<div class="pc-empty">${ic('chat', 'md')}<p>No messages yet.<br>Say hi to everyone listening.</p></div>`}</div>`
         + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>${window.AXGuest ? "This browser can't do encrypted chat. You can still react and wave." : 'Turn on private messages (in Messages) to join the party chat.'}</span></div>`
           : !key ? `<div class="pc-note"><i class="party-dots"><b></b><b></b><b></b></i><span>Getting the chat key…</span></div>`
           : `<div class="pc-reacts${this.emo ? ' on' : ''}">${(v.reactions || []).map(e => `<button type="button" data-pa="react" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
-             <form class="pc-say" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions">${ic('smile', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="Message" autocomplete="off"><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);
+             ${this.replyBar()}<form class="pc-say" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions">${ic('smile', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="Message" autocomplete="off"><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);
     } else if (this.tab === 'people') {
       cls = ' pp';
       body = v.members.map(m => `<div class="pp-row">${face(m)}<div class="flex1"><b>${esc(m.display_name)}${m.username === U.username ? '<small> · you</small>' : ''}</b><span>${m.guest ? 'Without an account' : '@' + esc(m.username)}${m.keys ? '' : ' · can\'t read the chat'}</span></div>${m.host ? '<span class="pp-tag">Host</span>' : ''}`
@@ -469,6 +506,9 @@ const Party = {
       return;
     }
     if (a === 'rx') { haptic(8); this.toggleRx(id, b.dataset.e); return; }
+    if (a === 'reply') { haptic(8); this.replyTo(el, id); return; }
+    if (a === 'unreply') { this.reply = null; this.paint(); const i = el.querySelector('#party-msg'); if (i) i.focus(); return; }
+    if (a === 'goto') { this.goTo(el, id); return; }
     if (this.pick) this.pick = null;
     haptic(8);
     if (a === 'create') this.create();
@@ -494,7 +534,11 @@ const Party = {
     const f = e.target.closest('[data-pf]'); if (!f) return;
     e.preventDefault();
     if (f.dataset.pf === 'join') { const c = f.querySelector('#party-code').value.trim(); if (c) this.join(c); }
-    else if (f.dataset.pf === 'chat') { const i = f.querySelector('#party-msg'); const text = i.value.trim().slice(0, 300); if (text) { i.value = ''; this.say(text); } }
+    else if (f.dataset.pf === 'chat') { const i = f.querySelector('#party-msg'); const text = i.value.trim().slice(0, 300); if (text) {
+      i.value = ''; const to = this.reply; this.reply = null; if (to) this.paint();
+      // Not sent (too fast, offline): the words come back to the box rather than being lost.
+      this.say(text, to).then(sent => { if (sent || !this.v) return; for (const m of this.mounts) { const b = m.querySelector('#party-msg'); if (b && !b.value) { b.value = text; if (to && !this.reply) { this.reply = to; this.paint(); } } } }, () => {});
+    } }
     else if (f.dataset.pf === 'rename') { const n = f.querySelector('#party-name').value.trim(); if (n) this.op('settings', { name: n }).then(r => r && UI.toast('Renamed')); }
   },
   input(e) {
@@ -681,11 +725,17 @@ const css = `
 .pc-line { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .pc-msg.mine .pc-line { flex-direction: row-reverse; }
 .pc-bub[data-pa] { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: text; }
-.pc-add { width: 26px; height: 26px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--text-3, #999); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .15s, background .15s; }
+.pc-line { position: relative; }
+.pc-msg:not(.mine) .pc-line { align-self: flex-start; }
+/* React and Reply appear beside the bubble on hover; messages leave room for them, so nothing moves. */
+.pc-tools { position: absolute; top: 50%; left: calc(100% + 4px); z-index: 2; display: flex; gap: 1px; padding: 2px; border-radius: 999px; background: #2a2a30; box-shadow: 0 3px 12px rgba(0,0,0,.4); transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.pc-msg.mine .pc-tools { left: auto; right: calc(100% + 4px); }
+.pc-msg:hover .pc-tools, .pc-tools:focus-within { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .pc-msg { max-width: min(86%, calc(100% - 64px)); } }
+.pc-add { width: 26px; height: 26px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--text-2, #ccc); display: grid; place-items: center; cursor: pointer; transition: background .15s; }
 .pc-add .i { width: 15px; height: 15px; }
-.pc-msg:hover .pc-add, .pc-add:focus-visible { opacity: 1; }
-.pc-add:hover { background: rgba(255,255,255,.08); color: #fff; }
-@media (hover: none) { .pc-add { display: none; } }
+.pc-add:hover, .pc-add:focus-visible { background: rgba(255,255,255,.1); color: #fff; }
+@media (hover: none) { .pc-tools { display: none; } }
 .pc-pick { display: grid; grid-template-columns: repeat(5, 34px); gap: 2px; width: max-content; margin: 5px 0 1px; padding: 4px; border-radius: 16px; background: #2a2a30; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: pc-in .14s ease-out; }
 .pc-pick button { width: 34px; height: 34px; border: 0; border-radius: 10px; background: none; font-size: 18px; cursor: pointer; transition: transform .12s, background .15s; }
 .pc-pick button:hover, .pc-pick button:focus-visible { background: rgba(255,255,255,.1); transform: scale(1.15); }
@@ -700,6 +750,28 @@ const css = `
 @keyframes pc-pop { 0% { transform: scale(.4); } 60% { transform: scale(1.25); } 100% { transform: none; } }
 @keyframes pc-in { from { opacity: 0; transform: translateY(-4px) scale(.96); } }
 @media (prefers-reduced-motion: reduce) { .pc-rx.pop, .pc-pick { animation: none; } .pc-pick button:hover, .pc-pick button:focus-visible { transform: none; } }
+.pc-quote { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-width: 0; margin: -2px 0 6px; padding: 5px 10px 6px; border: 0; border-left: 3px solid var(--pc); border-radius: 4px 10px 10px 4px; background: rgba(0,0,0,.22); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pc-quote b { font-size: 11.5px; font-weight: 650; color: color-mix(in srgb, var(--pc) 70%, #fff); }
+.pc-quote span { font-size: 12.5px; line-height: 1.35; color: var(--text-2, #ccc); opacity: .85; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.pc-quote:hover { background: rgba(0,0,0,.3); }
+.pc-quote:focus-visible { outline: 2px solid var(--pc); outline-offset: 1px; }
+.pc-quote.gone { cursor: default; border-left-color: rgba(255,255,255,.2); }
+.pc-quote.gone span { font-style: italic; }
+.pc-bub.re { min-width: min(180px, 100%); }
+.pc-msg.flash .pc-bub { animation: pc-flash 1.3s ease-out var(--fl, 0ms) both; }
+@keyframes pc-flash { 0%, 35% { box-shadow: 0 0 0 2px var(--pc); background: color-mix(in srgb, var(--pc) 30%, rgba(255,255,255,.07)); } }
+.pc-pick .pc-rep { grid-column: 1 / -1; width: auto; height: 30px; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 2px; color: var(--text-2, #ddd); font: inherit; font-size: 13px; font-weight: 600; border-top: 1px solid rgba(255,255,255,.08); border-radius: 0 0 10px 10px; }
+.pc-pick .pc-rep .i { width: 15px; height: 15px; }
+.pc-pick .pc-rep:hover, .pc-pick .pc-rep:focus-visible { transform: none; }
+.pc-replying { display: flex; align-items: center; gap: 10px; flex: none; margin-top: 8px; padding: 7px 6px 7px 12px; border-left: 3px solid var(--pc); border-radius: 6px 14px 14px 6px; background: rgba(255,255,255,.05); animation: pc-in .14s ease-out; min-width: 0; }
+.pc-replying > .i { width: 16px; height: 16px; color: var(--pc); flex: none; }
+.pc-replying .flex1 { min-width: 0; display: flex; flex-direction: column; }
+.pc-replying b { font-size: 12px; font-weight: 650; }
+.pc-replying span { font-size: 12.5px; color: var(--text-3, #999); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-replying button { width: 32px; height: 32px; flex: none; border: 0; border-radius: 50%; background: none; color: var(--text-3, #999); display: grid; place-items: center; cursor: pointer; }
+.pc-replying button:hover { background: rgba(255,255,255,.08); color: #fff; }
+.pc-replying + .pc-say { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .pc-msg.flash .pc-bub { animation: none; box-shadow: 0 0 0 2px var(--pc); } .pc-replying { animation: none; } }
 .pc-time { font-size: 10.5px; color: var(--text-3, #777); margin: 3px 6px 0; }
 .pc-reacts { display: none; gap: 4px; padding: 6px 0 2px; overflow-x: auto; scrollbar-width: none; flex: none; }
 .pc-reacts.on { display: flex; }

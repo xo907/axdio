@@ -2900,6 +2900,22 @@ class TestParties(Social):
         self.assertEqual(self.op(pid, hb, op="react", emoji="🎉").status_code, 200)       # a reaction to the song, as before
         self.assertNotIn("to", [f for f in self.op(pid, hb, op="react", emoji="🎉").get_json()["feed"] if f["kind"] == "react"][-1])
 
+    def test_party_chat_replies(self):
+        """A reply says which message it answers; one that's gone (or made up) is sent as a plain message."""
+        ha, hb = self.user("re_host"), self.user("re_friend")
+        v = self.c.post("/api/party", json={}, headers=ha).get_json()
+        pid = v["id"]
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
+        with server._party_cv:
+            p = server._parties[pid]; p["keyv"] = 1
+            server._party_event(p, "chat", "re_host", v=1, iv="A" * 16, ct="QUJDRA" * 4)
+            mid = p["chat"][-1]["id"]
+        self.assertEqual(self.op(pid, hb, op="chat", v=1, iv="A" * 16, ct="QkNERQ" * 4, to=mid).status_code, 200)
+        self.assertEqual(self.op(pid, hb, op="chat", v=1, iv="A" * 16, ct="Q0RFRg" * 4, to="madeup").status_code, 200)
+        self.assertEqual(self.op(pid, hb, op="chat", v=1, iv="A" * 16, ct="REVGRw" * 4).status_code, 200)
+        chat = self.c.get(f"/api/party/{pid}/chat", headers=ha).get_json()["chat"]
+        self.assertEqual([c.get("to") for c in chat], [None, mid, None, None])
+
     def test_planet_page_for_the_app(self):
         r = self.c.get("/planet")
         self.assertEqual((r.status_code, r.headers["Cache-Control"].split(",")[0]), (200, "no-store"))

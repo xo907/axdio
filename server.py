@@ -18305,7 +18305,10 @@ def party_op(pid):
             if not (isinstance(v, int) and 1 <= v <= p.get("keyv", 0) and _sealed(d, 1600)):
                 return jsonify({"error": "Party chat is end-to-end encrypted. Update the app to join in."}), 400
             if not rate_ok(("party-chat", u), 6, 10): return jsonify({"error": "Slow down a little."}), 429
-            _party_event(p, "chat", u, v=v, iv=d["iv"], ct=d["ct"])
+            # A reply names the message it answers (only which one: the text stays sealed).
+            to = d.get("to")
+            if to is not None and not any(e["id"] == to for e in p.get("chat", ())): to = None
+            _party_event(p, "chat", u, v=v, iv=d["iv"], ct=d["ct"], **({"to": to} if to else {}))
         elif op == "keys":
             # The chat key, sealed for members. A new key (the next version) comes from the host, or from anyone for the
             # very first one; more members can be added to the current one by whoever already has it.
