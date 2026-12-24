@@ -47,7 +47,7 @@ class Medals {
   // a new match starts afresh
   check(st) { const n = st && st.n; if (n !== this.n) { this.n = n; this.reset(); if (st && st.phase !== 'lobby' && st.phase !== 'count') this.anyKo = true; } }
   start() { this.round = 0; }      // the start of every round (S&D) or the match
-  hurt(f, x, now) { const m = f.mine, e = f.ents.get(x.id); if (m && e && x.id !== m.id && !e.z0 && e.team === m.team && f.st.mode !== 'ffa') { this.hurts.push([x.by, now]); if (this.hurts.length > 12) this.hurts.shift(); } }
+  hurt(f, x, now) { const m = f.mine, e = f.ents.get(x.id); if (m && e && x.id !== m.id && !e.z0 && e.team === m.team && f.st.mode !== 'ffa' && f.st.mode !== 'gun') { this.hurts.push([x.by, now]); if (this.hurts.length > 12) this.hurts.shift(); } }
   ko(f, x, me, now) {
     const st = f.st, mode = st.mode, e = f.ents.get(x.id), by = x.by && f.ents.get(x.by), zed = !!(e && e.z0); this.check(st);
     if (!e) return; const had = zed ? 0 : this.streak.get(x.id) || 0;

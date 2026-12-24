@@ -3,6 +3,7 @@
 ## Next
 
 - Big libraries: Discover and Vibe Radio answer 5 to 8 times quicker (on 50,000 songs: Discover 0.4 s → 0.07 s, Vibe 0.7–0.9 s → 0.1 s), so the server doesn't stall for others meanwhile.
+- **Gun game in Splat Arena.** A new mode: everyone for themselves, and every splat brings the next gun, two splats each, from the assault rifle down to the pistol. The last step is the hammer, and one bonk with it wins the game. Get bonked by a hammer and you go back a step. The bar at the top shows how far you and the leader are, and the feed tells everyone when somebody reaches the hammer. Bots play by the same rules.
 
 ## 2.93.1
 
