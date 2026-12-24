@@ -374,6 +374,41 @@ const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3
 // A cover's address. `size` asks for a small copy (96, 192 or 384 pixels) for rows and cards; without it, the full art.
 // The server's own placeholder (DEFAULT_SVG_NOTE in server.py), for songs it has no art for.
 const NOART = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"><rect width="180" height="180" fill="#242424"/><path fill="#535353" transform="translate(-9 -1.5) scale(7.5)" d="M12.5 6v7.6a2.6 2.6 0 1 0 1.3 2.2V8.6h2.7V6z"/></svg>');
+// A cover drawn for an album without art: its own colours and shapes from its name, the same everywhere and on every
+// visit, so albums tell apart at a glance and pages get a tint. Small (well under 1 KB), made once per album.
+const madeCovers = new Map();
+function madeCover(key) {
+  let c = madeCovers.get(key);
+  if (c) return c;
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  const r = () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) ^ Math.imul(h ^ (h >>> 13), 3266489909)) >>> 0) / 4294967296;
+  const hue = r() * 360 | 0, h2 = (hue + 25 + r() * 50) % 360 | 0, h3 = (hue + 160 + r() * 60) % 360 | 0;
+  const hs = (x, s, l, a = 1) => `hsl(${x} ${s}% ${l}%${a < 1 ? ' / ' + a : ''})`;
+  const n = v => Math.round(v);
+  let art = '';
+  const kind = r() * 4 | 0;
+  if (kind === 0) {                       // rings, like a record seen from above, off to one side
+    const x = n(40 + r() * 100), y = n(40 + r() * 100);
+    for (let i = 6; i > 0; i--) art += `<circle cx="${x}" cy="${y}" r="${i * 22}" fill="none" stroke="${hs(i % 2 ? h2 : h3, 80, 70, .1 + i * .02)}" stroke-width="${n(5 + r() * 8)}"/>`;
+    art += `<circle cx="${x}" cy="${y}" r="9" fill="${hs(h3, 85, 72, .8)}"/>`;
+  } else if (kind === 1) {                // soft overlapping suns
+    for (let i = 0; i < 3; i++) art += `<circle cx="${n(20 + r() * 140)}" cy="${n(20 + r() * 140)}" r="${n(36 + r() * 46)}" fill="${hs(i ? h2 : h3, 85, 62, .35 + r() * .25)}"/>`;
+  } else if (kind === 2) {                // waves
+    for (let i = 0; i < 5; i++) {
+      const y = n(40 + i * 26 + r() * 10), a = n(10 + r() * 18);
+      art += `<path d="M-10 ${y}q25 ${-a} 50 0t50 0t50 0t50 0" fill="none" stroke="${hs(i % 2 ? h2 : h3, 85, 68, .22 + i * .08)}" stroke-width="${n(6 + r() * 6)}" stroke-linecap="round"/>`;
+    }
+  } else {                                // a stack of bars, like a level meter
+    const w = 180 / 9;
+    for (let i = 0; i < 9; i++) { const t = n(30 + r() * 120); art += `<rect x="${n(i * w + 3)}" y="${180 - t}" width="${n(w - 6)}" height="${t}" rx="4" fill="${hs(i % 3 ? h2 : h3, 80, 66, .25 + r() * .35)}"/>`; }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${hs(hue, 55, 38)}"/><stop offset="1" stop-color="${hs(h2, 60, 16)}"/></linearGradient></defs><rect width="180" height="180" fill="url(#g)"/>${art}</svg>`;
+  c = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  if (madeCovers.size > 3000) madeCovers.clear();
+  madeCovers.set(key, c);
+  return c;
+}
 const coverUrl = (rel, size) => {
   rel = rel || '';
   if (rel.startsWith('/api/sources/')) return size ? rel + '&px=' + size : rel;
@@ -388,7 +423,7 @@ const coverUrl = (rel, size) => {
   // No art on the song, its album or its artist: the server would only send its placeholder, so don't ask (one image
   // for all of them instead of a request and a separate picture per song).
   const al = t && !t.hc && !cv && !t.src && !t.ext && L.artKeys && L.albums[t.albumId];
-  if (al && !L.artKeys.has('b' + String(al.name).toLowerCase()) && !L.artKeys.has('a' + String(t.artist).toLowerCase())) return NOART;
+  if (al && !L.artKeys.has('b' + String(al.name).toLowerCase()) && !L.artKeys.has('a' + String(t.artist).toLowerCase())) return madeCover(al.name + '\n' + albumArtist(al));
   return '/api/cover?path=' + encodeURIComponent(rel) + (size ? '&s=' + size : '') + (cv ? '&v=' + cv : '');
 };
 const img = (src, alt = '') => `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async">`;

@@ -290,6 +290,25 @@ class TestAdmin(Base):
         finally:
             self.settings(accent_color="#22c55e")
 
+    def test_albums_without_art_get_a_cover_of_their_own(self):
+        """core.js draws one from the album's name: the same each time, different between albums, a valid small SVG."""
+        node = shutil.which("node")
+        if not node: self.skipTest("needs node")
+        src = (ROOT / "web" / "app" / "core.js").read_text(encoding="utf-8")
+        fn = src[src.index("const madeCovers"):]
+        fn = fn[:fn.index("\n}\n") + 3]
+        keys = ["Disc 1\nAct 1", "Disc 2\nAct 1", "Disc 1\nAct 2", "", "Ünïcødé ★ <&>\n\"Q\""]
+        out = json.loads(subprocess.run([node, "-e", fn + "console.log(JSON.stringify(JSON.parse(require('fs').readFileSync(0)).map(k => [madeCover(k), madeCover(k)])))"],
+                                        input=json.dumps(keys), capture_output=True, text=True, timeout=60).stdout)
+        import xml.etree.ElementTree as ET
+        for a, b in out:
+            self.assertEqual(a, b)
+            self.assertTrue(a.startswith("data:image/svg+xml,"))
+            svg = urllib.parse.unquote(a.split(",", 1)[1])
+            self.assertLess(len(svg), 2500)
+            self.assertTrue(ET.fromstring(svg).tag.endswith("svg"))
+        self.assertEqual(len({a for a, _ in out}), len(keys))
+
     def test_maintenance_mode(self):
         admin = self.admin()
         self.settings(maintenance_mode=True)
