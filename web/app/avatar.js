@@ -234,6 +234,9 @@ const POSES = {
     o.lean = q.star ? -.14 : .04; o.hx = q.star ? -.2 + abs(s) * .45 : .1 + bop * abs(s) * .08 + exp(-(q.miss ?? 9) * 3) * .22; o.hz = -.12 + s * .05; o.llx = q.star ? max(0, s) * -.25 : 0; },
   band3: (o, t, b, v, bop, w, a) => { const q = a.band || {}, k = exp(-max(0, q.since ?? 9) * 14), l = q.lane | 0, s = sin(b * PI); o.y = bop * abs(s) * .025; o.alx = -1.05 + (l < 2 ? k * .22 : 0); o.arx = -1.05 + (l >= 2 ? k * .22 : 0); o.alz = .05 + (l === 0 ? -.12 : 0); o.arz = -.05 + (l === 3 ? .12 : 0);
     o.hx = .18 + bop * abs(s) * .1 + exp(-(q.miss ?? 9) * 3) * .2; o.hz = s * .08 * bop; o.sway = s * .03 * bop; o.lean = q.star ? -.1 : .05; },
+  // The mic: one hand holds it up to the mouth, the other reaches out on each note, and up while a long one is held.
+  band4: (o, t, b, v, bop, w, a) => { const q = a.band || {}, k = exp(-max(0, q.since ?? 9) * 9), s = sin(b * PI), hold = q.hold ? 1 : 0; o.y = bop * abs(s) * .035; o.sway = s * .04 * bop; o.arx = -2.5; o.arz = -.3;
+    o.alx = -.35 - k * .55 - hold * .9; o.alz = -.35 - k * .35 - hold * .55; o.hx = q.star ? -.22 + abs(s) * .3 : -.06 - hold * .12 + exp(-(q.miss ?? 9) * 3) * .22; o.hz = s * .07 * bop; o.lean = q.star || hold ? -.1 : .03; o.llx = q.star ? max(0, s) * -.25 : 0; },
   // The bop
   dance1: (o, t, b) => { const k = abs(sin(b * PI)), s = sin(b * PI); o.y = k * .11 - .03; o.sq = (1 - k) * .1; o.sway = s * .09; o.roll = -s * .1; o.hz = s * .16; o.alz = -.9 - k * .5; o.arz = .9 + k * .5; o.alx = -.6 * k; o.arx = -.6 * k; },
   // Hands in the air

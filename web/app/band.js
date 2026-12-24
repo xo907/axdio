@@ -20,14 +20,15 @@ const { Beat, near, toward, dist, P, POLE, R } = AX.World, V3 = T.Vector3;
 const { sin, cos, abs, min, max, round, floor, PI, exp, random } = Math;
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 
-const PARTS = ['drums', 'bass', 'guitar', 'keys'], NAMES = ['Drums', 'Bass', 'Guitar', 'Keys'];
-const LANE = ['#ff5c8a', '#ffb23e', '#4fe0a0', '#5aa8ff'], KEYS = ['D', 'F', 'J', 'K'];
+const PARTS = ['drums', 'bass', 'guitar', 'keys', 'vocals'], NAMES = ['Drums', 'Bass', 'Guitar', 'Keys', 'Mic'];
+const LANE = ['#ff5c8a', '#ffb23e', '#4fe0a0', '#5aa8ff'], KEYS = ['D', 'F', 'J', 'K'], COL = [...LANE, '#c78bff'];      // COL: each instrument's colour
+const PADKEYS = ['◀ LB', '▼ X', '▲ A', '▶ B'];
 const CODES = [['KeyD', 'ArrowLeft', 'KeyA'], ['KeyF', 'ArrowDown', 'KeyS'], ['KeyJ', 'ArrowUp', 'KeyL'], ['KeyK', 'ArrowRight', 'Semicolon']];
 const PADS = [[14, 4, 6], [13, 2], [0, 12, 3], [1, 15, 5, 7]];          // d-pad, face buttons, shoulders: any of them per lane
 // Easy, normal, hard: how far ahead notes show (s), and how close a press must be (s).
 const LEVELS = [{ name: 'Easy', ahead: 2.1, perfect: .065, good: .14 }, { name: 'Normal', ahead: 1.7, perfect: .052, good: .115 }, { name: 'Hard', ahead: 1.35, perfect: .042, good: .095 }];
 // Where each instrument stands on the stage (x to the right as the band sees it, z towards the crowd), and its height.
-const SPOTS = [[.25, -.72, .2], [1.5, .3, 0], [-.85, .38, 0], [-1.65, -.5, 0]];
+const SPOTS = [[.25, -.72, .2], [1.5, .3, 0], [-.85, .38, 0], [-1.65, -.5, 0], [.32, .66, 0]];
 const STAGE = { w: 4.7, d: 2.5, h: .3 }, BEST = 'axdio_band_best', DELAY = 'axdio_band_delay', LEVEL = 'axdio_band_level';
 const BIG = [25, 50, 100, 200, 400], SYNC = 12000;
 
@@ -88,9 +89,21 @@ function build(w) {
   const rest = i => { const grp = i === 1 ? bass : guitar, st = stands[i === 1 ? 0 : 1]; st.add(grp); grp.position.set(0, .2, 0); grp.rotation.set(-.15, 0, 0); grp.scale.setScalar(1); };
   rest(1); rest(2);
   // Where each player stands (or sits, at the drums): seats, so the server keeps one player to each.
-  const seats = SPOTS.map(([x, z, y], i) => { w.seat(top, x, i ? y : y + .3, i ? z : z - .2, 0, near(d, f, x, z), `Play the ${NAMES[i].toLowerCase()}`); const s = w.seats[w.seats.length - 1]; s.band = i; s.at = near(d, f, x, D2 + .45); return s; });       // stepped up to from the front edge
+  const seats = SPOTS.slice(0, 4).map(([x, z, y], i) => { w.seat(top, x, i ? y : y + .3, i ? z : z - .2, 0, near(d, f, x, z), `Play the ${NAMES[i].toLowerCase()}`); const s = w.seats[w.seats.length - 1]; s.band = i; s.at = near(d, f, x, D2 + .45); return s; });       // stepped up to from the front edge
+  // The mic on a stand at the front; whoever sings takes it in hand.
+  const [mx, mz] = SPOTS[4], stand = new T.Group(); stand.position.set(mx + .42, 0, mz + .3); top.add(stand);
+  w.solid(stand, [as(S.METAL, [put(new T.CylinderGeometry(.13, .15, .025, 24), '#2a2832', 0, .012, 0), put(new T.CylinderGeometry(.011, .011, 1.32, 8), '#3a3844', 0, .67, 0), put(new T.CylinderGeometry(.018, .014, .07, 10), '#3a3844', 0, 1.33, -.01, 1, 1, 1, -.5)])]);
+  const mic = new T.Group(); mic.userData.clean = true;
+  w.solid(mic, [as(S.MATTE, put(new T.CylinderGeometry(.017, .012, .15, 12), '#1d1b22', 0, -.04, 0)), as(S.METAL, [put(new T.SphereGeometry(.032, 14, 10), '#c9c6d6', 0, .055, 0), put(new T.TorusGeometry(.03, .004, 6, 18), '#e6b84a', 0, .03, 0, 1, 1, 1, PI / 2)])]);
+  const restMic = () => { stand.add(mic); mic.position.set(0, 1.39, -.03); mic.rotation.set(-.5, 0, 0); mic.scale.setScalar(1); };
+  restMic();
   w.solids.push([near(d, f, -1.4, 0), 1.25], [near(d, f, 0, 0), 1.25], [near(d, f, 1.4, 0), 1.25]);
-  w.band = { g, top, d, f, led, lamps, kit, hat, crash, keys, zones, guitar, bass, rest, seats, front: near(d, f, 0, D2 + 1.6) };
+  w.band = { g, top, d, f, led, lamps, kit, hat, crash, keys, zones, guitar, bass, rest, mic, restMic, seats, front: near(d, f, 0, D2 + 1.6) };
+}
+// The mic's place, made after all the planet's other seats (world.js calls it last), so older pages count the seats the same.
+function micSeat(w) {
+  const b = w.band; if (!b || b.seats.length > 4) return; const [x, z] = SPOTS[4];
+  w.seat(b.top, x, 0, z, 0, near(b.d, b.f, x, z), 'Sing at the mic'); const s = w.seats[w.seats.length - 1]; s.band = 4; s.at = near(b.d, b.f, x, STAGE.d / 2 + .45); b.seats.push(s);
 }
 
 /* ---- The song's notes, kept for each song ---- */
@@ -109,17 +122,17 @@ function chartOf(rel) {
 // One instrument's notes at one difficulty: [{t, lane, n}], n counting from 0.
 function notesOf(c, part, lvl) {
   if (!c || c.state !== 'ok') return null; const k = part + ':' + lvl; if (c.notes[k]) return c.notes[k];
-  const src = (c.data.parts || {})[PARTS[part]] || [], out = [];
-  for (let i = 0; i + 1 < src.length; i += 2) if ((src[i + 1] >> 2) <= lvl) out.push({ t: src[i] / 1000, lane: src[i + 1] & 3, n: out.length });
+  const src = (c.data.parts || {})[PARTS[part]] || [], hl = (c.data.holds || {})[PARTS[part]] || [], out = [];
+  for (let i = 0; i + 1 < src.length; i += 2) if ((src[i + 1] >> 2) <= lvl) { const len = (hl[i >> 1] || 0) / 1000; out.push({ t: src[i] / 1000, lane: src[i + 1] & 3, n: out.length, len: len >= (lvl ? .4 : .6) ? len : 0 }); }
   return (c.notes[k] = out);
 }
 // The last note at or before t (binary search), or -1.
 function before(list, t) { let lo = 0, hi = list.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (list[m].t <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; }
 
 const Band = {
-  build,
+  build, micSeat,
   open(pl) {
-    this.pl = pl; this.on = false; this.el = null; this.run = null; this.ck = null; this.res = null; this.cal = null; this.pads = []; this.sent = []; this.lastJ = '';
+    this.pl = pl; this.on = false; this.el = null; this.run = null; this.ck = null; this.res = null; this.cal = null; this.pads = []; this.sent = []; this.lastJ = ''; this.downs = [0, 1, 2, 3].map(() => new Set()); this.gp = 0;
     this.lvl = clampLvl(store.get(LEVEL) == null ? 1 : +store.get(LEVEL)); this.delay = +store.get(DELAY) || 0; this.learn = [];
     this.crew = []; this.meter = 0; this.sync = 0; this.hot = 0; this.cheering = new Set(); this.roarAt = 0; this.wel = null; this.after = null; this.beatN = 0;
   },
@@ -133,10 +146,10 @@ const Band = {
     const pl = this.pl, m = pl.me; if (!m || seat.taken) return; if (m.seat >= 0) pl.stand();
     m.act = 'idle'; m.until = 0; m.seat = seat.i; seat.taken = m.user; pl.go = null; pl.thumb = null; if (pl.stick) pl.stick.hidden = true; pl.keys.clear();
     this.on = true; this.inst = seat.band; this.run = null; this.res = null; this.hud(); this.el.hidden = false; pl.el.classList.add('banding'); this.paint(true);
-    pl.Sound.chord([392, 493.88, 587.33], .05, .3); haptic(15); pl.live(`You're on the ${NAMES[seat.band].toLowerCase()}. Press ${KEYS.join(' ')} as the notes reach the line`); pl.poke();
+    pl.Sound.chord([392, 493.88, 587.33], .05, .3); haptic(15); pl.live(`You're on the ${NAMES[seat.band].toLowerCase()}. Press ${KEYS.join(' ')} as the notes reach the line${seat.band === 4 ? ', and keep holding the long ones' : ''}`); pl.poke();
   },
   leave(quiet) {
-    const pl = this.pl; this.on = false; this.run = null; this.cal = null; if (this.el) this.el.hidden = true; if (!pl) return; pl.el && pl.el.classList.remove('banding');
+    const pl = this.pl; this.on = false; if (this.downs) this.downs.forEach(x => x.clear()); this.run = null; this.cal = null; if (this.el) this.el.hidden = true; if (!pl) return; pl.el && pl.el.classList.remove('banding');
     if (!quiet && pl.me && pl.me.seat >= 0) { pl.stand(); pl.poke(); }
   },
   setLevel(l) { this.lvl = clampLvl(l); store.set(LEVEL, String(this.lvl)); this.run = null; this.paint(true); },
@@ -157,10 +170,11 @@ const Band = {
   /* ---- Playing ---- */
   start(ck, notes) {
     const L = LEVELS[this.lvl], from = ck.t - this.late() + .25;
-    this.run = { item: ck.item, rel: ck.rel, notes, lvl: this.lvl, inst: this.inst, next: max(0, before(notes, from) + 1), judged: new Map(), score: 0, combo: 0, top: 0, n: [0, 0, 0], power: 0, star: 0, last: -1, lastLane: 0, lastT: 0, miss: -9, from, words: [], flash: [0, 0, 0, 0], L, pos: from, joined: from > 8 };
+    this.run = { item: ck.item, rel: ck.rel, notes, lvl: this.lvl, inst: this.inst, next: max(0, before(notes, from) + 1), judged: new Map(), score: 0, combo: 0, top: 0, n: [0, 0, 0], power: 0, star: 0, last: -1, lastLane: 0, lastT: 0, miss: -9, from, words: [], flash: [0, 0, 0, 0], L, pos: from, joined: from > 8, hold: null, best: 0, beat: 0 };
+    const old = this.bestOf(ck.rel, this.inst, this.lvl); this.run.best = old && !this.run.joined ? old[0] : 0;
   },
-  press(lane) {
-    if (!this.on) return; if (this.cal) { this.calTap(); return; }
+  press(lane, by) {
+    if (!this.on) return; if (by) this.downs[lane].add(by); if (this.cal) { this.calTap(); return; }
     const r = this.run; this.flashLane(lane); if (!r || !this.ck || !this.ck.playing) return;
     const pos = r.pos, L = r.L, list = r.notes; let best = null, bd = 9;
     for (let i = max(0, r.next - 4); i < list.length; i++) { const q = list[i]; if (q.t > pos + L.good) break; if (q.lane !== lane || r.judged.has(q.n)) continue; const e = abs(q.t - pos); if (e < bd) { bd = e; best = q; } }
@@ -168,10 +182,21 @@ const Band = {
     const off = pos - best.t, perfect = bd <= L.perfect; this.learn.push(off); if (this.learn.length > 16) this.learn.shift();
     this.judge(best, perfect ? 2 : 1, off);
   },
+  // A finger, key or button let go: a long note held on it ends there.
+  release(lane, by) { this.downs[lane].delete(by); const r = this.run, h = r && r.hold; if (h && h.lane === lane && !this.downs[lane].size) this.held(r, false); },
+  // A long note's end: held all the way, or let go early (what was held still counts).
+  held(r, all) {
+    const h = r.hold; r.hold = null; if (!h) return;
+    if (all) { r.score += round(150 * this.mult(r)); this.word('Held!', COL[4], h.lane); r.flash[h.lane] = performance.now(); }
+    else if (r.pos < h.end - .15) this.word('Let go early', '#c9c3e6', h.lane);
+  },
+  mult(r) { return (1 + min(3, floor(r.combo / 10))) * (r.star || this.synced() ? 2 : 1) * this.together(); },
   judge(q, how, off) {
     const r = this.run; r.judged.set(q.n, how); this.sent.push([q.n, how]); if (this.sent.length > 12) this.sent.shift();
     if (how) {
       r.combo++; r.top = max(r.top, r.combo); r.n[how === 2 ? 0 : 1]++; const mult = 1 + min(3, floor(r.combo / 10)); r.score += round((how === 2 ? 100 : 50) * mult * (r.star || this.synced() ? 2 : 1) * this.together());
+      if (q.len) { if (r.hold) this.held(r, false); r.hold = { q, lane: q.lane, end: q.t + q.len, acc: 0 }; }
+      if (r.best && !r.beat && r.score > r.best) { r.beat = 1; this.big('New best!'); this.pl.Sound.chord([659.25, 830.61, 987.77], .04, .25); }
       r.power = min(1, r.power + (how === 2 ? .022 : .01)); r.last = q.n; r.lastLane = q.lane; r.lastT = performance.now();
       this.word(how === 2 ? 'Perfect' : off < 0 ? 'Good · early' : 'Good · late', how === 2 ? LANE[q.lane] : '#fff', q.lane);
       if (BIG.includes(r.combo)) { this.big(`${r.combo} in a row!`); this.hot = performance.now(); }
@@ -190,6 +215,7 @@ const Band = {
     const key = `${r.rel}|${r.inst}|${r.lvl}`, old = all[key], best = !r.joined && (!old || r.score > old[0]);
     if (best) { all[key] = [r.score, stars, r.top, Date.now()]; const ks = Object.keys(all); if (ks.length > 400) ks.sort((a, b) => all[a][3] - all[b][3]).slice(0, ks.length - 400).forEach(k => delete all[k]); store.set(BEST, JSON.stringify(all)); }
     let n = +store.get('axdio_band_songs') || 0; store.set('axdio_band_songs', String(n + 1));
+    if (!r.joined) { store.set('axdio_planet_bandsongs', String(max(+store.get('axdio_planet_bandsongs') || 0, n) + 1)); const B = AX.PlanetBook; if (B) { if (B.check) B.check(); if (B.mark && r.inst === 4) B.mark('singer'); if (B.mark && r.n[2] === 0 && total >= 20) B.mark('allnotes'); } }
     const crew = (this.lastCrew || []).filter(c => c.score > 0);
     this.res = { band: crew.length >= 2 ? crew : null, title: this.title || (t && t.title) || 'This song', inst: r.inst, lvl: r.lvl, score: r.score, acc, stars, top: r.top, n: r.n, best, old: old && old[0], joined: r.joined, full: r.n[2] === 0 && total >= 20, at: performance.now() };
     this.paintResult(); this.pl.Sound.chord(stars >= 4 ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [392, 493.88, 587.33], .08, .35);
@@ -209,28 +235,29 @@ const Band = {
   /* ---- Keys, gamepads and fingers ---- */
   key(e, down) {
     if (!this.on) return false; const c = e.code || '';
-    if (!down) return CODES.some(x => x.includes(c));
+    if (!down) { const l = CODES.findIndex(x => x.includes(c)); if (l >= 0) this.release(l, 'k' + c); return l >= 0; }
     if (c === 'Escape') { e.preventDefault(); if (this.cal) { this.cal = null; this.paint(true); } else if (this.res) { this.res = null; this.paintResult(); } else this.leave(); return true; }
-    const lane = CODES.findIndex(x => x.includes(c)); if (lane >= 0) { e.preventDefault(); if (!e.repeat) this.press(lane); return true; }
+    const lane = CODES.findIndex(x => x.includes(c)); if (lane >= 0) { e.preventDefault(); if (!e.repeat) this.press(lane, 'k' + c); return true; }
     if (c === 'Space' && this.cal) { e.preventDefault(); this.calTap(); return true; }
     if (/^Key[WS]$|^Space$|^Shift/.test(c)) return true;     // no walking or jumping off mid-song
     return false;
   },
   pad() {
-    let g = null; try { for (const p of navigator.getGamepads ? navigator.getGamepads() : []) if (p && p.connected) { g = p; break; } } catch (e) { return; } if (!g) return;
-    PADS.forEach((list, lane) => { const on = list.some(b => g.buttons[b] && g.buttons[b].pressed), was = this.pads[lane]; this.pads[lane] = on; if (on && !was) this.press(lane); });
+    let g = null; try { for (const p of navigator.getGamepads ? navigator.getGamepads() : []) if (p && p.connected) { g = p; break; } } catch (e) { return; } this.gpOn = !!g; if (!g) return;
+    PADS.forEach((list, lane) => { const on = list.some(b => g.buttons[b] && g.buttons[b].pressed), was = this.pads[lane]; this.pads[lane] = on; if (on && !was) this.press(lane, 'g'); else if (!on && was) this.release(lane, 'g'); if (on) this.gp = performance.now(); });
     const back = g.buttons[8] && g.buttons[8].pressed; if (back && !this.padBack) this.leave(); this.padBack = back;
   },
 
   /* ---- On screen ---- */
   hud() {
     if (this.el || !this.pl || !this.pl.el) return this.el; const e = this.el = document.createElement('div'); e.className = 'pl-band'; e.hidden = true;
-    e.innerHTML = `<div class="bd-bar"><b class="bd-what"></b><div class="bd-lv" role="radiogroup" aria-label="Difficulty">${LEVELS.map((l, i) => `<button type="button" role="radio" data-l="${i}">${l.name}</button>`).join('')}</div><button type="button" class="bd-cal">Sound delay</button><button type="button" class="bd-out" aria-label="Leave the stage (Esc)">Leave</button></div>
+    e.innerHTML = `<div class="bd-bar"><b class="bd-what"></b><span class="bd-pb"></span><div class="bd-lv" role="radiogroup" aria-label="Difficulty">${LEVELS.map((l, i) => `<button type="button" role="radio" data-l="${i}">${l.name}</button>`).join('')}</div><button type="button" class="bd-cal">Sound delay</button><button type="button" class="bd-out" aria-label="Leave the stage (Esc, or Back on a gamepad)">Leave</button></div>
       <div class="bd-road"><canvas aria-hidden="true"></canvas><div class="bd-crew pl-crew" hidden></div><div class="bd-lanes">${KEYS.map((k, i) => `<button type="button" data-lane="${i}" aria-label="Lane ${i + 1} (${k})"></button>`).join('')}</div><b class="bd-big" aria-hidden="true"></b><div class="bd-msg"></div></div><div class="bd-res" hidden></div>`;
     e.querySelector('.bd-lv').addEventListener('click', ev => { const b = ev.target.closest('[data-l]'); if (b) { this.setLevel(+b.dataset.l); b.blur(); } });
     e.querySelector('.bd-cal').addEventListener('click', ev => { ev.currentTarget.blur(); this.cal ? (this.cal = null, this.paint(true)) : this.calibrate(); });
     e.querySelector('.bd-out').addEventListener('click', () => this.leave());
-    e.querySelectorAll('.bd-lanes button').forEach(b => { b.addEventListener('pointerdown', ev => { ev.preventDefault(); this.press(+b.dataset.lane); }); b.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); this.press(+b.dataset.lane); } }); });
+    e.querySelectorAll('.bd-lanes button').forEach(b => { b.addEventListener('pointerdown', ev => { ev.preventDefault(); try { b.setPointerCapture(ev.pointerId); } catch (x) { /* fine */ } this.press(+b.dataset.lane, 'p' + ev.pointerId); });
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, ev => this.release(+b.dataset.lane, 'p' + ev.pointerId)); b.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); this.press(+b.dataset.lane); } }); });
     e.querySelector('.bd-res').addEventListener('click', ev => { if (ev.target.closest('.bd-again')) { this.res = null; this.paintResult(); } });
     this.cv = e.querySelector('canvas'); this.cx = this.cv.getContext('2d'); this.pl.el.appendChild(e); return e;
   },
@@ -238,6 +265,10 @@ const Band = {
   paint(force) {
     const e = this.el; if (!e || !this.on) return; const r = this.run, ch = this.ck && chartOf(this.ck.rel);
     const what = `${NAMES[this.inst]}${r ? ` · ${r.score.toLocaleString()}` : ''}`, w = e.querySelector('.bd-what'); if (w.textContent !== what) w.textContent = what;
+    // One's best for this song on this instrument and difficulty, and when it's beaten.
+    const old = this.ck && this.ck.rel ? this.bestOf(this.ck.rel, this.inst, this.lvl) : null, pb = e.querySelector('.bd-pb');
+    const pt = r && r.beat ? 'New best!' : r && r.joined ? '' : old ? `Best ${old[0].toLocaleString()} ${'★'.repeat(old[1])}` : this.ck && this.ck.rel ? 'First time on this song' : '';
+    if (pb.textContent !== pt) { pb.textContent = pt; pb.hidden = !pt; pb.classList.toggle('new', !!(r && r.beat)); }
     if (force) e.querySelectorAll('.bd-lv button').forEach(b => b.setAttribute('aria-checked', String(+b.dataset.l === this.lvl)));
     const cal = e.querySelector('.bd-cal'), ct = this.cal ? 'Done' : `Sound delay${this.delay ? ` ${this.delay > 0 ? '+' : ''}${this.delay} ms` : ''}`; if (cal.textContent !== ct) cal.textContent = ct;
     const msg = this.cal ? `Tap along with the beat: ${this.cal.taps.length} of 10` : !this.ck ? 'Waiting for a song' : !this.ck.playing ? 'The music is paused' : !ch || ch.state === 'asking' || ch.state === 'ask' || ch.state === 'pending' ? 'Listening to the song…' : ch.state === 'none' ? "This song can't be played on stage. The next one can" : '';
@@ -250,7 +281,7 @@ const Band = {
     const pct = round(s.acc * 100), st = '★'.repeat(s.stars) + '☆'.repeat(5 - s.stars);
     e.innerHTML = `<small>${esc(NAMES[s.inst])} · ${LEVELS[s.lvl].name}</small><b class="t">${esc(s.title)}</b><div class="st" aria-label="${s.stars} of 5 stars">${st}</div>
       <div class="sc">${s.score.toLocaleString()}</div>${s.best && s.old ? '<div class="nb">New best!</div>' : s.full ? '<div class="nb">Every note!</div>' : s.joined ? '<div class="nb dim">Joined partway: not counted as a best</div>' : s.old ? `<div class="nb dim">Best ${s.old.toLocaleString()}</div>` : ''}
-      <dl><dt>Hit</dt><dd>${pct}%</dd><dt>Best combo</dt><dd>${s.top}</dd><dt>Perfect</dt><dd>${s.n[0]}</dd><dt>Good</dt><dd>${s.n[1]}</dd><dt>Missed</dt><dd>${s.n[2]}</dd></dl>${s.band ? `<p class="bd-band">The band: ${s.band.reduce((a, c) => a + c.score, 0).toLocaleString()}<br>${s.band.map(c => `<span style="--c:${LANE[c.i]}"><i></i>${esc(c.name)} ${c.score.toLocaleString()}</span>`).join(' ')}</p>` : ''}<button type="button" class="bd-again">Play on</button>`;
+      <dl><dt>Hit</dt><dd>${pct}%</dd><dt>Best combo</dt><dd>${s.top}</dd><dt>Perfect</dt><dd>${s.n[0]}</dd><dt>Good</dt><dd>${s.n[1]}</dd><dt>Missed</dt><dd>${s.n[2]}</dd></dl>${s.band ? `<p class="bd-band">The band: ${s.band.reduce((a, c) => a + c.score, 0).toLocaleString()}<br>${s.band.map(c => `<span style="--c:${COL[c.i]}"><i></i>${esc(c.name)} ${c.score.toLocaleString()}</span>`).join(' ')}</p>` : ''}<button type="button" class="bd-again">Play on</button>`;
     this.pl.live(`${s.title}: ${s.stars} of 5 stars, ${s.score} points, ${pct}% hit`);
   },
   // The road: notes falling towards the line.
@@ -274,13 +305,21 @@ const Band = {
     for (let i = 0; i < 4; i++) {
       const cx = at(i, hitY), rr = width(hitY) * .36, k = fade(now, fl[i], 160);
       x.lineWidth = 3; x.strokeStyle = LANE[i]; x.fillStyle = hexA(LANE[i], .14 + k * .5); x.beginPath(); x.ellipse(cx, hitY, rr * (1 + k * .12), rr * .5 * (1 + k * .12), 0, 0, 7); x.fill(); x.stroke();
-      if (!matchMedia('(pointer: coarse)').matches) { x.fillStyle = 'rgba(255,255,255,.85)'; x.font = '700 13px system-ui, sans-serif'; x.textAlign = 'center'; x.fillText(KEYS[i], cx, hitY + rr * .5 + 18); }
+      const pad = this.gpOn && now - this.gp < 60000; if (pad || !matchMedia('(pointer: coarse)').matches) { x.fillStyle = 'rgba(255,255,255,.85)'; x.font = '700 13px system-ui, sans-serif'; x.textAlign = 'center'; x.fillText(pad ? PADKEYS[i] : KEYS[i], cx, hitY + rr * .5 + 18); }
     }
     if (!r) return;
     // the notes
     const list = r.notes;
     for (let i = max(0, r.next - 6); i < list.length; i++) {
-      const q = list[i]; if (q.t > pos + L.ahead) break; const j = r.judged.get(q.n); if (j > 0) continue; const y = yOf(q.t); if (y > h + 20) continue;
+      const q = list[i]; if (q.t > pos + L.ahead) break; const j = r.judged.get(q.n);
+      if (q.len) {                                        // a long note: its tail, shorter as it's held
+        const hd = r.hold && r.hold.q === q; if (j > 0 && !hd) continue;
+        const y1 = min(hitY, yOf(hd ? pos : q.t)), y2 = max(0, yOf(min(q.t + q.len, pos + L.ahead))), a1 = at(q.lane, y1), a2 = at(q.lane, y2), w1 = width(y1) * .2, w2 = width(y2) * .2;
+        if (y1 > y2) { x.globalAlpha = j === 0 ? .25 : hd ? .95 : .7; x.fillStyle = j === 0 ? '#777' : hd ? '#fff' : hexA(LANE[q.lane], .85); x.beginPath(); x.moveTo(a1 - w1, y1); x.lineTo(a1 + w1, y1); x.lineTo(a2 + w2, y2); x.lineTo(a2 - w2, y2); x.closePath(); x.fill();
+          if (hd) { x.fillStyle = hexA(LANE[q.lane], .9); x.beginPath(); x.ellipse(a1, y1, w1 * 2.4, w1 * 1.1, 0, 0, 7); x.fill(); } x.globalAlpha = 1; }
+        if (hd) continue;
+      }
+      if (j > 0) continue; const y = yOf(q.t); if (y > h + 20) continue;
       const cx = at(q.lane, y), s = width(y) * .34 * (.55 + .45 * min(1.1, y / hitY)), gone = j === 0;
       x.globalAlpha = gone ? .3 : min(1, y / (hitY * .18)); x.fillStyle = gone ? '#777' : LANE[q.lane]; x.beginPath(); x.ellipse(cx, y, s, s * .52, 0, 0, 7); x.fill();
       if (!gone) { x.fillStyle = 'rgba(255,255,255,.75)'; x.beginPath(); x.ellipse(cx, y - s * .12, s * .5, s * .2, 0, 0, 7); x.fill(); }
@@ -313,6 +352,7 @@ const Band = {
         if (pos - r.pos > 1.5 || pos < r.pos - .6) { r.next = max(0, before(r.notes, pos + .2) + 1); r.from = pos; }        // a jump: the notes skipped over don't count
         r.pos = ck.playing ? pos : r.pos;
         const list = r.notes; while (r.next < list.length && list[r.next].t < r.pos - r.L.good) { const q = list[r.next++]; if (!r.judged.has(q.n) && q.t > r.from) this.judge(q, 0, 0); }
+        if (r.hold) { const h = r.hold; if (!this.downs[h.lane].size) this.held(r, false); else if (r.pos >= h.end) this.held(r, true); else if (ck.playing) { h.acc += dt * 160 * this.mult(r); const n = floor(h.acc); if (n) { r.score += n; h.acc -= n; } r.flash[h.lane] = now - 60; } }
         if (r.star && now > r.star) { r.star = 0; r.power = 0; }
         // Cheering in front of the stage fills the power.
         const fans = this.fans(); if (fans && !r.star) { r.power = min(1, r.power + dt * .012 * min(3, fans)); if (!this.cheerSaid || now - this.cheerSaid > 12000) { this.cheerSaid = now; this.word('The crowd cheers!', '#ffd166', 1); } }
@@ -339,7 +379,7 @@ const Band = {
       if (this.meter < 1) this.meter = max(0, this.meter - dt * .004);
       else {
         this.sync = now + SYNC; this.hot = now; this.meter = 0; this.pt = 0;
-        if (this.on) { this.big('The band is in sync! Points ×2'); pl.Sound.chord([392, 523.25, 659.25, 783.99, 1046.5], .06, .4); haptic([20, 40, 20]); } else if (this.near()) this.roar(1);
+        if (this.on) { this.big('The band is in sync! Points ×2'); if (AX.PlanetBook && AX.PlanetBook.mark) AX.PlanetBook.mark('bandsync'); pl.Sound.chord([392, 523.25, 659.25, 783.99, 1046.5], .06, .4); haptic([20, 40, 20]); } else if (this.near()) this.roar(1);
         pl.live('The band is in sync');
       }
     }
@@ -372,7 +412,7 @@ const Band = {
   // Who's on stage and how it goes, for the players (above the road) and for those in front of the stage.
   crewHtml(now, me) {
     const crew = this.crew, sync = this.synced(), k = sync ? (this.sync - now) / SYNC : this.meter;
-    const li = crew.map(c => `<li style="--c:${LANE[c.i]}"><i></i><span>${esc(c.p.mine ? 'You' : Party.nameOf(c.p.user))}</span><em>${NAMES[c.i]}</em><b>${c.combo >= 10 ? (c.star ? '★ ' : '') + c.combo : c.star ? '★' : ''}</b>${me ? '' : `<small>${(c.p.mine ? c.score : max(c.score, c.p.bs || 0)).toLocaleString()}</small>`}</li>`).join('');
+    const li = crew.map(c => `<li style="--c:${COL[c.i]}"><i></i><span>${esc(c.p.mine ? 'You' : Party.nameOf(c.p.user))}</span><em>${NAMES[c.i]}</em><b>${c.combo >= 10 ? (c.star ? '★ ' : '') + c.combo : c.star ? '★' : ''}</b>${me ? '' : `<small>${(c.p.mine ? c.score : max(c.score, c.p.bs || 0)).toLocaleString()}</small>`}</li>`).join('');
     const meter = crew.length >= 2 ? `<div class="bw-m${sync ? ' sync' : ''}"><span>${sync ? 'In sync! ×2' : 'Band'}</span><div><i style="width:${round(k * 100)}%"></i></div>${me && this.together() > 1 ? `<b>×${this.together()}</b>` : ''}</div>` : '';
     return `<ul>${li}</ul>${meter}`;
   },
@@ -387,14 +427,14 @@ const Band = {
     }
     if (e.hidden) e.hidden = false;
     if (this.wt && now - this.wt < 200) return; this.wt = now;
-    const a = this.after, last = !this.crew.length && a, html = last ? `<p class="bw-after">That song: ${a.list.map(c => `<span style="--c:${LANE[c.i]}"><i></i>${esc(c.name)} <b>${c.score.toLocaleString()}</b></span>`).join('')}</p>` : this.crewHtml(now, false);
+    const a = this.after, last = !this.crew.length && a, html = last ? `<p class="bw-after">That song: ${a.list.map(c => `<span style="--c:${COL[c.i]}"><i></i>${esc(c.name)} <b>${c.score.toLocaleString()}</b></span>`).join('')}</p>` : this.crewHtml(now, false);
     const c = e.querySelector('.bw-c'); if (c.innerHTML !== html) c.innerHTML = html;
     e.querySelector('.bw-h b').textContent = last ? 'The band played' : this.synced() ? 'The band is in sync!' : 'On stage';
     e.querySelector('.bw-cheer').hidden = !!last; e.classList.toggle('hot', now - this.hot < 4000 && !last);
   },
   fans() { const pl = this.pl, b = pl.w.band; let n = 0; for (const p of pl.people.values()) if (!p.mine && p.seat < 0 && p.act === 'cheer' && dist(p.d, b.front) < 6) n++; return n; },
   // For the server: playing, how it goes.
-  j() { if (!this.on || this.mine() < 0) return null; const r = this.run; return { i: this.inst, l: this.lvl, c: r ? r.combo : 0, s: r && r.star ? 1 : 0, p: r ? r.score : 0, k: r ? r.item : null, h: this.sent.slice(-12) }; },
+  j() { if (!this.on || this.mine() < 0) return null; const r = this.run; return { i: this.inst, l: this.lvl, c: r ? r.combo : 0, s: r && r.star ? 1 : 0, o: r && r.hold ? 1 : 0, p: r ? r.score : 0, k: r ? r.item : null, h: this.sent.slice(-12) }; },
   // What the server said about someone else.
   heard(p, j) {
     if (!j) { p.bj = null; return; } p.bj = j; const m = p.bm || (p.bm = new Map()), fresh = p.bk === j.k;
@@ -406,13 +446,13 @@ const Band = {
 
   /* ---- The stage and the players, for everyone ---- */
   stage(dt, now, ck) {
-    const pl = this.pl, w = pl.w, b = w.band, quiet = REDUCED.matches, sync = this.synced(); let anyStar = sync; const t = now / 1000, used = [0, 0, 0, 0], crew = [];
+    const pl = this.pl, w = pl.w, b = w.band, quiet = REDUCED.matches, sync = this.synced(); let anyStar = sync; const t = now / 1000, used = [0, 0, 0, 0, 0], crew = [];
     for (const p of pl.people.values()) {
       const i = this.partOf(p); if (i < 0) { if (p.band) this.drop(p); continue; } used[i] = 1;
-      let lane = 0, since = 9, hit = 0, miss = 9, star = false, combo = 0;
-      if (p.mine) { const r = this.run; if (r) { since = r.last >= 0 ? (r.pos - r.notes[r.last].t) : 9; lane = r.lastLane; star = !!r.star; combo = r.combo; miss = (now - r.miss) / 1000; hit = since < 9; } }
+      let lane = 0, since = 9, hit = 0, miss = 9, star = false, combo = 0, held = false;
+      if (p.mine) { const r = this.run; if (r) { held = !!r.hold; since = r.last >= 0 ? (r.pos - r.notes[r.last].t) : 9; lane = r.lastLane; star = !!r.star; combo = r.combo; miss = (now - r.miss) / 1000; hit = since < 9; } }
       else if (p.bj && ck) {
-        const j = p.bj, list = notesOf(chartOf(ck.rel), i, j.l), pos = ck.t - this.late(); combo = j.c; star = j.s === 1;
+        const j = p.bj, list = notesOf(chartOf(ck.rel), i, j.l), pos = ck.t - this.late(); combo = j.c; star = j.s === 1; held = j.o === 1;
         if (list && j.k === ck.item) { const k = before(list, pos); if (k >= 0) { const q = list[k], said = p.bm.get(q.n); lane = q.lane; since = pos - q.t; hit = said === 0 ? 0 : said || combo > 0 ? 1 : 0; if (said === 0) miss = since; } }
         else { const f = ((Beat.n % 1) + 1) % 1; since = f * Beat.len; hit = 1; lane = floor(Beat.n) % 4; }
       }
@@ -423,10 +463,10 @@ const Band = {
         if (!p.mine && (p.bdPop || (star && !p.bdS))) this.hot = now;      // a big moment of theirs: time to cheer
       }
       p.bdC = combo; p.bdS = star;
-      const bd = p.band || (p.band = { i, pose: 'band' + i, lit: 0 }); bd.i = i; bd.pose = 'band' + i; bd.lane = lane; bd.since = hit ? since : 9; bd.miss = miss; bd.star = star; p.av.band = bd;
+      const bd = p.band || (p.band = { i, pose: 'band' + i, lit: 0 }); bd.i = i; bd.pose = 'band' + i; bd.lane = lane; bd.since = hit ? since : 9; bd.miss = miss; bd.star = star; bd.hold = held; p.av.band = bd;
       this.hold(p, i);
       // The lamp over the player: on while they play, a flash in the lane's colour on each note hit.
-      const lp = b.lamps[i], k = hit ? exp(-max(0, since) * 7) : 0; lp.k += ((.28 + k * .9) - lp.k) * min(1, dt * 18); lp.c.set(star || sync ? `hsl(${(t * 140 + i * 90) % 360},90%,62%)` : LANE[lane]);
+      const lp = b.lamps[i], k = held ? .8 + .2 * abs(sin(t * 9)) : hit ? exp(-max(0, since) * 7) : 0; lp.k += ((.28 + k * .9) - lp.k) * min(1, dt * 18); lp.c.set(star || sync ? `hsl(${(t * 140 + i * 90) % 360},90%,62%)` : LANE[lane]);
       lp.m.uniforms.c.value.copy(lp.c); lp.m.uniforms.a.value = lp.k * (quiet ? .6 : 1) * (.55 + .6 * w.hour.glow); lp.beam.visible = true; lp.lens.material.color.copy(lp.c).multiplyScalar(.6 + lp.k);
       if (i === 3) b.zones.forEach((z, n) => { z.material.opacity = n === lane ? k * .9 : z.material.opacity * .9; });
       if (i === 0) { const s = lane === 2 ? k : 0, c = lane === 3 ? k : 0; b.hat.rotation.x = s * .12; b.crash.rotation.x = c * .3 * (quiet ? .3 : 1); }
@@ -438,11 +478,13 @@ const Band = {
     b.lamps.forEach((lp, i) => { if (!used[i]) { lp.k *= .9; lp.beam.visible = lp.k > .02; lp.m.uniforms.a.value = lp.k * .5; lp.lens.material.color.set('#fff').multiplyScalar(.5); } });
     const lv = (Beat.level || 0) * (.5 + Beat.hit * .8); b.led.material.color.set(anyStar ? `hsl(${(t * 90) % 360},90%,60%)` : '#ff8fc8').multiplyScalar(.35 + lv + (anyStar && !quiet ? .6 * abs(sin(t * 9)) : 0));
     for (const k of [1, 2]) if (!used[k] && b[k === 1 ? 'bass' : 'guitar'].userData.on) { const grp = b[k === 1 ? 'bass' : 'guitar']; grp.userData.on = null; b.rest(k); }
+    if (!used[4] && b.mic.userData.on) { b.mic.userData.on = null; b.restMic(); }
   },
   // A guitar or bass goes with its player; drummers get sticks.
   hold(p, i) {
     const b = this.pl.w.band, av = p.av;
     if (i === 1 || i === 2) { const grp = i === 1 ? b.bass : b.guitar; if (grp.parent !== av.hip) { av.hip.add(grp); grp.position.set(.02, .26, .2); grp.rotation.set(.05, 0, -1.05); grp.scale.setScalar(1); grp.userData.on = p.user; } }
+    if (i === 4 && b.mic.parent !== av.limbs.ar) { av.limbs.ar.add(b.mic); b.mic.position.set(0, -.34, .05); b.mic.rotation.set(-1.25, 0, 0); b.mic.scale.setScalar(1.7); b.mic.userData.on = p.user; }
     if (i === 0 && (!p.sticks || p.sticks[0].parent !== av.limbs.al)) {
       if (!this.stickGeo) { this.stickGeo = merge([as(S.WOOD, put(new T.CylinderGeometry(.008, .012, .3, 8), '#e9cf9a', 0, .15, 0))]); this.pl.w.trash.push(this.stickGeo); }
       p.sticks = [av.limbs.al, av.limbs.ar].map(l => { const s = new T.Mesh(this.stickGeo, G.clean); s.position.set(0, -.3, .02); s.rotation.x = 1.75; l.add(s); return s; });
@@ -466,6 +508,8 @@ const css = `
 #planet.banding .pl-ask, #planet.banding .pl-groove, #planet.banding .pl-acts, #planet.banding .pl-stick, #planet.banding .pl-gold { display: none !important; }
 #planet .pl-band .bd-bar { pointer-events: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; padding: 6px 8px 6px 16px; border-radius: 22px; background: var(--glass, rgba(28,22,58,.6)); backdrop-filter: var(--frost, blur(14px)); -webkit-backdrop-filter: var(--frost, blur(14px)); box-shadow: var(--edge, none); font-size: 14px; max-width: 100%; }
 #planet .pl-band .bd-what { font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 9ch; }
+#planet .pl-band .bd-pb { font-size: 12px; font-weight: 700; opacity: .75; white-space: nowrap; font-variant-numeric: tabular-nums; } #planet .pl-band .bd-pb[hidden] { display: none; }
+#planet .pl-band .bd-pb.new { opacity: 1; color: #241a40; background: #ffd166; padding: 2px 8px; border-radius: 10px; font-weight: 800; animation: pl-bdp .7s ease-out; }
 #planet .pl-band .bd-lv { display: flex; background: rgba(255,255,255,.1); border-radius: 16px; padding: 2px; }
 #planet .pl-band .bd-lv button, #planet .pl-band .bd-cal, #planet .pl-band .bd-out { height: 32px; padding: 0 12px; border-radius: 15px; font-weight: 700; font-size: 13px; color: #fff; }
 #planet .pl-band .bd-lv button[aria-checked="true"] { background: #fff; color: #241a40; }
@@ -514,12 +558,13 @@ const css = `
 #planet .pl-bdw.hot .bw-cheer { animation: pl-bwh .6s ease-in-out infinite alternate; box-shadow: 0 0 0 4px rgba(255,209,102,.35), 0 0 24px rgba(255,209,102,.7); }
 @keyframes pl-bwh { to { transform: scale(1.08); } }
 #planet.banding .pl-bdw { display: none; }
+#planet.banding .pb-pop { top: max(150px, calc(var(--pl-t, 0px) + 146px)); }
 #planet .pl-tag .pl-bdc { display: block; margin-top: 2px; padding: 2px 8px; border-radius: 10px; background: rgba(255,92,138,.85); color: #fff; font-size: 12px; font-weight: 800; white-space: nowrap; text-align: center; }
 #planet .pl-tag .pl-bdc[hidden] { display: none; } #planet .pl-tag .pl-bdc.star { background: linear-gradient(90deg, #ff5c8a, #ffb23e, #4fe0a0, #5aa8ff); }
 #planet .pl-tag .pl-bdc.pop { animation: pl-bdp .7s ease-out; }
 @keyframes pl-bdp { 0% { transform: scale(.7); } 30% { transform: scale(1.3); } 100% { transform: none; } }
 @media (max-width: 600px) { #planet.banding .pl-now { display: none !important; } #planet .pl-band { padding-top: max(60px, calc(env(safe-area-inset-top) + 56px)); } #planet .pl-band .bd-bar { gap: 6px; padding: 5px 6px 5px 12px; font-size: 13px; } #planet .pl-band .bd-lv button, #planet .pl-band .bd-cal, #planet .pl-band .bd-out { padding: 0 9px; } #planet .pl-band .bd-road { height: min(60vh, 520px); } }
-@media (prefers-reduced-motion: reduce) { #planet .pl-band .bd-big.on { animation: pl-bdr 1.8s linear; } @keyframes pl-bdr { 0%, 80% { opacity: 1; } 100% { opacity: 0; } } #planet .pl-tag .pl-bdc.pop { animation: none; } #planet .pl-bdw.hot .bw-cheer, #planet .pl-crew .bw-m.sync i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #planet .pl-band .bd-big.on { animation: pl-bdr 1.8s linear; } @keyframes pl-bdr { 0%, 80% { opacity: 1; } 100% { opacity: 0; } } #planet .pl-tag .pl-bdc.pop, #planet .pl-band .bd-pb.new { animation: none; } #planet .pl-bdw.hot .bw-cheer, #planet .pl-crew .bw-m.sync i { animation: none; } }
 `;
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
 })();

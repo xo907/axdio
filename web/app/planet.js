@@ -111,7 +111,7 @@ const Planet = {
     this.off = []; const on = (t, e, f, o) => { t.addEventListener(e, f, o); this.off.push(() => t.removeEventListener(e, f, o)); };
     on(el, 'click', e => this.click(e)); on(el, 'input', e => { const k = e.target.dataset.vol; if (k) this.setVol(k, +e.target.value / 100, e.target); }); on(el, 'change', e => { const k = e.target.dataset.vol; if (k) this.sample(k); }); on(this.askEl, 'click', () => this.use());
     on(this.sayEl, 'submit', e => { e.preventDefault(); const i = this.sayEl.querySelector('input'), t = i.value.trim(); if (t) { i.value = ''; Party.say(t); } this.say(false); });
-    on(window, 'keydown', e => this.key(e, true), true); on(window, 'keyup', e => this.key(e, false), true); on(window, 'blur', () => this.keys.clear());
+    on(window, 'keydown', e => this.key(e, true), true); on(window, 'keyup', e => this.key(e, false), true); on(window, 'blur', () => { this.keys.clear(); if (Band.downs) Band.downs.forEach(x => x.clear()); });
     on(window, 'resize', () => this.w && this.w.resize()); on(document, 'visibilitychange', () => { this.keys.clear(); this.last = performance.now(); this.poke(); });
     on(this.canvas, 'webglcontextlost', e => { e.preventDefault(); if (this.open) { this.hide(); UI.toast('The 3D picture stopped. Open the planet again to go back'); } });
     this.fingers(on);
@@ -144,7 +144,7 @@ const Planet = {
     if (this.volKey(e, down)) return; if (Arena.on) { Arena.key(e, down); return; }
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab' || /^(F\d|Media)/.test(e.key)) return;
     e.stopPropagation(); const c = e.code || '', focused = t && t.closest && t.closest('#planet button');
-    if (!down) { this.keys.delete(c); if (Games.at) Games.key(e, false); return; }
+    if (!down) { this.keys.delete(c); if (Games.at) Games.key(e, false); if (Band.on) Band.key(e, false); return; }
     if (focused && (c === 'Enter' || c === 'Space')) return;            // a focused button is pressed
     if (/^(Arrow|Space)/.test(c)) e.preventDefault();
     if (Games.at && Games.key(e, true)) return;

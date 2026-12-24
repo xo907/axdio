@@ -1,5 +1,12 @@
 # Changelog
 
+## Next
+
+- A mic on the party planet's stage: sing along to the song at the front of the stage. Its notes follow the singing in the song (or the tune, when nobody sings), and the long ones are held, with a tail to hold down to its end. Everyone sees the singer take the mic and the light stay on while a note is held.
+- Before a song starts on stage you see your best for it (on that instrument and difficulty), and "New best!" the moment you pass it.
+- Gamepads: the lanes show their buttons once you press one.
+- Four new stamps in the planet book for the band (On stage, Lead singer, In sync, Every note), and songs played on stage in its records.
+
 ## 2.105.0
 
 - Playing together on the party planet's stage: everyone's notes fill one band meter (misses take some away), and when it's full the band is in sync for a while: double points, and the lights and sparks go wild for everyone. Each other player on a streak of 10 or more adds a quarter to your points. Who's playing, their streaks and the meter show above the notes, and the results show what the whole band scored.

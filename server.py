@@ -18562,7 +18562,7 @@ def party_look():
 # follows them from device to device. The apps keep each part as they keep it in the browser (a short text); the
 # server only checks the names and sizes. Guests keep theirs in their browser.
 PLANET_BOOK_KEYS = ("fish", "fished", "gifts", "mystars", "fallen", "groove", "snowmen", "rolled", "snowball", "skated", "hare",
-                    "birdfed", "birdhead", "rocket", "sparkler", "stamps")
+                    "birdfed", "birdhead", "rocket", "sparkler", "stamps", "bandsongs")
 PLANET_BOOK_SIZE = 24000
 
 
@@ -18674,15 +18674,15 @@ def party_world(pid):
 
 
 def _band_play(j):
-    """Someone playing in the band on the planet, as the others see it: instrument "i" (0-3), difficulty "l" (0-2), the
-    combo "c", "s" 1 in a big moment, the points "p" so far in this song, the song "k" (the party's item), and the last
+    """Someone playing in the band on the planet, as the others see it: instrument "i" (0-4: drums, bass, guitar, keys, mic),
+    difficulty "l" (0-2), the combo "c", "s" 1 in a big moment, "o" 1 while holding a long note, the points "p" so far in this song, the song "k" (the party's item), and the last
     notes played "h": [[note, 0 missed, 1 good, 2 perfect], ...]."""
     if not isinstance(j, dict): return None
     num = lambda v, hi: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= hi
-    if not (num(j.get("i"), 3) and num(j.get("l"), 2) and num(j.get("c"), 99999)): return None
+    if not (num(j.get("i"), 4) and num(j.get("l"), 2) and num(j.get("c"), 99999)): return None
     h = j.get("h") if isinstance(j.get("h"), list) else []
     k = j.get("k")
-    return {"i": j["i"], "l": j["l"], "c": j["c"], "s": 1 if j.get("s") == 1 else 0, "p": j["p"] if num(j.get("p"), 10 ** 8) else 0, "k": k if isinstance(k, (str, int)) and not isinstance(k, bool) and len(str(k)) <= 64 else None,
+    return {"i": j["i"], "l": j["l"], "c": j["c"], "s": 1 if j.get("s") == 1 else 0, "o": 1 if j.get("o") == 1 else 0, "p": j["p"] if num(j.get("p"), 10 ** 8) else 0, "k": k if isinstance(k, (str, int)) and not isinstance(k, bool) and len(str(k)) <= 64 else None,
             "h": [[x[0], x[1]] for x in h[:12] if isinstance(x, list) and len(x) == 2 and num(x[0], 100000) and num(x[1], 2)]}
 
 
@@ -21800,13 +21800,13 @@ def api_waveform():
 # plays. The notes come from the song itself: ffmpeg splits it into six bands (kick, bass, low, middle, high middle,
 # cymbals), and the attacks in each band, how strong they are, where the sound sits and the song's beat make each
 # instrument's part. Everyone at the party gets the same notes. Made once a song in the background, kept in axdio.db.
-BAND_VERSION = 1
+BAND_VERSION = 2                           # 2: the mic, with held notes
 BAND_RATE, BAND_HOP = 16000, 80            # 200 envelope frames a second
 BAND_FPS = BAND_RATE // BAND_HOP
 BAND_FILTERS = ("lowpass=f=100,lowpass=f=100", "bandpass=f=160:width_type=o:w=1.3", "bandpass=f=390:width_type=o:w=1.3",
                 "bandpass=f=950:width_type=o:w=1.3", "bandpass=f=2450:width_type=o:w=1.4", "highpass=f=6000,highpass=f=6000")
 BAND_PICK = ((4, 16), (4, 16), (2, 12), (2, 12), (1, 10), (1, 8))    # per band: frames to smooth over, fewest frames between attacks
-BAND_PARTS = ("drums", "bass", "guitar", "keys")
+BAND_PARTS = ("drums", "bass", "guitar", "keys", "vocals")
 # Per difficulty (easy, normal, hard): least time between notes (s), how strong an attack must be, most notes a second.
 BAND_TIERS = ((.48, .55, 1.3), (.22, .38, 3.2), (.12, .2, 6.5))
 
@@ -21915,9 +21915,25 @@ def band_chart(env, dur=None):
     def on_grid(i, tol):
         k = bisect.bisect_left(grid, i)
         return any(0 <= j < len(grid) and abs(grid[j] - i) <= tol for j in (k - 1, k))
-    parts = {}
-    for name, bands, look in (("drums", (0, 2, 3, 5), None), ("bass", (0, 1), (0, 1, 2)), ("guitar", (3, 4), (2, 3, 4, 5)), ("keys", (2, 3), (1, 2, 3, 4))):
+    # How long a sound rings on after its attack (frames): it's held while the band stays above half its first loudness.
+    def ring(i, b, until):
+        e = env[b]; top = max(e[min(n - 1, i + k)] for k in range(0, 6))
+        if top <= 0: return 0
+        j, low = i + 6, 0
+        while j < min(n, until):
+            if e[j] < top * .5:
+                low += 1
+                if low >= 6: return j - low - i
+            else: low = 0
+            j += 1
+        return j - i
+    parts, holds = {}, {}
+    for name, bands, look in (("drums", (0, 2, 3, 5), None), ("bass", (0, 1), (0, 1, 2)), ("guitar", (3, 4), (2, 3, 4, 5)), ("keys", (2, 3), (1, 2, 3, 4)), ("vocals", (3, 4), (2, 3, 4))):
         notes = attacks(bands, look is None)
+        slow = 1.35 if name == "vocals" else 1          # the singer: fewer notes, and the long ones are held
+        if name == "vocals":                            # sung, not struck (a song nobody sings in: the tune, then)
+            sung = [x for x in notes if ring(x[0], x[2], x[0] + BAND_FPS) >= .12 * BAND_FPS]
+            if len(sung) >= n / BAND_FPS * .08: notes = sung
         if look:                                            # higher sounds to the right: lanes by where the sound sits
             sh = [shape(i, look) for i, _, _ in notes]
             qs = sorted(sh); cut = [qs[len(qs) * k // 4] for k in (1, 2, 3)] if qs else [0, 0, 0]
@@ -21928,25 +21944,32 @@ def band_chart(env, dur=None):
         tier = [3] * len(notes)
         taken = []
         for t, (gap, need, most) in enumerate(BAND_TIERS):
-            g = gap * BAND_FPS
+            g, most = gap * BAND_FPS * slow, most / slow
             order = sorted(range(len(notes)), key=lambda k: -notes[k][1] * (1.25 if on_grid(notes[k][0], 8) else 1))
             for k in order:
                 i, v, _ = notes[k]
                 if tier[k] <= t: continue
                 e = energy[min(len(energy) - 1, i // BAND_FPS)] if energy else 1
-                if v < need * (1.3 - .5 * e) or (t == 0 and not on_grid(i, 9)): continue
+                if v < need * (1.3 - .5 * e) or (t == 0 and slow == 1 and not on_grid(i, 9)): continue
                 j = bisect.bisect_left(taken, i - g + 1)
                 if j < len(taken) and taken[j] < i + g: continue
                 # no more than "most" notes a second (fewer where it's quiet)
                 lo, hi = bisect.bisect_left(taken, i - BAND_FPS / 2), bisect.bisect_left(taken, i + BAND_FPS / 2)
                 if hi - lo >= most * (.45 + .55 * e): continue
                 bisect.insort(taken, i); tier[k] = t
-        out = []
-        for k, (i, v, b) in enumerate(notes):
-            if tier[k] < 3: out += [int(round(i * 1000 / BAND_FPS)), lanes[k] + 4 * tier[k]]
+        out, keep = [], [k for k in range(len(notes)) if tier[k] < 3]
+        for k in keep:
+            i, v, b = notes[k]; out += [int(round(i * 1000 / BAND_FPS)), lanes[k] + 4 * tier[k]]
         parts[name] = out
+        if name == "vocals":                            # per note: how long to hold it (ms), 0 for a short one
+            hl = []
+            for x, k in enumerate(keep):
+                i, v, b = notes[k]; nxt = notes[keep[x + 1]][0] if x + 1 < len(keep) else n
+                f = min(ring(i, b, min(n, i + 2 * BAND_FPS)), nxt - i - int(.15 * BAND_FPS))
+                hl.append(int(round(f * 1000 / BAND_FPS / 50)) * 50 if f >= .4 * BAND_FPS else 0)
+            holds[name] = hl
     return {"v": BAND_VERSION, "bpm": round(60 * BAND_FPS / period, 1), "beats": [int(round(b * 1000 / BAND_FPS)) for b in beats],
-            "energy": "".join(str(min(9, int(e * 9.99))) for e in energy), "parts": parts}
+            "energy": "".join(str(min(9, int(e * 9.99))) for e in energy), "parts": parts, "holds": holds}
 
 
 def band_song(path):

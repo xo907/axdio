@@ -14,7 +14,7 @@ const store = {
 };
 const KEY = k => 'axdio_planet_' + k;
 // The parts kept with the account (server.py's PLANET_BOOK_KEYS), and how two copies of each come together.
-const COUNTS = ['fished', 'fallen', 'groove', 'snowmen', 'rolled', 'snowball', 'skated', 'hare', 'birdfed', 'birdhead', 'rocket', 'sparkler'];
+const COUNTS = ['fished', 'fallen', 'groove', 'snowmen', 'rolled', 'snowball', 'skated', 'hare', 'birdfed', 'birdhead', 'rocket', 'sparkler', 'bandsongs'];
 const KEYS = ['fish', 'gifts', 'mystars', 'stamps', ...COUNTS], OWNER = 'axdio_planet_book_of', SEEN = 'axdio_planet_book_seen', STARS = 150;
 const json = s => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } };
 function merge(k, a, b) {
@@ -52,6 +52,8 @@ const P = {
   snowman: '<circle cx="12" cy="16" r="5.5"/><circle cx="12" cy="7.5" r="3.8"/><path d="M12 7.6l3 .9-3 .6z" fill="#ff8a3a"/>',
   angel: '<circle cx="12" cy="5.5" r="2.6"/><path d="M12 9c-3 0-4.5 3-4.5 6L5 20h14l-2.5-5c0-3-1.5-6-4.5-6z"/><path d="M8 11C5 10 2.5 11 2 14c2.5 0 4.5-.5 6-1.5zM16 11c3-1 5.5 0 6 3-2.5 0-4.5-.5-6-1.5z"/>',
   skate: '<path d="M6 4h6v8l5 2a2 2 0 0 1 2 2v1H5z"/><path d="M3 19h17a1.5 1.5 0 0 1-1.5 1.5H4z"/>',
+  mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M6 10a6 6 0 0 0 12 0" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 16h2v4h-2zM8 20h8v2H8z"/>',
+  guitar: '<path d="M15 2.5l1.4 1.4-1 1 2.7 2.7 1-1 1.4 1.4-1.6 1.6-1.4-1.4-3.2 3.2c.8 2.2-.2 4.4-2 5.3-1.3 2.4-4.6 3-6.5 1.1s-1.3-5.2 1.1-6.5c.9-1.8 3.1-2.8 5.3-2L15.4 6l-1.4-1.4z"/><circle cx="8.8" cy="15.2" r="1.5" fill="#1b1830" opacity=".4"/>',
   hare: '<path d="M8 3c1.4 0 2 2.5 2 6h-2.5C6.6 6 6.6 3 8 3zm6 0c1.4 0 1.4 3 .5 6H12c0-3.5.6-6 2-6z"/><ellipse cx="11" cy="15" rx="7" ry="5.5"/><circle cx="8.5" cy="13.5" r="1" fill="#1b1830"/><circle cx="19" cy="17" r="2"/>',
 };
 // [id, name, what to do, picture, colour, winter only, earned?(what's in the book)]
@@ -72,6 +74,10 @@ const STAMPS = [
   ['win', 'Champion', 'Beat a friend at one of the tables', 'cup', '#ffd45a', 0, null],
   ['birds', 'Bird feeder', 'Scatter seeds for the birds', 'bird', '#ff9d5c', 0, s => s.birdfed >= 1],
   ['birdhead', 'Perch', 'Keep very still while the birds eat', 'head', '#6fd39a', 0, s => s.birdhead >= 1],
+  ['stage', 'On stage', 'Play a whole song with the band on the stage', 'guitar', '#4fe0a0', 0, s => s.bandsongs >= 1],
+  ['singer', 'Lead singer', 'Sing a whole song at the mic', 'mic', '#c78bff', 0, null],
+  ['bandsync', 'In sync', 'Play with friends until the band is in sync', 'disc', '#5aa8ff', 0, null],
+  ['allnotes', 'Every note', 'Play a song on stage without missing a note', 'star', '#ff5c8a', 0, null],
   ['gift', 'Present', 'Open a present under the tree', 'gift', '#ff5a5f', 1, s => s.gifts >= 1],
   ['hats', 'Hatter', 'Find every hat in the presents', 'hat', '#5f8cff', 1, s => s.hats >= s.allHats],
   ['snowman', 'Snow builder', 'Build a snowman, best with friends', 'snowman', '#dfeaff', 1, s => s.snowmen >= 1],
@@ -133,7 +139,7 @@ const Book = {
     const boot = F.findIndex(f => f[7] === 'boot');
     return { kinds, caught, big, allFish: F.length || 99, boot: boot >= 0 && Array.isArray(fish[boot]) && fish[boot][0] > 0, stars: Array.isArray(stars) ? stars.length : 0, starList: Array.isArray(stars) ? stars : [],
       gifts: +g.n || 0, hats: Array.isArray(g.hats) ? g.hats.length : 0, allHats: AX.Winter && AX.Winter.HATS ? AX.Winter.HATS.length : 4, hatList: Array.isArray(g.hats) ? g.hats : [],
-      groove: n('groove'), snowmen: n('snowmen'), hare: n('hare'), birdfed: n('birdfed'), birdhead: n('birdhead'), rocket: n('rocket'), sparkler: n('sparkler'), skated: n('skated') };
+      groove: n('groove'), snowmen: n('snowmen'), hare: n('hare'), birdfed: n('birdfed'), birdhead: n('birdhead'), rocket: n('rocket'), sparkler: n('sparkler'), skated: n('skated'), bandsongs: n('bandsongs') };
   },
   got() { return json(store.get(KEY('stamps'))) || {}; },
   // New stamps since the last look. The first look in a browser (or after a book arrived from another device) just takes note.
@@ -188,7 +194,7 @@ const Book = {
       ['Best streak on the beat', s.groove ? `${s.groove} steps` : '–'], ['Fish caught', s.caught ? `${s.caught}, ${s.kinds} ${s.kinds === 1 ? 'kind' : 'kinds'}` : '–'],
       ['Biggest fish', s.big ? `${esc(s.big[0])}, ${s.big[1]} cm` : '–'], ['Presents opened', s.gifts || '–'], ['Snowmen built', s.snowmen || '–'],
       ['Birds fed', s.birdfed ? `${s.birdfed} ${s.birdfed === 1 ? 'time' : 'times'}` : '–'], ['A bird on your head', s.birdhead ? `${s.birdhead} ${s.birdhead === 1 ? 'time' : 'times'}` : '–'],
-      ['The hare followed you', s.hare ? `${s.hare} ${s.hare === 1 ? 'time' : 'times'}` : '–']];
+      ['The hare followed you', s.hare ? `${s.hare} ${s.hare === 1 ? 'time' : 'times'}` : '–'], ['Songs played on stage', s.bandsongs || '–']];
     // Your stars, seen from above the planet's top: the ones caught last shine brightest.
     const list = s.starList, dots = list.map((v, i) => { const [x, y, z] = v.map(c => c / 1000), a = atan2(z, x), d = min(1, Math.acos(Math.max(-1, Math.min(1, y))) / PI) * 46, k = .45 + .55 * (i + 1) / list.length;
       return `<circle cx="${(50 + Math.cos(a) * d).toFixed(1)}" cy="${(50 + Math.sin(a) * d).toFixed(1)}" r="${(1.1 + k * 1.4).toFixed(2)}" opacity="${k.toFixed(2)}"/>`; }).join('');

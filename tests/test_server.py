@@ -3212,7 +3212,7 @@ class TestParties(Social):
         self.assertEqual(server._parties[pid]["world"]["plan1"]["g"], 0)
         at(ha, me={"a": "idle"})
         # Playing in the band (band.js): seen by the others, only on a seat, and only well-formed.
-        j = {"i": 2, "l": 1, "c": 14, "s": 1, "p": 4250, "k": "it7", "h": [[3, 2], [4, 0], [5, 1]]}
+        j = {"i": 4, "l": 1, "c": 14, "s": 1, "o": 1, "p": 4250, "k": "it7", "h": [[3, 2], [4, 0], [5, 1]]}
         at(ha, me={"s": 22, "j": j})
         got = at(hb, since=got["n"]).get_json()
         self.assertEqual(got["people"]["plan1"]["j"], j)
@@ -3221,7 +3221,8 @@ class TestParties(Social):
         for p in (-1, True, 1.5, "9", 10 ** 9):                # points that aren't points: none (older apps send none at all)
             at(ha, me={"s": 22, "j": dict(j, p=p)})
             self.assertEqual(server._parties[pid]["world"]["plan1"]["j"]["p"], 0, p)
-        for bad in ({"i": 4, "l": 1, "c": 0}, {"i": 1, "l": 3, "c": 0}, {"i": 1, "l": 1, "c": -1}, {"i": True, "l": 1, "c": 0}, "j", [1]):
+        self.assertEqual(server._band_play({"i": 1, "l": 1, "c": 0, "o": 7})["o"], 0)
+        for bad in ({"i": 5, "l": 1, "c": 0}, {"i": 1, "l": 3, "c": 0}, {"i": 1, "l": 1, "c": -1}, {"i": True, "l": 1, "c": 0}, "j", [1]):
             at(ha, me={"s": 22, "j": bad})
             self.assertIsNone(server._parties[pid]["world"]["plan1"]["j"], bad)
         at(ha, me={"s": -1, "j": j})
@@ -3335,6 +3336,9 @@ class TestParties(Social):
         self.assertTrue(4 <= len(easy) < len(hard), (len(easy), len(hard)))
         self.assertTrue(all(b - a >= 470 for a, b in zip(easy, easy[1:])), easy)           # easy: room between notes
         self.assertGreater(sum(1 for t in hard if min(t % 250, 250 - t % 250) <= 30) / len(hard), .9)     # notes are where the sounds are
+        voc = c["parts"]["vocals"]
+        self.assertEqual(len(c["holds"]["vocals"]), len(voc) // 2)                               # the mic: one length per note
+        self.assertTrue(voc and all(h == 0 or 400 <= h <= 2000 for h in c["holds"]["vocals"]), c["holds"])
         self.assertEqual(server.band_song(f), c)                                                  # the same every time
         self.assertEqual(server.band_chart([array.array("f")] * 6)["parts"]["drums"], [])          # nothing to go on
         # Through the party: only songs it plays, made in the background and kept.
