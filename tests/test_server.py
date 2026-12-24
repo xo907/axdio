@@ -3277,7 +3277,7 @@ class TestParties(Social):
         self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
         at = lambda h, **d: self.c.post(f"/api/party/{pid}/world", json=d, headers=h)
         at(hb, me={"d": [0, 1, 0], "f": [1, 0, 0], "a": "idle", "s": -1})
-        self.assertEqual(at(ha, me={"a": "sit", "s": 22}).get_json()["seat"], 22)     # 19 seats on the ground, then four in the basket
+        self.assertEqual(at(ha, me={"a": "sit", "s": 22}).get_json()["seat"], 22)     # a seat on the ground or in the basket (the apps know which)
         self.assertEqual(at(hb, me={"a": "sit", "s": 22}).get_json()["seat"], -1)
         self.assertEqual(at(hb, me={"a": "sit", "s": server.PLANET_SEATS}).get_json()["seat"], -1)
         n = at(hb, since=0).get_json()["n"]
