@@ -18,6 +18,15 @@ const WEAPONS = {
   pistol: { name: 'Pistol', dmg: 24, rate: 4.6, mag: 12, reload: 1.15, spread: .012, bloom: .05, speed: 55, g: 2, life: .9, pel: 1, kick: .02, zoom: 1.3, move: 1.1, tight: .4, near: 1.2, far: 40, low: .55, fit: 9 },
 };
 const GUNS = Object.keys(WEAPONS), LADDER = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, -1], HAMMER = { reach: 1.9, rate: 1.6, dmg: 55 }, BALLOON = { max: 2, fill: 9, speed: 13.5, g: 15, fuse: 2.2, reach: 2.7, dmg: 75 };
+// Where each shot of a spray pushes your aim: [right, up] in radians for shot n. The same every time (with a little wobble), so it can be learned and pulled against, as in CS.
+const SPRAY = {
+  rifle: n => [n < 5 ? 0 : n < 13 ? .0052 : n < 21 ? -.0062 : n < 26 ? .0048 : -.003, n < 3 ? .0085 : n < 9 ? .0095 : n < 14 ? .005 : .0022],
+  smg: n => [n < 4 ? 0 : (floor(n / 4) % 2 ? -.004 : .0042), n < 6 ? .0068 : .0024],
+  shotgun: () => [.004, .03],
+  sniper: () => [.002, .028],
+  pistol: n => [n < 2 ? .0012 : -.0016, n < 3 ? .011 : .008],
+};
+function kickOf(w, n, r = Math.random) { const k = (SPRAY[w] || SPRAY.rifle)(n); return [k[0] * (.85 + r() * .3) + (r() - .5) * .0012, k[1] * (.9 + r() * .2)]; }
 // What somebody carries: rounds left, how long until the next one, balloons. In gun game `only` is the one gun they may use (-1: just the hammer).
 class Arms {
   constructor(first = 0) { this.w = first; this.only = null; this.fill(); }
@@ -25,15 +34,15 @@ class Arms {
   fill() { this.ammo = GUNS.map(g => WEAPONS[g].mag); this.cool = 0; this.load = 0; this.swap = 0; this.heat = 0; this.balloons = BALLOON.max; this.balloonT = 0; this.hit = 0; }
   get gun() { return WEAPONS[GUNS[this.w]]; }
   step(dt) {
-    this.cool = max(0, this.cool - dt); this.swap = max(0, this.swap - dt); this.hit = max(0, this.hit - dt); this.heat = max(0, this.heat - dt * 1.9);
+    this.cool = max(0, this.cool - dt); this.swap = max(0, this.swap - dt); this.hit = max(0, this.hit - dt); this.heat = max(0, this.heat - dt * 1.9); this.since = (this.since ?? 9) + dt;
     if (this.load > 0) { this.load -= dt; if (this.load <= 0) { this.load = 0; this.ammo[this.w] = this.gun.mag; this.loaded = true; } }
     if (this.balloons < BALLOON.max) { this.balloonT += dt; if (this.balloonT > BALLOON.fill) { this.balloonT = 0; this.balloons++; } }
   }
-  take(w) { if (w === this.w || (this.only != null && w !== this.only) || w < 0 || w >= GUNS.length) return false; this.w = w; this.load = 0; this.swap = w === 4 ? .18 : .3; this.cool = 0; this.heat = 0; return true; }
+  take(w) { if (w === this.w || (this.only != null && w !== this.only) || !(w >= 0 && w < GUNS.length)) return false; this.w = w; this.load = 0; this.swap = w === 4 ? .18 : .3; this.cool = 0; this.heat = 0; this.since = 9; return true; }
   reload() { if (this.load || this.only === -1 || this.ammo[this.w] >= this.gun.mag) return false; this.load = this.gun.reload; return true; }
   ready() { return this.only !== -1 && !this.cool && !this.swap && !this.load && !this.hit && this.ammo[this.w] > 0; }
   // Spends a round; how far shots may stray right now.
-  fire(moving, aiming) { const g = this.gun; this.ammo[this.w]--; this.cool = 1 / g.rate; const s = (g.spread + g.bloom * this.heat) * (aiming ? g.tight : 1) * (moving && g.pel < 2 ? 1.35 : 1); this.heat = min(1, this.heat + .13); return s; }
+  fire(moving, aiming) { const g = this.gun; this.ammo[this.w]--; this.n = this.since < 1 / g.rate + .22 ? (this.n || 0) + 1 : 0; this.since = 0; this.cool = 1 / g.rate; const s = (g.spread + g.bloom * this.heat) * (aiming ? g.tight : 1) * (moving && g.pel < 2 ? 1.35 : 1); this.heat = min(1, this.heat + .13); return s; }
   throws() { if (this.only != null || this.balloons < 1 || this.swap || this.hit) return false; this.balloons--; this.hit = .45; this.load = 0; return true; }
   swing() { if (this.hit || this.swap) return false; this.hit = 1 / HAMMER.rate; this.load = 0; return true; }
 }
@@ -145,7 +154,7 @@ const LEVELS = [
 ];
 class Bot {
   constructor(id, level, seed) { this.id = id; this.r = rng(1 + abs(seed) % 2147483000); for (let i = 0; i < 5; i++) this.r(); this.L = LEVELS[level]; this.like = [0, 0, 0, 1, 1, 2, 3][floor(this.r() * 7)]; this.arms = new Arms(this.like); this.ph = this.r() * 9; this.nerve = .75 + this.r() * .5; this.mem = new Map(); this.reset(); }
-  reset() { this.mem.clear(); this.target = null; this.goal = null; this.path = []; this.lookT = 0; this.thinkT = this.r() * .1; this.planT = 0; this.side = 1; this.sideT = 0; this.burst = 0; this.rest = 0; this.off = this.L.off0; this.stuck = 0; this.wait = 0; this.hide = 0; this.vy = 0; this.arms.fill(); this.arms.w = this.arms.only >= 0 ? this.arms.only : this.like; this.lane = null; this.crouchT = 0; this.wasX = null; }
+  reset() { this.mem.clear(); this.target = null; this.goal = null; this.path = []; this.lookT = 0; this.thinkT = this.r() * .1; this.planT = 0; this.side = 1; this.sideT = 0; this.burst = 0; this.rest = 0; this.off = this.L.off0; this.stuck = 0; this.wait = 0; this.hide = 0; this.vy = 0; this.arms.fill(); this.arms.w = this.arms.only != null && this.arms.only >= 0 ? this.arms.only : this.like; this.lane = null; this.crouchT = 0; this.wasX = null; }
   // What it does this instant. c: { place, ents, foes(a, b), mode, st, now, sounds, booms, intel, hold (nobody may move yet) }
   step(e, c, dt) {
     const o = { x: 0, z: 0, jump: false, crouch: false, fire: false, balloon: null, hammer: false, use: null }, L = this.L, now = c.now, r = this.r; this.arms.step(dt); this.e = e;
@@ -348,5 +357,5 @@ class Fight {
   }
 }
 
-root.AXArenaSim = { Fight, RUN, SPRINT, SLIDE, WEAPONS, GUNS, LADDER, HAMMER, BALLOON, Arms, Place, Shots, Bot, Zombie, LEVELS, meets, fades, splash, lob, eye, head, wrap, rng, EYE };
+root.AXArenaSim = { Fight, SPRAY, kickOf, RUN, SPRINT, SLIDE, WEAPONS, GUNS, LADDER, HAMMER, BALLOON, Arms, Place, Shots, Bot, Zombie, LEVELS, meets, fades, splash, lob, eye, head, wrap, rng, EYE };
 })();
