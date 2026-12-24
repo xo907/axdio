@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.92.0
 
 - **Reply to a party chat message.** Tap a message and pick Reply (on a computer, the arrow beside it). Your answer shows a bit of the message it replies to; tap that to jump back to it. Esc lets you change your mind.
 - Party chat: a message refused for being sent too fast goes back into the box instead of being lost, your own messages always scroll into view, and keyboard focus stays in the reaction picker when the chat updates.
