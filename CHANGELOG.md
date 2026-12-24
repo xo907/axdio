@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.95.0
 
 - Buttons in the accent colour are easier to read: the text turns black when white would be too faint (the admin panel's default green, and teal or orange accents in the player and on shared pages).
 - Admin panel: every setting is announced by its name and help text to screen readers, and clicking a setting's name puts the cursor in its box. Clearer focus outline on text boxes, a "Skip to the page" button for keyboard users, brighter grey text, bigger colour swatches, and checkboxes that no longer get squeezed on phones.
