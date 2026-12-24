@@ -30,8 +30,8 @@ function rng(s) { return () => { s = (s * 16807) % 2147483647; return s / 214748
 const near = (d, f, x, z) => { const r = xa.crossVectors(d, f).normalize().clone(); return d.clone().multiplyScalar(R).addScaledVector(r, x).addScaledVector(f, z).normalize(); };
 
 const POLE = new V3(0, 1, 0), ZA = new V3(0, 0, 1);
-const P = { fire: at(38, 35), house: at(44, 205), pond: at(62, 300), hop: at(68, 118), tree: at(96, 30), wish: at(98, 215), moon: at(163, 90), camp: at(125, 320), games: at(66, 162), arena: at(68, 254) };
-const POND = 3.3, DISC = 3.3, FLAT = ['fire', 'house', 'hop', 'tree', 'wish', 'moon', 'camp', 'games', 'arena'];
+const P = { fire: at(38, 35), house: at(44, 205), pond: at(62, 300), hop: at(68, 118), tree: at(96, 30), wish: at(98, 215), moon: at(163, 90), camp: at(125, 320), games: at(66, 162), arena: at(68, 254), balloon: at(116, 138) };
+const POND = 3.3, DISC = 3.3, FLAT = ['fire', 'house', 'hop', 'tree', 'wish', 'moon', 'camp', 'games', 'arena', 'balloon'];
 // A thing laid flat in its own frame floats off the round ground the further out it reaches (by x²+z² / 2R):
 // this lowers what is near the ground by that much, and less going up, so feet, posts and edges meet the grass.
 function feet(geo, up = .6) { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); if (y < up) p.setY(i, y - (x * x + z * z) / (2 * R) * min(1, 1 - y / up)); } p.needsUpdate = true; geo.computeBoundingSphere(); return geo; }
@@ -50,7 +50,7 @@ function height(d) {
 function slope(d) { const u = tangent(new V3(d.z, d.x, d.y), d), w = new V3().crossVectors(d, u), on = v => v.normalize().multiplyScalar(R + height(v)), c = on(d.clone()), a = on(d.clone().addScaledVector(u, .012)).sub(c), b = on(d.clone().addScaledVector(w, .012)).sub(c); return a.cross(b).normalize(); }
 // The paths, as points along them.
 const WAYS = [];
-for (const k of ['fire', 'house', 'pond', 'hop', 'tree', 'wish', 'camp', 'games', 'arena']) { const e = P[k], from = k === 'tree' ? P.fire : k === 'wish' ? P.house : k === 'camp' ? P.pond : POLE, s = new V3().crossVectors(from, e).normalize(); for (let i = 0; i <= 40; i++) { const t = i / 40; WAYS.push(from.clone().lerp(e, t).normalize().addScaledVector(s, sin(t * PI * 2.2) * .045).normalize()); } }
+for (const k of ['fire', 'house', 'pond', 'hop', 'tree', 'wish', 'camp', 'games', 'arena', 'balloon']) { const e = P[k], from = k === 'tree' ? P.fire : k === 'wish' ? P.house : k === 'camp' ? P.pond : k === 'balloon' ? P.games : POLE, s = new V3().crossVectors(from, e).normalize(); for (let i = 0; i <= 40; i++) { const t = i / 40; WAYS.push(from.clone().lerp(e, t).normalize().addScaledVector(s, sin(t * PI * 2.2) * .045).normalize()); } }
 for (const y of ['tree', 'wish']) for (let i = 0; i <= 44; i++) WAYS.push(P[y].clone().lerp(P.moon, i / 44).normalize());
 const SANDY = [[POLE, 4.55], [P.pond, POND + .5], [P.fire, 2], [P.wish, 1.6], [P.moon, 1.7], [P.games, 2.9], [P.arena, 2.3], [near(P.pond, toward(P.pond, POLE), 4.6, .4), 1.1]];
 // How far a point is from the nearest path or clearing (below zero: on it).
@@ -126,7 +126,7 @@ class World {
     this.glow = glowTex(); this.leaves = [0, 1, 2].map(k => leafTex(k, this.level > 1 ? 512 : 256)); this.trash.push(this.glow, ...this.leaves);
     this.scene.fog = new T.Fog(this.hour.haze, 20, 70); this.post = new G.Post(r, this.level); this.post.exposure = this.hour.exposure; this.post.last.mesh.material.uniforms.tint.value.set(this.hour.shade).multiplyScalar(1.6);
     share.rim.value.set(this.hour.rim).multiplyScalar(.75);
-    this.light0(); this.sky(); this.ground(); this.plaza(); this.fire(); this.house(); this.pond(); this.mushrooms(); this.swings(); this.wishes(); this.moonseat(); this.camp(); this.tables = {}; if (AX.Games) AX.Games.build(this); if (AX.Arena) AX.Arena.build(this); this.nature(); this.meadow(); this.air(); this.effects(); if (AX.Stars) try { AX.Stars.build(this); } catch (e) { this.starsUp = null; console.warn('stars', e); } if (AX.Fireworks) AX.Fireworks.build(this); if (AX.Winter && AX.Winter.on()) AX.Winter.build(this); if (AX.Birds) try { AX.Birds.build(this); } catch (e) { this.birds = null; console.warn('birds', e); } if (AX.Owl) try { AX.Owl.build(this); } catch (e) { this.owl = null; console.warn('owl', e); } if (AX.Weather) try { AX.Weather.build(this); } catch (e) { this.weather = null; console.warn('weather', e); } this.notes(seed);
+    this.light0(); this.sky(); this.ground(); this.plaza(); this.fire(); this.house(); this.pond(); this.mushrooms(); this.swings(); this.wishes(); this.moonseat(); this.camp(); this.tables = {}; if (AX.Games) AX.Games.build(this); if (AX.Arena) AX.Arena.build(this); this.nature(); this.meadow(); this.air(); this.effects(); if (AX.Stars) try { AX.Stars.build(this); } catch (e) { this.starsUp = null; console.warn('stars', e); } if (AX.Fireworks) AX.Fireworks.build(this); if (AX.Winter && AX.Winter.on()) AX.Winter.build(this); if (AX.Birds) try { AX.Birds.build(this); } catch (e) { this.birds = null; console.warn('birds', e); } if (AX.Owl) try { AX.Owl.build(this); } catch (e) { this.owl = null; console.warn('owl', e); } if (AX.Weather) try { AX.Weather.build(this); } catch (e) { this.weather = null; console.warn('weather', e); } if (AX.Balloon) try { AX.Balloon.build(this); } catch (e) { this.balloon = null; console.warn('balloon', e); } this.notes(seed);
     this.resize();
   }
   // What this device can probably draw smoothly; slower() corrects it.

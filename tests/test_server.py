@@ -3258,6 +3258,22 @@ class TestParties(Social):
         finally: server.cfg_save({"party_planet": True})
         self.assertEqual(server.app.test_client().post("/api/party/look", json={"look": look}).status_code, 401)
 
+    def test_planet_balloon(self):
+        """The balloon's basket seats come after the others, and its burner reaches everyone (web/app/balloon.js)."""
+        ha, hb = self.user("loon1"), self.user("loon2")
+        v = self.c.post("/api/party", json={}, headers=ha).get_json(); pid = v["id"]
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
+        at = lambda h, **d: self.c.post(f"/api/party/{pid}/world", json=d, headers=h)
+        at(hb, me={"d": [0, 1, 0], "f": [1, 0, 0], "a": "idle", "s": -1})
+        self.assertEqual(at(ha, me={"a": "sit", "s": 22}).get_json()["seat"], 22)     # 19 seats on the ground, then four in the basket
+        self.assertEqual(at(hb, me={"a": "sit", "s": 22}).get_json()["seat"], -1)
+        self.assertEqual(at(hb, me={"a": "sit", "s": server.PLANET_SEATS}).get_json()["seat"], -1)
+        n = at(hb, since=0).get_json()["n"]
+        at(ha, me={"a": "sit", "s": 22}, events=[{"k": "burn"}, {"k": "burn", "to": "nobody"}])
+        got = at(hb, since=n).get_json()
+        self.assertEqual([(e["u"], e["k"]) for e in got["events"]], [("loon1", "burn"), ("loon1", "burn")])
+        self.assertEqual(server._parties[pid]["world"]["loon1"]["s"], 22)
+
     def test_planet_book(self):
         """What someone found on the planet goes with the account: known parts only, short texts, nothing for guests."""
         h = self.user("book1")
@@ -6788,7 +6804,7 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("planetbook.js", "this|Book"), ("birds.js", "this|Birds"), ("owl.js", "this|Owl")):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("planetbook.js", "this|Book"), ("birds.js", "this|Birds"), ("owl.js", "this|Owl"), ("balloon.js", "this|Balloon")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             names = re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)
             # A second method of the same name quietly replaces the first (winter.js had two seen(): others' snowballs never flew).

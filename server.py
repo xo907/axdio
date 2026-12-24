@@ -18504,11 +18504,11 @@ def party_op(pid):
 # moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
 # the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
 PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish", "angel"} | {f"dance{i}" for i in range(1, 7)}
-PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow", "gift", "rocket", "photo"}     # "snow": a snowball (web/app/winter.js), at "to" if anyone; "gift": present "g" opened; "rocket": a firework (web/app/fireworks.js) of kind "f", colours "c"; "photo": a group picture (web/app/photo.js) in "s" seconds (0: called off), the camera that way "v"
+PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow", "gift", "rocket", "photo", "burn"}     # "burn": the balloon's burner fired (web/app/balloon.js); "snow": a snowball (web/app/winter.js), at "to" if anyone; "gift": present "g" opened; "rocket": a firework (web/app/fireworks.js) of kind "f", colours "c"; "photo": a group picture (web/app/photo.js) in "s" seconds (0: called off), the camera that way "v"
 PLANET_ROCKETS = (6, 9)   # kinds of firework and colours a "rocket" may name
 PLANET_GIFTS = 16         # presents a "gift" may name
 PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js has the list)
-PLANET_SEATS = 24
+PLANET_SEATS = 32          # benches, swings, game tables and the balloon's basket (web/app/world.js, balloon.js)
 PLANET_DOZE = 12          # seconds without news
 PLANET_GONE = 90          # then they're taken off the planet (the party has them still)
 PLANET_PILES = 12         # snowballs left lying and snowmen built (web/app/winter.js), kept with the party; the oldest melt

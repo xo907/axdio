@@ -14,6 +14,7 @@ const Stars = AX.Stars || { open() {}, shut() {}, tick() {}, ask() { return null
 const Birds = AX.Birds || { open() {}, shut() {}, tick() {}, ask() { return null; }, feed() {} };
 const Owl = AX.Owl || { open() {}, shut() {}, tick() {}, ask() { return null; }, use() {} };
 const Weather = AX.Weather || { open() {}, shut() {}, tick() {} };
+const Balloon = AX.Balloon || { open() {}, shut() {}, tick() {}, ask() { return null; }, use() {}, seen() {}, aloft() { return false; }, wide() { return 0; } };
 const Book = AX.PlanetBook || { open() {}, shut() {}, tick() {}, mark() {}, show() { Fishing.book(); } };
 const Groove = AX.Groove || { open() {}, shut() {}, tick() {}, ask() { return null; }, hit() {}, g() { return 0; } };
 const Photo = AX.Photo || { on: false, open() {}, shut() {}, toggle() {}, key() { return false; }, down() { return false; }, move() { return false; }, up() { return false; }, tick() {}, after() {}, q() { return 0; }, heard() {}, follow() {}, seen() {} };
@@ -77,7 +78,7 @@ const Planet = {
     this.view = { yaw: 0, pitch: .46, far: 7.6, fly: REDUCED.matches ? 1 : 0, shift: 0, up: 0 };
     if (AX.Vis) AX.Vis.E.attach(); Sound.open();
     this.last = performance.now(); this.t0 = this.last; this.slow = 0; this.frames = 0;
-    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Weather.open(this); Groove.open(this); Book.open(this);
+    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Weather.open(this); Balloon.open(this); Groove.open(this); Book.open(this);
     this.el.classList.add('ready');
     if (this.first) setTimeout(() => this.open && !Games.at && !Arena.on && this.panel !== 'maker' && this.maker(), REDUCED.matches ? 200 : 2700); else if (store.get('axdio_planet_seen') !== '1') this.help(true);
   },
@@ -88,7 +89,7 @@ const Planet = {
     if (Party.active && Party.v.id === this.id) api(`/api/party/${this.id}/world`, { leave: true }).catch(() => {});
     this.off.forEach(f => f()); this.away(null); this.awayAt = -1; Sound.close(); document.body.classList.remove('on-planet');
     for (const p of this.people.values()) AV.dispose(p.av); this.people.clear(); this.keys.clear();
-    this.see(0, true); Book.shut(); Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Owl.shut(); Weather.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
+    this.see(0, true); Book.shut(); Groove.shut(); Photo.shut(); Stars.shut(); Birds.shut(); Owl.shut(); Weather.shut(); Balloon.shut(); Fishing.shut(); Winter.shut(); Fireworks.shut(); Arena.shut(); Games.shut(); const el = this.el, w = this.w; this.w = null; this.el = null; el.classList.add('out'); if (w) { w.gone = true; w.dispose(); } setTimeout(() => el.remove(), 450);
     if (this.lastFocus && this.lastFocus.isConnected) this.lastFocus.focus({ preventScroll: true });
     Party.paint();
   },
@@ -175,23 +176,23 @@ const Planet = {
     for (const g of Object.values(this.w.tables)) { V2.copy(g.g.position).addScaledVector(g.d, g.high); const k = V2.clone().sub(o).dot(g.d) / dir.dot(g.d); if (k > 0 && o.clone().addScaledVector(dir, k).distanceTo(V2) < (g.k === 'pool' ? 1 : .62)) { this.go = { d: g.d.clone(), game: g.k, t: 0 }; return; } }
     for (const p of this.people.values()) if (!p.mine) { V2.copy(p.av.group.position).addScaledVector(p.d, .75).sub(o); const k = V2.dot(dir); if (k > 0 && V2.addScaledVector(dir, -k).length() < .6) { this.go = { d: p.d.clone(), person: p.user, t: 0 }; return; } }
     const b = o.dot(dir), c = o.lengthSq() - (R + .1) ** 2, q = b * b - c; if (q < 0) return; const d = o.clone().addScaledVector(dir, -b - sqrt(q)).normalize();
-    let seat = null, best = .85; for (const s of this.w.seats) { const k = dist(s.d, d); if (k < best && !s.taken) { best = k; seat = s; } }
+    let seat = null, best = .85; for (const s of this.w.seats) { const k = dist(s.d, d); if (k < best && !s.taken && !s.off) { best = k; seat = s; } }
     this.go = { d: seat ? seat.d.clone() : d, seat, t: 0 };
   },
 
   /* ---- What one can do ---- */
   poke() { if (!this.open || !this.me) return; this.busyUntil = performance.now() + 900; if (!this.flying) { clearTimeout(this.net); this.net = setTimeout(() => this.exchange(), 25); } else this.again = true; },
-  stand() { const m = this.me; if (m.seat >= 0) { const s = this.w.seats[m.seat]; s.taken = null; m.seat = -1; m.d = near(s.d, m.f, 0, .75); m.z = .3; m.vz = 1.5; } m.act = 'idle'; m.until = 0; },
+  stand() { const m = this.me; if (Balloon.aloft(m)) return; if (m.seat >= 0) { const s = this.w.seats[m.seat]; s.taken = null; m.seat = -1; m.d = near(s.d, m.f, 0, .75); m.z = .3; m.vz = 1.5; } m.act = 'idle'; m.until = 0; },
   act(a) { const m = this.me; if (!m) return; if (m.act === a && a.startsWith('dance')) { m.act = 'idle'; } else { if (m.seat >= 0 || m.act === 'sit') this.stand(); m.act = a; m.until = a.startsWith('dance') ? 0 : performance.now() + 2300; } this.go = null; this.poke(); },
   sit(seat) {
     const m = this.me; if (!m) return; if (m.seat >= 0 || m.act === 'sit') { this.stand(); this.poke(); return; }
-    if (!seat) { let best = 1.7; for (const s of this.w.seats) if (!s.taken && dist(s.d, m.d) < best) { best = dist(s.d, m.d); seat = s; } }
+    if (!seat) { let best = 1.7; for (const s of this.w.seats) if (!s.taken && !s.off && dist(s.d, m.d) < best) { best = dist(s.d, m.d); seat = s; } }
     if (seat && seat.game) { this.go = null; Games.enter(seat.game, seat.side); return; }
-    m.act = 'sit'; m.until = 0; this.go = null; if (seat && !seat.taken) { m.seat = seat.i; seat.taken = m.user; Sound.play(220, .25, .25); } this.poke();
+    m.act = 'sit'; m.until = 0; this.go = null; if (seat && !seat.taken && !seat.off) { m.seat = seat.i; seat.taken = m.user; Sound.play(220, .25, .25); } this.poke();
   },
-  jump() { const m = this.me; if (!m) return; if (m.seat >= 0 || m.act === 'sit' || m.act === 'angel') this.stand(); if (m.z > .02) { this.jumpSoon = this.last + 240; return; } this.jumpSoon = 0; m.vz = 6.4; m.air = true; Sound.play(300, .22, .35, 'sine', 560); this.events.push({ k: 'jump' }); this.poke(); },
+  jump() { const m = this.me; if (!m || Balloon.aloft(m)) return; if (m.seat >= 0 || m.act === 'sit' || m.act === 'angel') this.stand(); if (m.z > .02) { this.jumpSoon = this.last + 240; return; } this.jumpSoon = 0; m.vz = 6.4; m.air = true; Sound.play(300, .22, .35, 'sine', 560); this.events.push({ k: 'jump' }); this.poke(); },
   use() {
-    const a = this.ask; if (Fishing.st) { Fishing.use(); return; } if (!a) return; if (a.groove) Groove.hit(); else if (a.fish) Fishing.use(); else if (a.roll) Winter.leave(a); else if (a.gift) Winter.unwrap(a.gift); else if (a.hare) Winter.pet(); else if (a.star) Stars.take(); else if (a.bird) Birds.feed(); else if (a.owl) Owl.use(a); else if (a.act === 'arena') { this.thumb = null; this.stick.hidden = true; Arena.enter(); } else if (a.game) Games.enter(a.game); else if (a.seat) this.sit(a.seat); else if (a.act === 'songs') this.songs(); else if (a.act === 'stand') { this.stand(); this.poke(); } else if (a.act === 'rocket') Fireworks.launch(); else if (a.act === 'sparkler' || a.spark) Fireworks.sparkler(true);
+    const a = this.ask; if (Fishing.st) { Fishing.use(); return; } if (!a) return; if (a.groove) Groove.hit(); else if (a.fish) Fishing.use(); else if (a.roll) Winter.leave(a); else if (a.gift) Winter.unwrap(a.gift); else if (a.hare) Winter.pet(); else if (a.star) Stars.take(); else if (a.bird) Birds.feed(); else if (a.owl) Owl.use(a); else if (a.balloon) Balloon.use(a); else if (a.act === 'arena') { this.thumb = null; this.stick.hidden = true; Arena.enter(); } else if (a.game) Games.enter(a.game); else if (a.seat) this.sit(a.seat); else if (a.act === 'songs') this.songs(); else if (a.act === 'stand') { this.stand(); this.poke(); } else if (a.act === 'rocket') Fireworks.launch(); else if (a.act === 'sparkler' || a.spark) Fireworks.sparkler(true);
     else if (a.act === 'lantern') { if (performance.now() < (this.wishAt || 0)) return; this.wishAt = performance.now() + 1500; this.happens('lantern', this.me); this.events.push({ k: 'lantern' }); this.poke(); }
     else if (a.person) { this.events.push({ k: 'five', to: a.person }); this.happens('five', this.me, a.person); this.poke(); }
   },
@@ -205,6 +206,7 @@ const Planet = {
     if (k === 'gift' && e) Winter.opened(p, e);
     if (k === 'rocket' && e) Fireworks.seen(p, e);
     if (k === 'photo' && e && !p.mine) Photo.seen(p, e);
+    if (k === 'burn') Balloon.seen(p);
     if (k === 'stars') { this.w.fireworks(this.me.d); if (!p.mine) UI.toast(`${Party.nameOf(p.user)} found every golden note!`); }
   },
   live(t) { const l = this.el && this.el.querySelector('.pl-live'); if (l) l.textContent = t; },
@@ -275,9 +277,9 @@ const Planet = {
   gold() { const m = this.me; for (const g of this.w.gold) if (!g.got && dist(g.d, m.d) < .85 && m.z < 1.6) { g.got = true; g.g.visible = false; this.goldN++; this.w.burst(g.g.position, 34, ['#ffd45a', '#fff3c0'], 3.2, .9); Sound.chord([SCALE[this.goldN % 8] * 2, SCALE[(this.goldN + 2) % 8] * 2, SCALE[(this.goldN + 4) % 8] * 2], .06, .6); haptic(20); const e = this.el.querySelector('.pl-gold'), all = this.w.gold.length; e.hidden = false; e.textContent = `♪ ${this.goldN} of ${all}`; if (this.goldN === all) { e.textContent = '♪ All found!'; Book.mark('gold'); this.act('cheer'); this.happens('stars', m); this.events.push({ k: 'stars' }); this.poke(); setTimeout(() => { if (!this.open) return; this.goldN = 0; e.hidden = true; this.w.gold.forEach(x => { x.got = false; x.g.visible = true; }); }, 45000); } } },
   prompt() {
     const m = this.me; let a = null, best = 99;
-    if (this.maker.on || Games.at) a = null; else if (m.seat >= 0) a = { act: 'stand', label: 'Stand up' };
+    if (this.maker.on || Games.at) a = null; else if (m.seat >= 0) a = Balloon.ask(m) || { act: 'stand', label: 'Stand up' };
     else {
-      for (const s of this.w.seats) { const k = dist(s.d, m.d); if (!s.game && !s.taken && k < 1.8 && k < best) { best = k; a = { seat: s, label: s.name }; } }
+      for (const s of this.w.seats) { const k = dist(s.d, m.d); if (!s.game && !s.taken && !s.off && k < 1.8 && k < best) { best = k; a = { seat: s, label: s.name }; } }
       for (const t of this.w.things) { const k = dist(t.d, m.d); if (k < t.r && k < best) { best = k; a = { act: t.act, label: t.label }; } }
       for (const t of Object.values(this.w.tables)) { const k = dist(t.d, m.d); if (k < (t.k === 'pool' ? 2.3 : 1.75) && k < best) { best = k; a = { game: t.k, label: Games.label(t.k) }; } }
       for (const p of this.people.values()) if (!p.mine && !p.z0) { const k = dist(p.d, m.d); if (k < 1.65 && k < best + .3) { best = k; a = { person: p.user, label: `High five ${Party.nameOf(p.user)}` }; } }
@@ -286,6 +288,7 @@ const Planet = {
       const st = Stars.ask(m); if (st && st.k < best + .4) { best = st.k; a = st; }
       const bd = !a && Birds.ask(m); if (bd) a = bd;
       const ow = Owl.ask(m); if (ow && (ow.now || ow.owl === 'feather' || !a)) a = ow;
+      const bl = !a && Balloon.ask(m); if (bl) a = bl;
       const f = Fishing.ask(m); if (f && (Fishing.st || !a)) a = f; else if (Fishing.st) a = null;
       const gr = Groove.ask(m); if (gr && !Fishing.st) a = gr;
     }
@@ -302,7 +305,7 @@ const Planet = {
     const bloom = floor(Beat.n / 2) !== this.bar; this.bar = floor(Beat.n / 2);
     for (const p of this.people.values()) {
       if (!p.mine) { this.others(p, dt, now); Photo.follow(p, dt, now); } const g = p.av.group, doze = p.z0; let pose = doze ? 'sleep' : p.act;
-      if (p.seat >= 0) { const s = w.seats[p.seat]; s.anchor.updateWorldMatrix(true, false); s.anchor.matrixWorld.decompose(g.position, g.quaternion, SC); p.d.copy(g.position).normalize(); p.f.set(0, 0, 1).applyQuaternion(g.quaternion); tangent(p.f, p.d); p.floor = g.position.length(); if (pose === 'idle') pose = 'sit'; }
+      const ps = p.seat >= 0 && w.seats[p.seat]; if (ps) { const s = ps; s.anchor.updateWorldMatrix(true, false); s.anchor.matrixWorld.decompose(g.position, g.quaternion, SC); p.d.copy(g.position).normalize(); p.f.set(0, 0, 1).applyQuaternion(g.quaternion); tangent(p.f, p.d); p.floor = g.position.length(); if (pose === 'idle') pose = 'sit'; }
       else { g.position.copy(p.d).multiplyScalar(p.floor + p.z); face(g.quaternion, p.d, p.f); if (p.air || p.z > .12) pose = p.spinning ? 'spin' : 'air'; else if (p.speed > .4) pose = p.ice ? p.mine && !p.push ? 'glide' : 'skate' : 'walk';
         // A jump on the ice turns round and round, and lands facing the way it began.
         if (p.spinning) p.spin = (p.spin || 0) + dt * 15; else if (p.spin) { const to = Math.round(p.spin / (PI * 2)) * PI * 2; p.spin += (to - p.spin) * min(1, dt * 14); if (abs(to - p.spin) < .02) p.spin = 0; } if (p.spin) g.rotateY(p.spin); }
@@ -310,7 +313,7 @@ const Planet = {
       AV.pose(p.av, pose, dt, t + (p.off || 0), Beat.n, Beat.level * (REDUCED.matches ? .3 : 1), clamp(p.speed / WALK, 0, 1.25), p.stride);
       if (bloom && pose.startsWith('dance')) w.bloom(p.d); if (p.wet && p.speed > 1 && Math.random() < dt * 9) { w.burst(V.copy(p.d).multiplyScalar(R), 2, '#bfeaff', 1.6, .5, 4); if (Math.random() < .3) w.ripple(p.av.group.position); }
     }
-    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Owl.tick(dt, now); Weather.tick(dt, now); Groove.tick(dt, now); Book.tick(dt); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); this.see(dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
+    Photo.tick(dt, now); Fishing.tick(dt, now, t); Winter.tick(dt, now); Fireworks.tick(dt, t); Stars.tick(dt, now); Birds.tick(dt, now); Owl.tick(dt, now); Weather.tick(dt, now); Balloon.tick(dt, now); Groove.tick(dt, now); Book.tick(dt); this.hear(now); w.tick(t, dt, m.d); Games.tick(dt); this.camera(dt, t); Games.camera(w.cam, dt); this.see(dt); w.light(m.d, m.cf); this.feet(); w.grass(w.cam); w.draw(); Photo.after(); this.labels(now);
   },
   // The music comes from the speakers by the record: walking away it fades and echoes, on the far side it's a party in the
   // distance. In the Android app, the app does that to its own sound.
@@ -331,6 +334,8 @@ const Planet = {
     const back = V.copy(m.cf).applyAxisAngle(m.d, v.yaw).negate(); if (v.mk > .01) { V2.copy(m.f).applyAxisAngle(m.d, v.yaw + .25); if (V2.dot(back) < -.95) V2.applyAxisAngle(m.d, .5); back.lerp(V2, v.mk); } tangent(back, up);
     const pitch = v.pitch * (1 - v.mk) + .1 * v.mk; let far = (v.far * (1 - v.mk) + (innerWidth > 760 ? 4.4 : 6.2) * v.mk) * fly + 62 * (1 - fly); const feet = m.d.clone().multiplyScalar(m.floor + m.z * .55); if (m.seat >= 0) feet.copy(m.av.group.position);
     const aim = v.aim = (v.aim || feet.clone()).lerp(feet, 1 - exp(-dt * 16)), eye = 1.25 * (1 - v.mk) + .78 * v.mk; let p = pitch + (1 - fly) * .5;
+    // Up in the balloon: further back and a little higher, to see the planet below.
+    v.bw = (v.bw || 0) + (Balloon.wide() - (v.bw || 0)) * min(1, dt * .8); if (v.bw > .002) { far *= 1 + v.bw * 1.6; p += v.bw * .3; }
     // Something in the way: look from higher up, and only then from closer. A solid can say how high it reaches, how wide
     // it is up there, and where it starts (a tree's crown).
     const free = q => { for (let i = 3; i <= 10; i++) { V2.copy(aim).addScaledVector(up, eye + sin(q) * far * i / 10).addScaledVector(back, cos(q) * far * i / 10); const alt = V2.length() - R; if (alt > 7.6) break; V2.normalize(); for (const [c, , top, wide, low] of this.w.solids) if (top && alt < top && !(alt < low) && c.dot(V2) > .97 && dist(c, V2) < wide + .3) return max(.3, (i - 1.5) / 10); } return 1; };

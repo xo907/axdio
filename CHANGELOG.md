@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- **A hot-air balloon on the party planet.** It waits on its own field past the game tables, burner ticking over. Climb into the basket (four seats) and every five minutes it rises and drifts slowly round the whole planet, over the tables, the fire, the record, the pond and the moon, through the clouds, and lands where it started. Up there the camera pulls back to show the planet below, and E (or the button) fires the burner: a roar, a flame, the balloon glows and lifts a little, and everyone sees and hears it. Its times are the same for everyone in the party, so the people in it ride along for everyone. Near the empty field it says when it's back.
+
 ## Axdio for Android 1.24.0
 
 - Android: in a party where only the host controls playback, you can now vote to skip the song playing. Tap Skip next to play (or Next on the lock screen); once half the party voted, it's skipped. Tap again to take your vote back. The host sees how the vote stands and can turn voting off in the party's settings.
