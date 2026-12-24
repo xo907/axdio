@@ -125,7 +125,7 @@ class World {
     this.glow = glowTex(); this.leaves = [0, 1, 2].map(k => leafTex(k, this.level > 1 ? 512 : 256)); this.trash.push(this.glow, ...this.leaves);
     this.scene.fog = new T.Fog(this.hour.haze, 20, 70); this.post = new G.Post(r, this.level); this.post.exposure = this.hour.exposure; this.post.last.mesh.material.uniforms.tint.value.set(this.hour.shade).multiplyScalar(1.6);
     share.rim.value.set(this.hour.rim).multiplyScalar(.75);
-    this.light0(); this.sky(); this.ground(); this.plaza(); this.fire(); this.house(); this.pond(); this.mushrooms(); this.swings(); this.wishes(); this.moonseat(); this.camp(); this.tables = {}; if (AX.Games) AX.Games.build(this); if (AX.Arena) AX.Arena.build(this); this.nature(); this.meadow(); this.air(); this.effects(); if (AX.Stars) try { AX.Stars.build(this); } catch (e) { this.starsUp = null; console.warn('stars', e); } if (AX.Fireworks) AX.Fireworks.build(this); if (AX.Winter && AX.Winter.on()) AX.Winter.build(this); this.notes(seed);
+    this.light0(); this.sky(); this.ground(); this.plaza(); this.fire(); this.house(); this.pond(); this.mushrooms(); this.swings(); this.wishes(); this.moonseat(); this.camp(); this.tables = {}; if (AX.Games) AX.Games.build(this); if (AX.Arena) AX.Arena.build(this); this.nature(); this.meadow(); this.air(); this.effects(); if (AX.Stars) try { AX.Stars.build(this); } catch (e) { this.starsUp = null; console.warn('stars', e); } if (AX.Fireworks) AX.Fireworks.build(this); if (AX.Winter && AX.Winter.on()) AX.Winter.build(this); if (AX.Birds) try { AX.Birds.build(this); } catch (e) { this.birds = null; console.warn('birds', e); } this.notes(seed);
     this.resize();
   }
   // What this device can probably draw smoothly; slower() corrects it.

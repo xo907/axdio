@@ -5,6 +5,7 @@
 - **Reply to a party chat message.** Tap a message and pick Reply (on a computer, the arrow beside it). Your answer shows a bit of the message it replies to; tap that to jump back to it. Esc lets you change your mind.
 - Party chat: a message refused for being sent too fast goes back into the box instead of being lost, your own messages always scroll into view, and keyboard focus stays in the reaction picker when the chat updates.
 - **Medals in Splat Arena.** Two splats close together, a streak without being splatted, a longshot, paying back whoever got you, ending somebody's streak, saving a teammate, a clutch in Search and destroy: a medal pops up with a little tune. Big streaks of the others show in the feed, and the end of the match lists what you earned.
+- **Birds on the party planet.** From dawn to dusk little birds peck about the grass: robins and blue tits in winter, sparrows and goldfinches the rest of the year. Run at them and they fly up to the roof, the bench, the tent or a mushroom; stand still and they hop closer, and bob along to the music. Press E to scatter seeds and they come to eat, and if you keep still one may land on your head and ride along while you walk. Now and then a flock, or geese in a V, cross the sky.
 
 ## Axdio for Android 1.23.0
 
