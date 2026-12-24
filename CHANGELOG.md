@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.95.2
 
 - Servers where each listener has their own library: the player's check for library changes, Subsonic apps, Discover and Vibe answer quicker on big libraries (50,000 songs: the check 34 ms → 1 ms, browsing in Subsonic apps 34 ms → 3–6 ms). The genre picker is three times quicker.
 
