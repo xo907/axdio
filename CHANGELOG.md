@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.93.0
 
 - **@mentions in party chat.** Type @ and pick someone from the list (arrows and Enter, or tap). Their name stands out in the message, and they get a toast and an @ on the Chat tab when they aren't looking at the chat.
 - **Swipe to reply** on phones: drag a party chat message to the right.
