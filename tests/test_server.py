@@ -3106,7 +3106,17 @@ class TestParties(Social):
             self.assertEqual(server._parties[pid]["world"]["plan1"]["q"], 0, q)
         at(ha, me={"k": 0, "q": [0, 0, 1]})
         self.assertEqual(server._parties[pid]["world"]["plan1"]["q"], 0)
-        # Snow: the ball one rolls is seen by the others; left lying, three stacked make a snowman, kept with the party.
+        # Dancing to the beat (groove.js): how well, 1 to 3, only while dancing.
+        at(ha, me={"a": "dance3", "g": 2})
+        got = at(hb, since=got["n"]).get_json()
+        self.assertEqual((got["people"]["plan1"]["a"], got["people"]["plan1"]["g"]), ("dance3", 2))
+        for g in (0, 4, -1, True, 2.0, "3", [1], None):
+            at(ha, me={"a": "dance3", "g": g})
+            self.assertEqual(server._parties[pid]["world"]["plan1"]["g"], 0, g)
+        at(ha, me={"a": "wave", "g": 3})
+        self.assertEqual(server._parties[pid]["world"]["plan1"]["g"], 0)
+        at(ha, me={"a": "idle"})
+        # Snow:the ball one rolls is seen by the others; left lying, three stacked make a snowman, kept with the party.
         at(ha, me={"b": 31})
         got = at(hb, since=got["n"]).get_json()
         self.assertEqual(got["people"]["plan1"]["b"], 31)
@@ -6662,7 +6672,7 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("birds.js", "this|Birds")):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("birds.js", "this|Birds")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             names = re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)
             # A second method of the same name quietly replaces the first (winter.js had two seen(): others' snowballs never flew).

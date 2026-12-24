@@ -18440,10 +18440,10 @@ def party_world(pid):
         w = world.get(u)
         new = w is None
         if new:
-            w = world[u] = {"d": [0.0, 1.0, 0.0], "f": [0.0, 0.0, 1.0], "m": 0, "a": "idle", "s": -1, "seen": now, "doze": False, "b": 0, "k": 0, "q": 0}
+            w = world[u] = {"d": [0.0, 1.0, 0.0], "f": [0.0, 0.0, 1.0], "m": 0, "a": "idle", "s": -1, "seen": now, "doze": False, "b": 0, "k": 0, "q": 0, "g": 0}
             _party_changed(p)                                  # the panel shows who's there
         w["seen"] = now
-        before = (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w.get("b", 0), w.get("k", 0), w.get("q", 0))
+        before = (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w.get("b", 0), w.get("k", 0), w.get("q", 0), w.get("g", 0))
         me = d.get("me") if isinstance(d.get("me"), dict) else {}
         w["d"], w["f"] = _unit(me.get("d")) or w["d"], _unit(me.get("f")) or w["f"]
         w["m"] = 1 if me.get("m") else 0
@@ -18454,11 +18454,13 @@ def party_world(pid):
         w["k"] = 1 if me.get("k") == 1 else 0    # holding a lit sparkler (web/app/fireworks.js)
         q = me.get("q")                          # writing with it (web/app/photo.js): the arm's two angles in hundredths, and 1 while the line is drawn
         w["q"] = q if w["k"] and isinstance(q, list) and len(q) == 3 and all(isinstance(x, int) and not isinstance(x, bool) for x in q) and -320 <= q[0] <= 320 and -320 <= q[1] <= 320 and q[2] in (0, 1) else 0
+        g = me.get("g")                          # dancing to the beat (web/app/groove.js): how well, 1 to 3, only while dancing
+        w["g"] = g if w["a"].startswith("dance") and isinstance(g, int) and not isinstance(g, bool) and 1 <= g <= 3 else 0
         seat = me.get("s")
         if not isinstance(seat, int) or isinstance(seat, bool) or not 0 <= seat < PLANET_SEATS: seat = -1
         if seat >= 0 and any(x != u and o["s"] == seat for x, o in world.items()): seat = -1       # somebody was faster
         w["s"] = seat
-        if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w["b"], w["k"], w["q"]): _world_changed(p, w)
+        if new or before != (w["d"], w["f"], w["m"], w["a"], w["s"], w["doze"], w["b"], w["k"], w["q"], w["g"]): _world_changed(p, w)
         if isinstance(d.get("pile"), dict) and rate_ok(("party-pile", u), 8, 10): _snow_pile(p, u, d["pile"], now)
         for x, o in world.items():
             if not o["doze"] and now - o["seen"] > PLANET_DOZE:
@@ -18489,7 +18491,7 @@ def party_world(pid):
             p["world_n"] = p.get("world_n", 0) + 1
             events.append({"n": p["world_n"], "u": u, "k": e["k"], "at": now, "to": to if isinstance(to, str) and to in world else None, **more})
         since = d.get("since") if isinstance(d.get("since"), int) else -1
-        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "b": o.get("b", 0), "k": o.get("k", 0), "q": o.get("q", 0), "look": _party_look(x)}
+        people = {x: {"d": o["d"], "f": o["f"], "m": o["m"], "a": o["a"], "s": o["s"], "z": o["doze"], "b": o.get("b", 0), "k": o.get("k", 0), "q": o.get("q", 0), "g": o.get("g", 0), "look": _party_look(x)}
                   for x, o in world.items() if x != u and o["n"] > since}
         out = {"n": p.get("world_n", 0), "who": sorted(world), "people": people, "seat": seat,
                "events": [e for e in events if e["n"] > since and e["u"] != u and now - e["at"] < 10] if since >= 0 else []}
