@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.93.1
 
 - **The party planet's camera no longer gets stuck in things.** A lamp post, a tree or a friend between the camera and you goes see-through, and so does anything right in front of the lens. Near the big tree the camera stays under its crown instead of ending up inside the leaves.
 
