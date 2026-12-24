@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>World</title><style>body{margin:0;background:#000}canvas{display:block;width:100vw;height:100vh}</style><canvas></canvas><script type="module">
+/* The world from anywhere: ?at=lat,lon (or a place's key) &turn=degrees &tilt=degrees &eye=metres &hour=0-24 &level=1-4 &fov= &clouds=size of their picture (small ones are quick) */
+import * as T from '/web/app/planet/lib/three.js';
+import { Engine } from '/web/app/planet/core/engine.js';
+import { at, R, DAY, toward, tangent, near, POLE } from '/web/app/planet/core/math.js';
+const q = new URLSearchParams(location.search), W = '/web/app/planet/assets/world/', urls = Object.fromEntries('hbm'.split('').map(k => [k, [0, 1, 2, 3, 4, 5].map(f => W + k + f + '.bin')]));
+const e = window.engine = new Engine(document.querySelector('canvas'), +(q.get('level') || 3), urls, { clouds: +(q.get('clouds') || 420) }), places = window.places = await (await fetch(W + 'places.json')).json(); let now = 0, first = true, left = 0;
+window.stand = (where, turn = 0, tilt = 0, eye = 1.7, hour = 12, fov = 55) => {       // hour is the local one there
+  const p = places.places[where], d = p ? new T.Vector3(...p.d) : at(...String(where).split(',').map(Number)), f = p ? new T.Vector3(...p.f) : toward(d, POLE); f.applyAxisAngle(d, -turn * Math.PI / 180); tangent(f, d); e.c.copy(d); const h = Math.max(0, e.terrain.height(d));
+  const c = e.camera; c.fov = fov; c.position.copy(d).multiplyScalar(R + h + eye); c.up.copy(d); c.lookAt(c.position.clone().addScaledVector(f, Math.cos(tilt * Math.PI / 180)).addScaledVector(d, Math.sin(tilt * Math.PI / 180))); e.size(); 
+  const lon = Math.atan2(d.x, -d.y); now = ((hour / 24 - .5) * DAY + lon / (2 * Math.PI) * DAY + DAY * 10); first = true; };
+await e.load(new T.Vector3(0, 1, 0)); 
+stand(q.get('at') || 'town', +(q.get('turn') || 0), +(q.get('tilt') || 0), +(q.get('eye') || 1.7), +(q.get('hour') || 11), +(q.get('fov') || 55));
+window.settle = async () => { const t = performance.now(); e.frame(0, now, true); e.r.getContext().finish(); const g = e.r.info.render; window.stats = { ms: Math.round(performance.now() - t), calls: g.calls, tris: g.triangles, patches: e.terrain.count, exposure: +e.sky.exposure.toFixed(2), sun: +e.sky.deg.toFixed(1), geo: e.r.info.memory.geometries, tex: e.r.info.memory.textures }; };
+window.ready = true;
+</script>

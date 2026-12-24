@@ -1,0 +1,68 @@
+/* Axdio — The planet: what the ground is made of. Every biome has three surfaces: the usual one, another that comes in patches,
+   and one for where it's too steep for anything to lie; the two strongest biomes at a place melt into each other by the height
+   of their grains, so pebbles stick out of sand rather than fading into it. Roads, shores, wet banks and snow come on top. */
+import * as T from '/web/app/planet/lib/three.js';
+import { U, hook, into } from '/web/app/planet/core/share.js';
+import { GROUND } from '/web/app/planet/core/terrain.js';
+export const LAYERS = ['turf', 'meadow', 'litter', 'moss', 'cliff', 'scree', 'snow', 'ice', 'ash', 'slate', 'stubble', 'redrock', 'dune', 'beach', 'pebbles', 'path', 'cobble', 'seabed', 'mud', 'field'];
+const AVG = { turf: '#6b7f3a', meadow: '#8c8f4a', litter: '#6e5a3e', moss: '#5c6b32', cliff: '#8b8880', scree: '#8d8a82', snow: '#eef2f6', ice: '#c4dbe8', ash: '#4a4a52', slate: '#5b5d66', stubble: '#b99a5b', redrock: '#a8623f', dune: '#d0a878', beach: '#dccba6', pebbles: '#9a9284', path: '#9b7f5d', cobble: '#96918a', seabed: '#b9ad8c', mud: '#6d5a45', field: '#7d6245' };       // until the pictures are here
+// biome: [usual, tint], [patches, tint], [steep, tint], from how steep (metres up per metre), to, how much of the patches, their size (m)
+const c = (r, g, b) => [r, g, b], LOOK = [
+  [['turf', c(1, 1.04, .9)], ['meadow', c(1, 1, .88)], ['cliff', c(1.04, 1, .92)], .72, 1.0, .55, 26],
+  [['litter', c(.86, .84, .8)], ['moss', c(.9, 1, .84)], ['cliff', c(.72, .76, .68)], .8, 1.1, .75, 15],
+  [['scree', c(1, 1, 1.02)], ['meadow', c(.86, .92, .8)], ['cliff', c(1, 1, 1.03)], .62, .95, .5, 22],
+  [['snow', c(1, 1, 1)], ['ice', c(.95, 1, 1.03)], ['cliff', c(.82, .88, .98)], .85, 1.2, .3, 30],
+  [['ash', c(.62, .72, 1.02)], ['moss', c(.36, .62, .82)], ['slate', c(.7, .76, 1)], .7, 1.0, .6, 19],
+  [['stubble', c(1.05, 1, .9)], ['field', c(1.02, .96, .84)], ['redrock', c(.96, 1, .9)], .75, 1.05, .35, 34],
+  [['dune', c(1.06, .98, .9)], ['redrock', c(1.05, 1.02, .98)], ['redrock', c(1.06, .98, .92)], .74, .98, .25, 40],
+  [['beach', c(1.03, 1.01, .97)], ['pebbles', c(1, 1, 1)], ['cliff', c(1, .97, .9)], .7, 1.0, .3, 17],
+];
+const small = (px, srgb) => { const t = new T.DataArrayTexture(px, 1, 1, LAYERS.length); t.format = T.RGBAFormat; t.type = T.UnsignedByteType; if (srgb) t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.needsUpdate = true; return t; };
+export const SURF = { axGc: { value: small(new Uint8Array(LAYERS.flatMap(k => { const n = parseInt(AVG[k].slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255, 128]; })), true) }, axGn: { value: small(new Uint8Array(LAYERS.flatMap(() => [128, 128, 225, 255]))) },
+  axGT: { value: LOOK.flatMap(b => b.slice(0, 3).map(([k, t]) => new T.Vector4(...t, LAYERS.indexOf(k)))) }, axGB: { value: LOOK.map(b => new T.Vector4(b[3], b[4], b[5], 1 / b[6])) }, axGS: { value: LAYERS.map(() => .5) }, axPaved: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 2)) }, axSnow: { value: new T.Vector2(112, 0) } };       // paved: places with cobbles (direction, cosine of how far); snow: from which height it stays, and how much lies everywhere (winter)
+// The pictures (from assets/tex): colour and shape of all surfaces, and how many metres each covers.
+export function dress(colour, shape, layers) { for (const t of [colour, shape]) { t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; } SURF.axGc.value = colour; SURF.axGn.value = shape; layers.forEach((l, i) => { const k = LAYERS.indexOf(l.key); if (k !== i) throw new Error('ground pictures in another order: ' + l.key); SURF.axGS.value[i] = 1 / l.size; }); }
+
+export function ground(m, shape, q) {
+  return hook(m, s => {
+    Object.assign(s.uniforms, SURF); shape(s); const fine = q.tex >= 1024 || q.maps.length > 1;
+    s.fragmentShader = into(s.fragmentShader, '#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>
+varying vec3 vAb; ${GROUND}
+uniform highp sampler2DArray axGc, axGn; uniform vec4 axGT[24], axGB[8], axPaved[6]; uniform float axGS[${LAYERS.length}]; uniform vec2 axSnow;
+vec3 gC, gB; float gR, gO, gW, gH;                            // summed up: colour, bump, roughness, dark corners, weight; height of the last
+vec3 gD, gE, gF, gN; vec2 gM; float gFar, gHi;                // here: up, the face's two directions, the ground's normal; metres on the face; how far away; height
+void lay(vec4 l, float w, bool side) {
+  if (w < .015) return; int i = int(l.w + .5); float z = axGS[i]; vec4 a; vec3 b; float r, o; vec2 k;
+  if (!side) {
+    vec2 u = gM * z; a = texture(axGc, vec3(u, l.w)); vec4 n = texture(axGn, vec3(u, l.w));
+    ${fine ? 'if (gFar > 14.) { float t = smoothstep(14., 70., gFar) * .72; vec2 v = u.yx * vec2(-.187, .187); a = mix(a, texture(axGc, vec3(v, l.w)), t); n = mix(n, texture(axGn, vec3(v, l.w)), t * .7); }' : ''}
+    k = n.xy * 2. - 1.; b = gE * k.x + gF * k.y; r = n.z; o = n.w;
+  } else {
+    vec3 t = pow(abs(vec3(dot(gN, gE), dot(gN, gF), dot(gN, gD) * .7)), vec3(4.)); t /= t.x + t.y + t.z; a = vec4(0.); b = vec3(0.); r = o = 0.; z *= .62;
+    if (t.x > .04) { vec3 u = vec3(gM.y * z, gHi * z, l.w); vec4 n = texture(axGn, u); k = n.xy * 2. - 1.; a += texture(axGc, u) * t.x; b += (gF * k.x + gD * k.y) * t.x; r += n.z * t.x; o += n.w * t.x; }
+    if (t.y > .04) { vec3 u = vec3(gM.x * z, gHi * z, l.w); vec4 n = texture(axGn, u); k = n.xy * 2. - 1.; a += texture(axGc, u) * t.y; b += (gE * k.x + gD * k.y) * t.y; r += n.z * t.y; o += n.w * t.y; }
+    if (t.z > .04) { vec3 u = vec3(gM * z, l.w); vec4 n = texture(axGn, u); k = n.xy * 2. - 1.; a += texture(axGc, u) * t.z; b += (gE * k.x + gF * k.y) * t.z; r += n.z * t.z; o += n.w * t.z; }
+    b *= 1.35;
+  }
+  gH = a.a; w *= .06 + pow(clamp(a.a + w * .5, 0., 1.6), 4.); gC += a.rgb * l.rgb * w; gB += b * w; gR += r * w; gO += o * w; gW += w;
+}
+void biome(int i, float w, float steep, vec3 n) { vec4 b = axGB[i]; float st = smoothstep(b.x, b.y, steep + (n.z - .5) * .5), al = smoothstep(.5, .66, texture(axNoise, gD * (600. * .19) * b.w + float(i) * .37).r * .8 + n.y * .25) * step(.001, b.z); al *= min(1., b.z * 1.6); lay(axGT[i * 3 + 2], w * st, true); lay(axGT[i * 3], w * (1. - st) * (1. - al), false); lay(axGT[i * 3 + 1], w * (1. - st) * al, false); }`, '#include <map_fragment>', `
+int face = int(vAb.z + .5); vec2 ab = vAb.xy; gD = normalize(vAxP.xyz); gE = normalize(AXF[face * 3 + 1] - gD * dot(AXF[face * 3 + 1], gD)); gF = cross(gD, gE); gM = ab * 471.238898; gFar = length(vViewPosition); gHi = vAxP.w;
+vec2 sl = texture(axNm, vec3(axTexel(ab, ${q.tex < 1024 ? '513.' : '1025.'}), face)).rg; float steep = length(sl); gN = normalize(gD - gE * sl.x - gF * sl.y); gC = gB = vec3(0.); gR = gO = gW = 0.;
+vec3 nz = vec3(texture(axNoise, vAxP.xyz * .0113).r, texture(axNoise, vAxP.xyz * .047).b, texture(axNoise, vAxP.xyz * .19).b); vec4 mk = texture(axMsk, vec3(axTexel(ab, 1025.), face)); vec2 bw = axTexel(ab + (nz.xy - .5) * .02 + (nz.zy - .5) * .006, 513.);
+vec4 b0 = texture(axBio, vec3(bw, face * 2)), b1 = texture(axBio, vec3(bw, face * 2 + 1)); int i1 = 7, i2 = 7; float w1 = 0., w2 = 0.; for (int i = 0; i < 8; i++) { float w = i < 4 ? b0[i] : b1[i - 4]; if (w > w1) { i2 = i1; w2 = w1; i1 = i; w1 = w; } else if (w > w2) { i2 = i; w2 = w; } }
+float t2 = w2 / max(w1 + w2, .001); t2 = smoothstep(.12, .5, t2) * .5;
+biome(i1, 1. - t2, steep, nz); if (t2 > .02) biome(i2, t2, steep, nz);
+float deep = smoothstep(-.6, -3.2, gHi + (nz.y - .5) * 2.); if (deep > .01) { float o = gW; vec3 oc = gC, ob = gB; float r = gR, oo = gO; gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., 1., .98, 17.), 1., false); float k = max(gW, 1e-4), h = max(o, 1e-4); gC = mix(oc / h, gC / k, deep); gB = mix(ob / h, gB / k, deep); gR = mix(r / h, gR / k, deep); gO = mix(oo / h, gO / k, deep); gW = 1.; }
+vec3 col = gC / gW, bump = gB / gW; float ro = gR / gW, ao = gO / gW, hold = gH;
+{ // what lies on top: roads and squares, banks, snow
+  float road = mk.r, wet = mk.g * smoothstep(8., 1., steep * 8.); if (road > .02) { bool stone = false; for (int i = 0; i < 6; i++) if (dot(gD, axPaved[i].xyz) > axPaved[i].w) stone = true; gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., .97, .92, stone ? 16. : 15.), 1., false); float k = smoothstep(.3, .62, road + (gH - .5) * .3 + (nz.z - .5) * .3 - (1. - gH) * .1); col = mix(col, gC / gW, k); bump = mix(bump, gB / gW, k); ro = mix(ro, gR / gW, k); ao = mix(ao, gO / gW, k); }
+  if (wet > .02) { gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., 1., .96, 14.), 1., false); float k = smoothstep(.35, .8, wet + (gH - .5) * .5); col = mix(col, gC / gW, k); bump = mix(bump, gB / gW, k); ro = mix(ro, gR / gW, k); }
+  float top = smoothstep(axSnow.x - 14., axSnow.x + 14., gHi + (nz.x - .5) * 46.) , sn = max(top, axSnow.y) * smoothstep(1.15, .6, steep + (nz.z - .5) * .5); if (sn > .02 && gHi > .4) { gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., 1., 1., 6.), 1., false); float k = smoothstep(.3, .7, sn + (.5 - hold) * .4); col = mix(col, gC / gW, k); bump = mix(bump, gB / gW, k); ro = mix(ro, gR / gW, k); ao = mix(ao, 1., k); }
+}
+{ float v = (nz.x - .5) * .5 + (nz.y - .5) * .34; col *= 1. + v; col = mix(col, col * vec3(1.1, 1.0, .82), clamp(nz.x * 2.2 - .9, 0., 1.) * .5 * (b0.x + b0.y + b1.y)); }
+float shore = smoothstep(1.1, .1, gHi + (nz.y - .5) * .7) * step(-3., gHi), damp = max(max(shore, smoothstep(.45, .95, mk.g)), axWet * .8); col *= mix(1., .56, damp); ro = mix(ro, .42, damp * .85);
+diffuseColor.rgb = col; axOcc = ao * mix(.5, 1., mk.b);`, '#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(ro, .08, 1.);', '#include <normal_fragment_maps>', `
+{ vec3 up = normalize(vAxW + axC / axK), t = gD + up, n = normalize(gN + bump * ${fine ? '.95' : '.8'}); n = n - t * (dot(t, n) / (1. + dot(gD, up))) + up * (2. * dot(gD, n)); normal = normalize(mat3(viewMatrix) * n); }`, '#include <normal_fragment_begin>', 'vec3 normal = vec3(0., 0., 1.), nonPerturbedNormal = normal; float faceDirection = 1.;');
+  }, 'ground' + q.tex);
+}

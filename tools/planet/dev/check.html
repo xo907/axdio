@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Studio check</title><body><script type="module">
+import { studio } from './studio.js';
+const s = await studio(), T = s.T; let i = 0;
+for (const [c, r, m] of [['#e8574a', .5, 0], ['#f3efe6', .8, 0], ['#2f6fd8', .35, 0], ['#c79a3d', .25, 1], ['#3c8a4e', .9, 0]]) { const o = new T.Mesh(new T.SphereGeometry(.5, 64, 48), new T.MeshStandardMaterial({ color: c, roughness: r, metalness: m })); o.position.set(i++ * 1.15 - 2.3, .5, 0); o.castShadow = o.receiveShadow = true; s.scene.add(o); }
+s.look(0, 1.7, 6, 0, .5, 0, 45); s.go();
+</script>
