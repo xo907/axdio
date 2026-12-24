@@ -6,7 +6,11 @@
    sees the players on stage playing in time with what they hear: the lights flash on each note that's hit, a miss
    shows, and big combos show above their heads. Cheering in front of the stage fills the players' power faster.
    Hits are judged against what's heard here (the sound card's delay, and a delay one can tap in), and the best score
-   for each song, instrument and difficulty is kept in this browser. */
+   for each song, instrument and difficulty is kept in this browser.
+   Playing together: everyone on stage fills one band meter with their hits (a miss takes some away); full, the band is
+   in sync for a while (points ×2, the lights go wild). Each player in a streak of 10 or more adds a quarter to the
+   others' points. Whoever is in front of the stage sees who plays, how it goes and the meter, and can cheer: it fills
+   the players' power, and cheering right after a big moment counts extra. */
 (() => {
 'use strict';
 const AX = window.AX, T = window.THREE, G = window.AXStage, Party = AX && AX.Party;
@@ -25,7 +29,7 @@ const LEVELS = [{ name: 'Easy', ahead: 2.1, perfect: .065, good: .14 }, { name: 
 // Where each instrument stands on the stage (x to the right as the band sees it, z towards the crowd), and its height.
 const SPOTS = [[.25, -.72, .2], [1.5, .3, 0], [-.85, .38, 0], [-1.65, -.5, 0]];
 const STAGE = { w: 4.7, d: 2.5, h: .3 }, BEST = 'axdio_band_best', DELAY = 'axdio_band_delay', LEVEL = 'axdio_band_level';
-const BIG = [25, 50, 100, 200, 400];
+const BIG = [25, 50, 100, 200, 400], SYNC = 12000;
 
 /* ---- The stage, built with the world ---- */
 function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t; }
@@ -117,8 +121,9 @@ const Band = {
   open(pl) {
     this.pl = pl; this.on = false; this.el = null; this.run = null; this.ck = null; this.res = null; this.cal = null; this.pads = []; this.sent = []; this.lastJ = '';
     this.lvl = clampLvl(store.get(LEVEL) == null ? 1 : +store.get(LEVEL)); this.delay = +store.get(DELAY) || 0; this.learn = [];
+    this.crew = []; this.meter = 0; this.sync = 0; this.hot = 0; this.cheering = new Set(); this.roarAt = 0; this.wel = null; this.after = null; this.beatN = 0;
   },
-  shut() { if (this.on) this.leave(true); if (this.el) this.el.remove(); this.el = null; this.pl = null; },
+  shut() { if (this.on) this.leave(true); if (this.el) this.el.remove(); if (this.wel) this.wel.remove(); this.el = this.wel = null; this.pl = null; },
   // The seat one is on, if it's the band's.
   mine() { const pl = this.pl, m = pl && pl.me, b = pl && pl.w && pl.w.band; if (!m || !b || m.seat < 0) return -1; const s = pl.w.seats[m.seat]; return s && s.band != null ? s.band : -1; },
   partOf(p) { const w = this.pl && this.pl.w; if (!w || !w.band || p.seat < 0) return -1; const s = w.seats[p.seat]; return s && s.band != null ? s.band : -1; },
@@ -166,13 +171,13 @@ const Band = {
   judge(q, how, off) {
     const r = this.run; r.judged.set(q.n, how); this.sent.push([q.n, how]); if (this.sent.length > 12) this.sent.shift();
     if (how) {
-      r.combo++; r.top = max(r.top, r.combo); r.n[how === 2 ? 0 : 1]++; const mult = 1 + min(3, floor(r.combo / 10)); r.score += (how === 2 ? 100 : 50) * mult * (r.star ? 2 : 1);
+      r.combo++; r.top = max(r.top, r.combo); r.n[how === 2 ? 0 : 1]++; const mult = 1 + min(3, floor(r.combo / 10)); r.score += round((how === 2 ? 100 : 50) * mult * (r.star || this.synced() ? 2 : 1) * this.together());
       r.power = min(1, r.power + (how === 2 ? .022 : .01)); r.last = q.n; r.lastLane = q.lane; r.lastT = performance.now();
       this.word(how === 2 ? 'Perfect' : off < 0 ? 'Good · early' : 'Good · late', how === 2 ? LANE[q.lane] : '#fff', q.lane);
-      if (BIG.includes(r.combo)) this.big(`${r.combo} in a row!`);
-      if (r.power >= 1 && !r.star) { r.star = performance.now() + 9000; r.power = 1; this.big('Big moment! Points ×2'); this.pl.Sound.chord([523.25, 659.25, 783.99, 1046.5], .05, .35); haptic(30); }
+      if (BIG.includes(r.combo)) { this.big(`${r.combo} in a row!`); this.hot = performance.now(); }
+      if (r.power >= 1 && !r.star) { r.star = performance.now() + 9000; r.power = 1; this.hot = performance.now(); this.big('Big moment! Points ×2'); this.pl.Sound.chord([523.25, 659.25, 783.99, 1046.5], .05, .35); haptic(30); }
     } else { if (r.combo >= 10) this.word(`Combo ${r.combo} lost`, '#c9c3e6', q.lane); r.combo = 0; r.n[2]++; r.miss = performance.now(); }
-    this.pl.poke();
+    this.feed(how); this.pl.poke();
   },
   word(t, c, lane) { const r = this.run; if (!r) return; r.words.push({ t, c, lane, at: performance.now() }); if (r.words.length > 4) r.words.shift(); },
   big(t) { const e = this.el && this.el.querySelector('.bd-big'); if (!e) return; e.textContent = t; e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; e.classList.add('on'); clearTimeout(this.bigT); this.bigT = setTimeout(() => e.classList.remove('on'), 1800); this.pl.live(t); },
@@ -185,7 +190,8 @@ const Band = {
     const key = `${r.rel}|${r.inst}|${r.lvl}`, old = all[key], best = !r.joined && (!old || r.score > old[0]);
     if (best) { all[key] = [r.score, stars, r.top, Date.now()]; const ks = Object.keys(all); if (ks.length > 400) ks.sort((a, b) => all[a][3] - all[b][3]).slice(0, ks.length - 400).forEach(k => delete all[k]); store.set(BEST, JSON.stringify(all)); }
     let n = +store.get('axdio_band_songs') || 0; store.set('axdio_band_songs', String(n + 1));
-    this.res = { title: this.title || (t && t.title) || 'This song', inst: r.inst, lvl: r.lvl, score: r.score, acc, stars, top: r.top, n: r.n, best, old: old && old[0], joined: r.joined, full: r.n[2] === 0 && total >= 20, at: performance.now() };
+    const crew = (this.lastCrew || []).filter(c => c.score > 0);
+    this.res = { band: crew.length >= 2 ? crew : null, title: this.title || (t && t.title) || 'This song', inst: r.inst, lvl: r.lvl, score: r.score, acc, stars, top: r.top, n: r.n, best, old: old && old[0], joined: r.joined, full: r.n[2] === 0 && total >= 20, at: performance.now() };
     this.paintResult(); this.pl.Sound.chord(stars >= 4 ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [392, 493.88, 587.33], .08, .35);
   },
   bestOf(rel, inst, lvl) { try { const a = JSON.parse(store.get(BEST) || '{}'); return (a && a[`${rel}|${inst}|${lvl}`]) || null; } catch (e) { return null; } },
@@ -220,7 +226,7 @@ const Band = {
   hud() {
     if (this.el || !this.pl || !this.pl.el) return this.el; const e = this.el = document.createElement('div'); e.className = 'pl-band'; e.hidden = true;
     e.innerHTML = `<div class="bd-bar"><b class="bd-what"></b><div class="bd-lv" role="radiogroup" aria-label="Difficulty">${LEVELS.map((l, i) => `<button type="button" role="radio" data-l="${i}">${l.name}</button>`).join('')}</div><button type="button" class="bd-cal">Sound delay</button><button type="button" class="bd-out" aria-label="Leave the stage (Esc)">Leave</button></div>
-      <div class="bd-road"><canvas aria-hidden="true"></canvas><div class="bd-lanes">${KEYS.map((k, i) => `<button type="button" data-lane="${i}" aria-label="Lane ${i + 1} (${k})"></button>`).join('')}</div><b class="bd-big" aria-hidden="true"></b><div class="bd-msg"></div></div><div class="bd-res" hidden></div>`;
+      <div class="bd-road"><canvas aria-hidden="true"></canvas><div class="bd-crew pl-crew" hidden></div><div class="bd-lanes">${KEYS.map((k, i) => `<button type="button" data-lane="${i}" aria-label="Lane ${i + 1} (${k})"></button>`).join('')}</div><b class="bd-big" aria-hidden="true"></b><div class="bd-msg"></div></div><div class="bd-res" hidden></div>`;
     e.querySelector('.bd-lv').addEventListener('click', ev => { const b = ev.target.closest('[data-l]'); if (b) { this.setLevel(+b.dataset.l); b.blur(); } });
     e.querySelector('.bd-cal').addEventListener('click', ev => { ev.currentTarget.blur(); this.cal ? (this.cal = null, this.paint(true)) : this.calibrate(); });
     e.querySelector('.bd-out').addEventListener('click', () => this.leave());
@@ -236,13 +242,15 @@ const Band = {
     const cal = e.querySelector('.bd-cal'), ct = this.cal ? 'Done' : `Sound delay${this.delay ? ` ${this.delay > 0 ? '+' : ''}${this.delay} ms` : ''}`; if (cal.textContent !== ct) cal.textContent = ct;
     const msg = this.cal ? `Tap along with the beat: ${this.cal.taps.length} of 10` : !this.ck ? 'Waiting for a song' : !this.ck.playing ? 'The music is paused' : !ch || ch.state === 'asking' || ch.state === 'ask' || ch.state === 'pending' ? 'Listening to the song…' : ch.state === 'none' ? "This song can't be played on stage. The next one can" : '';
     const m = e.querySelector('.bd-msg'); if (m.textContent !== msg) { m.textContent = msg; m.hidden = !msg; }
+    const cw = e.querySelector('.bd-crew'), many = this.crew.length >= 2, fans = this.fans(), html = many || fans ? this.crewHtml(performance.now(), true) + (fans ? `<p class="bd-fans">${fans} cheering</p>` : '') : '';
+    if (cw.innerHTML !== html) cw.innerHTML = html; cw.hidden = !html;
   },
   paintResult() {
     const e = this.el && this.el.querySelector('.bd-res'); if (!e) return; const s = this.res; e.hidden = !s; if (!s) return;
     const pct = round(s.acc * 100), st = '★'.repeat(s.stars) + '☆'.repeat(5 - s.stars);
     e.innerHTML = `<small>${esc(NAMES[s.inst])} · ${LEVELS[s.lvl].name}</small><b class="t">${esc(s.title)}</b><div class="st" aria-label="${s.stars} of 5 stars">${st}</div>
       <div class="sc">${s.score.toLocaleString()}</div>${s.best && s.old ? '<div class="nb">New best!</div>' : s.full ? '<div class="nb">Every note!</div>' : s.joined ? '<div class="nb dim">Joined partway: not counted as a best</div>' : s.old ? `<div class="nb dim">Best ${s.old.toLocaleString()}</div>` : ''}
-      <dl><dt>Hit</dt><dd>${pct}%</dd><dt>Best combo</dt><dd>${s.top}</dd><dt>Perfect</dt><dd>${s.n[0]}</dd><dt>Good</dt><dd>${s.n[1]}</dd><dt>Missed</dt><dd>${s.n[2]}</dd></dl><button type="button" class="bd-again">Play on</button>`;
+      <dl><dt>Hit</dt><dd>${pct}%</dd><dt>Best combo</dt><dd>${s.top}</dd><dt>Perfect</dt><dd>${s.n[0]}</dd><dt>Good</dt><dd>${s.n[1]}</dd><dt>Missed</dt><dd>${s.n[2]}</dd></dl>${s.band ? `<p class="bd-band">The band: ${s.band.reduce((a, c) => a + c.score, 0).toLocaleString()}<br>${s.band.map(c => `<span style="--c:${LANE[c.i]}"><i></i>${esc(c.name)} ${c.score.toLocaleString()}</span>`).join(' ')}</p>` : ''}<button type="button" class="bd-again">Play on</button>`;
     this.pl.live(`${s.title}: ${s.stars} of 5 stars, ${s.score} points, ${pct}% hit`);
   },
   // The road: notes falling towards the line.
@@ -291,7 +299,8 @@ const Band = {
 
   /* ---- Each frame ---- */
   tick(dt) {
-    const now = performance.now(), pl = this.pl;          // one clock with the presses (the frame's time can be a little behind) if (!pl || !pl.w || !pl.w.band || !pl.me) return;
+    const now = performance.now(), pl = this.pl;          // one clock with the presses (the frame's time can be a little behind)
+    if (!pl || !pl.w || !pl.w.band || !pl.me) return;
     if (this.on && this.mine() < 0) this.leave(true);                 // stood up some other way, or someone was faster
     const ck = this.clock(dt), w = pl.w, b = w.band;
     if (this.on) {
@@ -307,22 +316,97 @@ const Band = {
         if (r.star && now > r.star) { r.star = 0; r.power = 0; }
         // Cheering in front of the stage fills the power.
         const fans = this.fans(); if (fans && !r.star) { r.power = min(1, r.power + dt * .012 * min(3, fans)); if (!this.cheerSaid || now - this.cheerSaid > 12000) { this.cheerSaid = now; this.word('The crowd cheers!', '#ffd166', 1); } }
-        if (r.power >= 1 && !r.star) { r.star = now + 9000; this.big('Big moment! Points ×2'); }
+        if (r.power >= 1 && !r.star) { r.star = now + 9000; this.hot = now; this.big('Big moment! Points ×2'); }
       }
       if (this.res && now - this.res.at > 14000) { this.res = null; this.paintResult(); }
       this.draw(now); if (!this.pt || now - this.pt > 250) { this.pt = now; this.paint(); }
     }
-    this.stage(dt, now, ck);
+    this.stage(dt, now, ck); this.band(dt, now, ck);
+  },
+  /* ---- Playing together, and the crowd ---- */
+  synced() { return this.sync > performance.now(); },
+  // Each other player in a streak of 10 or more adds a quarter to one's points.
+  together() { let k = 0; for (const c of this.crew) if (!c.p.mine && c.combo >= 10) k++; return 1 + .25 * min(3, k); },
+  // A note somebody on stage played (or let by) fills the band meter (or takes some away), while two or more play.
+  feed(how) { if (this.crew.length < 2 || this.synced()) return; this.meter = how ? min(1, this.meter + (how === 2 ? .014 : .009)) : max(0, this.meter - .03); },
+  band(dt, now, ck) {
+    const pl = this.pl, w = pl.w, b = w.band, crew = this.crew, n = crew.length, m = pl.me, item = ck ? ck.item : null;
+    // A new song: what the band made of the last one, and the meter starts again.
+    if (item !== this.item) { const was = (this.lastCrew || []).filter(c => c.score > 0); if (this.item != null && was.length) this.after = { at: now, list: was }; this.item = item; this.meter = 0; this.sync = 0; this.lastCrew = []; }
+    if (n) this.lastCrew = crew.map(c => ({ name: c.p.mine ? 'You' : Party.nameOf(c.p.user), i: c.i, score: c.p.mine ? c.score : max(c.score, c.p.bs || 0) }));
+    if (n < 2) { this.meter = max(0, this.meter - dt * .15); if (!n) this.sync = 0; }
+    else if (!this.synced()) {
+      if (this.meter < 1) this.meter = max(0, this.meter - dt * .004);
+      else {
+        this.sync = now + SYNC; this.hot = now; this.meter = 0; this.pt = 0;
+        if (this.on) { this.big('The band is in sync! Points ×2'); pl.Sound.chord([392, 523.25, 659.25, 783.99, 1046.5], .06, .4); haptic([20, 40, 20]); } else if (this.near()) this.roar(1);
+        pl.live('The band is in sync');
+      }
+    }
+    // In sync: the stage throws sparks on the beat.
+    if (this.synced() && !REDUCED.matches && w.level > 1) { const bn = floor(Beat.n); if (bn !== this.beatN) { this.beatN = bn; w.burst(b.top.localToWorld(new V3((random() - .5) * 3.4, 2.5, .3)), 12, LANE, 1.8, .9, -.5); } }
+    // Cheers in front of the stage: the crowd is heard, and cheering just after a big moment counts extra.
+    const cur = new Set();
+    for (const p of pl.people.values()) if (p.seat < 0 && p.act === 'cheer' && dist(p.d, b.front) < 7) {
+      cur.add(p.user); if (this.cheering.has(p.user) || !n) continue;
+      if (this.on || this.near()) this.roar(p.mine ? 1 : .7);
+      const r = this.run; if (this.on && r && !p.mine && !r.star && now - this.hot < 4000) { r.power = min(1, r.power + .12); this.word('The crowd goes wild!', '#ffd166', 2); }
+    }
+    this.cheering = cur;
+    this.watch(now);
+  },
+  near() { const pl = this.pl; return !!(pl && pl.me && pl.w.band && dist(pl.me.d, pl.w.band.front) < 10); },
+  // A crowd's roar: noise shaped like voices, and a whoop or two.
+  roar(k) {
+    const now = performance.now(); if (now - this.roarAt < 350) return; this.roarAt = now;
+    const S = this.pl.Sound, c = S.ctx, lv = S.level('planet'); if (!c || lv < .01) return;
+    try {
+      if (!this.noise) { const len = floor(c.sampleRate * 1.6), bf = c.createBuffer(1, len, c.sampleRate), d = bf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = (random() * 2 - 1) * (.6 + .4 * sin(i / c.sampleRate * 2 * PI * 7)); this.noise = bf; }
+      const t = c.currentTime, src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); src.buffer = this.noise; f.type = 'bandpass'; f.frequency.value = 800 + random() * 600; f.Q.value = .8;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1.1 * k * lv, t + .12); g.gain.exponentialRampToValueAtTime(.001, t + 1.5); src.connect(f); f.connect(g); g.connect(S.out); src.start(t); src.stop(t + 1.6);
+    } catch (e) { /* no sound then */ }
+    S.play(500 + random() * 220, .45, .12 * k, 'sine', 820 + random() * 200);
+  },
+  // Cheering from in front of the stage, with a button for it there.
+  cheer() { const pl = this.pl; if (!pl || !pl.me || this.on) return; pl.act('cheer'); haptic(12); if (!REDUCED.matches && pl.w.level > 1) pl.w.burst(pl.me.av.group.position.clone().addScaledVector(pl.me.d, 2), 14, ['#ffd166', '#ff5c8a', '#4fe0a0', '#5aa8ff'], 2, .8, -.8); },
+  // Who's on stage and how it goes, for the players (above the road) and for those in front of the stage.
+  crewHtml(now, me) {
+    const crew = this.crew, sync = this.synced(), k = sync ? (this.sync - now) / SYNC : this.meter;
+    const li = crew.map(c => `<li style="--c:${LANE[c.i]}"><i></i><span>${esc(c.p.mine ? 'You' : Party.nameOf(c.p.user))}</span><em>${NAMES[c.i]}</em><b>${c.combo >= 10 ? (c.star ? '★ ' : '') + c.combo : c.star ? '★' : ''}</b>${me ? '' : `<small>${(c.p.mine ? c.score : max(c.score, c.p.bs || 0)).toLocaleString()}</small>`}</li>`).join('');
+    const meter = crew.length >= 2 ? `<div class="bw-m${sync ? ' sync' : ''}"><span>${sync ? 'In sync! ×2' : 'Band'}</span><div><i style="width:${round(k * 100)}%"></i></div>${me && this.together() > 1 ? `<b>×${this.together()}</b>` : ''}</div>` : '';
+    return `<ul>${li}</ul>${meter}`;
+  },
+  watch(now) {
+    const pl = this.pl; if (!pl.el) return; const A = AX.Arena, show = !this.on && !(A && A.on) && this.near() && (this.crew.length || (this.after && now - this.after.at < 12000));
+    let e = this.wel;
+    if (!show) { if (e && !e.hidden) e.hidden = true; return; }
+    if (!e) {
+      e = this.wel = document.createElement('div'); e.className = 'pl-bdw'; e.setAttribute('aria-live', 'off');
+      e.innerHTML = `<div class="bw-h"><b>On stage</b></div><div class="bw-c pl-crew"></div><button type="button" class="bw-cheer">Cheer${matchMedia('(pointer: coarse)').matches ? '' : ' <kbd>C</kbd>'}</button>`;
+      e.querySelector('.bw-cheer').addEventListener('click', ev => { ev.currentTarget.blur(); this.cheer(); }); pl.el.appendChild(e);
+    }
+    if (e.hidden) e.hidden = false;
+    if (this.wt && now - this.wt < 200) return; this.wt = now;
+    const a = this.after, last = !this.crew.length && a, html = last ? `<p class="bw-after">That song: ${a.list.map(c => `<span style="--c:${LANE[c.i]}"><i></i>${esc(c.name)} <b>${c.score.toLocaleString()}</b></span>`).join('')}</p>` : this.crewHtml(now, false);
+    const c = e.querySelector('.bw-c'); if (c.innerHTML !== html) c.innerHTML = html;
+    e.querySelector('.bw-h b').textContent = last ? 'The band played' : this.synced() ? 'The band is in sync!' : 'On stage';
+    e.querySelector('.bw-cheer').hidden = !!last; e.classList.toggle('hot', now - this.hot < 4000 && !last);
   },
   fans() { const pl = this.pl, b = pl.w.band; let n = 0; for (const p of pl.people.values()) if (!p.mine && p.seat < 0 && p.act === 'cheer' && dist(p.d, b.front) < 6) n++; return n; },
   // For the server: playing, how it goes.
-  j() { if (!this.on || this.mine() < 0) return null; const r = this.run; return { i: this.inst, l: this.lvl, c: r ? r.combo : 0, s: r && r.star ? 1 : 0, k: r ? r.item : null, h: this.sent.slice(-12) }; },
+  j() { if (!this.on || this.mine() < 0) return null; const r = this.run; return { i: this.inst, l: this.lvl, c: r ? r.combo : 0, s: r && r.star ? 1 : 0, p: r ? r.score : 0, k: r ? r.item : null, h: this.sent.slice(-12) }; },
   // What the server said about someone else.
-  heard(p, j) { if (!j) { p.bj = null; return; } p.bj = j; const m = p.bm || (p.bm = new Map()); for (const [n, q] of j.h || []) m.set(n, q); if (m.size > 80) for (const k of [...m.keys()].slice(0, m.size - 60)) m.delete(k); if (p.bk !== j.k) { p.bk = j.k; m.clear(); for (const [n, q] of j.h || []) m.set(n, q); } },
+  heard(p, j) {
+    if (!j) { p.bj = null; return; } p.bj = j; const m = p.bm || (p.bm = new Map()), fresh = p.bk === j.k;
+    if (!fresh) { p.bk = j.k; m.clear(); }
+    for (const [n, q] of j.h || []) { if (fresh && !m.has(n) && this.ck && j.k === this.ck.item) this.feed(q); m.set(n, q); }       // notes first seen now fill the band meter
+    if (m.size > 80) for (const k of [...m.keys()].slice(0, m.size - 60)) m.delete(k);
+    if (j.k != null && j.p != null) { if (p.bsK !== j.k) { p.bsK = j.k; p.bs = 0; } p.bs = max(p.bs, j.p); }       // their points in this song, kept past its end
+  },
 
   /* ---- The stage and the players, for everyone ---- */
   stage(dt, now, ck) {
-    const pl = this.pl, w = pl.w, b = w.band, quiet = REDUCED.matches; let anyStar = false; const t = now / 1000, used = [0, 0, 0, 0];
+    const pl = this.pl, w = pl.w, b = w.band, quiet = REDUCED.matches, sync = this.synced(); let anyStar = sync; const t = now / 1000, used = [0, 0, 0, 0], crew = [];
     for (const p of pl.people.values()) {
       const i = this.partOf(p); if (i < 0) { if (p.band) this.drop(p); continue; } used[i] = 1;
       let lane = 0, since = 9, hit = 0, miss = 9, star = false, combo = 0;
@@ -333,17 +417,24 @@ const Band = {
         else { const f = ((Beat.n % 1) + 1) % 1; since = f * Beat.len; hit = 1; lane = floor(Beat.n) % 4; }
       }
       if (star) anyStar = true;
+      p.bdPop = BIG.some(x => (p.bdC || 0) < x && combo >= x);           // (others' combos come a few notes at a time)
+      if (p.mine ? this.run && ck && this.run.item === ck.item : p.bj && ck && p.bj.k === ck.item) {
+        crew.push({ p, i, combo, star, score: p.mine ? this.run.score : p.bj.p || 0 });
+        if (!p.mine && (p.bdPop || (star && !p.bdS))) this.hot = now;      // a big moment of theirs: time to cheer
+      }
+      p.bdC = combo; p.bdS = star;
       const bd = p.band || (p.band = { i, pose: 'band' + i, lit: 0 }); bd.i = i; bd.pose = 'band' + i; bd.lane = lane; bd.since = hit ? since : 9; bd.miss = miss; bd.star = star; p.av.band = bd;
       this.hold(p, i);
       // The lamp over the player: on while they play, a flash in the lane's colour on each note hit.
-      const lp = b.lamps[i], k = hit ? exp(-max(0, since) * 7) : 0; lp.k += ((.28 + k * .9) - lp.k) * min(1, dt * 18); lp.c.set(star ? `hsl(${(t * 140 + i * 90) % 360},90%,62%)` : LANE[lane]);
+      const lp = b.lamps[i], k = hit ? exp(-max(0, since) * 7) : 0; lp.k += ((.28 + k * .9) - lp.k) * min(1, dt * 18); lp.c.set(star || sync ? `hsl(${(t * 140 + i * 90) % 360},90%,62%)` : LANE[lane]);
       lp.m.uniforms.c.value.copy(lp.c); lp.m.uniforms.a.value = lp.k * (quiet ? .6 : 1) * (.55 + .6 * w.hour.glow); lp.beam.visible = true; lp.lens.material.color.copy(lp.c).multiplyScalar(.6 + lp.k);
       if (i === 3) b.zones.forEach((z, n) => { z.material.opacity = n === lane ? k * .9 : z.material.opacity * .9; });
       if (i === 0) { const s = lane === 2 ? k : 0, c = lane === 3 ? k : 0; b.hat.rotation.x = s * .12; b.crash.rotation.x = c * .3 * (quiet ? .3 : 1); }
       // Combos everyone can see, over the player's head.
       this.tag(p, combo, star);
-      if (hit && since >= 0 && since < dt * 1.5 && !quiet && w.level > 1 && (star || combo >= 25)) w.burst(p.av.group.position.clone().addScaledVector(p.d, 1.3), star ? 6 : 3, star ? ['#fff', LANE[lane]] : LANE[lane], 1.4, .6, -.6);
+      if (hit && since >= 0 && since < dt * 1.5 && !quiet && w.level > 1 && (star || sync || combo >= 25)) w.burst(p.av.group.position.clone().addScaledVector(p.d, 1.3), star ? 6 : 3, star ? ['#fff', LANE[lane]] : LANE[lane], 1.4, .6, -.6);
     }
+    crew.sort((a, c) => a.i - c.i); this.crew = crew;
     b.lamps.forEach((lp, i) => { if (!used[i]) { lp.k *= .9; lp.beam.visible = lp.k > .02; lp.m.uniforms.a.value = lp.k * .5; lp.lens.material.color.set('#fff').multiplyScalar(.5); } });
     const lv = (Beat.level || 0) * (.5 + Beat.hit * .8); b.led.material.color.set(anyStar ? `hsl(${(t * 90) % 360},90%,60%)` : '#ff8fc8').multiplyScalar(.35 + lv + (anyStar && !quiet ? .6 * abs(sin(t * 9)) : 0));
     for (const k of [1, 2]) if (!used[k] && b[k === 1 ? 'bass' : 'guitar'].userData.on) { const grp = b[k === 1 ? 'bass' : 'guitar']; grp.userData.on = null; b.rest(k); }
@@ -361,7 +452,7 @@ const Band = {
   tag(p, combo, star) {
     if (!p.tag) return; let e = p.bdTag; const txt = combo >= 10 ? `${star ? '★ ' : ''}${combo} in a row` : star ? '★ Big moment' : '';
     if (!e && !txt) return; if (!e) { e = p.bdTag = document.createElement('b'); e.className = 'pl-bdc'; p.tag.appendChild(e); }
-    if (e.textContent !== txt) { e.textContent = txt; e.hidden = !txt; e.classList.toggle('star', star); if (BIG.includes(combo)) { e.classList.remove('pop'); void e.offsetWidth; e.classList.add('pop'); } }
+    if (e.textContent !== txt) { e.textContent = txt; e.hidden = !txt; e.classList.toggle('star', star); if (p.bdPop) { e.classList.remove('pop'); void e.offsetWidth; e.classList.add('pop'); } }
   },
 };
 function fade(now, at, ms) { return min(1, max(0, 1 - (now - at) / ms)); }
@@ -401,12 +492,34 @@ const css = `
 #planet .pl-band .bd-res dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; margin: 10px 4px 12px; text-align: left; font-size: 14px; }
 #planet .pl-band .bd-res dt { opacity: .75; } #planet .pl-band .bd-res dd { margin: 0; font-weight: 800; font-variant-numeric: tabular-nums; }
 #planet .pl-band .bd-again { height: 40px; border-radius: 20px; background: #fff !important; color: #241a40 !important; font-weight: 800; }
+#planet .pl-crew ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; justify-content: center; }
+#planet .pl-crew li { display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 7px; border-radius: 12px; background: rgba(255,255,255,.1); font-size: 13px; white-space: nowrap; }
+#planet .pl-crew li i, #planet .pl-bdw .bw-after i, #planet .pl-band .bd-band i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c); display: inline-block; }
+#planet .pl-crew li span { font-weight: 800; max-width: 10ch; overflow: hidden; text-overflow: ellipsis; } #planet .pl-crew li em { font-style: normal; opacity: .7; }
+#planet .pl-crew li b { color: #ffd166; font-variant-numeric: tabular-nums; } #planet .pl-crew li b:empty { display: none; } #planet .pl-crew li small { opacity: .8; font-variant-numeric: tabular-nums; }
+#planet .pl-crew .bw-m { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; font-weight: 800; }
+#planet .pl-crew .bw-m > div { flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; }
+#planet .pl-crew .bw-m i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #ff5c8a, #ffb23e, #4fe0a0, #5aa8ff); transition: width .25s linear; }
+#planet .pl-crew .bw-m.sync span { color: #ffd166; } #planet .pl-crew .bw-m.sync i { animation: pl-bws 1s linear infinite; background-size: 200% 100%; }
+@keyframes pl-bws { to { background-position: -200% 0; } }
+#planet .pl-band .bd-crew { position: absolute; left: 10%; right: 10%; top: 0; padding: 6px 8px; border-radius: 14px; background: rgba(20,14,40,.55); }
+#planet .pl-band .bd-crew[hidden], #planet .pl-bdw[hidden], #planet .pl-bdw .bw-cheer[hidden] { display: none; }
+#planet .pl-band .bd-fans { margin: 5px 0 0; text-align: center; font-size: 12px; font-weight: 800; color: #ffd166; }
+#planet .pl-band .bd-band { margin: 0 0 12px; font-size: 13px; line-height: 1.7; } #planet .pl-band .bd-band span { white-space: nowrap; margin: 0 4px; } #planet .pl-band .bd-band i { margin-right: 4px; }
+#planet .pl-bdw { position: absolute; z-index: 2; left: 50%; top: max(66px, calc(env(safe-area-inset-top) + 62px)); transform: translateX(-50%); width: min(420px, calc(100% - 24px)); padding: 10px 12px 12px; border-radius: 20px; background: var(--glass, rgba(28,22,58,.6)); backdrop-filter: var(--frost, blur(14px)); -webkit-backdrop-filter: var(--frost, blur(14px)); box-shadow: var(--edge, none); color: #fff; display: grid; gap: 8px; text-align: center; }
+#planet .pl-bdw .bw-h { font-size: 13px; letter-spacing: .02em; opacity: .9; }
+#planet .pl-bdw .bw-after { margin: 0; font-size: 13px; line-height: 1.8; } #planet .pl-bdw .bw-after span { white-space: nowrap; margin: 0 6px; } #planet .pl-bdw .bw-after i { margin-right: 5px; }
+#planet .pl-bdw .bw-cheer { justify-self: center; height: 40px; padding: 0 22px; border-radius: 20px; background: #ffd166; color: #3a2a10; font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+#planet .pl-bdw .bw-cheer kbd { background: rgba(58,42,16,.15); color: inherit; }
+#planet .pl-bdw.hot .bw-cheer { animation: pl-bwh .6s ease-in-out infinite alternate; box-shadow: 0 0 0 4px rgba(255,209,102,.35), 0 0 24px rgba(255,209,102,.7); }
+@keyframes pl-bwh { to { transform: scale(1.08); } }
+#planet.banding .pl-bdw { display: none; }
 #planet .pl-tag .pl-bdc { display: block; margin-top: 2px; padding: 2px 8px; border-radius: 10px; background: rgba(255,92,138,.85); color: #fff; font-size: 12px; font-weight: 800; white-space: nowrap; text-align: center; }
 #planet .pl-tag .pl-bdc[hidden] { display: none; } #planet .pl-tag .pl-bdc.star { background: linear-gradient(90deg, #ff5c8a, #ffb23e, #4fe0a0, #5aa8ff); }
 #planet .pl-tag .pl-bdc.pop { animation: pl-bdp .7s ease-out; }
 @keyframes pl-bdp { 0% { transform: scale(.7); } 30% { transform: scale(1.3); } 100% { transform: none; } }
 @media (max-width: 600px) { #planet.banding .pl-now { display: none !important; } #planet .pl-band { padding-top: max(60px, calc(env(safe-area-inset-top) + 56px)); } #planet .pl-band .bd-bar { gap: 6px; padding: 5px 6px 5px 12px; font-size: 13px; } #planet .pl-band .bd-lv button, #planet .pl-band .bd-cal, #planet .pl-band .bd-out { padding: 0 9px; } #planet .pl-band .bd-road { height: min(60vh, 520px); } }
-@media (prefers-reduced-motion: reduce) { #planet .pl-band .bd-big.on { animation: pl-bdr 1.8s linear; } @keyframes pl-bdr { 0%, 80% { opacity: 1; } 100% { opacity: 0; } } #planet .pl-tag .pl-bdc.pop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #planet .pl-band .bd-big.on { animation: pl-bdr 1.8s linear; } @keyframes pl-bdr { 0%, 80% { opacity: 1; } 100% { opacity: 0; } } #planet .pl-tag .pl-bdc.pop { animation: none; } #planet .pl-bdw.hot .bw-cheer, #planet .pl-crew .bw-m.sync i { animation: none; } }
 `;
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
 })();

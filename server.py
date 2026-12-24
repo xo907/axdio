@@ -18675,14 +18675,14 @@ def party_world(pid):
 
 def _band_play(j):
     """Someone playing in the band on the planet, as the others see it: instrument "i" (0-3), difficulty "l" (0-2), the
-    combo "c", "s" 1 in a big moment, the song "k" (the party's item), and the last notes played "h": [[note, 0 missed,
-    1 good, 2 perfect], ...]."""
+    combo "c", "s" 1 in a big moment, the points "p" so far in this song, the song "k" (the party's item), and the last
+    notes played "h": [[note, 0 missed, 1 good, 2 perfect], ...]."""
     if not isinstance(j, dict): return None
     num = lambda v, hi: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= hi
     if not (num(j.get("i"), 3) and num(j.get("l"), 2) and num(j.get("c"), 99999)): return None
     h = j.get("h") if isinstance(j.get("h"), list) else []
     k = j.get("k")
-    return {"i": j["i"], "l": j["l"], "c": j["c"], "s": 1 if j.get("s") == 1 else 0, "k": k if isinstance(k, (str, int)) and not isinstance(k, bool) and len(str(k)) <= 64 else None,
+    return {"i": j["i"], "l": j["l"], "c": j["c"], "s": 1 if j.get("s") == 1 else 0, "p": j["p"] if num(j.get("p"), 10 ** 8) else 0, "k": k if isinstance(k, (str, int)) and not isinstance(k, bool) and len(str(k)) <= 64 else None,
             "h": [[x[0], x[1]] for x in h[:12] if isinstance(x, list) and len(x) == 2 and num(x[0], 100000) and num(x[1], 2)]}
 
 

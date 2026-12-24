@@ -3212,12 +3212,15 @@ class TestParties(Social):
         self.assertEqual(server._parties[pid]["world"]["plan1"]["g"], 0)
         at(ha, me={"a": "idle"})
         # Playing in the band (band.js): seen by the others, only on a seat, and only well-formed.
-        j = {"i": 2, "l": 1, "c": 14, "s": 1, "k": "it7", "h": [[3, 2], [4, 0], [5, 1]]}
+        j = {"i": 2, "l": 1, "c": 14, "s": 1, "p": 4250, "k": "it7", "h": [[3, 2], [4, 0], [5, 1]]}
         at(ha, me={"s": 22, "j": j})
         got = at(hb, since=got["n"]).get_json()
         self.assertEqual(got["people"]["plan1"]["j"], j)
         at(ha, me={"s": 22, "j": dict(j, h=[[1, 2], [2, 7], "x", [True, 1]] + [[9, 1]] * 20)})
         self.assertEqual(server._parties[pid]["world"]["plan1"]["j"]["h"], [[1, 2]] + [[9, 1]] * 8)
+        for p in (-1, True, 1.5, "9", 10 ** 9):                # points that aren't points: none (older apps send none at all)
+            at(ha, me={"s": 22, "j": dict(j, p=p)})
+            self.assertEqual(server._parties[pid]["world"]["plan1"]["j"]["p"], 0, p)
         for bad in ({"i": 4, "l": 1, "c": 0}, {"i": 1, "l": 3, "c": 0}, {"i": 1, "l": 1, "c": -1}, {"i": True, "l": 1, "c": 0}, "j", [1]):
             at(ha, me={"s": 22, "j": bad})
             self.assertIsNone(server._parties[pid]["world"]["plan1"]["j"], bad)

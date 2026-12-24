@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- Playing together on the party planet's stage: everyone's notes fill one band meter (misses take some away), and when it's full the band is in sync for a while: double points, and the lights and sparks go wild for everyone. Each other player on a streak of 10 or more adds a quarter to your points. Who's playing, their streaks and the meter show above the notes, and the results show what the whole band scored.
+- In front of the stage you see who's playing, on what, and how it's going, with a Cheer button (or C). It lights up after a big moment: cheering then gives the players an extra boost, and they hear the crowd.
+
 ## 2.104.0
 
 - Splat Arena has a killcam: when you're out in search and destroy, you see the last few seconds again over the shoulder of whoever splatted you, slowed down for the shot. The splat that wins a match or a round is played back for everyone. Skip with Space, a click or the Skip button; turn it off in Settings.
