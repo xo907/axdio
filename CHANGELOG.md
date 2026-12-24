@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+- **@mentions in party chat.** Type @ and pick someone from the list (arrows and Enter, or tap). Their name stands out in the message, and they get a toast and an @ on the Chat tab when they aren't looking at the chat.
+- **Swipe to reply** on phones: drag a party chat message to the right.
+- Party chat: an update arriving while you type no longer moves the cursor to the end.
+
 ## 2.92.1
 
 - Big libraries: after a scan, Release Radar, similar artists, share links and Subsonic apps are ready straight away instead of taking a second or two the first time (they're made again in the background, only the ones that are used). Discover no longer holds up songs that are starting to play while it gets ready.

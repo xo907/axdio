@@ -30,6 +30,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Web addresses in a chat message become links (the text is escaped first).
 const linkify = s => s.replace(/(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 const agoText = AX.agoText || (() => '');
+// @mentions: "@ana" names a member by username; guests (no username to type) by their name without spaces.
+const AT_RE = /(^|[\s(])@([\p{L}\p{N}_~](?:[\p{L}\p{N}_.~-]{0,38}[\p{L}\p{N}_~])?)/gu;
+const atName = m => m.guest ? String(m.display_name || '').replace(/\s*\(guest\)$/, '').replace(/[^\p{L}\p{N}_.~-]/gu, '') : m.username;
+const atWho = (members, t) => { t = t.toLowerCase(); return (members || []).find(m => m.username.toLowerCase() === t || atName(m).toLowerCase() === t); };
+const mentions = (members, text, u) => { AT_RE.lastIndex = 0; for (const x of String(text || '').matchAll(AT_RE)) { const m = atWho(members, x[2]); if (m && m.username === u) return true; } return false; };
+const atText = (members, text) => String(text).replace(AT_RE, (all, pre, t) => { const m = atWho(members, t); return m ? pre + '@' + String(m.display_name || t).replace(/\s*\(guest\)$/, '') : all; });
+const atMark = (members, html) => html.replace(AT_RE, (all, pre, t) => { const m = atWho(members, t); return m ? `${pre}<span class="pc-at${m.username === U.username ? ' me' : ''}" title="@${esc(atName(m))}">@${esc(String(m.display_name || t).replace(/\s*\(guest\)$/, ''))}</span>` : all; });
 
 /* ---- Server clock: the smallest-delay samples are the most accurate ---- */
 const Clock = {
@@ -45,7 +52,7 @@ const Clock = {
 
 const Party = {
   v: null, rev: -1, loopId: 0, seen: new Set(), item: null, blocked: false, lastErr: '', tab: 'queue', live: [], busy: false,
-  keys: new Map(), plain: new Map(), keying: false, rekey: false, unread: 0, emo: false,
+  keys: new Map(), plain: new Map(), keying: false, rekey: false, unread: 0, atMe: 0, emo: false, at: null,
   get active() { return !!(this.v && !this.v.ended); },
   track() { return this.v ? trackOf(this.v.state.rel) : null; },
 
@@ -259,9 +266,15 @@ const Party = {
 
   /* ---- Reactions and messages ---- */
   announce(f) {
+    if (f.kind === 'chat' && f.user !== U.username) this.reveal(f).then(t => {
+      if (!t || !this.v || !mentions(this.v.members, t, U.username)) return;
+      haptic([12, 60, 12]);
+      if (AX.Planet && AX.Planet.open) return;
+      if (this.tab !== 'chat' || !this.panelOpen()) { this.atMe++; UI.toast(`${this.nameOf(f.user)} mentioned you: ${atText(this.v.members, t)}`); this.paint(); }
+    });
     if (AX.Planet && AX.Planet.open && AX.Planet.heard(f)) return;         // shows over whoever it's from
     if (f.kind === 'react') float(f.emoji, f.user === U.username ? '' : this.nameOf(f.user));
-    else if (f.kind === 'chat' && f.user !== U.username && !this.panelOpen()) this.reveal(f).then(t => { if (t) UI.toast(`${this.nameOf(f.user)}: ${t}`); });
+    else if (f.kind === 'chat' && f.user !== U.username && !this.panelOpen()) this.reveal(f).then(t => { if (t && !mentions(this.v && this.v.members, t, U.username)) UI.toast(`${this.nameOf(f.user)}: ${t}`); });
     else if (f.kind === 'join' && f.user !== U.username) UI.toast(`${this.nameOf(f.user)} joined the party`);
   },
   panelOpen() { return !!document.querySelector('.party-ui[data-live]'); },
@@ -364,13 +377,93 @@ const Party = {
     setTimeout(() => { if (this.flash && this.flash.id === id && this.flash.until <= performance.now() + 20) { this.flash = null; el.querySelectorAll('.pc-msg.flash').forEach(x => x.classList.remove('flash')); } }, 1400);
   },
 
+  /* ---- @mentions: typing @ offers the people in the party ---- */
+  atFind(box) {
+    const v = this.v, m = v && box.value.slice(0, box.selectionStart).match(/(?:^|[\s(])@([^\s@]{0,32})$/u);
+    if (!m) { this.atShow(null); return; }
+    const q = m[1].toLowerCase(), plain = s => String(s || '').toLowerCase();
+    const list = v.members.filter(x => x.username !== U.username).map(x => {
+      const n = plain(x.display_name), t = plain(atName(x));
+      const r = !q ? 2 : t.startsWith(q) || n.startsWith(q) ? 0 : n.split(/\s+/).some(w => w.startsWith(q)) ? 1 : t.includes(q) || n.includes(q) ? 2 : -1;
+      return { x, r };
+    }).filter(o => o.r >= 0).sort((a, b) => a.r - b.r || plain(a.x.display_name).localeCompare(plain(b.x.display_name))).slice(0, 6).map(o => o.x);
+    this.atShow(list.length ? { q: m[1], list, sel: 0 } : null);
+  },
+  atList() {
+    if (!this.at) return '';
+    return this.at.list.map((m, i) => `<button type="button" role="option" id="pc-at-${i}" tabindex="-1" aria-selected="${i === this.at.sel}" class="${i === this.at.sel ? 'on' : ''}" data-pa="at" data-i="${i}"><span class="party-face">${m.avatar ? img(m.avatar) : esc((m.display_name || '?')[0].toUpperCase())}</span><b>${esc(String(m.display_name).replace(/\s*\(guest\)$/, ''))}</b><small>@${esc(atName(m))}</small></button>`).join('');
+  },
+  atShow(at) {
+    if (!at && !this.at) return;
+    this.at = at;
+    // Only the list and the box change: a redraw of the whole panel on each key would be wasteful.
+    for (const el of this.mounts) {
+      const l = el.querySelector('.pc-atl'), box = el.querySelector('#party-msg'); if (!l) continue;
+      l.innerHTML = this.atList(); l.hidden = !at;
+      if (box) { box.setAttribute('aria-expanded', String(!!at)); if (at) box.setAttribute('aria-activedescendant', 'pc-at-' + at.sel); else box.removeAttribute('aria-activedescendant'); }
+    }
+  },
+  atKey(e, el) {
+    const n = this.at.list.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.atShow(Object.assign({}, this.at, { sel: (this.at.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n })); return true; }
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.atPick(el, this.at.sel); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.atShow(null); return true; }
+    return false;
+  },
+  atPick(el, i) {
+    const m = this.at && this.at.list[i], box = el.querySelector('#party-msg'); if (!m || !box) { this.atShow(null); return; }
+    const end = box.selectionStart, start = box.value.lastIndexOf('@', end - 1), ins = '@' + atName(m) + ' ';
+    if (start < 0) { this.atShow(null); return; }
+    const rest = box.value.slice(end).replace(/^[^\s@]*\s?/, '');                 // the rest of a word being typed over
+    box.value = (box.value.slice(0, start) + ins + rest).slice(0, 300);
+    const c = Math.min(start + ins.length, box.value.length);
+    box.focus(); box.setSelectionRange(c, c);
+    this.atShow(null); haptic(6);
+  },
+
+  /* ---- Swipe a message to the right to reply (touch) ---- */
+  swipe(e, el) {
+    if (e.pointerType !== 'touch' || !e.isPrimary) return;
+    const msg = e.target.closest('.pc-msg'); if (!msg || !msg.querySelector('.pc-bub[data-pa]') || e.target.closest('a,button:not(.pc-bub),.pc-pick')) return;
+    const id = msg.dataset.mid, x0 = e.clientX, y0 = e.clientY, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let dx = 0, on = false, done = false, icon = null, buzzed = false;
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId || done) return;
+      const ddx = ev.clientX - x0, ddy = ev.clientY - y0;
+      if (!on) { if (Math.abs(ddy) > 10 && Math.abs(ddy) > Math.abs(ddx)) return end(); if (ddx < 10 || ddx < Math.abs(ddy) * 1.4) return; on = true;
+        icon = document.createElement('i'); icon.className = 'pc-swipe'; icon.innerHTML = ic('reply', 'sm'); msg.appendChild(icon); msg.classList.add('swiping'); }
+      dx = Math.max(0, ddx); const shown = dx < 64 ? dx : 64 + (dx - 64) * .25;
+      msg.style.transform = `translateX(${shown}px)`; icon.style.opacity = Math.min(1, dx / 64); icon.classList.toggle('go', dx >= 64);
+      if (dx >= 64 && !buzzed) { buzzed = true; haptic(10); } else if (dx < 64) buzzed = false;
+      if (ev.cancelable) ev.preventDefault();
+    };
+    const end = () => {
+      if (done) return; done = true;
+      removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+      if (!on) return;
+      this.swiped = performance.now();
+      msg.classList.remove('swiping');
+      if (!still) msg.style.transition = 'transform .18s ease-out';
+      msg.style.transform = '';
+      setTimeout(() => { msg.style.transition = ''; if (icon) icon.remove(); }, still ? 0 : 200);
+      if (dx >= 64) this.replyTo(el, id);
+    };
+    addEventListener('pointermove', move, { passive: false }); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  },
+
   /* ---- The panel ---- */
   mounts: new Set(),
   render(el) {
     this.mounts.add(el);
     el.classList.add('party-host');
     if (!el._partyBound) { el._partyBound = true; el.addEventListener('click', e => this.click(e, el)); el.addEventListener('submit', e => this.submit(e)); el.addEventListener('input', e => this.input(e));
-      el.addEventListener('keydown', e => { if (e.key === 'Escape' && this.reply && e.target.id === 'party-msg') { e.preventDefault(); e.stopPropagation(); this.reply = null; this.paint(); } }); }
+      el.addEventListener('keydown', e => {
+        if (e.target.id !== 'party-msg') return;
+        if (this.at && this.atKey(e, el)) return;
+        if (e.key === 'Escape' && this.reply) { e.preventDefault(); e.stopPropagation(); this.reply = null; this.paint(); } });
+      el.addEventListener('pointerdown', e => this.swipe(e, el));
+      el.addEventListener('mousedown', e => { if (e.target.closest('.pc-atl')) e.preventDefault(); });          // picking a name keeps the box focused
+      el.addEventListener('focusout', e => { if (this.at && e.target.id === 'party-msg' && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.pc-atl'))) setTimeout(() => { if (!el.contains(document.activeElement) || document.activeElement.id !== 'party-msg') this.atShow(null); }, 150); }); }
     this.draw(el);
     if (UI.party) UI.party(this.v);                       // the unread count on the party buttons
   },
@@ -386,14 +479,14 @@ const Party = {
   },
   draw(el) {
     const keep = el.querySelector('#party-msg');
-    const typed = keep ? keep.value : '', focused = keep && document.activeElement === keep;
+    const typed = keep ? keep.value : '', focused = keep && document.activeElement === keep, caret = keep ? [keep.selectionStart, keep.selectionEnd] : null;
     // A button with focus (keyboard users in the reaction picker) keeps it when an update redraws the panel.
     const act = document.activeElement, was = !focused && act && el.contains(act) && act.dataset && act.dataset.pa ? `[data-pa="${act.dataset.pa}"]` + (act.dataset.id ? `[data-id="${act.dataset.id}"]` : '') + (act.dataset.e ? `[data-e="${act.dataset.e}"]` : '') + (act.dataset.tab ? `[data-tab="${act.dataset.tab}"]` : '') : '';
     const scroll = el.querySelector('.party-feed');
     const atBottom = !scroll || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
     el.innerHTML = this.v ? this.inside() : this.outside();
     const box = el.querySelector('#party-msg');
-    if (box) { box.value = typed; if (focused) box.focus(); }
+    if (box) { box.value = typed; if (focused) { box.focus(); if (caret) try { box.setSelectionRange(caret[0], caret[1]); } catch (e) { /* not a text box */ } } }    // an update doesn't move the caret
     if (was) { try { const b = el.querySelector(was); if (b) b.focus({ preventScroll: true }); } catch (e) { /* an odd id */ } }
     const feed = el.querySelector('.party-feed');
     if (feed && (atBottom || this.stick)) feed.scrollTop = feed.scrollHeight;
@@ -419,11 +512,11 @@ const Party = {
   },
   inside() {
     const v = this.v, st = v.state, t = trackOf(st.rel);
-    if (this.tab === 'chat') this.unread = 0;
+    if (this.tab === 'chat') this.unread = this.atMe = 0;
     const face = (m, cls = '') => `<span class="party-face${cls}" title="${esc(m.display_name)}">${m.avatar ? img(m.avatar) : esc((m.display_name || '?')[0].toUpperCase())}</span>`;
     const faces = v.members.slice(0, 5).map(m => face(m)).join('') + (v.members.length > 5 ? `<span class="party-face more">+${v.members.length - 5}</span>` : '');
     const who = u => u === U.username ? 'you' : this.nameOf(u);
-    const tabs = [['queue', 'Queue', v.queue_len], ['chat', 'Chat', this.unread, true], ['people', 'People', v.members.length], ...(v.is_host ? [['host', '', 0]] : [])];
+    const tabs = [['queue', 'Queue', v.queue_len], ['chat', 'Chat', this.atMe ? '@' + (this.unread > 1 ? ' ' + this.unread : '') : this.unread, true], ['people', 'People', v.members.length], ...(v.is_host ? [['host', '', 0]] : [])];
     let body = '', cls = '';
     if (this.tab === 'queue') {
       cls = ' pq';
@@ -451,11 +544,12 @@ const Party = {
         const first = !prev || prev.kind !== 'chat' || prev.user !== f.user || f.at - prev.at > 300;
         const last = !next || next.kind !== 'chat' || next.user !== f.user || next.at - f.at > 300;
         const m = v.members.find(x => x.username === f.user) || { display_name: f.user };
-        const inner = text === undefined ? '<i class="party-dots"><b></b><b></b><b></b></i>' : text === null ? `<em>${ic('lock', 'sm')} Sent before you had the key</em>` : linkify(esc(text));
+        const inner = text === undefined ? '<i class="party-dots"><b></b><b></b><b></b></i>' : text === null ? `<em>${ic('lock', 'sm')} Sent before you had the key</em>` : atMark(v.members, linkify(esc(text)));
+        const atme = !mine && typeof text === 'string' && mentions(v.members, text, U.username);
         const q = f.to ? this.quoteOf(f.to) : null;
         const quote = !f.to ? '' : q ? `<button type="button" class="pc-quote" data-pa="goto" data-id="${f.to}" aria-label="In reply to ${esc(q.name)}${q.text ? ': ' + esc(q.text.slice(0, 80)) : ''}. Show that message"><b>${esc(q.name)}</b><span>${q.text ? esc(q.text.slice(0, 120)) : '…'}</span></button>`
           : `<span class="pc-quote gone"><span>Reply to an earlier message</span></span>`;
-        return `<div class="pc-msg${mine ? ' mine' : ''}${first ? ' first' : ''}${last ? ' last' : ''}" data-mid="${f.id}">`
+        return `<div class="pc-msg${mine ? ' mine' : ''}${atme ? ' atme' : ''}${first ? ' first' : ''}${last ? ' last' : ''}" data-mid="${f.id}">`
           + (!mine ? `<span class="pc-av">${last ? face(m) : ''}</span>` : '')
           + `<div class="pc-col">${first && !mine ? `<span class="pc-name">${esc(m.display_name)}</span>` : ''}<div class="pc-line"><div class="pc-bub${quote ? ' re' : ''}"${text ? ` data-pa="pick" data-id="${f.id}"` : ''}>${quote}${inner}</div>`
           + (text ? `<span class="pc-tools"><button type="button" class="pc-add" data-pa="pick" data-id="${f.id}" aria-label="React to this message" title="React">${ic('smile', 'sm')}</button><button type="button" class="pc-add" data-pa="reply" data-id="${f.id}" aria-label="Reply to this message" title="Reply">${ic('reply', 'sm')}</button></span>` : '') + `</div>`
@@ -465,7 +559,7 @@ const Party = {
         + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>${window.AXGuest ? "This browser can't do encrypted chat. You can still react and wave." : 'Turn on private messages (in Messages) to join the party chat.'}</span></div>`
           : !key ? `<div class="pc-note"><i class="party-dots"><b></b><b></b><b></b></i><span>Getting the chat key…</span></div>`
           : `<div class="pc-reacts${this.emo ? ' on' : ''}">${(v.reactions || []).map(e => `<button type="button" data-pa="react" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
-             ${this.replyBar()}<form class="pc-say" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions">${ic('smile', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="Message" autocomplete="off"><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);
+             <div class="pc-atl" id="pc-atl" role="listbox" aria-label="People to mention"${this.at ? '' : ' hidden'}>${this.atList()}</div>${this.replyBar()}<form class="pc-say" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions">${ic('smile', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="Message" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="pc-atl" aria-expanded="${!!this.at}"${this.at ? ` aria-activedescendant="pc-at-${this.at.sel}"` : ''}><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);
     } else if (this.tab === 'people') {
       cls = ' pp';
       body = v.members.map(m => `<div class="pp-row">${face(m)}<div class="flex1"><b>${esc(m.display_name)}${m.username === U.username ? '<small> · you</small>' : ''}</b><span>${m.guest ? 'Without an account' : '@' + esc(m.username)}${m.keys ? '' : ' · can\'t read the chat'}</span></div>${m.host ? '<span class="pp-tag">Host</span>' : ''}`
@@ -493,7 +587,7 @@ const Party = {
     const b = e.target.closest('[data-pa]'); if (!b || !el.contains(b)) { if (this.pick && !e.target.closest('.pc-pick')) { this.pick = null; this.paint(); } return; }
     const a = b.dataset.pa, id = b.dataset.id;
     if (a === 'pick') {
-      if (e.target.closest('a')) return;                  // a link in the message
+      if (e.target.closest('a') || performance.now() - (this.swiped || -1e9) < 450) return;                  // a link in the message
       if (b.classList.contains('pc-bub')) {
         // A second tap soon after is a double-tap: a heart, without the picker.
         if (this.tap && this.tap.id === id && performance.now() - this.tap.t < 320) { clearTimeout(this.tap.timer); this.tap = null; haptic(12); this.toggleRx(id, (this.v.reactions || []).includes('❤️') ? '❤️' : this.v.reactions[0]); return; }
@@ -509,12 +603,13 @@ const Party = {
     if (a === 'reply') { haptic(8); this.replyTo(el, id); return; }
     if (a === 'unreply') { this.reply = null; this.paint(); const i = el.querySelector('#party-msg'); if (i) i.focus(); return; }
     if (a === 'goto') { this.goTo(el, id); return; }
+    if (a === 'at') { this.atPick(el, +b.dataset.i); return; }
     if (this.pick) this.pick = null;
     haptic(8);
     if (a === 'create') this.create();
     else if (a === 'planet') this.planet();
     else if (a === 'join-id') this.join('', id);
-    else if (a === 'tab') { this.tab = b.dataset.tab; if (this.tab === 'chat') this.unread = 0; this.paint(); }
+    else if (a === 'tab') { this.tab = b.dataset.tab; if (this.tab === 'chat') this.unread = this.atMe = 0; this.paint(); }
     else if (a === 'along') this.listenAlong();
     else if (a === 'emo') { this.emo = !this.emo; this.paint(); const i = el.querySelector('#party-msg'); if (i) i.focus(); }
     else if (a === 'invite') this.invite();
@@ -535,13 +630,14 @@ const Party = {
     e.preventDefault();
     if (f.dataset.pf === 'join') { const c = f.querySelector('#party-code').value.trim(); if (c) this.join(c); }
     else if (f.dataset.pf === 'chat') { const i = f.querySelector('#party-msg'); const text = i.value.trim().slice(0, 300); if (text) {
-      i.value = ''; const to = this.reply; this.reply = null; if (to) this.paint();
+      i.value = ''; this.atShow(null); const to = this.reply; this.reply = null; if (to) this.paint();
       // Not sent (too fast, offline): the words come back to the box rather than being lost.
       this.say(text, to).then(sent => { if (sent || !this.v) return; for (const m of this.mounts) { const b = m.querySelector('#party-msg'); if (b && !b.value) { b.value = text; if (to && !this.reply) { this.reply = to; this.paint(); } } } }, () => {});
     } }
     else if (f.dataset.pf === 'rename') { const n = f.querySelector('#party-name').value.trim(); if (n) this.op('settings', { name: n }).then(r => r && UI.toast('Renamed')); }
   },
   input(e) {
+    if (e.target.id === 'party-msg') { this.atFind(e.target); return; }
     const c = e.target.closest('[data-ps]'); if (!c) return;
     this.op('settings', { [c.dataset.ps]: c.checked });
   },
@@ -772,6 +868,26 @@ const css = `
 .pc-replying button:hover { background: rgba(255,255,255,.08); color: #fff; }
 .pc-replying + .pc-say { margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .pc-msg.flash .pc-bub { animation: none; box-shadow: 0 0 0 2px var(--pc); } .pc-replying { animation: none; } }
+/* @mentions */
+.pc-at { font-weight: 650; color: color-mix(in srgb, var(--pc) 75%, #fff); }
+.pc-at.me { padding: 0 4px; margin: 0 -1px; border-radius: 5px; background: color-mix(in srgb, var(--pc) 28%, transparent); color: #fff; }
+.pc-msg.atme .pc-bub { box-shadow: inset 3px 0 0 var(--pc); background: color-mix(in srgb, var(--pc) 12%, rgba(255,255,255,.07)); }
+.pc-atl { flex: none; display: flex; flex-direction: column; gap: 1px; margin-top: 8px; padding: 4px; border-radius: 14px; background: #2a2a30; box-shadow: 0 6px 20px rgba(0,0,0,.35); animation: pc-in .12s ease-out; max-height: 220px; overflow-y: auto; }
+.pc-atl[hidden] { display: none; }
+.pc-atl button { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 10px 4px 6px; border: 0; border-radius: 10px; background: none; color: var(--text, #f2f2f2); font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.pc-atl button.on, .pc-atl button:hover { background: rgba(255,255,255,.09); }
+.pc-atl .party-face { width: 28px; height: 28px; font-size: 12px; flex: none; }
+.pc-atl b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-atl small { font-size: 12px; color: var(--text-3, #999); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+/* Swipe to reply */
+.party-feed { overflow-x: hidden; }
+@media (hover: none) { .pc-msg { touch-action: pan-y; } }
+.pc-msg { position: relative; }
+.pc-swipe { position: absolute; left: -38px; top: 50%; width: 30px; height: 30px; margin-top: -15px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.08); color: var(--text-2, #ccc); opacity: 0; transition: background .15s, color .15s, transform .15s; pointer-events: none; }
+.pc-swipe .i { width: 15px; height: 15px; }
+.pc-swipe.go { background: var(--pc); color: var(--on-accent, #000); transform: scale(1.1); }
+.pc-msg.swiping .pc-bub { user-select: none; }
+@media (prefers-reduced-motion: reduce) { .pc-atl { animation: none; } .pc-swipe { transition: none; } .pc-swipe.go { transform: none; } }
 .pc-time { font-size: 10.5px; color: var(--text-3, #777); margin: 3px 6px 0; }
 .pc-reacts { display: none; gap: 4px; padding: 6px 0 2px; overflow-x: auto; scrollbar-width: none; flex: none; }
 .pc-reacts.on { display: flex; }
