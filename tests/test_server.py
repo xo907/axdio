@@ -2928,6 +2928,35 @@ class TestParties(Social):
         chat = self.c.get(f"/api/party/{pid}/chat", headers=ha).get_json()["chat"]
         self.assertEqual([c.get("to") for c in chat], [None, mid, None, None])
 
+    def test_party_chat_typing(self):
+        """'… is typing' shows for the others for a few seconds, and goes once the message is sent or they leave."""
+        ha, hb = self.user("ty_host"), self.user("ty_friend")
+        v = self.c.post("/api/party", json={}, headers=ha).get_json()
+        pid = v["id"]
+        self.c.post("/api/party/join", json={"code": v["code"]}, headers=hb)
+        with server._party_cv: server._parties[pid]["keyv"] = 1
+        rev = v["rev"]
+        mine = self.op(pid, hb, op="typing", on=True).get_json()
+        self.assertEqual(mine["typing"], {})                                     # not shown to yourself
+        seen = self.op(pid, ha, op="pause").get_json()
+        self.assertGreater(seen["rev"], rev)                                    # the others' long polls wake up
+        self.assertEqual(list(seen["typing"]), ["ty_friend"])
+        self.assertTrue(0 < seen["typing"]["ty_friend"] <= server.PARTY_TYPING_FOR)
+        self.op(pid, hb, op="chat", v=1, iv="A" * 16, ct="QUJDRA" * 4)
+        self.assertEqual(self.op(pid, ha, op="pause").get_json()["typing"], {})     # sent: not typing any more
+        self.op(pid, hb, op="typing", on=True)
+        self.op(pid, hb, op="typing", on=False)
+        r = self.op(pid, ha, op="pause").get_json()
+        self.assertEqual(r["typing"], {})                                       # emptied the box
+        rev = r["rev"]
+        self.assertEqual(self.op(pid, hb, op="typing", on=False).get_json()["rev"], rev)     # nothing changed, nobody woken
+        self.op(pid, hb, op="typing", on=True)
+        with server._party_cv: server._parties[pid]["typing"]["ty_friend"] = time.time() - 1
+        self.assertEqual(self.op(pid, ha, op="pause").get_json()["typing"], {})     # stopped typing a while ago
+        self.op(pid, hb, op="typing", on=True)
+        self.op(pid, hb, op="leave")
+        self.assertEqual(self.op(pid, ha, op="pause").get_json()["typing"], {})
+
     def test_planet_page_for_the_app(self):
         r = self.c.get("/planet")
         self.assertEqual((r.status_code, r.headers["Cache-Control"].split(",")[0]), (200, "no-store"))

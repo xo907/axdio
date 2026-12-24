@@ -180,7 +180,7 @@ const Party = {
   apply(v, fromWait) {
     if (v.rev < this.rev && this.v && this.v.id === v.id) return;
     const prevV = this.v;
-    this.v = v; this.rev = v.rev;
+    this.v = v; this.rev = v.rev; this.tyAt = performance.now(); this.tyTick();
     document.body.classList.add('in-party');
     // Reactions and messages that arrived since last time.
     this.keep(v.feed);
@@ -377,6 +377,36 @@ const Party = {
     setTimeout(() => { if (this.flash && this.flash.id === id && this.flash.until <= performance.now() + 20) { this.flash = null; el.querySelectorAll('.pc-msg.flash').forEach(x => x.classList.remove('flash')); } }, 1400);
   },
 
+  /* ---- "… is typing": only that somebody writes, never what ---- */
+  typed(val) {
+    const on = !!val.trim(), now = Date.now();
+    if (this.tyOff || !this.v) return;
+    if (on && now - (this.tySent || 0) > 3500) { this.tySent = now; this.tySay(true); }       // the server shows it for 6 s
+    else if (!on && this.tySent) { this.tySent = 0; this.tySay(false); }
+  },
+  tySay(on) {
+    const id = this.v.id;
+    // Quietly: a hiccup here is no reason for a message, and a server that doesn't know it is simply not asked again.
+    api(`/api/party/${id}`, { op: 'typing', on }).then(v => { if (v && v.id && this.v && this.v.id === id) this.apply(v); }, e => { if (e.status === 400) this.tyOff = true; });
+  },
+  typers() {
+    const v = this.v, t = v && v.typing, at = this.tyAt || 0, now = performance.now();
+    return t ? Object.keys(t).filter(u => at + t[u] * 1000 > now && v.members.some(m => m.username === u)) : [];
+  },
+  // Each name goes when its time is up, also when nothing else changes in the party.
+  tyTick() {
+    clearTimeout(this.tyT);
+    const t = this.v && this.v.typing, now = performance.now();
+    const ends = t ? Object.values(t).map(s => this.tyAt + s * 1000 - now).filter(ms => ms > 0) : [];
+    if (ends.length) this.tyT = setTimeout(() => { this.paint(); this.tyTick(); }, Math.min(...ends) + 30);
+  },
+  typingLine(face) {
+    const us = this.typers(); if (!us.length) return '';
+    const v = this.v, names = us.map(u => this.nameOf(u)), m = v.members.find(x => x.username === us[0]);
+    const text = names.length === 1 ? `${names[0]} is typing` : names.length === 2 ? `${names[0]} and ${names[1]} are typing` : `${names.length} people are typing`;
+    return `<div class="pc-ty"><span class="pc-av">${m ? face(m) : ''}</span><div class="pc-bub"><i class="party-dots"><b></b><b></b><b></b></i></div><span class="pc-tyt">${esc(text)}</span></div>`;
+  },
+
   /* ---- @mentions: typing @ offers the people in the party ---- */
   atFind(box) {
     const v = this.v, m = v && box.value.slice(0, box.selectionStart).match(/(?:^|[\s(])@([^\s@]{0,32})$/u);
@@ -555,7 +585,7 @@ const Party = {
           + (text ? `<span class="pc-tools"><button type="button" class="pc-add" data-pa="pick" data-id="${f.id}" aria-label="React to this message" title="React">${ic('smile', 'sm')}</button><button type="button" class="pc-add" data-pa="reply" data-id="${f.id}" aria-label="Reply to this message" title="Reply">${ic('reply', 'sm')}</button></span>` : '') + `</div>`
           + this.reactsOn(f, text) + (last ? `<span class="pc-time">${time(f.at)}</span>` : '') + `</div></div>`;
       }).join('');
-      body = `<div class="party-feed"><div class="pc-e2ee">${ic('lock', 'sm')} End-to-end encrypted</div>${lines || `<div class="pc-empty">${ic('chat', 'md')}<p>No messages yet.<br>Say hi to everyone listening.</p></div>`}</div>`
+      body = `<div class="party-feed"><div class="pc-e2ee">${ic('lock', 'sm')} End-to-end encrypted</div>${lines || this.typers().length ? lines + this.typingLine(face) : `<div class="pc-empty">${ic('chat', 'md')}<p>No messages yet.<br>Say hi to everyone listening.</p></div>`}</div>`
         + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>${window.AXGuest ? "This browser can't do encrypted chat. You can still react and wave." : 'Turn on private messages (in Messages) to join the party chat.'}</span></div>`
           : !key ? `<div class="pc-note"><i class="party-dots"><b></b><b></b><b></b></i><span>Getting the chat key…</span></div>`
           : `<div class="pc-reacts${this.emo ? ' on' : ''}">${(v.reactions || []).map(e => `<button type="button" data-pa="react" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
@@ -630,14 +660,14 @@ const Party = {
     e.preventDefault();
     if (f.dataset.pf === 'join') { const c = f.querySelector('#party-code').value.trim(); if (c) this.join(c); }
     else if (f.dataset.pf === 'chat') { const i = f.querySelector('#party-msg'); const text = i.value.trim().slice(0, 300); if (text) {
-      i.value = ''; this.atShow(null); const to = this.reply; this.reply = null; if (to) this.paint();
+      i.value = ''; this.atShow(null); this.tySent = 0; const to = this.reply; this.reply = null; if (to) this.paint();
       // Not sent (too fast, offline): the words come back to the box rather than being lost.
       this.say(text, to).then(sent => { if (sent || !this.v) return; for (const m of this.mounts) { const b = m.querySelector('#party-msg'); if (b && !b.value) { b.value = text; if (to && !this.reply) { this.reply = to; this.paint(); } } } }, () => {});
     } }
     else if (f.dataset.pf === 'rename') { const n = f.querySelector('#party-name').value.trim(); if (n) this.op('settings', { name: n }).then(r => r && UI.toast('Renamed')); }
   },
   input(e) {
-    if (e.target.id === 'party-msg') { this.atFind(e.target); return; }
+    if (e.target.id === 'party-msg') { this.atFind(e.target); this.typed(e.target.value); return; }
     const c = e.target.closest('[data-ps]'); if (!c) return;
     this.op('settings', { [c.dataset.ps]: c.checked });
   },
@@ -799,6 +829,10 @@ const css = `
 .pc-e2ee { align-self: center; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--text-3, #888); margin-bottom: 14px; }
 .pc-e2ee .i { width: 12px; height: 12px; }
 .pc-sys { align-self: center; font-size: 11.5px; color: var(--text-3, #888); margin: 6px 0; text-align: center; }
+.pc-ty { display: flex; align-items: flex-end; gap: 8px; margin-top: 10px; animation: pc-ty .2s ease-out; }
+.pc-ty .pc-bub { padding: 11px 14px; color: var(--text-3, #999); }
+.pc-tyt { font-size: 11.5px; color: var(--text-3, #999); margin-bottom: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@keyframes pc-ty { from { opacity: 0; transform: translateY(4px); } }
 .pc-empty { margin: auto; text-align: center; color: var(--text-3, #888); font-size: 13px; line-height: 1.5; }
 .pc-empty .i { opacity: .35; margin-bottom: 6px; }
 .pc-empty p { margin: 0; }
@@ -943,7 +977,7 @@ const css = `
 @keyframes party-rise { 0% { transform: translate(0, 20px) scale(.4); opacity: 0; } 12% { transform: translate(0, 0) scale(1.15); opacity: 1; }
   100% { transform: translate(var(--dx), -55vh) rotate(var(--rot)) scale(.9); opacity: 0; } }
 body.in-party [data-act="party"] { color: var(--accent); }
-@media (prefers-reduced-motion: reduce) { .party-live-dot, .party-dots b, .party-along, .party-orb, .party-orb .i, .party-planet i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .party-live-dot, .party-dots b, .pc-ty, .party-along, .party-orb, .party-orb .i, .party-planet i { animation: none; } }
 `;
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
 

@@ -17755,6 +17755,7 @@ else:
 PARTY_REACTIONS = ["🔥", "❤️", "😂", "🎉", "👏", "🙌", "😭", "🤯", "💃", "🎶"]
 PARTY_MAX_MEMBERS = 50
 PARTY_CHAT_KEPT = 500      # messages of a party that can be read back (while it lasts)
+PARTY_TYPING_FOR = 6       # seconds "… is typing" shows after the last keystroke the app reported
 _parties = {}             # id -> party
 _party_by_code = {}       # join code -> id
 _party_of = {}            # username -> party id
@@ -18099,6 +18100,7 @@ def _party_leave(p, u, quiet=False):
     if u not in p["members"]: return
     del p["members"][u]
     p.get("world", {}).pop(u, None)
+    p.get("typing", {}).pop(u, None)
     game_leave(p, u)
     _party_of.pop(u, None)
     guest = _party_guest_gone(u)
@@ -18135,6 +18137,7 @@ def _party_name(u):
 
 
 def party_view(p, me):
+    now = time.time()
     host, guest = p["host"] == me, me in _party_guests
     coming = [p["state"]["rel"]] + [q["r"] for q in p["queue"][:200]]
     lent = {r: it for r in dict.fromkeys(coming) if r and (guest or not visible_to(r, me)) and (it := _party_lent_item(r))}
@@ -18153,6 +18156,8 @@ def party_view(p, me):
             "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
             # Reactions on chat messages, by message (the feed is short and the chat isn't sent each time).
             "rx": {e["id"]: e["re"] for e in p.get("chat", ()) if e.get("re")},
+            # Who is writing a message right now, and for how many more seconds that shows.
+            "typing": {w: round(t - now, 1) for w, t in p.get("typing", {}).items() if t > now and w != me and w in p["members"]},
             # The External songs among them, and the library's that this member doesn't have, as the apps show them.
             "items": {**{r: p["items"][r] for r in coming + [f.get("rel") for f in p["feed"]] if r in p.get("items", {})}, **lent}}
 
@@ -18306,7 +18311,7 @@ def party_op(pid):
     op = str(d.get("op") or "")
     with _party_cv:
         p = _party_for(pid, u)
-        if u in _party_guests and op not in ("react", "leave", "chat", "keys"):
+        if u in _party_guests and op not in ("react", "leave", "chat", "keys", "typing"):
             if op in ("ended", "duration"): return jsonify(party_view(p, u))       # an account's app tells
             return jsonify({"error": "Sign in to do that in the party."}), 403
         host = p["host"] == u
@@ -18393,6 +18398,14 @@ def party_op(pid):
             to = d.get("to")
             if to is not None and not any(e["id"] == to for e in p.get("chat", ())): to = None
             _party_event(p, "chat", u, v=v, iv=d["iv"], ct=d["ct"], **({"to": to} if to else {}))
+            p.get("typing", {}).pop(u, None)
+        elif op == "typing":
+            # Someone is writing a message (only that, never what). It shows for a few seconds unless they say it again.
+            ty = p.setdefault("typing", {})
+            if d.get("on"):
+                if not rate_ok(("party-typing", u), 8, 10): return jsonify(party_view(p, u))
+                ty[u] = time.time() + PARTY_TYPING_FOR
+            elif ty.pop(u, None) is None: return jsonify(party_view(p, u))
         elif op == "keys":
             # The chat key, sealed for members. A new key (the next version) comes from the host, or from anyone for the
             # very first one; more members can be added to the current one by whoever already has it.

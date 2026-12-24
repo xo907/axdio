@@ -1267,8 +1267,10 @@ function settingsSections() {
     setGroup('', setRow({ act: 'set-autoplay', title: 'Autoplay', sub: 'Keep listening to similar songs when your music ends', tog: S.autoplay })
       + setRow({ act: 'set-smartshuffle', title: 'Smarter shuffle', sub: 'Spread out artists, play often-skipped songs less', tog: S.smartShuffle })
       + setRow({ act: 'sleep', title: 'Sleep timer', val: { text: sleepLabel(), attr: ' data-sleep-val' } }))
-    + (feat('smart') ? setGroup('Between songs', setRow({ act: 'set-smart', title: 'Smart transitions', sub: 'Skip silence between songs and let albums flow', tog: S.smart !== false })
-      + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the rest', tog: !!S.matchVol }))) : '')
+    + setGroup('Between songs', (IOS || D.els.length !== 2 ? '' : setRow({ act: 'set-xf', title: 'Crossfade', sub: 'Blend the end of one song into the next', val: xfLabel() })
+        + setRow({ act: 'set-gapless', title: 'Gapless playback', sub: 'Albums and DJ mixes flow without silence', tog: S.gapless !== false }))
+      + (feat('smart') ? setRow({ act: 'set-smart', title: 'Smart transitions', sub: 'Skip silence between songs and let albums flow', tog: S.smart !== false })
+      + (IOS ? '' : setRow({ act: 'set-matchvol', title: 'Match volume between songs', sub: 'Bring loud recordings down to the rest', tog: !!S.matchVol })) : ''))
     + setGroup('', setRow({ act: 'devices', title: 'Connect to a device', sub: 'Move playback between your phones and computers', chev: true }))];
   T.audio = ['Audio', 'volume', 'Quality, equalizer, volume',
     (SITE.features && SITE.features.transcoding ? setGroup('Streaming quality', setRow({ act: 'quality', attrs: 'data-cell=""', title: 'On Wi-Fi', val: QUALITIES[S.quality] || QUALITIES.original, chev: true })
@@ -2332,6 +2334,12 @@ function sleepSheet() {
     off: (b, close) => { close(); setSleep(0); },
   });
 }
+const xfLabel = () => S.crossfade ? S.crossfade + ' s' : 'Off';
+function xfSheet() {
+  openSheet(`<div class="sheet-title">Crossfade</div><div class="sheet-body">${[0, 2, 4, 6, 8, 10, 12].map(v => si('v', S.crossfade === v ? 'check' : 'blank', v ? `${v} seconds` : 'Off', { on: S.crossfade === v }).replace('data-sa="v"', `data-sa="v" data-v="${v}"`)).join('')}${feat('smart') && S.smart !== false ? '<p class="list-foot">Songs of an album that run into each other stay gapless.</p>' : ''}</div>`, {
+    v: (b, close) => { close(); S.crossfade = +b.dataset.v; saveS(); markDirty(['settings'], true); },
+  });
+}
 function boostSheet() {
   openSheet(`<div class="sheet-title">Volume boost</div><div class="sheet-body">${[1, 1.5, 2, 3, 4, 6].map(v => si('v', S.boost === v ? 'check' : 'volume', v === 1 ? '100% (off)' : `${v * 100}%`, { on: S.boost === v }).replace('data-sa="v"', `data-sa="v" data-v="${v}"`)).join('')}<p class="list-foot">Very high boost can distort loud songs.</p></div>`, {
     v: (b, close) => { close(); setBoost(+b.dataset.v); },
@@ -3200,6 +3208,8 @@ const ACT = {
   'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); markDirty(['settings'], true); },
   'set-smartshuffle': () => { S.smartShuffle = !S.smartShuffle; saveS(); markDirty(['settings'], true); },
   'set-smart': () => { S.smart = S.smart === false; saveS(); window.AX.SM.refresh(); markDirty(['settings'], true); },
+  'set-xf': xfSheet,
+  'set-gapless': () => { S.gapless = S.gapless === false; saveS(); markDirty(['settings'], true); },
   'set-matchvol': () => { S.matchVol = !S.matchVol; saveS(); window.AX.SM.refresh(); markDirty(['settings'], true); },
   'set-normalize': toggleNormalize,
   'set-wave': () => { S.wave = S.wave === false; saveS(); WV.show(curTrack()); refreshAll(); },
