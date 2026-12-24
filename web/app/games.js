@@ -246,7 +246,7 @@ const Games = {
   },
   told(k, old, g) {
     const pl = this.pl, t = pl.w.tables[k];
-    if (g.over && !old.over) { const w = g.over.w; if (w >= 0 && (g.u[w] || this.at === k)) { t.top.getWorldPosition(V); pl.w.burst(V.clone(), 46, ['#ffd166', '#ff8fa3', '#8fe3d0', '#c3aef0'], 3, 1.2); } if (this.at === k) { if (w === this.side) { pl.Sound.chord([523.25, 659.25, 783.99, 1046.5], .09, .8); haptic(40); } else pl.Sound.chord([392, 329.63], .16, .5); } }
+    if (g.over && !old.over) { const w = g.over.w; if (w >= 0 && (g.u[w] || this.at === k)) { t.top.getWorldPosition(V); pl.w.burst(V.clone(), 46, ['#ffd166', '#ff8fa3', '#8fe3d0', '#c3aef0'], 3, 1.2); } if (this.at === k) { if (w === this.side) { pl.Sound.chord([523.25, 659.25, 783.99, 1046.5], .09, .8); haptic(40); if (AX.PlanetBook && !this.alone()) AX.PlanetBook.mark('win'); } else pl.Sound.chord([392, 329.63], .16, .5); } }
     if (this.at !== k) return; if (g.u[1 - this.side] && !old.u[1 - this.side] && this.side >= 0) pl.Sound.chord([392, 523.25, 659.25], .07, .5);
     this.paint(); let s = ''; if (k === 'chess' && g.last && g.moves > old.moves) s = `${whites(g) ? 'Black' : 'White'}: ${MAN[g.b[g.last[1]].toLowerCase()]} ${nameSq(g.last[0])} to ${nameSq(g.last[1])}. `; pl.live(s + this.words().join('. '));
   },

@@ -18519,6 +18519,40 @@ def party_look():
     return jsonify({"look": _party_look(u)})
 
 
+# The planet book (web/app/planetbook.js): what someone has found and done on the planet, kept with the account so it
+# follows them from device to device. The apps keep each part as they keep it in the browser (a short text); the
+# server only checks the names and sizes. Guests keep theirs in their browser.
+PLANET_BOOK_KEYS = ("fish", "fished", "gifts", "mystars", "fallen", "groove", "snowmen", "rolled", "snowball", "skated", "hare",
+                    "birdfed", "birdhead", "rocket", "sparkler", "stamps")
+PLANET_BOOK_SIZE = 24000
+
+
+def clean_planet_book(d):
+    if not isinstance(d, dict): return None
+    out = {k: d[k] for k in PLANET_BOOK_KEYS if isinstance(d.get(k), str) and len(d[k]) <= 8000}
+    return out if len(json.dumps(out)) <= PLANET_BOOK_SIZE else None
+
+
+@app.route("/api/party/book", methods=["GET", "POST"])
+def party_book():
+    u = _party_me()
+    if u.startswith("guest~"): return jsonify({"book": None, "keep": False})
+    stale = False
+    if request.method == "POST":
+        d = _json(); book = clean_planet_book(d.get("book"))
+        if book is None: return jsonify({"error": "That book isn't right."}), 400
+        with users_lock:
+            if u not in users_data: return jsonify({"error": "Sign in first."}), 401
+            rec = users_data[u]; v = rec.get("planet_book_v") or 0
+            # Written from the copy it last read? Otherwise another device wrote meanwhile: it gets that one to bring together.
+            stale = isinstance(d.get("v"), int) and d["v"] != v
+            if not stale: rec["planet_book"] = book; rec["planet_book_v"] = v + 1
+        if not stale: save_users(u)
+    with users_lock:
+        rec = users_data.get(u) or {}; book = dict(rec.get("planet_book") or {}); v = rec.get("planet_book_v") or 0
+    return jsonify({"book": book, "v": v, "stale": stale, "keep": True, "who": u})
+
+
 @app.route("/api/party/<pid>/world", methods=["POST"])
 def party_world(pid):
     u = _party_me()

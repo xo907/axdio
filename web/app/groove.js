@@ -57,6 +57,7 @@ const Groove = {
       this.tier = now; S.chord([523.25, 659.25, 783.99, 1046.5].map(f => f * (1 + (now - 1) * .125)), .06, .45); haptic(25);
       this.word(NAMES[now - 1], 'big', 1600); pl.live(`${NAMES[now - 1]}: ${this.n} steps on the beat`); pl.poke();
     }
+    if (this.n > this.best) this.best = max(this.best, +store.get(BEST) || 0);      // the planet book may have brought a better one from another device
     if (this.n > this.best && this.n >= STEPS[0]) { if (this.best >= STEPS[0] && !this.beatBest) { this.beatBest = true; this.word('New best!', 'big', 1400); } this.best = this.n; store.set(BEST, String(this.n)); }
   },
   // The streak ends.

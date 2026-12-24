@@ -3204,6 +3204,27 @@ class TestParties(Social):
         finally: server.cfg_save({"party_planet": True})
         self.assertEqual(server.app.test_client().post("/api/party/look", json={"look": look}).status_code, 401)
 
+    def test_planet_book(self):
+        """What someone found on the planet goes with the account: known parts only, short texts, nothing for guests."""
+        h = self.user("book1")
+        self.assertEqual(self.c.get("/api/party/book", headers=h).get_json(), {"book": {}, "v": 0, "stale": False, "keep": True, "who": "book1"})
+        book = {"fish": '{"0":[2,31]}', "groove": "17", "stamps": '{"fish1":1}'}
+        r = self.c.post("/api/party/book", json={"book": dict(book, evil="x", hare=5, rocket="1" * 9000)}, headers=h)
+        self.assertEqual(r.get_json()["book"], book)
+        self.assertEqual(server.users_data["book1"]["planet_book"], book)
+        self.assertEqual(self.c.get("/api/party/book", headers=h).get_json()["book"], book)
+        too_big = {k: "1" * 7000 for k in server.PLANET_BOOK_KEYS[:4]}
+        self.assertEqual([self.c.post("/api/party/book", json={"book": b}, headers=h).status_code for b in ("x", [1], too_big)], [400] * 3)
+        self.assertEqual(server.users_data["book1"]["planet_book"], book)
+        self.assertEqual(server.app.test_client().get("/api/party/book").status_code, 401)
+        # Two devices: the one that read an older copy doesn't overwrite the other's, it gets theirs back to bring together.
+        v = self.c.get("/api/party/book", headers=h).get_json()["v"]
+        r = self.c.post("/api/party/book", json={"book": {"groove": "33"}, "v": v}, headers=h).get_json()
+        self.assertEqual((r["stale"], r["v"], r["book"]), (False, v + 1, {"groove": "33"}))
+        r = self.c.post("/api/party/book", json={"book": {"groove": "9"}, "v": v}, headers=h).get_json()
+        self.assertEqual((r["stale"], r["v"], r["book"]), (True, v + 1, {"groove": "33"}))
+        self.assertEqual(server.users_data["book1"]["planet_book"], {"groove": "33"})
+
 class TestPrivateMedia(Social):
     def chat(self, a, b):
         ha, hb = self.friends(a, b)
@@ -6713,7 +6734,7 @@ class TestPlanetGames(Social):
 
     def test_planet_functions_stay(self):
         """A value kept under a function's name replaces it: that broke the chat on the planet."""
-        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("birds.js", "this|Birds"), ("owl.js", "this|Owl")):
+        for name, mine in (("planet.js", "this|Planet|pl"), ("games.js", "this|Games"), ("arena.js", "this|Arena"), ("fishing.js", "this|Fishing"), ("winter.js", "this|Winter"), ("fireworks.js", "this|Fireworks"), ("photo.js", "this|Photo"), ("stars.js", "this|Stars"), ("groove.js", "this|Groove"), ("planetbook.js", "this|Book"), ("birds.js", "this|Birds"), ("owl.js", "this|Owl")):
             src = open(os.path.join(ROOT, "web", "app", name), encoding="utf-8").read()
             names = re.findall(r"^  (?:async )?([a-zA-Z]\w*)\([^\n]*\) \{", src, re.M)
             # A second method of the same name quietly replaces the first (winter.js had two seen(): others' snowballs never flew).
@@ -7008,6 +7029,7 @@ class TestPartyGuests(Social):
         self.assertEqual([m["display_name"] for m in host["members"]], ["inviter", "Sam <b> (guest)"])
         look = {k: 1 for k in server.LOOK_KEYS}
         self.assertEqual(self.g.post("/api/party/look", json={"look": look}, headers=h).get_json()["look"], look)
+        self.assertEqual(self.g.post("/api/party/book", json={"book": {"groove": "9"}}, headers=h).get_json(), {"book": None, "keep": False})
         self.assertEqual(self.g.post(f"/api/party/{pid}/world", json={"since": -1}, headers=h).status_code, 200)
         w = self.c.post(f"/api/party/{pid}/world", json={"since": -1}, headers=self.h).get_json()
         self.assertEqual(w["people"][me]["look"], look)

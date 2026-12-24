@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- **A planet book.** Everything you've found and done on the party planet in one book (B, or the book button at the top): 22 stamps to collect, each with a hint until you have it (first catch, the old boot, all ten golden notes, a falling star, streaks on the beat, beating a friend at the tables, a bird on your head, snowmen and more), the fish, and your records: best streak, biggest fish, your own stars in the sky, the hats from presents. A new stamp pops up the moment you earn it. With an account the book is kept on the server, so it follows you to your phone and back; guests keep theirs in the browser.
+
 ## Axdio for Android 1.23.1
 
 - Music no longer stops for good when the connection drops or the server restarts. It plays on from where it was as soon as it can (at once when the phone is back online, and keeps trying for 5 minutes); a short drop isn't heard at all. A song that's gone or can't be played is skipped with a note, instead of the queue stopping there.

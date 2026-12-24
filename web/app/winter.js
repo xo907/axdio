@@ -31,6 +31,7 @@ const Gifts = {
 const giftPic = (a = '#d8322f', b = '#ffd45a') => `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="7" y="19" width="34" height="24" rx="3" fill="${a}"/><rect x="4" y="13" width="40" height="9" rx="2.5" fill="${a}"/><path d="M4 18h40v4H4z" fill="#000" opacity=".12"/><rect x="21" y="13" width="6" height="30" fill="${b}"/><path d="M24 13c-4-9-15-8-12-2 2 3 8 3 12 2zm0 0c4-9 15-8 12-2-2 3-8 3-12 2z" fill="none" stroke="${b}" stroke-width="3.2" stroke-linejoin="round"/></svg>`;
 
 const Winter = {
+  HATS,                               // for the planet book
   // Is it the season? window.AXSeason ('winter' or '') stands in for the calendar in tests.
   season() { if (window.AXSeason != null) return window.AXSeason === 'winter'; const n = new Date(); return n.getMonth() === 11 || n.getMonth() === 0 && n.getDate() <= 6; },
   on() { return this.season() && store.get('axdio_planet_snow') !== '0'; },
@@ -106,7 +107,7 @@ const Winter = {
     if (m.act === 'angel') { pl.stand(); pl.poke(); return; }
     if (this.rolling) this.leave();
     if (!this.snowy(m) || m.z > .05 || (AX.Fishing && AX.Fishing.st)) { UI.toast('Find some open snow to lie in'); return; }
-    pl.act('angel'); m.until = 0;
+    pl.act('angel'); m.until = 0; if (AX.PlanetBook) AX.PlanetBook.mark('angel');
   },
   // Everyone's angels, worked out from who is lying in the snow: no events needed.
   angelTick(w, now) {

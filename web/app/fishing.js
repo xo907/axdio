@@ -65,7 +65,7 @@ const Book = {
 };
 
 const Fishing = {
-  FISH, Book, wait: 1100,             // how long a bite lasts, in ms
+  FISH, Book, pic, wait: 1100,             // how long a bite lasts, in ms
   open(pl) { this.pl = pl; this.st = null; this.gear = new Map(); this.geos = []; this.held = []; this.cardT = 0; this.rod = null; },
   shut() { clearTimeout(this.cardT); for (const g of this.geos) if (g) g.dispose(); if (this.rod) { this.rod.dispose(); this.bob.dispose(); } this.gear = new Map(); this.held = []; this.geos = []; this.rod = null; this.pl = null; this.st = null; },
   parts() {
@@ -184,10 +184,14 @@ const Fishing = {
     c.hidden = false; c.classList.remove('on'); void c.offsetWidth; c.classList.add('on'); clearTimeout(this.cardT); this.cardT = setTimeout(() => { c.hidden = true; }, i < 0 ? 2200 : 4200);
   },
   tip() { const el = this.pl.el; if (!el) return; this.card(-1, 0, 'Wait until the float goes under, then reel in'); },
+  // The fish page: in the planet book (planetbook.js) when it's there, else a book of its own.
   book() {
-    const pl = this.pl; if (!pl || !pl.w) return; if (pl.panel === 'fish') { pl.sidebar(null); return; }
+    const pl = this.pl; if (!pl || !pl.w) return; if (AX.PlanetBook) { AX.PlanetBook.show('fish'); return; } if (pl.panel === 'fish') { pl.sidebar(null); return; }
+    pl.sidebar('fish', 'Fish book', this.page());
+  },
+  page() {
     const b = Book.get(), n = Book.found();
-    pl.sidebar('fish', 'Fish book', `<p>${n ? `${n} of ${FISH.length} kinds caught.` : 'Nothing caught yet.'} Fish from the jetty, a stone or the bank of the pond. Different fish bite at different hours.</p><div class="pl-fish">${FISH.map((f, i) => { const e = b[i], got = e && e[0]; return `<div class="${got ? '' : 'off'}">${pic(i, !got)}<b>${got ? esc(f[0]) : '?'}</b><small>${got ? `${e[0]} caught · ${f[7] === 'boot' ? 'size ' + (e[1] - 18) : 'best ' + e[1] + ' cm'}` : WHEN[f[6]] || (f[5] < 5 ? 'Very rare' : 'Any time')}</small></div>`; }).join('')}</div>`);
+    return `<p>${n ? `${n} of ${FISH.length} kinds caught.` : 'Nothing caught yet.'} Fish from the jetty, a stone or the bank of the pond. Different fish bite at different hours.</p><div class="pl-fish">${FISH.map((f, i) => { const e = b[i], got = e && e[0]; return `<div class="${got ? '' : 'off'}">${pic(i, !got)}<b>${got ? esc(f[0]) : '?'}</b><small>${got ? `${e[0]} caught · ${f[7] === 'boot' ? 'size ' + (e[1] - 18) : 'best ' + e[1] + ' cm'}` : WHEN[f[6]] || (f[5] < 5 ? 'Very rare' : 'Any time')}</small></div>`; }).join('')}</div>`;
   },
 };
 const V = new V3(), V2 = new V3(), Y = new V3(0, 1, 0), A = new V3(), B = new V3(), C = new V3(), PT = Array.from({ length: 13 }, () => new V3());

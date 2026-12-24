@@ -188,7 +188,7 @@ const Photo = {
 
   /* ---- The picture ---- */
   shoot() {
-    if (!this.on || this.shot || !this.keeps()) return; if (this.count) this.timer(false); this.snapNow = true; this.sound(1); haptic(18);
+    if (!this.on || this.shot || !this.keeps()) return; if (this.count) this.timer(false); this.snapNow = true; this.sound(1); haptic(18); if (AX.PlanetBook) AX.PlanetBook.mark('photo');
     if (this.el && !REDUCED.matches) { const f = document.createElement('div'); f.className = 'pl-flash'; this.pl.el.appendChild(f); setTimeout(() => f.remove(), 700); }
   },
   // Right after the frame is drawn, while the picture is still there to copy.
