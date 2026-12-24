@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.102.0
 
 - Albums without cover art no longer all look the same grey square: each gets a cover of its own drawn from its name (colours and shapes, the same every time), and its page takes on that colour.
 
