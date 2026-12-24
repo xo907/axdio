@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 2.99.0
 
 - Party chat: share a song. The note button next to the message box finds songs in your library (or shows the ones you play most); pick one and everyone sees it as a card with its cover and an Add button that puts it in the party queue. The card shows when it's up next or playing, or that it isn't in your library. Songs can also be sent from their menu: Send to the party chat.
 - Android app: music no longer stops for good when the connection drops or the server restarts. It plays on from where it was as soon as it can (at once when the phone is back online, and keeps trying for 5 minutes); a short drop isn't heard at all. A song that's gone or can't be played is skipped with a note, instead of the queue stopping there.
