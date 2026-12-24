@@ -1,12 +1,15 @@
 # Changelog
 
+## Next
+
+- **Medals in Splat Arena.** Two splats close together, a streak without being splatted, a longshot, paying back whoever got you, ending somebody's streak, saving a teammate, a clutch in Search and destroy: a medal pops up with a little tune. Big streaks of the others show in the feed, and the end of the match lists what you earned.
+
 ## 2.91.0
 
 - **Planet camera in the Android app.** The shutter and the group timer now work inside Axdio for Android (1.23 and later): pictures go into your phone's Pictures/Axdio folder, or straight to any app with Share.
 
 ## 2.90.1
 
-- **Medals in Splat Arena.** Two splats close together, a streak without being splatted, a longshot, paying back whoever got you, ending somebody's streak, saving a teammate, a clutch in Search and destroy: a medal pops up with a little tune. Big streaks of the others show in the feed, and the end of the match lists what you earned.
 - Party planet: a page left open from before an update no longer stops working on the planet when it meets a game table it doesn't know, like the new four in a row.
 
 ## 2.90.0
