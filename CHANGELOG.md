@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Party chat: share a song. The note button next to the message box finds songs in your library (or shows the ones you play most); pick one and everyone sees it as a card with its cover and an Add button that puts it in the party queue. The card shows when it's up next or playing, or that it isn't in your library. Songs can also be sent from their menu: Send to the party chat.
+
 ## 2.98.0
 
 - Splat Arena: a fourth place, Picnic Park. Clipped hedges with flowers, fruit crates, a picnic table, a wooden deck to climb and an apple tree, with bunting all round. Works in every mode.

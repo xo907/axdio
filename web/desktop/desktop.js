@@ -2017,6 +2017,7 @@ function trackMenu(ids, o = {}) {
     t && LyrSync.ok(t) ? { label: 'Sync lyrics', icon: 'mic', act: () => lyricSyncDialog(t) } : null,
     t ? { feat: 'sharing', label: 'Copy song link', icon: 'copy', act: () => share(t.title, `${t.title} by ${t.artist}`, trackLink(t)) } : null,
     t && chatOn() ? { label: 'Send to a friend', icon: 'send', act: () => sendToDialog(attachTrack(t)) } : null,
+    t && !t.book && window.AX.Party && window.AX.Party.canChat() ? { label: 'Send to the party chat', icon: 'chat', act: () => window.AX.Party.shareSong(t) } : null,
     ...pluginActions(ids),
   ];
 }

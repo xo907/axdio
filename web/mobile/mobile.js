@@ -2056,6 +2056,7 @@ function trackSheet(t, o = {}) {
     + si('artist', 'person', 'View artist')
     + si('share', 'share', 'Share')
     + (chatOn() ? si('send', 'send', 'Send to a friend') : '')
+    + (!t.book && window.AX.Party && window.AX.Party.canChat() ? si('pchat', 'chat', 'Send to the party chat') : '')
     + (TagEdit.ok([t.id]) ? si('tags', 'edit', 'Edit details') : '')
     + (LyrSync.ok(t) ? si('lyrsync', 'mic', 'Sync lyrics') : '')
     + (o.player ? si('sleep', 'moon', 'Sleep timer', { note: sleepLabel() }) + si('eq', 'tune', 'Equalizer') : '')
@@ -2068,6 +2069,7 @@ function trackSheet(t, o = {}) {
     pl: (b, close) => close().then(() => playlistPicker([t.id])),
     'pl-rm': (b, close) => { close(); if (o.cplId) { const undo = Collab.remove(o.cplId, [t.rel]); toast('Removed', { action: 'Undo', onAction: undo }); } else { const undo = removeFromPlaylist(o.plName, [t.rel]); toast(`Removed from ${o.plName}`, { action: 'Undo', onAction: undo }); } },
     send: (b, close) => close().then(() => sendTo(attachTrack(t))),
+    pchat: (b, close) => { close(); window.AX.Party.shareSong(t); },
     tags: (b, close) => close().then(() => tagEditSheet([t.id])),
     lyrsync: (b, close) => close().then(() => lyricSyncSheet(t)),
     queue: (b, close) => { close(); addToQueue([t.id]); },

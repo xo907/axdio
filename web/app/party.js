@@ -37,6 +37,25 @@ const atWho = (members, t) => { t = t.toLowerCase(); return (members || []).find
 const mentions = (members, text, u) => { AT_RE.lastIndex = 0; for (const x of String(text || '').matchAll(AT_RE)) { const m = atWho(members, x[2]); if (m && m.username === u) return true; } return false; };
 const atText = (members, text) => String(text).replace(AT_RE, (all, pre, t) => { const m = atWho(members, t); return m ? pre + '@' + String(m.display_name || t).replace(/\s*\(guest\)$/, '') : all; });
 const atMark = (members, html) => html.replace(AT_RE, (all, pre, t) => { const m = atWho(members, t); return m ? `${pre}<span class="pc-at${m.username === U.username ? ' me' : ''}" title="@${esc(atName(m))}">@${esc(String(m.display_name || t).replace(/\s*\(guest\)$/, ''))}</span>` : all; });
+// A song shared in the chat: plain text that reads well anywhere ("🎵 Title — Artist", the phone app's chat shows it as it
+// is), marked by an invisible separator in front. Each listener finds it in their own library by its title and artist.
+const SONG = '\u2063\u{1F3B5} ';
+const songText = t => (SONG + String(t.title).replace(/\s+/g, ' ') + ' — ' + String(t.artist).replace(/\s+/g, ' ')).slice(0, 300);
+const songCache = new Map();
+const songOf = text => {
+  if (typeof text !== 'string' || !text.startsWith(SONG)) return null;
+  const body = text.slice(SONG.length), cut = body.lastIndexOf(' — ');
+  if (cut <= 0) return null;
+  const key = L.tracks.length + '|' + body;
+  if (songCache.has(key)) return songCache.get(key);
+  const title = body.slice(0, cut).trim(), artist = body.slice(cut + 3).trim(), nt = AX.norm(title), na = AX.norm(artist);
+  let t = null;
+  for (const x of L.tracks) if (!x.radio && !x.pod && !x.book && AX.norm(x.title) === nt && AX.norm(x.artist) === na && (!t || t.ext)) { t = x; if (!x.ext) break; }
+  const r = { title, artist, t };
+  if (songCache.size > 200) songCache.clear();
+  songCache.set(key, r);
+  return r;
+};
 
 /* ---- Server clock: the smallest-delay samples are the most accurate ---- */
 const Clock = {
@@ -409,6 +428,7 @@ const Party = {
 
   /* ---- @mentions: typing @ offers the people in the party ---- */
   atFind(box) {
+    if (this.songs) { this.songFind(box.value); return; }
     const v = this.v, m = v && box.value.slice(0, box.selectionStart).match(/(?:^|[\s(])@([^\s@]{0,32})$/u);
     if (!m) { this.atShow(null); return; }
     const q = m[1].toLowerCase(), plain = s => String(s || '').toLowerCase();
@@ -421,6 +441,7 @@ const Party = {
   },
   atList() {
     if (!this.at) return '';
+    if (this.at.k === 'song') return this.at.list.map((t, i) => `<button type="button" role="option" id="pc-at-${i}" tabindex="-1" aria-selected="${i === this.at.sel}" class="pc-sgo${i === this.at.sel ? ' on' : ''}" data-pa="at" data-i="${i}">${rowCover(t)}<b>${esc(t.title)}</b><small>${esc(t.artist)}</small></button>`).join('');
     return this.at.list.map((m, i) => `<button type="button" role="option" id="pc-at-${i}" tabindex="-1" aria-selected="${i === this.at.sel}" class="${i === this.at.sel ? 'on' : ''}" data-pa="at" data-i="${i}"><span class="party-face">${m.avatar ? img(m.avatar) : esc((m.display_name || '?')[0].toUpperCase())}</span><b>${esc(String(m.display_name).replace(/\s*\(guest\)$/, ''))}</b><small>@${esc(atName(m))}</small></button>`).join('');
   },
   atShow(at) {
@@ -441,6 +462,7 @@ const Party = {
     return false;
   },
   atPick(el, i) {
+    if (this.at && this.at.k === 'song') { this.songPick(el, i); return; }
     const m = this.at && this.at.list[i], box = el.querySelector('#party-msg'); if (!m || !box) { this.atShow(null); return; }
     const end = box.selectionStart, start = box.value.lastIndexOf('@', end - 1), ins = '@' + atName(m) + ' ';
     if (start < 0) { this.atShow(null); return; }
@@ -449,6 +471,68 @@ const Party = {
     const c = Math.min(start + ins.length, box.value.length);
     box.focus(); box.setSelectionRange(c, c);
     this.atShow(null); haptic(6);
+  },
+
+  /* ---- Share a song: the note button turns the box into a search of your library ---- */
+  canChat() { const v = this.v; return !!(this.active && v.keyv && this.keys.get(this.ctx(v.keyv))); },
+  songMode(el, on) {
+    this.songs = on; this.sgNone = false; this.atShow(null);
+    const box = el.querySelector('#party-msg');
+    if (box) { box.value = ''; this.typed(''); }
+    this.paint();
+    const b = el.querySelector('#party-msg'); if (b) { b.focus(); if (on) this.songFind(''); }
+  },
+  songFind(q) {
+    const v = this.v, nq = AX.norm(q).trim(), toks = nq.split(/\s+/).filter(Boolean), playing = v.state.rel, queued = new Set(v.queue.map(x => x.r));
+    const ok = t => !t.ext && !t.radio && !t.pod && !t.book && t.rel !== playing;
+    let list;
+    if (!toks.length) {        // nothing typed: what you play most and like, not already up next
+      const sc = t => (U.plays.get(t.rel) || 0) * 3 + (U.likedSet.has(t.rel) ? 4 : 0);
+      const top = [];
+      for (const rel of new Set([...U.plays.keys(), ...U.likedSet])) { const t = L.byRel.get(rel); if (t && ok(t) && !queued.has(t.rel)) top.push([sc(t), t]); }
+      list = top.sort((a, b) => b[0] - a[0]).slice(0, 6).map(x => x[1]);
+      if (!list.length) list = L.tracks.filter(t => ok(t) && !queued.has(t.rel)).sort((a, b) => b.mtime - a.mtime).slice(0, 6);       // new here: the newest songs
+    } else {
+      const found = [];
+      for (const t of L.tracks) {
+        if (!ok(t) || !toks.every(w => t.s.includes(w))) continue;
+        found.push([(t.st === nq ? 130 : t.st.startsWith(nq) ? 90 : t.st.includes(nq) ? 55 : 0) + (t.sa.includes(nq) ? 25 : 0) + Math.min(30, (U.plays.get(t.rel) || 0) * 3) + (U.likedSet.has(t.rel) ? 12 : 0), t]);
+      }
+      list = found.sort((a, b) => b[0] - a[0]).slice(0, 6).map(x => x[1]);
+    }
+    this.atShow(list.length ? { k: 'song', list, sel: 0 } : null);
+    this.sgNone = !list.length && !!toks.length;
+    for (const m of this.mounts) { const n = m.querySelector('.pc-sgn'); if (n) n.hidden = !this.sgNone; }
+  },
+  songPick(el, i) {
+    const t = this.at && this.at.list[i]; if (!t) return;
+    const to = this.reply; this.reply = null;
+    this.songs = false; this.sgNone = false; this.atShow(null); haptic(8);
+    const box = el.querySelector('#party-msg'); if (box) box.value = '';
+    this.paint();
+    const b = el.querySelector('#party-msg'); if (b) b.focus();
+    this.say(songText(t), to);
+  },
+  // From a song's menu anywhere in the app.
+  shareSong(t) {
+    if (!t || !this.canChat()) return false;
+    this.say(songText(t)).then(ok => ok && UI.toast('Sent to the party chat'));
+    return true;
+  },
+  songCard(f, text) {
+    const s = songOf(text); if (!s) return '';
+    const v = this.v, t = s.t, cover = t ? rowCover(t) : `<span class="pc-sgc">${ic('note')}</span>`;
+    let act = '';
+    if (!t) act = `<span class="pc-sgs">Not in your library</span>`;
+    else if (t.rel === v.state.rel) act = `<span class="pc-sgs on">${AX.EQB || ''}Playing</span>`;
+    else if (v.queue.some(x => x.r === t.rel)) act = `<span class="pc-sgs">${ic('check', 'sm')}Up next</span>`;
+    else if (v.can_add) act = `<button type="button" class="pc-sga" data-pa="song-add" data-id="${f.id}" aria-label="Add ${esc(t.title)} to the queue">${ic('queue', 'sm')}Add</button>`;
+    const btn = act.startsWith('<button');
+    return `<div class="pc-song${t ? '' : ' gone'}">${cover}<div class="pc-sgt"><b>${esc(t ? t.title : s.title)}</b><span>${esc(t ? t.artist : s.artist)}</span>${btn ? '' : act}</div>${btn ? act : ''}</div>`;
+  },
+  songAdd(id) {
+    const f = this.chat.find(x => x.id === id), s = f && songOf(this.plain.get(f.id)); if (!s || !s.t) return;
+    this.op('add', { rels: [s.t.rel], items: itemsOf([s.t]) }).then(r => r && UI.toast(`Added "${s.t.title}" to the queue`));
   },
 
   /* ---- Swipe a message to the right to reply (touch) ---- */
@@ -489,8 +573,10 @@ const Party = {
     if (!el._partyBound) { el._partyBound = true; el.addEventListener('click', e => this.click(e, el)); el.addEventListener('submit', e => this.submit(e)); el.addEventListener('input', e => this.input(e));
       el.addEventListener('keydown', e => {
         if (e.target.id !== 'party-msg') return;
+        if (e.key === 'Escape' && this.songs) { e.preventDefault(); e.stopPropagation(); this.songMode(el, false); return; }
         if (this.at && this.atKey(e, el)) return;
         if (e.key === 'Escape' && this.reply) { e.preventDefault(); e.stopPropagation(); this.reply = null; this.paint(); } });
+      el.addEventListener('focusin', e => { if (this.songs && !this.at && e.target.id === 'party-msg') this.songFind(e.target.value); });
       el.addEventListener('pointerdown', e => this.swipe(e, el));
       el.addEventListener('mousedown', e => { if (e.target.closest('.pc-atl')) e.preventDefault(); });          // picking a name keeps the box focused
       el.addEventListener('focusout', e => { if (this.at && e.target.id === 'party-msg' && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.pc-atl'))) setTimeout(() => { if (!el.contains(document.activeElement) || document.activeElement.id !== 'party-msg') this.atShow(null); }, 150); }); }
@@ -574,7 +660,7 @@ const Party = {
         const first = !prev || prev.kind !== 'chat' || prev.user !== f.user || f.at - prev.at > 300;
         const last = !next || next.kind !== 'chat' || next.user !== f.user || next.at - f.at > 300;
         const m = v.members.find(x => x.username === f.user) || { display_name: f.user };
-        const inner = text === undefined ? '<i class="party-dots"><b></b><b></b><b></b></i>' : text === null ? `<em>${ic('lock', 'sm')} Sent before you had the key</em>` : atMark(v.members, linkify(esc(text)));
+        const inner = text === undefined ? '<i class="party-dots"><b></b><b></b><b></b></i>' : text === null ? `<em>${ic('lock', 'sm')} Sent before you had the key</em>` : this.songCard(f, text) || atMark(v.members, linkify(esc(text)));
         const atme = !mine && typeof text === 'string' && mentions(v.members, text, U.username);
         const q = f.to ? this.quoteOf(f.to) : null;
         const quote = !f.to ? '' : q ? `<button type="button" class="pc-quote" data-pa="goto" data-id="${f.to}" aria-label="In reply to ${esc(q.name)}${q.text ? ': ' + esc(q.text.slice(0, 80)) : ''}. Show that message"><b>${esc(q.name)}</b><span>${q.text ? esc(q.text.slice(0, 120)) : '…'}</span></button>`
@@ -589,7 +675,7 @@ const Party = {
         + (!e2ee ? `<div class="pc-note">${ic('lock', 'sm')}<span>${window.AXGuest ? "This browser can't do encrypted chat. You can still react and wave." : 'Turn on private messages (in Messages) to join the party chat.'}</span></div>`
           : !key ? `<div class="pc-note"><i class="party-dots"><b></b><b></b><b></b></i><span>Getting the chat key…</span></div>`
           : `<div class="pc-reacts${this.emo ? ' on' : ''}">${(v.reactions || []).map(e => `<button type="button" data-pa="react" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
-             <div class="pc-atl" id="pc-atl" role="listbox" aria-label="People to mention"${this.at ? '' : ' hidden'}>${this.atList()}</div>${this.replyBar()}<form class="pc-say" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions">${ic('smile', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="Message" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="pc-atl" aria-expanded="${!!this.at}"${this.at ? ` aria-activedescendant="pc-at-${this.at.sel}"` : ''}><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);
+             <div class="pc-atl" id="pc-atl" role="listbox" aria-label="${this.songs ? 'Songs to share' : 'People to mention'}"${this.at ? '' : ' hidden'}>${this.atList()}</div>${this.replyBar()}${this.songs ? `<div class="pc-sgn"${this.sgNone ? '' : ' hidden'}>No songs found</div>` : ''}<form class="pc-say${this.songs ? ' songs' : ''}" data-pf="chat"><button type="button" class="pc-emo${this.emo ? ' on' : ''}" data-pa="emo" aria-label="Reactions"${this.songs ? ' hidden' : ''}>${ic('smile', 'sm')}</button><button type="button" class="pc-emo pc-sgb${this.songs ? ' on' : ''}" data-pa="songs" aria-pressed="${!!this.songs}" aria-label="${this.songs ? 'Back to the message' : 'Share a song'}" title="${this.songs ? 'Back (Esc)' : 'Share a song'}">${ic(this.songs ? 'close' : 'note', 'sm')}</button><input id="party-msg" maxlength="300" placeholder="${this.songs ? 'Find a song to share' : 'Message'}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="pc-atl" aria-expanded="${!!this.at}"${this.at ? ` aria-activedescendant="pc-at-${this.at.sel}"` : ''}><button class="pc-send" aria-label="Send">${ic('send', 'sm')}</button></form>`);
     } else if (this.tab === 'people') {
       cls = ' pp';
       body = v.members.map(m => `<div class="pp-row">${face(m)}<div class="flex1"><b>${esc(m.display_name)}${m.username === U.username ? '<small> · you</small>' : ''}</b><span>${m.guest ? 'Without an account' : '@' + esc(m.username)}${m.keys ? '' : ' · can\'t read the chat'}</span></div>${m.host ? '<span class="pp-tag">Host</span>' : ''}`
@@ -634,6 +720,8 @@ const Party = {
     if (a === 'unreply') { this.reply = null; this.paint(); const i = el.querySelector('#party-msg'); if (i) i.focus(); return; }
     if (a === 'goto') { this.goTo(el, id); return; }
     if (a === 'at') { this.atPick(el, +b.dataset.i); return; }
+    if (a === 'song-add') { haptic(8); this.songAdd(id); return; }
+    if (a === 'songs') { haptic(8); this.songMode(el, !this.songs); return; }
     if (this.pick) this.pick = null;
     haptic(8);
     if (a === 'create') this.create();
@@ -659,6 +747,7 @@ const Party = {
     const f = e.target.closest('[data-pf]'); if (!f) return;
     e.preventDefault();
     if (f.dataset.pf === 'join') { const c = f.querySelector('#party-code').value.trim(); if (c) this.join(c); }
+    else if (f.dataset.pf === 'chat' && this.songs) { if (this.at && this.at.k === 'song') this.songPick(f.closest('.party-host') || f, this.at.sel); }
     else if (f.dataset.pf === 'chat') { const i = f.querySelector('#party-msg'); const text = i.value.trim().slice(0, 300); if (text) {
       i.value = ''; this.atShow(null); this.tySent = 0; const to = this.reply; this.reply = null; if (to) this.paint();
       // Not sent (too fast, offline): the words come back to the box rather than being lost.
@@ -667,7 +756,7 @@ const Party = {
     else if (f.dataset.pf === 'rename') { const n = f.querySelector('#party-name').value.trim(); if (n) this.op('settings', { name: n }).then(r => r && UI.toast('Renamed')); }
   },
   input(e) {
-    if (e.target.id === 'party-msg') { this.atFind(e.target); this.typed(e.target.value); return; }
+    if (e.target.id === 'party-msg') { this.atFind(e.target); if (!this.songs) this.typed(e.target.value); return; }
     const c = e.target.closest('[data-ps]'); if (!c) return;
     this.op('settings', { [c.dataset.ps]: c.checked });
   },
@@ -913,6 +1002,36 @@ const css = `
 .pc-atl .party-face { width: 28px; height: 28px; font-size: 12px; flex: none; }
 .pc-atl b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc-atl small { font-size: 12px; color: var(--text-3, #999); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+/* Songs shared in the chat */
+.pc-atl:has(.pc-sgo) { max-height: min(204px, 32vh); }
+:has(> .pc-atl:not([hidden])) > .party-feed { min-height: 64px; }
+.pc-atl .pc-sgo { display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 10px; row-gap: 0; min-height: 46px; flex: none; }
+.pc-sgo img { grid-row: 1 / 3; width: 36px; height: 36px; border-radius: 5px; object-fit: cover; background: rgba(255,255,255,.06); align-self: center; }
+.pc-sgo b, .pc-sgo small { align-self: end; }
+.pc-sgo small { align-self: start; }
+.pc-sgn { flex: none; margin-top: 8px; padding: 10px 14px; border-radius: 14px; background: #2a2a30; color: var(--text-3, #999); font-size: 13px; }
+.pc-sgn[hidden] { display: none; }
+.pc-say.songs { border-color: color-mix(in srgb, var(--pc) 45%, transparent); }
+.pc-sgb.on { color: var(--pc); }
+.pc-msg:has(.pc-song) { width: min(300px, 86%); }
+.pc-msg:has(.pc-song) .pc-col, .pc-msg:has(.pc-song) .pc-line { flex: 1; min-width: 0; width: 100%; }
+.pc-msg:has(.pc-song) .pc-bub { flex: 1; min-width: 0; }
+.pc-song { display: flex; align-items: center; gap: 10px; min-width: 0; margin: -3px -7px; }
+.pc-song > img, .pc-sgc { width: 46px; height: 46px; border-radius: 7px; object-fit: cover; flex: none; background: rgba(255,255,255,.07); box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.pc-sgc { display: grid; place-items: center; color: var(--text-3, #999); }
+.pc-sgt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.3; }
+.pc-sgt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-sgt span { font-size: 12.5px; color: var(--text-2, #bbb); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-song.gone .pc-sgt { opacity: .75; }
+.pc-sga { display: inline-flex; align-items: center; gap: 5px; flex: none; min-height: 32px; padding: 0 12px 0 9px; border: 0; border-radius: 999px; background: var(--pc); color: var(--on-accent, #000); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: transform .12s, filter .12s; }
+.pc-sga:hover { filter: brightness(1.08); }
+.pc-sga:active { transform: scale(.95); }
+.pc-sga .i { width: 15px; height: 15px; }
+.pc-sgt .pc-sgs { display: block; margin-top: 1px; font-size: 11.5px; color: var(--text-3, #999); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-sgt .pc-sgs.on { color: var(--pc); }
+.pc-msg.mine .pc-sgs.on { color: #fff; }
+.pc-sgs .i, .pc-sgs .eqb { width: 13px; height: 12px; margin-right: 4px; vertical-align: -2px; }
+@media (prefers-reduced-motion: reduce) { .pc-sga { transition: none; } .pc-sga:active { transform: none; } }
 /* Swipe to reply */
 .party-feed { overflow-x: hidden; }
 @media (hover: none) { .pc-msg { touch-action: pan-y; } }
