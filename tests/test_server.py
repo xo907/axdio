@@ -6769,6 +6769,33 @@ class TestSplatArena(Social):
         self.op(self.h, "sync", ev=[self.hit("gamer_two", h=1)])
         self.assertEqual((self.a["phase"], self.a["won"]), ("over", 0))
 
+    def test_gun_game(self):
+        """Every splat brings the next gun; only that one counts; a hammer splat sets the other back; the hammer wins it."""
+        self.play(bots=False, mode="gun")
+        self.assertEqual((self.a["goal"], self.a["ents"]["gamer_two"]["team"]), (len(server.ARENA_LADDER), self.a["ents"]["gamer_one"]["team"]))
+        one, two = self.a["ents"]["gamer_one"], self.a["ents"]["gamer_two"]
+        def splat(w="rifle", by=None):
+            for e in (one, two): e["p"] = [0, 0, 1 if e is two else 0]
+            two.update(alive=True, hp=100.0, safe=0, purse=480.0); one["purse"] = 480.0
+            self.op(self.h, "sync", ev=[self.hit("gamer_two", w=w, h=1)] * 8)
+        self.assertTrue(server.arena_foes(self.a, one, two))
+        splat("sniper"); self.assertEqual((one["g"], two["hp"]), (0, 100))               # not your gun yet
+        splat(); splat(); self.assertEqual(one["g"], 2)                                   # two with the rifle: the submachine gun
+        two.update(alive=True, hp=100.0, safe=0)
+        self.op(self.h, "sync", ev=[self.hit("gamer_two", w="rifle")]); self.assertEqual(two["hp"], 87)                # the last gun may still be in the air
+        two["g"] = 3
+        splat("hammer"); self.assertEqual((one["g"], two["g"]), (3, 2))                   # one bonk is enough, and sets them back
+        v = self.op(self.k, "sync", since=0)
+        self.assertEqual((v["tab"]["gamer_one"][4], v["tab"]["gamer_two"][4], v["st"]["mode"]), (3, 2, "gun"))
+        self.assertTrue(any(e["k"] == "back" and e["id"] == "gamer_two" for _, _, e in v["ev"]))
+        one["g"] = len(server.ARENA_LADDER) - 1
+        splat("pistol"); self.assertEqual(self.a["phase"], "live")                       # the last step is the hammer
+        splat("hammer"); self.assertEqual((self.a["phase"], self.a["won"]), ("over", "gamer_one"))
+        self.a["phase"] = "lobby"; self.op(self.h, "start")
+        self.assertEqual((one["g"], two["g"]), (0, 0))
+        self.a["until"] = 1; self.op(self.h, "sync"); two["g"] = 4; one["k"] = 9; self.a["until"] = 1; self.op(self.h, "sync")
+        self.assertEqual(self.a["won"], "gamer_two")                                      # time's up: the furthest along
+
     def test_damage_has_a_limit(self):
         """However fast somebody says they shoot, only so much gets through."""
         self.play(both=False, mode="ffa", size=5)

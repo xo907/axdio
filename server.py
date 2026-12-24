@@ -19000,7 +19000,9 @@ def party_game(pid):
 # Everyone's browser moves its own player and says where paint landed; health, knock-outs, rounds, the glitter bomb and
 # the waves of zombies are kept here. The bots think in one player's browser (the "runner"); if that one goes, another
 # takes over from where the bots last were. All of it lives in memory, like the party.
-ARENA_MODES = ("tdm", "ffa", "snd", "zombies")
+ARENA_MODES = ("tdm", "ffa", "snd", "zombies", "gun")
+# Gun game: every splat brings the next gun, two splats each, and the last step is the hammer. A hammer splat sets the other back one.
+ARENA_LADDER = ("rifle", "rifle", "smg", "smg", "shotgun", "shotgun", "sniper", "sniper", "pistol", "pistol", "hammer")
 # most damage of one hit, how far it reaches
 ARENA_WEAPONS = {"rifle": (13, 70), "smg": (10, 60), "shotgun": (80, 20), "sniper": (72, 80), "pistol": (24, 60), "hammer": (55, 3), "balloon": (75, 60), "bite": (26, 3), "bigbite": (42, 3.4)}
 ARENA_BUDGET = 480                                            # damage anyone may do at once (more against zombies); it refills in two seconds
@@ -19027,11 +19029,12 @@ def arena_say(a, k, **kw):
     a["ev"].append((a["en"], None, dict(kw, k=k)))
 
 def arena_humans(a): return [e for e in a["ents"].values() if not e["bot"]]
-def arena_foes(a, x, y): return x is not y and (a["mode"] == "ffa" or x["team"] != y["team"])
+def arena_solo(a): return a["mode"] in ("ffa", "gun")                      # everyone for themselves
+def arena_foes(a, x, y): return x is not y and (arena_solo(a) or x["team"] != y["team"])
 
 def arena_ent(a, eid, name, team, bot=False, kind=""):
     e = {"id": eid, "name": name, "team": team, "bot": bot, "z": kind, "hp": 0.0, "max": 100.0, "alive": False, "down": 0, "back": 0, "life": 0, "k": 0, "d": 0, "a": 0, "pts": 0, "by": {}, "hurt": 0, "safe": 0,
-         "p": [0.0, 0.0, 0.0], "r": [0.0, 0.0], "f": 0, "w": 0, "at": time.time(), "seen": time.time(), "hidden": False, "use": None, "purse": float(ARENA_BUDGET), "off": 0}
+         "p": [0.0, 0.0, 0.0], "r": [0.0, 0.0], "f": 0, "w": 0, "at": time.time(), "seen": time.time(), "hidden": False, "use": None, "purse": float(ARENA_BUDGET), "off": 0, "g": 0}
     a["ents"][eid] = e
     a["sv"] += 1
     return e
@@ -19043,7 +19046,7 @@ def arena_gone(a, eid):
 
 def arena_fill(a):
     """As many bots as the teams have room for."""
-    want = {0: a["size"], 1: a["size"]} if a["mode"] in ("tdm", "snd") else {0: a["size"] * 2} if a["mode"] == "ffa" else {0: a["size"]}
+    want = {0: a["size"], 1: a["size"]} if a["mode"] in ("tdm", "snd") else {0: a["size"] * 2} if arena_solo(a) else {0: a["size"]}
     for team, size in want.items():
         mine = [e for e in a["ents"].values() if e["team"] == team and not e["z"]]
         bots = [e for e in mine if e["bot"]]
@@ -19053,11 +19056,11 @@ def arena_fill(a):
             a["ids"] += 1
             used = {e["name"] for e in a["ents"].values()}
             e = arena_ent(a, f"b{a['ids']}", random.choice([n for n in ARENA_NAMES if n not in used] or ["Crumb"]), team, True)
-            if a["phase"] == "live" and a["mode"] in ("tdm", "ffa"): e["back"] = time.time() + 1
+            if a["phase"] == "live" and a["mode"] in ("tdm", "ffa", "gun"): e["back"] = time.time() + 1
 
 def arena_side(a):
     """The team for somebody new."""
-    if a["mode"] in ("ffa", "zombies") or a["sides"] == "coop": return 0
+    if a["mode"] in ("ffa", "gun", "zombies") or a["sides"] == "coop": return 0
     n = [sum(1 for e in arena_humans(a) if e["team"] == t) for t in (0, 1)]
     return 1 if n[1] < n[0] else 0
 
@@ -19066,7 +19069,7 @@ def arena_spawns(a, e):
     if e["z"]: return m["zombies"]
     own = [tuple(s) for s in m["spawns"]]
     other = [(-x, -z) for x, z in own]
-    if a["mode"] == "ffa": return own + other
+    if arena_solo(a): return own + other
     if a["mode"] == "zombies": return [tuple(s) for s in m["middle"]]
     side = e["team"] if a["mode"] != "snd" else (0 if e["team"] == arena_attack(a) else 1)
     return own if side == 0 else other
@@ -19097,8 +19100,8 @@ def arena_begin(a, now):
     for eid in [k for k, e in a["ents"].items() if e["bot"]]: arena_gone(a, eid)
     a.update(score=[0, 0], round=0, won=None, why="", bomb=None, wave=0, left=0, drops=[], boost=0, freeze=0, n=a["n"] + 1)
     for e in arena_humans(a):
-        e.update(k=0, d=0, a=0, pts=0, alive=False, down=0, back=0)
-        if a["mode"] in ("ffa", "zombies") or a["sides"] == "coop": e["team"] = 0
+        e.update(k=0, d=0, a=0, pts=0, g=0, alive=False, down=0, back=0)
+        if a["mode"] in ("ffa", "gun", "zombies") or a["sides"] == "coop": e["team"] = 0
     if a["mode"] in ("tdm", "snd") and a["sides"] == "mix":
         while True:                                          # even teams
             t = [[e for e in arena_humans(a) if e["team"] == i] for i in (0, 1)]
@@ -19106,8 +19109,8 @@ def arena_begin(a, now):
             big = 0 if len(t[0]) > len(t[1]) else 1
             t[big][-1]["team"] = 1 - big
     arena_fill(a)
-    a["goal"] = {"tdm": 15 + 8 * a["size"], "ffa": 20, "snd": 4, "zombies": 0}[a["mode"]]
-    if a["mode"] in ("tdm", "ffa"):
+    a["goal"] = {"tdm": 15 + 8 * a["size"], "ffa": 20, "snd": 4, "zombies": 0, "gun": len(ARENA_LADDER)}[a["mode"]]
+    if a["mode"] in ("tdm", "ffa", "gun"):
         taken = []
         for e in a["ents"].values(): arena_spawn(a, e, now, taken)
         arena_phase(a, "count", 4)
@@ -19181,6 +19184,13 @@ def arena_ko(a, e, by, w, head, now):
             a["score"][by["team"]] += 1
             a["sv"] += 1
             if a["score"][by["team"]] >= a["goal"]: arena_over(a, by["team"], "")
+        elif a["mode"] == "gun":
+            if w == "hammer" and e["g"]:
+                e["g"] -= 1
+                arena_say(a, "back", id=e["id"], by=by["id"], g=e["g"])
+            if by["g"] < len(ARENA_LADDER) - 1 or w == "hammer": by.update(g=by["g"] + 1, gt=now)
+            if by["g"] >= len(ARENA_LADDER): arena_over(a, by["id"], "")
+            else: arena_say(a, "gun", id=by["id"], g=by["g"])
         elif by["k"] >= a["goal"]: arena_over(a, by["id"], "")
 
 def arena_hit(a, u, d, now):
@@ -19194,9 +19204,10 @@ def arena_hit(a, u, d, now):
     if (not by["alive"] or by["down"]) and now - by["off"] > 1.2: return
     if (d["w"] in ("bite", "bigbite")) != bool(by["z"]): return
     if math.dist(by["p"], e["p"]) > w[1] + (1.5 if d["w"] == "hammer" else 4): return
+    if a["mode"] == "gun" and d["w"] not in ("hammer", ARENA_LADDER[min(by["g"], len(ARENA_LADDER) - 1)]) and not (by["g"] and d["w"] == ARENA_LADDER[by["g"] - 1] and now - by.get("gt", 0) < 1.5): return   # (the one before may still be in the air)
     f = _arena_num(d.get("f"), 0, 1, 1)
     head = bool(d.get("h")) and d["w"] not in ("balloon", "hammer", "shotgun")
-    dmg = w[0] * f * (1.5 if head else 1)
+    dmg = (100 if a["mode"] == "gun" and d["w"] == "hammer" else w[0]) * f * (1.5 if head else 1)        # in gun game one bonk is enough
     dmg = min(dmg, by["purse"]) if not by["z"] else dmg
     by["purse"] -= dmg
     if by["z"] == "" and now < a["boost"]: dmg *= 2
@@ -19284,7 +19295,7 @@ def arena_tick(p, now):
         if a["mode"] == "snd": arena_fill(a); arena_round(a, now)
         else: arena_wave(a, now)
     elif phase == "over" and now >= a["until"]: arena_lobby(a)
-    if a["phase"] in ("count", "live") and a["mode"] in ("tdm", "ffa"):
+    if a["phase"] in ("count", "live") and a["mode"] in ("tdm", "ffa", "gun"):
         for e in list(a["ents"].values()):
             if not e["alive"] and now >= e["back"]: arena_spawn(a, e, now)
     if a["phase"] in ("count", "live") and a["mode"] == "snd":
@@ -19299,7 +19310,7 @@ def arena_tick(p, now):
     arena_uses(a, now)
     if a["phase"] != "live": return
     if a["mode"] == "tdm" and now >= a["until"]: arena_over(a, 0 if a["score"][0] > a["score"][1] else 1 if a["score"][1] > a["score"][0] else -1, "Time's up")
-    elif a["mode"] == "ffa" and now >= a["until"]: arena_over(a, max(a["ents"].values(), key=lambda e: e["k"])["id"], "Time's up")
+    elif arena_solo(a) and now >= a["until"]: arena_over(a, max(a["ents"].values(), key=lambda e: (e["g"], e["k"]) if a["mode"] == "gun" else e["k"])["id"], "Time's up")
     elif a["mode"] == "snd":
         t, b = arena_attack(a), a["bomb"]
         left = [sum(1 for e in a["ents"].values() if e["alive"] and e["team"] == i) for i in (0, 1)]
@@ -19378,7 +19389,7 @@ def arena_view(a, u, since, sv, now):
         out["st"] = {"sv": a["sv"], **{k: a[k] for k in ("mode", "map", "size", "bots", "sides", "level", "phase", "runner", "captain", "score", "round", "goal", "wave", "left", "drops", "won", "why", "n", "best")},
                      "ends": round(a["until"] * 1000 % 1e8) if a["until"] else 0, "attack": arena_attack(a) if a["mode"] == "snd" and a["round"] else -1, "bomb": b and {"by": b["by"], "p": b["p"], "site": b["site"], "plan": b["plan"]},
                      "who": {k: {"name": e["name"], "team": e["team"], "bot": e["bot"], "z": e["z"], "max": e["max"], "look": None if e["bot"] else _party_look(k)} for k, e in a["ents"].items()}}
-    out["tab"] = {k: [e["k"], e["d"], e["a"], e["pts"]] for k, e in a["ents"].items() if not e["z"]}
+    out["tab"] = {k: [e["k"], e["d"], e["a"], e["pts"], e.get("g", 0)] for k, e in a["ents"].items() if not e["z"]}
     out["fx"] = [round(max(0, a["boost"] - now), 1), round(max(0, a["freeze"] - now), 1), round(max(0, a["ents"][u]["back"] - now), 1) if u in a["ents"] else 0, round(max(0, a["ents"][u]["down"] - now), 1) if u in a["ents"] and a["ents"][u]["down"] else 0]
     return out
 
@@ -19405,7 +19416,7 @@ def party_arena(pid):
                 e = arena_ent(a, u, (_party_guests.get(u) or {}).get("name") or user_card(u).get("display_name") or u, arena_side(a))
                 if a["phase"] not in ("lobby", "over"):
                     arena_fill(a) if a["mode"] != "snd" else None
-                    e["back"] = now if a["mode"] in ("tdm", "ffa") else 0
+                    e["back"] = now if a["mode"] in ("tdm", "ffa", "gun") else 0
                 _party_changed(p)
         e = a["ents"].get(u)
         if not e: return jsonify({"error": "You're not in the arena any more.", "out": True}), 409
@@ -19428,7 +19439,7 @@ def party_arena(pid):
             a["sv"] += 1
         elif op == "start":
             if a["phase"] not in ("lobby", "over"): return jsonify({"error": "The game is on already."}), 409
-            foes = a["bots"] or a["mode"] == "zombies" or (len(arena_humans(a)) > 1 and (a["sides"] == "mix" or a["mode"] == "ffa"))
+            foes = a["bots"] or a["mode"] == "zombies" or (len(arena_humans(a)) > 1 and (a["sides"] == "mix" or arena_solo(a)))
             if not foes: return jsonify({"error": "There's nobody to play against. Turn on bots, or wait for someone to come in."}), 409
             arena_begin(a, now)
         elif op == "stop": arena_lobby(a)
