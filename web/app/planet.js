@@ -68,19 +68,32 @@ const Planet = {
     if (!this.open) return;
     try { const hour = hourName(); let seed = 7; for (const c of this.id) seed = (seed * 31 + c.charCodeAt(0)) % 2147483646 + 1; this.w = new World(this.canvas, hour, seed, Sound, +store.get('axdio_planet_wish') || 0); }
     catch (e) { console.error(e); this.shut(); UI.toast("The planet couldn't be drawn on this device"); return; }
-    let look = null; try { look = (await api('/api/party/look')).look; } catch (e) { /* the one from their name */ }
+    let look = null, spot = null, known = true; try { ({ look, spot } = await api('/api/party/look')); } catch (e) { look = this.look; known = false; /* the server is away: the one of before, or from their name */ }
     if (!this.open) return;
-    this.first = !look; this.look = AV.clean(look || AV.fromName(U.username));
-    // Land by the record, at a place of one's own.
+    this.first = !look && known; this.look = AV.clean(look || AV.fromName(U.username));
+    // Land by the record, at a place of one's own. Who was here a moment ago (the page was loaded again) is back where they stood or sat.
     let a = 0; for (const c of U.username) a = (a * 31 + c.charCodeAt(0)) % 360;
-    const d = at(24, a), me = this.me = { user: U.username, mine: true, av: AV.make(this.look), d, f: toward(d, POLE), cf: toward(d, POLE), z: 0, vz: 0, act: 'idle', seat: -1, stride: 0, speed: 0, floor: R };
+    const d = spot ? new V3(...spot.d).normalize() : at(24, a), f = spot ? tangent(new V3(...spot.f), d) : toward(d, POLE), me = this.me = { user: U.username, mine: true, av: AV.make(this.look), d, f, cf: f.clone(), z: 0, vz: 0, act: 'idle', seat: -1, stride: 0, speed: 0, floor: R };
+    const chair = spot && this.w.seats[spot.s], still = spot && spot.on ? this.stillAt(Party.v) : null; if (chair && !chair.taken && !chair.game && chair.band == null) { me.seat = spot.s; me.act = 'sit'; chair.taken = me.user; }
     this.w.scene.add(me.av.group); this.tag(me); this.people.set(U.username, me);
     this.view = { yaw: 0, pitch: .46, far: 7.6, fly: REDUCED.matches ? 1 : 0, shift: 0, up: 0 };
     if (AX.Vis) AX.Vis.E.attach(); Sound.open();
     this.last = performance.now(); this.t0 = this.last; this.slow = 0; this.frames = 0;
-    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); Games.open(this); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Weather.open(this); Balloon.open(this); Groove.open(this); Band.open(this); Book.open(this);
+    this.raf = requestAnimationFrame(n => this.loop(n)); this.exchange(); this.now(); this.openGames(still); Arena.open(this); Fishing.open(this); Winter.open(this); Fireworks.open(this); Photo.open(this); Stars.open(this); Birds.open(this); Owl.open(this); Weather.open(this); Balloon.open(this); Groove.open(this); Band.open(this); Book.open(this);
     this.el.classList.add('ready');
+    // The server restarts for updates: people walk about meanwhile, and the boards are as it has them after it. (A page from before 2.107 hasn't got this part of party.js.)
+    if (Party.onLink) this.off.push(Party.onLink(s => { if (s !== 'back' || !this.open) return; Games.latest = {}; Games.update(Party.v); this.fails = 0; this.exchange(); }));
+    if (Party.onPlanet) { const t = setTimeout(() => Party.onPlanet(true), 4000); this.off.push(() => { clearTimeout(t); Party.onPlanet(false); }); }
+    if (still) (still.k ? Games.enter(still.k, still.i) : Arena.enter()); else if (chair && chair.band != null) Band.enter(chair);
     if (this.first) setTimeout(() => this.open && !Games.at && !Arena.on && this.panel !== 'maker' && this.maker(), REDUCED.matches ? 200 : 2700); else if (store.get('axdio_planet_seen') !== '1') this.help(true);
+  },
+  // Where somebody still is whose page was loaded again: at a table (which one, which side), or in the arena.
+  stillAt(v) { for (const [k, g] of Object.entries({ ...v.games, ...v.games_more })) { const i = g.u.indexOf(U.username); if (i >= 0) return { k, i }; } return v.arena && v.arena.who.includes(U.username) ? { arena: true } : null; },
+  // The tables, which get up from wherever the server still has me: not when I'm about to sit down there again.
+  openGames(still) {
+    const v = Party.v, free = all => Object.fromEntries(Object.entries(all || {}).map(([k, g]) => [k, { ...g, u: g.u.map(u => (u === U.username ? null : u)) }]));
+    if (still && still.k) Party.v = { ...v, games: free(v.games), games_more: free(v.games_more) };
+    Games.open(this); Party.v = v;
   },
   hide() { if (!this.open) return; if (Arena.on) Arena.leave(); if (this.back) { const b = this.back; this.back = null; b(); } else this.shut(); },
   shut() {
@@ -395,7 +408,7 @@ const Planet = {
       if (m.seat >= 0 && v.seat < 0 && !this.again) { m.seat = -1; m.act = 'idle'; m.d = near(m.d, m.f, 0, .9); UI.toast('Someone just sat there'); }
       for (const e of v.events) this.happens(e.k, this.people.get(e.u), e.to, e);
       wait = away ? 5000 : v.who.length < 2 ? 3000 : now < this.busyUntil ? 110 + 9 * v.who.length : 650;       // a crowd asks less often, each
-    } catch (e) { this.events.unshift(...sent); Winter.failed(); if (e.status === 403 && this.open) { this.flying = false; this.hide(); UI.toast(e.message); return; } wait = min(8000, 1000 * (this.fails = (this.fails || 0) + 1)); }
+    } catch (e) { this.events = [...sent, ...this.events].slice(-4); Winter.failed(); if (e.status === 403 && this.open) { this.flying = false; this.hide(); UI.toast(e.message); return; } wait = min(5000, 1000 * 1.35 ** (this.fails = (this.fails || 0) + 1)) * (.75 + Math.random() * .5); }
     this.flying = false; if (this.open) this.net = setTimeout(() => this.exchange(), this.again || this.events.length || Winter.out && Winter.out.length ? 60 : wait);
   },
   // The party changed (party.js tells): someone came or went, another song, or it's over.

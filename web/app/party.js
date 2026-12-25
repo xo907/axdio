@@ -3,7 +3,9 @@
    (what's playing, from where, since when); this file follows it: it loads the party's song, keeps
    the local player within a few tens of milliseconds of the party (nudging the playback rate, or
    seeking when far off), and routes the player's controls to the party while you're in one.
-   Both apps show the same party panel (Party.render) and floating reactions. */
+   Both apps show the same party panel (Party.render) and floating reactions.
+   The server restarts for every update, and keeps the party meanwhile: this file waits for it (Party.wire), and tells
+   when a page is older than its server (Party.onVersion). */
 (() => {
 'use strict';
 const AX = window.AX;
@@ -27,6 +29,17 @@ const itemsOf = tracks => {
 };
 const rowCover = t => img(coverUrl(t.rel, 96));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// No answer, or somebody else's (a proxy in front of a server that's restarting): the server is away.
+const cut = e => !e.status || [502, 503, 504].includes(e.status) || e.status >= 520 || (e.status === 404 && /^Request failed/.test(e.message));
+const BLIP = /^(Failed to fetch|Load failed|NetworkError|The network connection|The Internet connection|Request failed \((404|50[234]|52\d|530)\))/;
+// The version of this page's scripts, as in the address they came from.
+const MINE = (() => { try { return new URL(document.currentScript.src).searchParams.get('v') || ''; } catch (e) { return ''; } })();
+// What this tab remembers when its page is loaded again: the party it's in and whether on the planet, one it left that
+// the server hasn't heard of yet, the version it was loaded again for, and how often lately.
+const tab = {
+  get(k) { try { return JSON.parse(sessionStorage.getItem('axdio_party_' + k) || 'null'); } catch (e) { return null; } },
+  set(k, v) { try { if (v) sessionStorage.setItem('axdio_party_' + k, JSON.stringify(v)); else sessionStorage.removeItem('axdio_party_' + k); } catch (e) { /* no storage */ } },
+};
 // Web addresses in a chat message become links (the text is escaped first).
 const linkify = s => s.replace(/(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 const agoText = AX.agoText || (() => '');
@@ -69,11 +82,30 @@ const Clock = {
   now() { return (Date.now() + this.offset) / 1000; },
 };
 
+/* ---- One quiet line at the top of the page: the server is away for a moment, or has a new version ---- */
+const Line = {
+  el: null,
+  show(text, o = {}) {
+    if (!this.el) { this.el = document.createElement('div'); this.el.id = 'axdio-line'; this.el.setAttribute('role', 'status'); document.body.appendChild(this.el); }
+    const el = this.el, key = text + (o.button || ''); clearTimeout(this.t);
+    if (el.dataset.k !== key) {
+      el.dataset.k = key; el.innerHTML = `<span>${esc(text)}</span>${o.dots ? '<i class="party-dots"><b></b><b></b><b></b></i>' : ''}${o.button ? `<button type="button" class="go">${esc(o.button)}</button><button type="button" class="no" aria-label="Later">${ic('close', 'sm')}</button>` : ''}`;
+      if (o.button) { el.querySelector('.go').onclick = o.act; el.querySelector('.no').onclick = () => { this.hide(); o.later(); }; }
+    }
+    requestAnimationFrame(() => el.classList.add('on'));
+    if (o.ms) this.t = setTimeout(() => this.hide(), o.ms);
+  },
+  hide() { clearTimeout(this.t); if (this.el) { this.el.classList.remove('on'); this.el.dataset.k = ''; } },
+  get on() { return !!this.el && this.el.classList.contains('on'); },
+};
+
+const LATER = new Set(['add', 'chat', 'remove', 'move', 'settings', 'kick', 'host']);       // asked for while the server is away: done when it's back
 const Party = {
   v: null, rev: -1, loopId: 0, seen: new Set(), item: null, blocked: false, lastErr: '', tab: 'queue', live: [], busy: false,
   keys: new Map(), plain: new Map(), keying: false, rekey: false, unread: 0, atMe: 0, emo: false, at: null,
   get active() { return !!(this.v && !this.v.ended); },
   track() { return this.v ? trackOf(this.v.state.rel) : null; },
+  now() { return Clock.now(); },                            // the server's clock, in seconds
 
   /* ---- The planet (planet.js): fetched when first opened, it brings a 3D engine along ---- */
   async planet() {
@@ -93,14 +125,15 @@ const Party = {
 
   /* ---- Joining and leaving ---- */
   async refresh() {
-    if (!on()) return;
+    if (!on() || (this.v && this.wire === 'lost')) return;
     try {
       const t0 = Date.now(), d = await api('/api/party'), t1 = Date.now();
-      this.live = d.live || [];
-      if (d.party) { Clock.add(d.party.now, t0, t1); this.enter(d.party); }
+      this.away = false; this.live = d.live || [];
+      if (d.party && d.party.id === tab.get('gone')) { if (!this.saying) this.bye(d.party.id); d.party = null; }
+      if (d.party) { Clock.add(d.party.now, t0, t1); this.enter(d.party); this.found(); }
       else if (this.v) this.left('');
       this.paint();
-    } catch (e) { /* offline */ }
+    } catch (e) { this.away = cut(e); }
   },
   async create() {
     const t = curTrack();
@@ -135,28 +168,41 @@ const Party = {
   },
   async leave(end) {
     if (!this.v) return;
-    const id = this.v.id;
-    try { await api(`/api/party/${id}`, { op: end ? 'end' : 'leave' }); } catch (e) { /* gone already */ }
+    const id = this.v.id, op = end ? 'end' : 'leave';
+    await Promise.race([api(`/api/party/${id}`, { op }).catch(e => { if (cut(e)) this.bye(id, op); }), sleep(3000)]);     // (or gone already)
     this.left(end ? 'You ended the party' : 'You left the party');
+  },
+  // Left while the server was away: it's told as soon as it's there, and until then the party doesn't come back here.
+  async bye(id, op = 'leave') {
+    tab.set('gone', id); this.saying = true;
+    for (let n = 0; n < 100; n++) { try { await this.rest(n); await api(`/api/party/${id}`, { op }); break; } catch (e) { if (!cut(e)) break; } }
+    tab.set('gone', null); this.saying = false;
   },
   enter(v) {
     const first = !this.v || this.v.id !== v.id;
     if (first) { this.seen = new Set((v.feed || []).map(f => f.id)); this.item = null; this.log = new Map(); this.readBack(v.id); }
-    AX.setPartyHook(HOOK);
+    const was = tab.get('here'); tab.set('here', { id: v.id, planet: !!was && was.id === v.id && was.planet });
+    AX.setPartyHook(HOOK); this.quieten(true);
     this.apply(v);
     if (first) this.loop(v.id);
   },
+  // On the planet, or not any more (planet.js tells): a page that's loaded again goes back there.
+  onPlanet(on) { if (this.v) tab.set('here', { id: this.v.id, planet: on }); if (!on && this.fresh) setTimeout(() => this.offer(), 900); },
   /* Everything said while the party lasts: the updates carry only the latest, the rest is asked for once on joining. */
   log: new Map(),
   keep(list) { for (const f of list || []) if (f.kind === 'chat' && !this.log.has(f.id)) this.log.set(f.id, f); },
   get chat() { return [...this.log.values()].sort((a, b) => a.at - b.at); },
   async readBack(id) {
-    try { const d = await api(`/api/party/${id}/chat`); if (this.v && this.v.id === id) { this.keep(d.chat); this.paint(); } } catch (e) { /* an older server: what's arrived since */ }
+    try {
+      const d = await api(`/api/party/${id}/chat`); if (!this.v || this.v.id !== id) return;
+      this.keep(d.chat); this.wraps = d.wraps || {}; this.paint(); this.syncKey();
+    } catch (e) { /* an older server: what's arrived since */ }
   },
   left(msg) {
     this.loopId++;
     const wasActive = !!this.v;
-    this.v = null; this.rev = -1; this.item = null; this.blocked = false;
+    this.v = null; this.rev = -1; this.item = null; this.blocked = false; this.wish = ''; this.wraps = {};
+    tab.set('here', null); this.found(true); this.quieten(false);
     AX.setPartyHook(null);
     D.els.forEach(el => { el.playbackRate = 1; });
     Src.unlend();
@@ -165,31 +211,133 @@ const Party = {
     this.paint();
   },
   async loop(id) {
-    const my = ++this.loopId;
+    const my = ++this.loopId, here = () => my === this.loopId && !!this.v && this.v.id === id;
     let fails = 0;
-    while (my === this.loopId && this.v && this.v.id === id) {
+    while (here()) {
+      let v;
       try {
-        const v = await api(`/api/party/${id}/wait?rev=${this.rev}`);
-        if (my !== this.loopId) return;
-        fails = 0;
-        this.apply(v, true);
+        v = await Promise.race([api(`/api/party/${id}/wait?rev=${fails ? '-1' + this.where() : this.rev}`), sleep(45000).then(() => { throw new Error('slow'); }), new Promise((ok, no) => { this.ask = no; })]);
+        // What was pressed here meanwhile counts for everyone, before the party is followed again.
+        if (fails && this.wish) { const w = this.wish; this.wish = ''; if (v.can_control && v.state.rel && v.state.playing !== (w === 'resume')) v = await api(`/api/party/${id}`, { op: w }).catch(() => v); }
       } catch (e) {
-        if (my !== this.loopId) return;
-        if (e.status === 410 || e.status === 404) { this.left('The party has ended'); return; }
+        if (!here()) return;
+        if (e.status === 410) { this.left('The party has ended'); return; }
         if (e.status === 401 || e.status === 403) { this.left(''); return; }
-        await sleep(Math.min(10000, 1000 * ++fails));
+        this.lose();
+        await this.rest(fails++);
+        continue;
       }
+      if (!here()) return;
+      try { this.apply(v, true); } catch (e) { console.error(e); await sleep(1000); }
+      fails = 0; this.found();
     }
+  },
+
+  /* ---- The server is away: a restart, an update, no network ----
+     Party.wire is 'ok' or 'lost'. The music goes on from what's loaded, the planet stays open, and one quiet line says
+     so. onLink(fn): fn('lost'), fn('back') when the party is followed again, and fn('ok') a moment later; when it
+     returns true for 'lost', it says so itself and the line stays away. Returns how to stop listening. */
+  wire: 'ok', wires: new Set(), backs: [], away: false,
+  onLink(fn) { this.wires.add(fn); if (this.wire === 'lost') fn('lost'); return () => this.wires.delete(fn); },
+  tell(set, x) { let own = false; for (const fn of [...set]) try { own = fn(x) === true || own; } catch (e) { console.error(e); } return own; },
+  lose() {
+    if (this.wire === 'lost') return;
+    this.wire = 'lost'; this.lostAt = performance.now();
+    this.owned = this.tell(this.wires, 'lost');
+    if (!this.owned) this.lineT = setTimeout(() => this.nudge(), 2000);          // a moment without it needs no words
+    if (this.ask) this.ask(new Error('ask again'));
+    if (D.a.ended) this.goOn();
+  },
+  // Somebody pressed something that has to wait.
+  nudge() { if (this.wire === 'lost' && !this.owned) Line.show('Reconnecting', { dots: true }); },
+  found(quiet) {
+    if (this.wire !== 'lost') return;
+    this.wire = 'ok'; clearTimeout(this.lineT); P.errors = 0;
+    this.backs.splice(0).forEach(ok => ok());
+    if (Line.on) quiet ? Line.hide() : Line.show('Back again', { ms: 1800 });
+    if (quiet) { this.tell(this.wires, 'ok'); return; }
+    if (performance.now() - this.lostAt > 30000 && this.v) this.readBack(this.v.id);
+    this.tell(this.wires, 'back');
+    // A song that couldn't load meanwhile, or stopped half way and doesn't go on by itself.
+    const again = () => { if (this.active && this.wire === 'ok' && this.v.state.playing && !this.blocked && (D.a.error || D.a.readyState < 3)) { this.item = null; this.follow(); } };
+    if (D.a.error) again(); else setTimeout(again, 4000);
+    setTimeout(() => { if (this.wire === 'ok') { this.tell(this.wires, 'ok'); this.offer(); } }, 2200);
+  },
+  back() { return this.wire === 'ok' ? Promise.resolve() : new Promise(ok => { this.backs.push(ok); }); },
+  // The time until the next try: a second, then slowly up to five, and never the same for every page.
+  rest(n) { return new Promise(ok => { const t = setTimeout(ok, Math.min(5000, 1000 * 1.35 ** n) * (.75 + Math.random() * .5)); this.hurry = () => { clearTimeout(t); ok(); }; }); },
+  // Where the music is here, for a server that has been away (_party_settle in server.py): it goes on from there.
+  where() {
+    const st = this.v.state, t = trackOf(st.rel);
+    return st.playing && !this.blocked && t && P.cur === t.id && this.item === st.item ? `&item=${encodeURIComponent(st.item)}&pos=${(D.a.currentTime || 0).toFixed(2)}` : '';
+  },
+  // The song is over and the server away: on to the next in the queue, as the server does too.
+  goOn() {
+    const v = this.v, q = v && v.queue[0]; if (!q || !v.state.playing) return;
+    const t = trackOf(q.r), st = { ...v.state, rel: q.r, item: q.id, by: q.by, auto: !!q.auto, pos: 0, at: Clock.now(), dur: t && t.duration || 0 };
+    this.v = { ...v, queue: v.queue.slice(1), queue_len: Math.max(0, v.queue_len - 1), state: st }; this.follow(); this.paint();
+  },
+  // Pressed while the server is away: heard here at once, and told when it's back.
+  ownWay(op) {
+    const st = this.v.state, on = op === 'resume'; if (!st.rel || !this.v.can_control) return;
+    this.wish = op; this.v = { ...this.v, state: { ...st, playing: on, pos: Math.min(this.target(), st.dur || 1e9), at: Clock.now() } }; this.follow(); this.paint();
+  },
+  // Requests fail all over the page meanwhile, the games' and the arena's too: the line says it once, instead of a message for each.
+  quieten(on) {
+    if (on === !!this.loud) return;
+    if (!on) { UI.toast = this.loud; this.loud = null; return; }
+    const loud = this.loud = UI.toast;
+    UI.toast = (m, ...more) => {
+      if (this.wire === 'lost' && /isn't downloaded$/.test(m)) return;       // the next song, which comes when the server does
+      if (!BLIP.test(m)) return loud(m, ...more);
+      if (this.wire === 'lost') this.nudge(); else api('/api/version').then(() => loud("That didn't get through. Try again"), e => (cut(e) ? (this.lose(), this.nudge()) : loud(m, ...more)));
+    };
+  },
+
+  /* ---- The server has a newer version than this page ----
+     onVersion(fn): fn({ version, assets }) when it does, with the addresses of the scripts now ('/web/app/planet/main.js',
+     …). When it returns true it takes care of it, and nothing is offered here until the planet closes. Party.version is
+     the server's. A page is loaded anew by itself only when that takes nothing from anybody: nothing plays and nobody is
+     looking. After it, everything is as before (Party.start). */
+  version: '', fresh: null, versions: new Set(),
+  onVersion(fn) { this.versions.add(fn); if (this.fresh) fn(this.fresh); return () => this.versions.delete(fn); },
+  async news(version, app) {
+    this.version = version || this.version;
+    if (!app || !MINE || app === MINE || (this.fresh && this.fresh.app === app)) return;
+    const f = this.fresh = { version, app, assets: {} };
+    try { f.assets = (await api('/api/version')).assets || {}; } catch (e) { /* without the addresses */ }
+    if (this.fresh !== f) return;
+    this.handled = this.tell(this.versions, f); this.later = false; this.offer();
+  },
+  offer() {
+    const on = !!(AX.Planet && AX.Planet.open) || document.body.classList.contains('on-planet');
+    if (!this.fresh || this.later || this.wire === 'lost' || (this.handled && on) || window.AXGuest) return;      // (loading a guest's page again would end their visit)
+    if (on && [AX.Games && AX.Games.at, AX.Arena && AX.Arena.on, AX.Band && AX.Band.on].some(Boolean)) return;    // not in the middle of a game: asked again soon
+    Line.show('Axdio was updated', { button: 'Load it now', act: () => this.reload(), later: () => { this.later = true; } });
+  },
+  reload() { tab.set('for', this.fresh && this.fresh.app); location.reload(); },
+  // Nothing plays, here or in the party, nobody looks at the page (or has touched it for a while) or is writing something.
+  idle() {
+    const el = document.activeElement, open = document.body.classList.contains('on-planet') || !!(AX.Planet && AX.Planet.open);
+    return !open && !window.AXGuest && D.els.every(x => x.paused) && !(this.v && this.v.state.playing) && (document.hidden || performance.now() - touched > 180000)
+      && !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !document.querySelector('[role="dialog"]:not([hidden]) input, [contenteditable="true"]:focus');
   },
   async op(op, data = {}) {
     if (!this.v) return null;
     const id = this.v.id, here = () => !!this.v && this.v.id === id;       // another party may have begun before the answer is here
+    if (this.wire === 'lost') {
+      this.nudge();
+      if (op === 'pause' || op === 'resume') this.ownWay(op);
+      if (!LATER.has(op)) return null;
+      await this.back(); if (!here()) return null;
+    }
     try {
       const t0 = Date.now(), v = await api(`/api/party/${id}`, { op, ...data }), t1 = Date.now();
       if (v && v.id && here()) { Clock.add(v.now, t0, t1); this.apply(v); }
       return v;
     } catch (e) {
       if (e.status === 410) { if (here()) this.left('The party has ended'); return null; }
+      if (cut(e)) { this.lose(); return this.op(op, data); }               // once it's back, or never
       UI.toast(e.message);
       return null;
     }
@@ -199,6 +347,7 @@ const Party = {
   apply(v, fromWait) {
     if (v.rev < this.rev && this.v && this.v.id === v.id) return;
     const prevV = this.v;
+    this.news(v.version, v.app);
     this.v = v; this.rev = v.rev; this.tyAt = performance.now(); this.tyTick();
     document.body.classList.add('in-party');
     // Reactions and messages that arrived since last time.
@@ -305,7 +454,9 @@ const Party = {
   aad(v, user) { return `axdio-pchat-v1|${this.v.id}|${v}|${user}`; },
   async syncKey() {
     const v = this.v, S2 = AX.Sealer;
-    if (!v || !S2 || !S2.ready()) return;
+    if (!v || !S2) return;
+    // The page has just been loaded, and this browser's own keys aren't there yet.
+    if (!S2.ready()) { if (AX.E2EE.state === 'off' && performance.now() < 60000) { clearTimeout(this.keyT); this.keyT = setTimeout(() => this.syncKey(), 500); } return; }
     if (this.keying) { this.rekey = true; return; }        // look again when the current round is done
     this.keying = true; this.rekey = false;
     try {
@@ -313,6 +464,8 @@ const Party = {
       if (!v.keyv) { if (v.is_host || !v.members.some(m => m.host && m.keys)) await this.newKey(1); return; }
       const ctx = this.ctx(v.keyv);
       if (!this.keys.has(ctx) && v.my_wrap) { this.keys.set(ctx, await S2.unwrap(v.my_wrap, ctx)); this.paint(); }
+      // What was said with earlier keys, for a page that's been loaded again.
+      for (const [n, w] of Object.entries(this.wraps || {})) if (!this.keys.has(this.ctx(n))) { this.keys.set(this.ctx(n), await S2.unwrap(w, this.ctx(n))); this.paint(); }
       const raw = this.keys.get(ctx);
       const need = raw ? v.members.filter(m => m.keys && !v.wrapped.includes(m.username)) : [];
       if (need.length) {
@@ -788,11 +941,12 @@ const Party = {
 const deny = () => { UI.toast('The host controls playback in this party'); return true; };
 const HOOK = {
   toggle() { const v = Party.v; if (!v) return false; if (Party.blocked || (v.state.playing && D.a.paused)) { Party.listenAlong(); return true; } if (!v.can_control) return deny(); Party.op(v.state.playing ? 'pause' : 'resume'); return true; },
-  next(auto, failed) { const v = Party.v; if (!v) return; if (failed) { if (D.a.error || !D.a.readyState) { Party.item = null; Party.follow(); } return; } if (auto) return; if (!v.can_control) { if (!Party.canVote()) deny(); else if (v.skip.mine) UI.toast('You voted to skip this song already'); else Party.vote(true); return; } Party.op('next'); },
+  next(auto, failed) { const v = Party.v; if (!v) return; if (failed) { if (Party.wire === 'lost') { P.errors = 0; return; } if (D.a.error || !D.a.readyState) { Party.item = null; Party.follow(); } return; } if (auto) return; if (!v.can_control) { if (!Party.canVote()) deny(); else if (v.skip.mine) UI.toast('You voted to skip this song already'); else Party.vote(true); return; } Party.op('next'); },
   prev() { const v = Party.v; if (!v) return; if (!v.can_control) { deny(); return; } Party.op('prev'); },
   seek(sec) { const v = Party.v; if (!v) return false; if (!v.can_control) return deny(); Party.op('seek', { pos: sec }); return true; },
   ended() {
     const v = Party.v; if (!v) return;
+    if (Party.wire === 'lost') { Party.goOn(); return; }
     // The server moves on by itself when it knows the song's length; otherwise the first app to finish tells it.
     if (!v.state.dur) Party.op('ended', { item: v.state.item });
   },
@@ -842,6 +996,18 @@ setInterval(() => {
 }, 500);
 // Keep the clock estimate fresh (long polls can't measure it).
 setInterval(() => { if (Party.active && !document.hidden) Party.refresh(); }, 30000);
+addEventListener('online', () => Party.hurry && Party.hurry());
+
+/* ---- Was the server updated? A party's news say it; other pages ask now and then ---- */
+let touched = performance.now(), asked = performance.now();
+for (const k of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(k, () => { touched = performance.now(); }, { passive: true, capture: true });
+const askVersion = () => { if (Party.v || window.AXGuest || performance.now() - asked < 600000) return; asked = performance.now(); api('/api/version').then(d => Party.news(d.version, ((d.assets || {})['/web/app/party.js'] || '').split('v=')[1]), () => {}); };
+setInterval(() => {
+  if (!document.hidden) askVersion();
+  // Once for each version: if the page is still the old one after it, it's left to its reader.
+  if (Party.fresh && Party.fresh.app !== tab.get('for') && Party.wire === 'ok' && Party.idle()) Party.reload(); else Party.offer();
+}, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { askVersion(); if (Party.wire === 'lost' && Party.hurry) Party.hurry(); } });
 
 /* ---- Floating reactions ---- */
 function float(emoji, who) {
@@ -1129,6 +1295,20 @@ const css = `
   100% { transform: translate(var(--dx), -55vh) rotate(var(--rot)) scale(.9); opacity: 0; } }
 body.in-party [data-act="party"] { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .party-live-dot, .party-dots b, .pc-ty, .party-along, .party-orb, .party-orb .i, .party-planet i { animation: none; } }
+/* The line: reconnecting, or a new version */
+#axdio-line { position: fixed; z-index: 9995; left: 50%; top: calc(max(env(safe-area-inset-top, 0px), var(--app-t, 0px)) + 12px); width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 16px; border-radius: 99px;
+  background: rgba(24,24,28,.9); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 6px 24px rgba(0,0,0,.35); color: #f2f2f4; font-size: 13.5px; font-weight: 600; line-height: 1.2; opacity: 0; visibility: hidden; transform: translate(-50%, -8px); transition: opacity .25s, transform .25s, visibility .25s; pointer-events: none; }
+#axdio-line.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+#axdio-line.on button { pointer-events: auto; }
+/* On the planet: between the party's name and the buttons, or on a narrow screen below them; below who's playing and the score. */
+body.on-planet #axdio-line { --y: 18px; top: calc(max(env(safe-area-inset-top, 0px), var(--app-t, 0px)) + var(--y)); }
+@media (max-width: 1000px) { body.on-planet #axdio-line { --y: 68px; } body.on-planet:has(.pg-top) #axdio-line { --y: 178px; } }
+body.on-planet:has(#planet.arena, #planet.banding) #axdio-line { --y: 68px; }
+#axdio-line .go { border: 0; border-radius: 99px; margin-left: 5px; padding: 6px 13px; background: var(--accent, #1ed760); color: var(--on-accent, #000); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+#axdio-line .no { width: 28px; height: 28px; margin-right: -10px; border: 0; border-radius: 50%; display: grid; place-items: center; background: none; color: #b9b9c0; cursor: pointer; }
+#axdio-line .no:hover { color: #fff; background: rgba(255,255,255,.1); }
+#axdio-line .i { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) { #axdio-line { transition: none; transform: translate(-50%, 0); } }
 `;
 document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
 
@@ -1155,7 +1335,23 @@ async function start() {
   if (!U.token) { if (code && !signin) guest(); else if (code) UI.toast('Log in to join the listening party'); return; }
   Party.start();
 }
-Party.start = () => { const w = invited.get(); invited.set(null); if (w && w.code) Party.fromInvite = true; return w && w.code ? Party.join(w.code, '', w.planet) : Party.refresh(); };
+Party.start = async () => {
+  const w = invited.get(), was = tab.get('here'); invited.set(null);
+  if (w && w.code) { Party.fromInvite = true; return Party.join(w.code, '', w.planet); }
+  await Party.refresh();
+  // This tab was in a party and the server is away just now (its page came from the browser's own copy): wait for it, and
+  // load the page again then: the account, the library and the keys to its messages started without the server too.
+  for (let n = 0; was && !Party.v && Party.away && n < 200; n++) {
+    Party.lose(); await Party.rest(n);
+    if (await api('/api/version').then(() => true, () => false) && D.els.every(x => x.paused) && few('again')) { location.reload(); return; }
+    await Party.refresh();
+  }
+  if (!Party.v) { Party.found(true); return; }
+  if (!was || !was.planet || was.id !== Party.v.id || !feat('planet')) return;
+  if (few('opened')) await Party.planet();                 // back to the planet
+};
+// Not more than three times a minute: a device that can't show the planet, say, would load its page again for ever.
+const few = k => { const t = (tab.get(k) || []).filter(x => Date.now() - x < 60000); if (t.length > 2) return false; tab.set(k, [...t, Date.now()]); return true; };
 AX.Party = Party;
 start();
 })();

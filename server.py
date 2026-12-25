@@ -8,7 +8,7 @@ def get_app_template():
     is_mob = any(k in ua for k in ['iphone', 'android', 'mobile', 'touch', 'ipod'])
     return 'mobile.html' if is_mob else 'app.html'
 
-import os, sys, re, json, time, threading, subprocess, shutil, base64, urllib.parse, urllib.request, io, hashlib, secrets, ssl, hmac, gzip, random, heapq, contextlib, collections, gc
+import os, sys, re, json, time, threading, subprocess, shutil, base64, urllib.parse, urllib.request, io, hashlib, secrets, ssl, hmac, gzip, random, heapq, contextlib, collections, gc, atexit, mimetypes
 from pathlib import Path
 from datetime import datetime
 from functools import wraps
@@ -26,7 +26,7 @@ except Exception:
     HAS_MUTAGEN = False
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-AXDIO_VERSION = "2.106.1"
+AXDIO_VERSION = "2.107.0"
 SERVER_START_TIME = time.time()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR") or "/app/config")
 
@@ -2383,6 +2383,7 @@ def api_devices_wait():
         if d: d["waiting"] = d.get("waiting", 0) + 1
         try:
             while _dev_rev.get(user, 0) == since and not device_command_queues.get(did) and time.time() < deadline:
+                if _closing.is_set(): _dev_cv.wait(.4); break
                 _dev_cv.wait(timeout=min(10, max(0.05, deadline - time.time())))
                 _dev_prune(user, time.time())
         finally:
@@ -2550,6 +2551,7 @@ def api_changes_wait():
     deadline = time.time() + CHANGES_WAIT
     with _chg_cv:
         while since >= 0 and (_chg.get(user) or {}).get("seq", _chg_base) == since and time.time() < deadline:
+            if _closing.is_set(): _chg_cv.wait(.4); break
             _chg_cv.wait(timeout=min(10, max(0.05, deadline - time.time())))
         res = _chg_view(user, since, device)
     return jsonify(res), 200, {"Cache-Control": "no-store"}
@@ -7045,6 +7047,12 @@ def db():
         _db_conn.execute("CREATE TABLE IF NOT EXISTS track_owners (rel TEXT NOT NULL, user TEXT NOT NULL, ts REAL NOT NULL, "
                          "how TEXT NOT NULL DEFAULT '', PRIMARY KEY (rel, user))")
         _db_conn.execute("CREATE INDEX IF NOT EXISTS track_owners_user ON track_owners (user)")
+        # Listening parties, so a restart doesn't end them (see PARTIES OVER A RESTART), and each account's progress on
+        # the planet, in sections that each have a number of their own (see /api/party/save).
+        _db_conn.execute("CREATE TABLE IF NOT EXISTS party_state (party TEXT NOT NULL, part TEXT NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL, "
+                         "PRIMARY KEY (party, part))")
+        _db_conn.execute("CREATE TABLE IF NOT EXISTS planet_save (user TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, "
+                         "updated REAL NOT NULL, PRIMARY KEY (user, name))")
         _chat_attach(_db_conn)
     return _db_conn
 
@@ -7300,6 +7308,8 @@ def user_export():
         for plugin, key, value in db().execute("SELECT plugin, key, value FROM plugin_store WHERE user = ? ORDER BY plugin, key", (u,)):
             saved.setdefault(plugin, {})[key] = json.loads(value)
         if saved: rec["plugins"] = saved
+    planet = {name: x["data"] for name, x in planet_saves(u).items()}
+    if planet: rec["planet"] = planet
     body = {"format": "axdio-user-export", "exported_at": datetime.now().isoformat(), "server": cfg().get("site_title", "Axdio"),
             "username": u, "account": rec}
     return Response(json.dumps(body, indent=2), mimetype="application/json",
@@ -7457,7 +7467,7 @@ def download_app(kind):
     return redirect(a["url"] if a and a.get("url") else APP_PAGES[kind])
 
 # --- Request gates: maintenance, private server, feature switches ---
-_OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/metrics", "/rest/", "/web/", "/favicon.ico",
+_OPEN_PREFIXES = ("/admin", "/api/admin/", "/api/auth/", "/api/branding", "/api/app-icon", "/api/health", "/api/version", "/metrics", "/rest/", "/web/", "/favicon.ico",
                   "/manifest.json", "/robots.txt", "/api/federation/", "/api/presence", "/sw.js", "/api/apps", "/download/", "/api/jukebox/", "/jukebox/",
                   "/privacy", "/terms", "/tos", "/about")
 _PAGE_PATHS = {"/", "/offline", "/history", "/artists", "/albums", "/liked", "/playlist", "/profile", "/settings", "/messages", "/friends", "/user", "/radio", "/books", "/podcasts",
@@ -7747,7 +7757,11 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=()",   # the microphone is for voice messages
     "Content-Security-Policy": "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'",
 }
-_GZIP_TYPES = ("text/", "application/json", "application/javascript", "application/manifest+json", "image/svg+xml")
+_GZIP_TYPES = ("text/", "application/json", "application/javascript", "application/manifest+json", "application/wasm", "image/svg+xml")
+# What the planet is made of (web/app/planet/assets) and mimetypes doesn't know everywhere. Textures (.ktx2), models (.glb)
+# and packed numbers (.bin) are compressed already.
+for _ext, _type in ((".ktx2", "image/ktx2"), (".glb", "model/gltf-binary"), (".bin", "application/octet-stream"), (".wasm", "application/wasm"), (".m4a", "audio/mp4")):
+    mimetypes.add_type(_type, _ext)
 _gzip_library = collections.OrderedDict()   # listener -> (library JSON it was made from, version, settings, gzipped answer)
 
 def _gzip_library_for(resp, user, tree, version):
@@ -7822,14 +7836,16 @@ def _stamp_assets(resp):
 _gzip_assets = collections.OrderedDict()   # (path, ETag) -> gzipped body of a /web/ file
 
 def _cache_assets(resp):
-    """A script or stylesheet asked for at its current version (?v=<stamp>) never changes at that address: browsers keep
-    it for a year without asking again. Fonts, images and sounds are kept a week."""
+    """What is asked for with its version (?v=<stamp>) never changes at that address: browsers keep it for a year without
+    asking again. A script or stylesheet only at its current one (a page from before an update may ask this server for the
+    one before, and would keep the wrong script under that address). Without a version, fonts, images, sounds and the
+    planet's files are kept a week."""
     p = request.path
-    if resp.status_code not in (200, 304) or not p.startswith("/web/"): return resp
+    if resp.status_code not in (200, 206, 304) or not p.startswith("/web/"): return resp
     v = request.args.get("v")
-    if v and p.endswith((".js", ".css")) and v == (_asset_stamp(p) or AXDIO_VERSION):
+    if v and (v == (_asset_stamp(p) or AXDIO_VERSION) if p.endswith((".js", ".css", ".html")) else True):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif p.endswith((".woff2", ".woff", ".ttf", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".mp3")):
+    elif p.endswith((".woff2", ".woff", ".ttf", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".mp3", ".wasm")) or p.startswith("/web/app/planet/assets/"):
         resp.headers["Cache-Control"] = "public, max-age=604800"
     return resp
 
@@ -7840,6 +7856,7 @@ def finish_response(resp):
     resp = _stamp_assets(resp)
     resp = _cache_assets(resp)
     for k, v in SECURITY_HEADERS.items(): resp.headers.setdefault(k, v)
+    if resp.status_code >= 400: resp.headers.setdefault("X-Axdio", "1")       # this server's own answer, not a proxy's while it restarts (web/sw.js)
     if cfg().get("force_ssl") and (request.is_secure or request.headers.get("X-Forwarded-Proto") == "https"):
         resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     # gzip text responses (the 4-5 MB library index shrinks ~8x); audio and images pass through untouched.
@@ -7902,6 +7919,12 @@ def prometheus_metrics():
     for name, help_text, kind, samples in lines:
         out += [f"# HELP {name} {help_text}", f"# TYPE {name} {kind}"] + [f"{name}{labels} {value}" for labels, value in samples]
     return Response("\n".join(out) + "\n", mimetype="text/plain; version=0.0.4")
+
+@app.route("/api/version")
+def api_version():
+    """This server's version, and where its players' scripts are now: a page that's still open can tell that the server
+    was updated (its own address of them is another), and load the new ones. Open to everyone, like the scripts."""
+    return jsonify({"version": AXDIO_VERSION, "assets": {f: f"{f}?v={_asset_stamp(f)}" for f in ("/web/app/core.js", "/web/app/party.js", "/web/app/planet/main.js") if _asset_stamp(f)}}), 200, {"Cache-Control": "no-store"}
 
 @app.route("/api/health")
 def api_health():
@@ -8551,7 +8574,7 @@ def backup_payload():
     with users_lock: users = json.loads(json.dumps(users_data))
     return {"format": "axdio-backup", "version": 2, "app_version": AXDIO_VERSION, "exported_at": datetime.now().isoformat(),
             "settings": dict(_cfg_state["raw"] or cfg()), "users": users, "invites": load_invites(), "shared_playlists": _pl_rows(),
-            "radio_stations": radio_shared()}
+            "radio_stations": radio_shared(), "planet_saves": {u: s for u in users if (s := planet_saves(u))}}
 
 def write_backup(manual=False):
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
@@ -8641,6 +8664,14 @@ def restore_backup(d, parts, source):
                     if isinstance(pl, dict) and PL_ID_RE.match(str(pl.get("id") or "")):
                         db().execute("INSERT INTO shared_playlists (id, data, updated) VALUES (?, ?, ?)", (pl["id"], json.dumps(pl), pl.get("updated") or time.time()))
             done.append(f"{len(d['shared_playlists'])} collaborative playlists")
+        if isinstance(d.get("planet_saves"), dict):
+            with _db_lock:
+                db().execute("DELETE FROM planet_save")
+                db().executemany("INSERT INTO planet_save (user, name, n, data, updated) VALUES (?, ?, ?, ?, ?)",
+                                 [(u, name, int(x.get("n") or 1), json.dumps(x.get("data"), separators=(",", ":"), ensure_ascii=False), time.time())
+                                  for u, parts in d["planet_saves"].items() if u in users_data and isinstance(parts, dict)
+                                  for name, x in parts.items() if PLANET_SAVE_NAME.fullmatch(name) and isinstance(x, dict)])
+            done.append("progress on the planet")
     if "invites" in parts and isinstance(d.get("invites"), dict):
         with _invites_lock: save_invites(d["invites"])
         done.append("invites")
@@ -12785,11 +12816,17 @@ def social_forget(u):
             touched.update(c["members"])
     for k in [k for k, v in _links.items() if v["user"] == u]: _links.pop(k, None)
     _presence.pop(u, None)
+    with _party_cv:
+        p = _parties.get(_party_of.get(u) or "")
+        if p:
+            _party_leave(p, u)
+            for w in p["wraps"].values(): w.pop(u, None)
     with _db_lock:
         db().execute("DELETE FROM plays WHERE user = ?", (u,))
         db().execute("DELETE FROM daily WHERE user = ?", (u,))
         db().execute("DELETE FROM events WHERE user = ?", (u,))
         db().execute("DELETE FROM plugin_store WHERE user = ?", (u,))
+        db().execute("DELETE FROM planet_save WHERE user = ?", (u,))
     bump(touched, "f", "c", "p")
 
 def social_janitor():
@@ -17751,7 +17788,8 @@ else:
 # ============================================================
 # People on this server listen together, in sync: one shared queue, everyone hearing the same moment of the same
 # song. The server keeps the party's clock (what's playing, from where, since when) and advances the queue when a song
-# ends; the apps play along and correct their drift continuously. Parties live in memory and end when everyone leaves.
+# ends; the apps play along and correct their drift continuously. Parties live in memory, are kept in the database over a
+# restart (see PARTIES OVER A RESTART), and end when everyone leaves.
 # Updates reach members by long polling: a request waits until something changes, so a skip or a reaction arrives
 # at once. Party chat is end-to-end encrypted (the server only passes it on) and disappears with the party.
 PARTY_REACTIONS = ["🔥", "❤️", "😂", "🎉", "👏", "🙌", "😭", "🤯", "💃", "🎶"]
@@ -17772,8 +17810,8 @@ def party_ext_on(): return bool(cfg().get("party_external", True))
 def planet_on(): return bool(cfg().get("party_planet", True))
 def party_guests_on(): return party_on() and planet_on() and bool(cfg().get("party_guests", True))
 
-# Guests: people without an account who opened a party's invite link. They exist only as long as they're in the party, in
-# memory. Their name in it starts with "guest~", which no account's can, and their token opens only what the party plays.
+# Guests: people without an account who opened a party's invite link. They exist only as long as they're in the party, and
+# with it. Their name in it starts with "guest~", which no account's can, and their token opens only what the party plays.
 _party_guests = {}          # who -> {"name", "token" (its hash), "look", "e2ee" (public keys made for this visit, for the chat)}
 _party_guest_tokens = {}    # the token's hash -> who
 
@@ -17924,7 +17962,9 @@ def _party_changed(p):
 def _party_event(p, kind, user=None, **kw):
     e = dict(kw, id=uuid.uuid4().hex[:10], kind=kind, user=user, at=time.time())
     p["feed"].append(e)
-    if kind == "chat": p.setdefault("chat", collections.deque(maxlen=PARTY_CHAT_KEPT)).append(e)     # the feed is short; this isn't
+    if kind == "chat":                                          # the feed is short; this isn't
+        p.setdefault("chat", collections.deque(maxlen=PARTY_CHAT_KEPT)).append(e)
+        p["said"] = p.get("said", 0) + 1
 
 
 def _party_start(p, item):
@@ -18089,15 +18129,17 @@ def _party_similar_ext(seeds, items, srcs, avoid, n):
 def _party_tick(p):
     """Advance when the song has played to its end (the server knows every song's length)."""
     st = p["state"]
-    if st["playing"] and st["dur"] and time.time() - st["at"] + st["pos"] >= st["dur"] - 0.15:
+    if st["playing"] and st["dur"] and not p.get("hold") and time.time() - st["at"] + st["pos"] >= st["dur"] - 0.15:
         _party_next(p, auto=True)
         _party_changed(p)
     now = time.time()
-    gone = [u for u, m in p["members"].items() if now - m["seen"] > 75]     # closed the app without leaving
+    if "rekey" in p: _party_rekey(p, now)
+    back = p.get("woke", -PARTY_GRACE) + PARTY_GRACE           # after a restart everybody gets a while to come back
+    gone = [u for u, m in p["members"].items() if now - max(m["seen"], back) > 75]     # closed the app without leaving
     for u in gone: _party_leave(p, u, quiet=True)
-    away = [u for u, w in p.get("world", {}).items() if now - w["seen"] > PLANET_GONE]     # left the planet without a word
+    away = [u for u, w in p.get("world", {}).items() if now - max(w["seen"], back) > PLANET_GONE]     # left the planet without a word
     for u in away:
-        del p["world"][u]
+        _party_spot(p, u, p["world"].pop(u))
         game_leave(p, u)
     if away: _party_changed(p)
 
@@ -18106,6 +18148,7 @@ def _party_leave(p, u, quiet=False):
     if u not in p["members"]: return
     del p["members"][u]
     p.get("world", {}).pop(u, None)
+    p.get("spots", {}).pop(u, None)
     p.get("typing", {}).pop(u, None)
     game_leave(p, u)
     _party_of.pop(u, None)
@@ -18129,6 +18172,7 @@ def _party_end(p):
     _parties.pop(p["id"], None)
     _party_by_code.pop(p["code"], None)
     _party_changed(p)
+    _keep["woke"].set()                                        # and out of the database, now
 
 
 def _party_guest_gone(u):
@@ -18149,6 +18193,7 @@ def party_view(p, me):
     coming = [p["state"]["rel"]] + [q["r"] for q in p["queue"][:200]]
     lent = {r: it for r in dict.fromkeys(coming) if r and (guest or not visible_to(r, me)) and (it := _party_lent_item(r))}
     return {"id": p["id"], "code": p["code"], "name": p["name"], "host": p["host"], "me": me, "rev": p["rev"], "now": time.time(),
+            "version": AXDIO_VERSION, "app": _asset_stamp("/web/app/party.js"),        # an open page sees that the server was updated
             "ended": p.get("ended", False), "visible": p["visible"],
             "perm": dict(p["perm"]), "can_control": host or (p["perm"]["control"] and not guest), "can_add": host or (p["perm"]["add"] and not guest), "is_host": host,
             "members": [dict(user_card(u), **({"display_name": _party_name(u), "guest": True} if u in _party_guests else {}), host=u == p["host"], joined=m["joined"], keys=e2ee_public(_party_guests.get(u) or users_data.get(u) or {}))
@@ -18190,18 +18235,19 @@ def _party_skip_view(p, me):
 
 def _party_for(pid, u):
     p = _parties.get(pid)
-    if not p or u not in p["members"]: abort(Response(json.dumps({"error": "You're not in this party (it may have ended).", "gone": True}), 410, mimetype="application/json"))
+    if not p or u not in p["members"]: p = _party_remake(pid, u)
+    if not p: abort(Response(json.dumps({"error": "You're not in this party (it may have ended).", "gone": True}), 410, mimetype="application/json"))
     p["members"][u]["seen"] = time.time()
     return p
 
 
-def _party_join(p, u):
+def _party_join(p, u, said=True):
     old = _party_of.get(u)
     if old and old != p["id"] and old in _parties: _party_leave(_parties[old], u)
     if u not in p["members"]:
         if len(p["members"]) >= PARTY_MAX_MEMBERS: raise ValueError("This party is full.")
         p["members"][u] = {"joined": time.time(), "seen": time.time()}
-        _party_event(p, "join", u, name=_party_name(u))
+        if said: _party_event(p, "join", u, name=_party_name(u))
     _party_of[u] = p["id"]
     _party_changed(p)
 
@@ -18253,6 +18299,19 @@ def _party_tidy(p):
     p["items"] = {r: it for r, it in p.get("items", {}).items() if r in have}
 
 
+def _party_new(u, name, pid=None):
+    """A party with nothing playing yet, and the account that starts it. `pid`: one of before, made again."""
+    new, pid = not pid, pid or "pty_" + secrets.token_urlsafe(9)
+    p = {"id": pid, "code": _party_code(), "name": name, "host": u, "created": time.time(), "members": {}, "rev": 0, "keyv": 0, "wraps": {},
+         "perm": {"add": True, "control": False, "auto": True, "vote": True}, "visible": True, "queue": [], "played": [], "items": {},
+         "feed": collections.deque(maxlen=80), "ended": False,
+         "state": {"rel": None, "item": None, "by": None, "playing": False, "pos": 0.0, "at": time.time(), "dur": 0.0}}
+    _parties[pid] = p
+    _party_by_code[p["code"]] = pid
+    _party_join(p, u, said=new)
+    return p
+
+
 @app.route("/api/party", methods=["GET", "POST"])
 def party_home():
     u = _me()
@@ -18260,14 +18319,7 @@ def party_home():
         if request.method == "POST":
             d = _json()
             name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:60] or f"{_party_name(u)}'s party"
-            pid = "pty_" + secrets.token_urlsafe(9)
-            p = {"id": pid, "code": _party_code(), "name": name, "host": u, "created": time.time(), "members": {}, "rev": 0, "keyv": 0, "wraps": {},
-                 "perm": {"add": True, "control": False, "auto": True, "vote": True}, "visible": True, "queue": [], "played": [], "items": {},
-                 "feed": collections.deque(maxlen=80), "ended": False,
-                 "state": {"rel": None, "item": None, "by": None, "playing": False, "pos": 0.0, "at": time.time(), "dur": 0.0}}
-            _parties[pid] = p
-            _party_by_code[p["code"]] = pid
-            _party_join(p, u)
+            p = _party_new(u, name)
             # Start with what the host is playing, if anything.
             rels, _ = _party_rels(d.get("queue") or [], u, p, d.get("items"))
             if rels:
@@ -18275,10 +18327,12 @@ def party_home():
                 _party_start(p, p["queue"].pop(0))
                 if d.get("pos"): p["state"]["pos"] = max(0.0, float(d["pos"]))
             activity("party", f"Started a listening party ({name})", u)
-            events_add(u, "party_host", pid)
+            events_add(u, "party_host", p["id"])
             _party_more(p)
             return jsonify(party_view(p, u))
+        if (mine := _parties.get(_party_of.get(u) or "")): _party_settled(mine)
         mine = _parties.get(_party_of.get(u) or "")
+        if not mine and _party_lost(u): return jsonify({"error": "The server just started. Your party comes back in a moment."}), 503
         live = [{"id": p["id"], "code": p["code"], "name": p["name"], "host": user_card(p["host"]), "members": len(p["members"]),
                  "now": {"rel": p["state"]["rel"], "playing": p["state"]["playing"]}}
                 for p in _parties.values() if p is not mine and _party_visible_to(p, u)]
@@ -18294,6 +18348,7 @@ def party_join():
         p = _parties.get(_party_by_code.get(code, "")) or _parties.get(str(d.get("id") or ""))
         if p and d.get("id") and not code and not _party_visible_to(p, u) and u not in p["members"]: p = None
         if not p: return jsonify({"error": "There's no live party with that code."}), 404
+        _party_settled(p)
         try: _party_join(p, u)
         except ValueError as ex: return jsonify({"error": str(ex)}), 409
         events_add(u, "party_join", p["id"])
@@ -18302,14 +18357,20 @@ def party_join():
 
 @app.route("/api/party/<pid>/wait")
 def party_wait(pid):
-    """Long poll: answers as soon as the party changes (or after 25 s with no change)."""
+    """Long poll: answers as soon as the party changes (or after 25 s with no change). A page that played on without the
+    server says where it is (`item`, `pos`): see _party_settle."""
     u = _party_me()
     since = request.args.get("rev", type=int, default=-1)
     deadline = time.time() + 25
+    say = request.args.get("item"), request.args.get("pos", type=float)
     with _party_cv:
         p = _party_for(pid, u)
+        _party_settled(p, say if say[0] and say[1] is not None and math.isfinite(say[1]) else None)
         _party_tick(p)
         while p["rev"] <= since and not p["ended"] and time.time() < deadline:
+            if _closing.is_set():                              # the server is stopping: nobody waits for it any more
+                _party_cv.wait(timeout=.4)
+                break
             st = p["state"]
             wake = deadline - time.time()
             if st["playing"] and st["dur"]: wake = min(wake, max(0.05, st["dur"] - _party_pos(p)))
@@ -18325,9 +18386,12 @@ def party_wait(pid):
 
 @app.route("/api/party/<pid>/chat")
 def party_chat(pid):
-    """Everything said in the party so far, still encrypted (the updates carry only the latest)."""
+    """Everything said in the party so far, still encrypted (the updates carry only the latest), and the keys it was
+    said with that were sealed for whoever asks (the current one comes with the updates)."""
     u = _party_me()
-    with _party_cv: return jsonify({"chat": list(_party_for(pid, u).get("chat", ()))})
+    with _party_cv:
+        p = _party_for(pid, u)
+        return jsonify({"chat": list(p.get("chat", ())), "wraps": {v: w[u] for v, w in (p.get("wraps") or {}).items() if u in w}})
 
 
 @app.route("/api/party/<pid>", methods=["POST"])
@@ -18337,6 +18401,7 @@ def party_op(pid):
     op = str(d.get("op") or "")
     with _party_cv:
         p = _party_for(pid, u)
+        _party_settle(p)
         if u in _party_guests and op not in ("react", "leave", "chat", "keys", "typing", "skip"):
             if op in ("ended", "duration"): return jsonify(party_view(p, u))       # an account's app tells
             return jsonify({"error": "Sign in to do that in the party."}), 403
@@ -18419,6 +18484,7 @@ def party_op(pid):
             v = d.get("v")
             if not (isinstance(v, int) and 1 <= v <= p.get("keyv", 0) and _sealed(d, 1600)):
                 return jsonify({"error": "Party chat is end-to-end encrypted. Update the app to join in."}), 400
+            if any((e["user"], e.get("iv"), e.get("ct")) == (u, d["iv"], d["ct"]) for e in p.get("chat", ())): return jsonify(party_view(p, u))      # sent again after a restart: it's there already
             if not rate_ok(("party-chat", u), 6, 10): return jsonify({"error": "Slow down a little."}), 429
             # A reply names the message it answers (only which one: the text stays sealed).
             to = d.get("to")
@@ -18503,8 +18569,8 @@ def party_op(pid):
 
 # ---- The planet: a little 3D world where the people of a party walk around, dance and sit together ----
 # Each app says where its own avatar is and gets back everyone who changed since it last asked: often while somebody
-# moves, rarely while nobody does, and never holding a server thread. Positions live with the party, in memory; only
-# the avatar's look is kept, with the account. Someone who looks away (no news for a while) dozes off where they are.
+# moves, rarely while nobody does, and never holding a server thread. Positions live with the party; the avatar's look is
+# kept with the account. Someone who looks away (no news for a while) dozes off where they are.
 PLANET_ACTS = {"idle", "sit", "wave", "cheer", "sleep", "fish", "angel"} | {f"dance{i}" for i in range(1, 7)}
 PLANET_EVENTS = {"jump", "lantern", "five", "stars", "catch", "snow", "gift", "rocket", "photo", "burn"}     # "burn": the balloon's burner fired (web/app/balloon.js); "snow": a snowball (web/app/winter.js), at "to" if anyone; "gift": present "g" opened; "rocket": a firework (web/app/fireworks.js) of kind "f", colours "c"; "photo": a group picture (web/app/photo.js) in "s" seconds (0: called off), the camera that way "v"
 PLANET_ROCKETS = (6, 9)   # kinds of firework and colours a "rocket" may name
@@ -18513,6 +18579,7 @@ PLANET_FISH = 32          # kinds of fish a "catch" may name (web/app/fishing.js
 PLANET_SEATS = 32          # benches, swings, game tables and the balloon's basket (web/app/world.js, balloon.js)
 PLANET_DOZE = 12          # seconds without news
 PLANET_GONE = 90          # then they're taken off the planet (the party has them still)
+PLANET_SPOT = 900         # and for this long they come back to where they stood
 PLANET_PILES = 12         # snowballs left lying and snowmen built (web/app/winter.js), kept with the party; the oldest melt
 PLANET_BALL = (.1, .62)   # how small and how big a rolled snowball can be (radius)
 LOOK_KEYS = ("kind", "skin", "hair", "hairc", "eyes", "top", "topc", "legc", "hat", "hatc", "extra", "extrac")
@@ -18538,6 +18605,23 @@ def _world_changed(p, w):
     p["world_n"] = w["n"] = p.get("world_n", 0) + 1
 
 
+def _party_spot(p, u, w):
+    """Remember where somebody stood who isn't on the planet any more."""
+    if u in p["members"]: p.setdefault("spots", {})[u] = {"d": w["d"], "f": w["f"], "s": w["s"], "at": time.time()}
+
+
+def _party_back_to(u):
+    """Where somebody who opens the planet stood before: still there (the page was loaded again) or a moment ago. The
+    seat only while nobody else took it. None for who wasn't on it."""
+    with _party_cv:
+        p = _parties.get(_party_of.get(u) or "")
+        if not p: return None
+        here = p.get("world", {})
+        w = here.get(u) or p.get("spots", {}).get(u)
+        if not w or time.time() - w.get("at", time.time()) > PLANET_SPOT: return None
+        return {"d": w["d"], "f": w["f"], "s": w["s"] if not any(x != u and o["s"] == w["s"] for x, o in here.items()) else -1, "on": u in here}
+
+
 @app.route("/api/party/look", methods=["GET", "POST"])
 def party_look():
     u = _party_me()
@@ -18555,7 +18639,7 @@ def party_look():
             p = _parties.get(_party_of.get(u) or "")
             w = p and p.get("world", {}).get(u)
             if w: _world_changed(p, w)
-    return jsonify({"look": _party_look(u)})
+    return jsonify({"look": _party_look(u), "spot": _party_back_to(u)})
 
 
 # The planet book (web/app/planetbook.js): what someone has found and done on the planet, kept with the account so it
@@ -18603,7 +18687,8 @@ def party_world(pid):
         game_tables(p)
         world = p.setdefault("world", {})
         if d.get("leave"):
-            if world.pop(u, None):
+            if (w := world.pop(u, None)):
+                _party_spot(p, u, w)
                 game_leave(p, u)
                 _party_changed(p)
             return jsonify({"left": True})
@@ -19099,6 +19184,7 @@ def party_game(pid):
     if not rate_ok(("party-game", u), 40, 10): return jsonify({"error": "Slow down a little."}), 429
     with _party_cv:
         p = _party_for(pid, u)
+        _party_settle(p)
         g = game_tables(p)[kind]
         if op == "leave":
             if game_leave(p, u, kind): _party_changed(p)
@@ -19135,7 +19221,7 @@ def party_game(pid):
 # ---- Splat Arena: the paint fight on the planet (web/app/arena.js draws it, arenasim.js moves it) ----
 # Everyone's browser moves its own player and says where paint landed; health, knock-outs, rounds, the glitter bomb and
 # the waves of zombies are kept here. The bots think in one player's browser (the "runner"); if that one goes, another
-# takes over from where the bots last were. All of it lives in memory, like the party.
+# takes over from where the bots last were. After a restart of the server a match goes on (arena_woke).
 ARENA_MODES = ("tdm", "ffa", "snd", "zombies", "gun")
 # Gun game: every splat brings the next gun, two splats each, and the last step is the hammer. A hammer splat sets the other back one.
 ARENA_LADDER = ("rifle", "rifle", "smg", "smg", "shotgun", "shotgun", "sniper", "sniper", "pistol", "pistol", "hammer")
@@ -19234,7 +19320,7 @@ def arena_phase(a, phase, secs=0):
 def arena_begin(a, now):
     """A fresh match with whoever is here."""
     for eid in [k for k, e in a["ents"].items() if e["bot"]]: arena_gone(a, eid)
-    a.update(score=[0, 0], round=0, won=None, why="", bomb=None, wave=0, left=0, drops=[], boost=0, freeze=0, n=a["n"] + 1)
+    a.update(score=[0, 0], round=0, won=None, why="", bomb=None, wave=0, left=0, drops=[], boost=0, freeze=0, rest=0, n=a["n"] + 1)
     for e in arena_humans(a):
         e.update(k=0, d=0, a=0, pts=0, g=0, alive=False, down=0, back=0)
         if a["mode"] in ("ffa", "gun", "zombies") or a["sides"] == "coop": e["team"] = 0
@@ -19425,7 +19511,7 @@ def arena_tick(p, now):
         if e["alive"] and not e["down"] and not e["z"] and e["hp"] < e["max"] and now - e["hurt"] > 4.5: e["hp"] = min(e["max"], e["hp"] + 28 * dt)
     phase = a["phase"]
     if phase == "count" and now >= a["until"]:
-        arena_phase(a, "live", {"snd": ARENA_ROUND, "zombies": 0}.get(a["mode"], 480))
+        arena_phase(a, "live", a.pop("rest", 0) or {"snd": ARENA_ROUND, "zombies": 0}.get(a["mode"], 480))
         arena_say(a, "go")
     elif phase == "between" and now >= a["until"]:
         if a["mode"] == "snd": arena_fill(a); arena_round(a, now)
@@ -19541,6 +19627,7 @@ def party_arena(pid):
     with _party_cv:
         p = _party_for(pid, u)
         a = arena_of(p)
+        if "woke" in a: arena_woke(a, now)
         if op == "leave":
             arena_leave(p, u)
             return jsonify({"left": True})
@@ -19653,6 +19740,469 @@ def party_link(code):
 def party_stats():
     with _party_cv:
         return {"parties": len(_parties), "listeners": sum(len(p["members"]) for p in _parties.values())}
+
+
+# ============================================================
+# PARTIES OVER A RESTART
+# ============================================================
+# Every update restarts the server, and a party shouldn't lose anything by it. What a party is (its people, queue, chat as
+# ciphertext, games, the arena, where everybody stands on the planet) goes into the database as it changes, and comes back
+# when the server starts. Each party is kept in parts (rows of party_state), so that a chat message doesn't write the queue
+# again; a thread of its own looks every few seconds which parts changed, and never writes while it holds the parties'
+# lock. Told to stop, the server writes everything once more; after a crash the last seconds are missing.
+# The numbers clients compare (a party's rev, the planet's, the arena's) go on far above where they were, because a crash
+# may have lost a few: clients ignore what looks older than what they have.
+PARTY_FORMAT = 1
+PARTY_SAVE_EVERY = 3        # seconds between two looks at what changed
+PARTY_SAVE_PLACES = 5       # where everybody stands changes all the time: not written more often than this
+PARTY_KEPT = 12 * 3600      # a party none of whose people was heard of for this long is over
+PARTY_GRACE = 105           # after a start, seconds until the usual time without news begins to count
+PARTY_SHORT = 90            # away for less: the song just went on, like in people's players. Longer: it goes on where it stopped
+PARTY_HOLD = 4              # seconds the first ones back wait for somebody who can tell how far the music is
+PARTY_STEP = 1000           # how far the numbers jump
+PARTY_BLOCK = 50            # chat messages in one row
+PARTY_MAIN = ("id", "code", "name", "host", "created", "keyv", "perm", "visible", "state", "played", "picks", "dry", "none_for", "skip")
+_keep = {"me": secrets.token_hex(8), "own": False, "saved": {}, "rev": {}, "places": 0.0, "alive": 0.0, "since": 0.0, "woke": threading.Event(), "done": threading.Event()}
+_keep_lock = threading.Lock()         # one save at a time
+_closing = threading.Event()          # the server was told to stop
+
+
+def _party_pack(p, lists=True, places=True):
+    """A party for the database: {part: JSON}. `lists`: with what can be long and changes only with the party's rev,
+    `places`: with what changes while people move."""
+    text = lambda v: json.dumps(v, separators=(",", ":"))
+    out = {"main": text(dict({k: p[k] for k in PARTY_MAIN if k in p}, v=PARTY_FORMAT, members={u: m["joined"] for u, m in p["members"].items()},
+                             guests={u: _party_guests[u] for u in p["members"] if u in _party_guests}, srcs=sorted(p.get("srcs", ())),
+                             feed=[{"id": e["id"], "kind": "chat"} if e["kind"] == "chat" else e for e in p["feed"]])),
+           "live": text({"rev": (p["rev"] // PARTY_STEP + 1) * PARTY_STEP, "last": max((m["seen"] for m in p["members"].values()), default=0) // 300 * 300}),
+           "games": text({k: _game_pack(g) for k, g in p.get("games", {}).items()})}
+    if lists:
+        chat = p.get("chat") or ()
+        used = {e.get("v") for e in chat} | {p.get("keyv", 0)}                 # keys nothing is written with any more can go
+        out.update(queue=text(p["queue"]), items=text(p.get("items", {})), keys=text({v: w for v, w in (p.get("wraps") or {}).items() if v in used}))
+        first = p.get("said", len(chat)) - len(chat)
+        blocks = collections.defaultdict(list)
+        for i, e in enumerate(chat, first): blocks[i // PARTY_BLOCK].append(e)
+        for b, said in blocks.items(): out[f"chat/{b}"] = text({"i": max(first, b * PARTY_BLOCK), "said": said})
+    if places:
+        out["world"] = text({"who": {u: {k: v for k, v in w.items() if k not in ("seen", "n")} for u, w in p.get("world", {}).items()},
+                             "spots": p.get("spots", {}), **{k: p[k] for k in ("world_n", "piles", "pile_i", "piles_n") if k in p}})
+        if "arena" in p: out["arena"] = text(_arena_pack(p["arena"]))
+    return out
+
+
+def _party_unpack(pid, rows, alive, now):
+    """A party as its rows tell, or None when it's over. What can't be read of it is left out; without its main part
+    there is no party. `alive`: when the last server was last there."""
+    def part(name, other):
+        try: v = json.loads(rows[name]) if name in rows else other
+        except ValueError: v = None
+        if isinstance(v, type(other)): return v
+        print(f"[WARN] A listening party comes back without its {name}: it couldn't be read")
+        return other
+    m, live, step = part("main", {}), part("live", {}), PARTY_STEP
+    if m.get("v") != PARTY_FORMAT or m.get("id") != pid: return None
+    last = min(live.get("last") or alive, now)
+    if now - last > PARTY_KEPT + 300: return None
+    guests = {u: g for u, g in m["guests"].items() if u.startswith("guest~")} if party_guests_on() else {}
+    p = {k: m[k] for k in PARTY_MAIN if k in m}
+    p.update(ended=False, woke=now, rev=int(live.get("rev") or 0) + step, queue=part("queue", []), items=part("items", {}), srcs=set(m.get("srcs", ())),
+             wraps={int(v): w for v, w in part("keys", {}).items()},
+             members={u: {"joined": t, "seen": last} for u, t in m["members"].items() if (u in users_data or u in guests) and u not in _party_of})
+    if not any(u in users_data for u in p["members"]): return None
+    chat = collections.deque(maxlen=PARTY_CHAT_KEPT)
+    for name in sorted((k for k in rows if k.startswith("chat/")), key=lambda k: int(k[5:])):
+        block = part(name, {})
+        chat.extend(block.get("said", ()))
+        p["said"] = block.get("i", 0) + len(block.get("said", ()))
+    if chat: p["chat"] = chat
+    if p.get("keyv"): p["wraps"].setdefault(p["keyv"], {})     # (lost: whoever still has the key passes it on)
+    # The feed and the chat share a message: a reaction to it shows in both.
+    said = {e["id"]: e for e in chat}
+    p["feed"] = collections.deque((e if e["kind"] != "chat" else said[e["id"]] for e in m["feed"] if e["kind"] != "chat" or e["id"] in said), maxlen=80)
+    if p["host"] not in p["members"]: p["host"] = min((u for u in p["members"] if u in users_data), key=lambda u: p["members"][u]["joined"])
+    if p["code"] in _party_by_code: p["code"] = _party_code()
+    w = part("world", {})
+    p["world_n"], p["piles_n"] = int(w.get("world_n", 0)) + step, int(w.get("piles_n", 0)) + step
+    p.update(piles=w.get("piles", []), pile_i=w.get("pile_i", 0), spots=w.get("spots", {}))
+    p["world"] = {u: dict(x, seen=now, n=p["world_n"], m=0) for u, x in w.get("who", {}).items() if u in p["members"]}
+    games = part("games", {})
+    if games: p["games"] = {k: g for k, x in games.items() if (g := _game_unpack(k, x, p["world"]))}
+    try: _arena_unpack(p, part("arena", {}), alive)
+    except Exception as ex:
+        p.pop("arena", None)
+        print(f"[WARN] A listening party comes back without its arena: {ex}")
+    st = p["state"]
+    if st["rel"] and st["playing"]:
+        over = bool(st["dur"]) and now - st["at"] + st["pos"] >= st["dur"] - .15
+        if over or now - alive >= PARTY_SHORT: p["hold"] = {"stop": max(alive, st["at"]), "over": over and now - alive < PARTY_SHORT}
+    for u in p["members"]:
+        _party_of[u] = pid
+        if u in guests: _party_guests[u] = guests[u]; _party_guest_tokens[guests[u]["token"]] = u
+    _parties[pid], _party_by_code[p["code"]] = p, pid
+    return p
+
+
+def _game_pack(g):
+    """A table: chess's positions as lists, and without the moves that follow from them."""
+    if "pos" not in g: return g
+    return dict({k: v for k, v in g.items() if k != "legal"}, seen=[[pos, n] for pos, n in g["seen"].items()])
+
+
+def _game_unpack(kind, g, there):
+    """A table again, with who sat there and is on the planet, or None (then there will be a fresh one)."""
+    if kind not in GAME_SIDES or not isinstance(g, dict) or len(g.get("u") or ()) != GAME_SIDES[kind]: return None
+    try:
+        if kind == "chess":
+            g["pos"], g["seen"] = tuple(g["pos"]), {tuple(pos): n for pos, n in g["seen"]}
+            g["legal"] = chess_moves(g["pos"])
+        g["u"] = [u if u in there else None for u in g["u"]]
+        game_view(kind, g)
+        return g
+    except Exception as ex:
+        print(f"[WARN] A game of {kind} couldn't be read, its table is cleared: {ex}")
+        return None
+
+
+def _arena_pack(a):
+    """The arena without what lasts only a moment: what just happened, and since when."""
+    return {**{k: v for k, v in a.items() if k not in ("ev", "ticked", "ents")},
+            "ents": {k: {x: v for x, v in e.items() if x not in ("seen", "at", "purse", "hurt", "safe", "off", "gt", "by", "use")} for k, e in a["ents"].items()}}
+
+
+def _arena_unpack(p, was, alive):
+    if not was or was.get("mode") not in ARENA_MODES or was.get("map") not in arena_maps(): return
+    a = arena_of(p)
+    a.update({k: v for k, v in was.items() if k in a and k not in ("ents", "ev") or k == "rest"}, woke=was.get("woke") or alive)
+    for k in ("en", "sv", "ids"): a[k] += PARTY_STEP
+    for k, e in was["ents"].items():
+        arena_ent(a, k, e["name"], e["team"], e["bot"], e["z"]).update(e, life=e["life"] + 10)
+    for e in arena_humans(a):
+        if e["id"] not in p["world"]: arena_leave(p, e["id"])
+    if not p["arena"]["ents"]: p["arena"].pop("woke", None)
+
+
+def arena_woke(a, now):
+    """The first one back in the arena after a restart. Everybody gets a moment to come back; the score stands, and the
+    match goes on with everyone at a spawn after a short count. A round of search and destroy or a wave of zombies, which
+    can't go on from the middle, begins again."""
+    left = max(0.0, a["until"] - a.pop("woke"))
+    for e in a["ents"].values(): e.update(at=now, seen=now + 20 * (not e["bot"]), hidden=not e["bot"])
+    a.update(ticked=now, sv=a["sv"] + 1)
+    if a["phase"] == "lobby": return
+    a.update(boost=0, freeze=0, drops=[])
+    if a["phase"] in ("over", "between"): a["until"] = now + min(left, 20)
+    elif a["mode"] == "snd": a["round"] -= 1; arena_round(a, now)
+    elif a["mode"] == "zombies": a["wave"] -= 1; arena_wave(a, now)
+    else:
+        if a["phase"] == "live": a["rest"] = max(20.0, left)
+        taken = []
+        for e in a["ents"].values(): arena_spawn(a, e, now, taken)
+        arena_phase(a, "count", 4)
+
+
+# Where the song goes on. Away for a moment only, everybody's player just kept playing, and the party's clock, which is
+# the time of day, was never wrong. But when the song ended meanwhile, or the server was away for long, the party has a
+# `hold`: the first ones back wait a few seconds for a page that says what it's playing (it went on to the next song by
+# itself, or is still in this one), so that nobody hears a jump. If nobody can say, the song goes on where it stopped, or
+# the next one begins.
+def _party_where(p, item, pos, stop, now):
+    """How many songs on somebody is who has been playing without the server since `stop` (0: still the same one), or
+    None when they can't be there."""
+    st = p["state"]
+    was, run = _party_pos(p, stop), now - stop + 5             # the furthest that music can have come since
+    if item == st["item"]: return 0 if was - 5 <= pos <= was + run else None
+    if not st["dur"]: return None
+    far = st["dur"] - was
+    for i, q in enumerate(p["queue"][:3], 1):
+        if q["id"] == item: return i if 0 <= pos and far + pos <= run else None
+        far += _party_dur(q["r"], p)
+    return None
+
+
+def _party_settle(p, say=None, wait=False):
+    """Decide where the song goes on after a restart (see above), once. `say`: (item, position) of somebody who played
+    on. With `wait`, False while somebody may still come who can say."""
+    h = p.get("hold")
+    if not h: return True
+    now, st = time.time(), p["state"]
+    if h.get("ask"):                                           # a party that was made again: see _party_remake
+        if not _party_overheard(p, now) and wait and now < h["until"]: return False
+        p.pop("hold")
+    else:
+        n = _party_where(p, *say, h["stop"], now) if say else None
+        if n is None and wait and now < h.setdefault("until", now + PARTY_HOLD): return False
+        del p["hold"]
+        if n is not None:
+            for _ in range(n): _party_start(p, p["queue"].pop(0))
+            p["state"].update(pos=say[1], at=now)
+        else:
+            st.update(pos=st["dur"] if h["over"] else _party_pos(p, h["stop"]), at=now)
+            if h["over"] or (st["dur"] and st["pos"] >= st["dur"] - .15): _party_next(p, auto=True)
+    _party_changed(p)
+    return True
+
+
+def _party_settled(p, say=None):
+    """Wait (without the lock) until that's decided."""
+    while not _party_settle(p, say, wait=True):
+        say = None
+        _party_cv.wait(timeout=.3)
+
+
+# Pages of a version that kept nothing (up to 2.106.1) are still open when the first server that does starts, and ask for
+# a party it never heard of. For a few minutes such a party is made again as its people's pages come back: with the same
+# id, so they stay together and on the planet. Who was in it is only believed when the account's own history says that
+# this party is the last one it started or joined, lately. The queue and the chat are lost; the song is what their players
+# say they play (Connect).
+PARTY_REMAKE = 600           # seconds after the first start in which that's possible
+
+def _party_last(u):
+    """The last party an account started or joined in the last day: (id, whether it was its own), or None."""
+    with _db_lock:
+        r = db().execute("SELECT ref, kind FROM events WHERE user = ? AND kind IN ('party_host', 'party_join') AND ts > ? ORDER BY ts DESC LIMIT 1", (u, time.time() - 86400)).fetchone()
+    return (r[0], r[1] == "party_host") if r else None
+
+
+def _party_remaking(secs=PARTY_REMAKE): return time.time() - _keep["since"] < secs
+
+def _party_lost(u):
+    """Whether an account's open page may be about to come back to a party of before: it isn't told that it has none."""
+    return _party_remaking(75) and u in users_data and _party_last(u) is not None
+
+
+def _party_remake(pid, u):
+    """The party `pid` for somebody whose page is still in it, made again by the first of them, or None. Everybody comes
+    back like this once: who leaves it or is removed after that has left."""
+    p = _parties.get(pid)
+    if not _party_remaking() or u not in users_data or _party_of.get(u) in _parties or (p and u in p.get("again", (u,))): return None
+    last = _party_last(u)
+    if not last or last[0] != pid: return None
+    now, n = time.time(), int(time.time())
+    if p: _party_join(p, u, said=False)                        # nobody was away, as far as they know
+    else:
+        p = _party_new(u, f"{_party_name(u)}'s party", pid)
+        # Numbers above any that the old pages have. They also still have the first chat key, and pass it on (_party_rekey).
+        p.update(rev=n, world_n=n, piles_n=n, keyv=1, wraps={1: {}}, rekey=now + 20, again=set(), hold={"ask": True, "until": now + 8})
+        for g in game_tables(p).values(): g["n"] = n
+        print("[INFO] A listening party from before the update goes on")
+    if last[1]: p.update(host=u, name=f"{_party_name(u)}'s party")
+    p["again"].add(u)
+    return p
+
+
+def _party_overheard(p, now):
+    """Play what the players of the party's people say they play. False when none says anything."""
+    says = [(st.get("playing"), u, st) for u in p["members"] for d in list((active_devices.get(u) or {}).values())
+            if (st := d.get("state") or {}).get("rel_path") and not st.get("remote")]
+    for playing, u, st in sorted(says, key=lambda x: not x[0]):
+        rels, _ = _party_rels([st["rel_path"]], u, p, {st["rel_path"]: (st.get("track") or {}).get("item")})
+        if not rels: continue
+        _party_start(p, {"id": uuid.uuid4().hex[:8], "r": rels[0], "by": u})
+        p["state"].update(pos=_dev_pos(st, now), at=now, playing=bool(playing))
+        return True
+    return False
+
+
+def _party_rekey(p, now):
+    """The chat of a party that was made again: when nobody passed the old key on, the pages make a new one."""
+    if now < p["rekey"]: return
+    del p["rekey"]
+    if not p["wraps"].get(1): p.update(keyv=0, wraps={}); _party_changed(p)
+
+
+# -- The thread that writes, and the start and the end of the server
+def _keep_write(rows, gone, over, now):
+    """One transaction: parts that changed, parts and parties that are gone, and that this server is there. False when
+    another server has the parties now (a restarted worker overlaps with the one it replaces)."""
+    with _db_lock:
+        c = db()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            r = c.execute("SELECT value FROM kv WHERE key = 'party_owner'").fetchone()
+            mine = bool(r) and r[0] == _keep["me"]
+            if mine:
+                c.executemany("INSERT INTO party_state (party, part, data, updated) VALUES (?, ?, ?, ?) "
+                              "ON CONFLICT (party, part) DO UPDATE SET data = excluded.data, updated = excluded.updated", rows)
+                c.executemany("DELETE FROM party_state WHERE party = ? AND part = ?", gone)
+                c.executemany("DELETE FROM party_state WHERE party = ?", [(pid,) for pid in over])
+                c.execute("INSERT OR REPLACE INTO kv (key, value) VALUES ('party_alive', ?)", (repr(now),))
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction: c.execute("ROLLBACK")
+            raise
+    return mine
+
+
+def party_save(full=False):
+    """Write the parts of the parties that changed since the last time (`full`: also where everybody stands, now)."""
+    with _keep_lock:
+        if not _keep["own"]: return
+        now, saved = time.time(), _keep["saved"]
+        places = full or now - _keep["places"] >= PARTY_SAVE_PLACES
+        with _party_cv: here = list(_parties.values())
+        rows, gone, marks = [], [], {}
+        for p in here:
+            pid = p["id"]
+            with _party_cv:                                    # one party at a time: nobody waits for all of them
+                if p["ended"]: continue
+                rev = p["rev"]; lists = full or _keep["rev"].get(pid) != rev
+                parts = _party_pack(p, lists, places)
+            had = saved.get(pid, {})
+            new = {k: hash(v) for k, v in parts.items()}
+            rows += [(pid, k, v, now) for k, v in parts.items() if had.get(k) != new[k]]
+            drop = [k for k in had if k not in new and (lists and k.startswith("chat/") or places and k == "arena")]
+            gone += [(pid, k) for k in drop]
+            marks[pid] = rev, {k: v for k, v in {**had, **new}.items() if k not in drop}
+        with _party_cv: over = [pid for pid in {**saved, **marks} if pid not in _parties]
+        rows = [r for r in rows if r[0] not in over]
+        if not (rows or gone or over or marks and now - _keep["alive"] >= PARTY_SAVE_PLACES): return
+        if not _keep_write(rows, gone, over, now):
+            _keep["own"] = False
+            return
+        _keep["alive"] = now
+        if places: _keep["places"] = now
+        for pid, (rev, parts) in marks.items(): saved[pid], _keep["rev"][pid] = parts, rev
+        for pid in over: saved.pop(pid, None); _keep["rev"].pop(pid, None)
+
+
+def party_sweep(now):
+    """End the parties whose people are all long gone (nobody asks for them, so nobody else notices)."""
+    with _party_cv:
+        for p in [p for p in _parties.values() if now - max((m["seen"] for m in p["members"].values()), default=0) > PARTY_KEPT]: _party_end(p)
+
+
+def party_keeper():
+    said = 0.0
+    while True:
+        _keep["woke"].wait(.25 if _closing.is_set() else PARTY_SAVE_EVERY)
+        _keep["woke"].clear()
+        try:
+            stop = _closing.is_set()
+            if not stop: party_sweep(time.time())
+            party_save(full=stop)
+            if not stop: continue
+            _keep["done"].set()
+            for cv in (_party_cv, _dev_cv, _chg_cv):           # who waits for news gets an answer: the server won't wait for them
+                with cv: cv.notify_all()
+        except Exception as ex:                                # a full disk, say: tried again at the next look
+            if time.time() - said > 60: said = time.time(); print(f"[ERROR] Listening parties couldn't be saved: {ex}")
+
+
+def party_load():
+    """Bring the parties back as the server starts, before anybody can ask for them."""
+    now, kept, back = time.time(), collections.defaultdict(dict), []
+    try:
+        with _db_lock:
+            c = db()
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                kv = dict(c.execute("SELECT key, value FROM kv WHERE key IN ('party_owner', 'party_alive')").fetchall())
+                rows = c.execute("SELECT party, part, CAST(data AS BLOB), updated FROM party_state").fetchall()
+                c.execute("INSERT OR REPLACE INTO kv (key, value) VALUES ('party_owner', ?)", (_keep["me"],))
+                c.execute("COMMIT")
+            except BaseException:
+                if c.in_transaction: c.execute("ROLLBACK")
+                raise
+        _keep["own"] = True
+    except Exception as ex:
+        print(f"[ERROR] The listening parties of before couldn't be read, and new ones won't be kept over a restart: {ex}")
+        return back
+    if "party_owner" not in kv: _keep["since"] = now           # the server before this one kept nothing
+    last = max([r[3] for r in rows], default=0)
+    try: last = max(last, float(kv.get("party_alive") or 0))
+    except ValueError: pass
+    for pid, name, data, _ in rows: kept[pid][name] = data.decode("utf-8", "replace") if isinstance(data, bytes) else ""
+    with _party_cv:
+        for pid, parts in kept.items():
+            try: p = party_on() and _party_unpack(pid, parts, min(last, now), now)
+            except Exception as ex:
+                p = None
+                print(f"[WARN] A listening party couldn't be brought back: {ex!r}")
+            if p: back.append(p)
+            _keep["saved"][pid] = dict.fromkeys(parts)         # the first save writes it anew, or removes it
+    if back: print(f"[INFO] {len(back)} listening part{'y goes' if len(back) == 1 else 'ies go'} on, after {round(now - last)} s without the server")
+    return back
+
+
+def party_last_save():
+    """At the end of the process."""
+    _closing.set()
+    with contextlib.suppress(Exception): party_save(full=True)
+
+
+def _party_stop(before):
+    """The handler for being told to stop: the keeper writes everything down at once and answers those who wait."""
+    def stop(sig, frame):
+        _closing.set(); _keep["woke"].set()
+        if callable(before): return before(sig, frame)
+        _keep["done"].wait(5)                                  # the development server is gone in a moment: first the save
+        signal.signal(sig, signal.SIG_DFL)
+        os.kill(os.getpid(), sig)
+    return stop
+
+
+def party_keep():
+    """Start keeping parties: what the last server left, then the thread, then the save at the end."""
+    party_load()
+    threading.Thread(target=party_keeper, daemon=True, name="party-keeper").start()
+    atexit.register(party_last_save)
+    before = signal.getsignal(signal.SIGTERM)
+    if threading.current_thread() is threading.main_thread() and before is not signal.SIG_IGN:
+        signal.signal(signal.SIGTERM, _party_stop(before))
+        signal.siginterrupt(signal.SIGTERM, False)             # like gunicorn does: a request isn't cut off by it
+
+
+# ---- Progress on the planet (web/app/planet/core/save.js): sections of JSON per account (the story, finds, a home) ----
+# Each section has a number. Who writes one says which number their copy came from; when another device wrote meanwhile,
+# they get that one instead, bring the two together, and write again. Guests keep theirs in their browser.
+PLANET_SAVE_NAME = re.compile(r"[a-z]{1,16}")
+PLANET_SAVE_ONE, PLANET_SAVE_ALL = 64 * 1024, 512 * 1024       # bytes of a section, and of all of an account's
+
+def planet_saves(u):
+    with _db_lock: rows = db().execute("SELECT name, n, data FROM planet_save WHERE user = ? ORDER BY name", (u,)).fetchall()
+    return {name: {"n": n, "data": json.loads(data)} for name, n, data in rows}
+
+
+@app.route("/api/party/save", methods=["GET", "POST"])
+def party_progress():
+    """GET: {"sections": {name: {"n", "data"}}}. POST the same: each is stored if its `n` is the current one (0 for a new
+    one) and answered with its new `n`; otherwise the answer has the current `n` and `data`, and "stale". What can't be
+    stored (too big) is in "refused" with the reason."""
+    u = _party_me()
+    if u.startswith("guest~"): return jsonify({"sections": {}, "keep": False})
+    if request.method == "GET": return jsonify({"sections": planet_saves(u), "keep": True, "who": u})
+    if not rate_ok(("planet-save", u), 60, 60): return jsonify({"error": "Slow down a little."}), 429
+    if (request.content_length or 0) > 2 * PLANET_SAVE_ALL: return jsonify({"error": "That's too much at once."}), 413
+    if _json().get("who") not in (None, u): return jsonify({"error": "Somebody else is signed in now."}), 409
+    sent, out, refused, now = _json().get("sections"), {}, {}, time.time()
+    if not isinstance(sent, dict) or not 0 < len(sent) <= 32 or not all(PLANET_SAVE_NAME.fullmatch(k) and isinstance(x, dict) and "data" in x
+            and isinstance(x.get("n"), int) and not isinstance(x["n"], bool) for k, x in sent.items()):
+        return jsonify({"error": "Those sections aren't right."}), 400
+    with _db_lock:
+        c = db()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            have = {name: (n, data, size) for name, n, data, size in c.execute("SELECT name, n, data, LENGTH(CAST(data AS BLOB)) FROM planet_save WHERE user = ?", (u,))}
+            for name, x in sent.items():
+                n, data, _ = have.get(name, (0, None, 0))
+                if x["n"] != n:
+                    out[name] = {"n": n, "data": json.loads(data) if data else None, "stale": True}
+                    continue
+                try:
+                    text = json.dumps(x["data"], separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+                    size = len(text.encode("utf-8"))
+                except ValueError: refused[name] = "That isn't JSON."; continue
+                if size > PLANET_SAVE_ONE: refused[name] = "This section is too big."; continue
+                if size + sum(s for k, (_, _, s) in have.items() if k != name) > PLANET_SAVE_ALL: refused[name] = "There's no room left."; continue
+                have[name] = n + 1, text, size
+                c.execute("INSERT OR REPLACE INTO planet_save (user, name, n, data, updated) VALUES (?, ?, ?, ?, ?)", (u, name, n + 1, text, now))
+                out[name] = {"n": n + 1}
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction: c.execute("ROLLBACK")
+            raise
+    return jsonify({"sections": out, "keep": True, "who": u, **({"refused": refused} if refused else {})})
 
 # ============================================================
 # REWIND: each listener's year (or month) in music
@@ -25119,6 +25669,7 @@ load_users()
 if SAFE_MODE: print("[WARN] Safe mode (AXDIO_SAFE_MODE): no plugins are loaded. Admins can still turn them off or remove them.")
 migrate_plugin_records()
 load_plugins()
+party_keep()                # the listening parties of before the restart
 threading.Thread(target=library_scanner, daemon=True, name="library-scanner").start()
 threading.Thread(target=storage_guard, daemon=True, name="storage-guard").start()
 threading.Thread(target=backfill_durations, daemon=True, name="duration-backfill").start()

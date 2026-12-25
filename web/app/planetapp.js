@@ -68,6 +68,7 @@ const Party = AX.Party;
 Party.follow = () => {};
 Party.watchStart = () => {};
 Party.listenAlong = () => N.along();
+Party.where = () => '';                                              // the app tells the server where its music is
 Party.syncKey = async () => {};
 Party.newKey = async () => { N.rekey(); };
 AX.Sealer = { ready: () => AX.E2EE.state === 'ready' };
@@ -99,6 +100,7 @@ document.addEventListener('click', e => {
     await Promise.race([library, new Promise(r => setTimeout(r, 1500))]);
     AX.U.username = AX.U.username || N.user();
     if (!Party.v) await Party.refresh();
+    for (let n = 0; !Party.v && Party.away && n < 60; n++) { byId('wait').textContent = 'Reconnecting…'; await Party.rest(n); await Party.refresh(); }      // the server restarts just now
     if (!Party.v) { fail('The party has ended'); return; }
     await Party.planet();
     if (!AX.Planet || !AX.Planet.open) { setTimeout(() => N.close(), 2600); return; }

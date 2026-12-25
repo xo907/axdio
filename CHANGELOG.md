@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.107.0
+
+- **Updates and restarts no longer end a listening party.** The queue, the votes, the chat, everyone's place on the planet, board games, pool and arena matches are all still there when the server is back.
+- While the server is away the music plays on and you can keep walking around. A small line says "Reconnecting", then "Back again". What you write meanwhile is sent afterwards.
+- Loading the page again brings you back to the planet where you stood: the same seat, table or instrument.
+- When Axdio was updated, open pages offer to load the new version, and you come back to the same spot. Pages nobody is using do it by themselves.
+- After a page is loaded again, the party's chat can be read right away.
+- A restart takes about 5 seconds instead of up to 20 when people are listening.
+- With this one update, a party that's already running keeps its people and its song, but its queue and games start fresh, and guests need a new link. From the next update on, everything stays.
+
 ## 2.106.1
 
 - Stage: setting the sound delay is easier. Listen and tap on ten beats of the song; each tap shows how early or late it was, the notes step aside meanwhile (nothing counts as missed), and "Set to 0" undoes it.
