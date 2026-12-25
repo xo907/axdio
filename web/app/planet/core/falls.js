@@ -41,9 +41,9 @@ export class Falls {
 #include <project_vertex>
 if (aKind.x > 5.) { float a = fract(axTime * .11 + aKind.y); mvPosition.xyz += vec3(aKind.zw * aFall.x * (.7 + .6 * a), aFall.x * .3); mvPosition.xyz += mat3(viewMatrix) * axC * a * aFall.x * .55; vFall.w = sin(a * 3.14159265); gl_Position = projectionMatrix * mvPosition; }`);
       s.fragmentShader = into(s.fragmentShader, '#include <common>', `#include <common>
-varying vec4 vFall, vKind; uniform highp sampler2D wDepth; uniform vec4 wLens;
+varying vec4 vFall, vKind; ${q.water > 1 ? 'uniform highp sampler2D wDepth; uniform vec4 wLens;' : ''}
 #define AX_THROUGH reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * (.1 + pow(clamp(dot(geometryViewDir, -directLight.direction), 0., 1.), 5.) * .7);`, '#include <map_fragment>', `
-{ float z = texelFetch(wDepth, ivec2(gl_FragCoord.xy), 0).r * 2. - 1., zb = 2. * wLens.x * wLens.y / (wLens.y + wLens.x - z * (wLens.y - wLens.x)) - vViewPosition.z, a, white; float far = length(vViewPosition);
+{ ${q.water > 1 ? 'float z = texelFetch(wDepth, ivec2(gl_FragCoord.xy), 0).r * 2. - 1., zb = 2. * wLens.x * wLens.y / (wLens.y + wLens.x - z * (wLens.y - wLens.x)) - vViewPosition.z' : 'float zb = 9.'}, a, white; float far = length(vViewPosition);
   if (vKind.x > 5.) {                                      // spray: soft clouds that rise and go
     float r = length(vKind.zw), n = texture(axNoise, vec3(vKind.zw * .17 * (1. + vFall.x * .2), axTime * .05 + vKind.y)).r * .6 + texture(axNoise, vec3(vKind.zw * .5, vKind.y - axTime * .09)).b * .5; a = pow(max(0., 1. - r * r), 1.6) * smoothstep(.2, .9, n) * .42 * vFall.z * vFall.w * clamp(zb / (vFall.x * .8), 0., 1.) * smoothstep(.6, 3., far); white = 1.;
   } else {

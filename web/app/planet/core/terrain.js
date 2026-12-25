@@ -3,7 +3,7 @@
    that get smaller towards the player; the graphics card reads the heights itself and lets the patches melt into each other,
    so nothing has to be built while people walk. */
 import * as T from '/web/app/planet/lib/three.js';
-import { R, FACES, toFace, fromFace, clamp } from '/web/app/planet/core/math.js';
+import { R, FACES, toFace, fromFace, clamp, near, tangent } from '/web/app/planet/core/math.js';
 import { U, hook, into } from '/web/app/planet/core/share.js';
 import { toReal } from '/web/app/planet/core/warp.js';
 import { ground } from '/web/app/planet/core/groundlook.js';
@@ -33,10 +33,11 @@ export class Terrain {
     for (const t of [U.axNm.value, U.axMsk.value]) { t.generateMipmaps = true; t.minFilter = T.LinearMipmapLinearFilter; t.anisotropy = q.tex < 1024 ? 1 : 4; }
     U.axLod.value.set(q.split, Math.min(.96, (q.split + 1.42) / (2 * q.split)), 0, q.cells); this.group = new T.Group(); this.build();
   }
-  /* Fetches everything; where: the direction whose face matters first. */
-  load(where, step) {
-    const near = [0, 1, 2, 3, 4, 5].sort((a, b) => FACES[b][0].dot(where) - FACES[a][0].dot(where)), many = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)); let left = 6;
-    return new Promise((done, fail) => { for (let i = 0; i < many; i++) { const w = new Worker('/web/app/planet/core/groundwork.js', { type: 'module' }), faces = near.filter((_, k) => k % many === i); let todo = faces.length; w.onerror = e => fail(new Error('ground: ' + (e.message || 'no worker'))); w.onmessage = ({ data: g }) => { if (g.error) { w.terminate(); fail(new Error('ground: ' + g.error)); return; } this.take(g); if (!--todo) w.terminate(); left--; step?.(1 - left / 6); if (!left) done(this); }; w.postMessage({ faces, urls: this.urls, step: this.step }); } });
+  /* Fetches everything; where: the direction whose face matters first; places: assets/places/index.json, whose floors keep the grass away. */
+  load(where, step, places = {}) {
+    const clear = Object.values(places).flatMap(p => { const d = new T.Vector3(...p.d), f = new T.Vector3(...p.f); return (p.clear || []).map(([x, z, w, l = 0, turn = 0]) => { const c = near(d, f, x, z), g = tangent(f.clone(), c), s = new T.Vector3().crossVectors(c, g), v = g.clone().multiplyScalar(Math.cos(turn)).addScaledVector(s, Math.sin(turn)); return { c: c.toArray(), z: v.toArray(), x: new T.Vector3().crossVectors(c, v).toArray(), w: l ? w / 2 : w, l: l / 2 }; }); });
+    const order = [0, 1, 2, 3, 4, 5].sort((a, b) => FACES[b][0].dot(where) - FACES[a][0].dot(where)), many = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)); let left = 6;
+    return new Promise((done, fail) => { for (let i = 0; i < many; i++) { const w = new Worker('/web/app/planet/core/groundwork.js', { type: 'module' }), faces = order.filter((_, k) => k % many === i); let todo = faces.length; w.onerror = e => fail(new Error('ground: ' + (e.message || 'no worker'))); w.onmessage = ({ data: g }) => { if (g.error) { w.terminate(); fail(new Error('ground: ' + g.error)); return; } this.take(g); if (!--todo) w.terminate(); left--; step?.(1 - left / 6); if (!left) done(this); }; w.postMessage({ faces, urls: this.urls, step: this.step, clear }); } });
   }
   take({ f, h, bio, m, s, z }) {
     this.h.set(h, f * S * S); this.bio.set(bio.subarray(0, B * B * 4), f * 2 * B * B * 4); this.bio.set(bio.subarray(B * B * 4), (f * 2 + 1) * B * B * 4); this.m.set(m, f * M * M * 4); this.s.set(s, f * this.sn * this.sn * 2); this.z[f] = z; this.have++;

@@ -24,10 +24,22 @@ function spans(h) {                                        // lowest and highest
   for (let l = L - 1; l >= 0; l--) for (let y = 0, q = 2 ** l; y < q; y++) for (let x = 0; x < q; x++) { const o = at(l) + (y * q + x) * 2, p = at(l + 1); let lo = 1e9, hi = -1e9; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const w = p + ((y * 2 + j) * q * 2 + x * 2 + i) * 2; lo = Math.min(lo, out[w]); hi = Math.max(hi, out[w + 1]); } out[o] = lo; out[o + 1] = hi; }
   return out;
 }
-self.onmessage = async ({ data: { faces, urls, step } }) => {
+/* What may grow (the mask's last number): baked is how well big plants like it. From here on: 0 nothing (floors, houses, paving),
+   128 grass only, above it bigger things too. clear: what's built, each { c, x, z: its middle and its two sides (unit), w, l: half its size in metres (l 0: round) }. */
+function grows(m, f, clear) {
+  for (let i = 3; i < m.length; i += 4) m[i] = 128 + (m[i] >> 1); const [n, r, u] = FACES[f], q = M - 1, dot = (a, b) => a[0] * b.x + a[1] * b.y + a[2] * b.z;
+  for (const { c, x, z, w, l } of clear) {
+    const k = dot(c, n); if (k < .35) continue; const a = Math.atan(dot(c, r) / k) * 4 / Math.PI, b = Math.atan(dot(c, u) / k) * 4 / Math.PI, far = (Math.hypot(w, l) + 1.2) / R * 4 / Math.PI * 1.5, i0 = Math.max(0, Math.ceil((a - far + 1) / 2 * q)), i1 = Math.min(q, Math.floor((a + far + 1) / 2 * q)), j0 = Math.max(0, Math.ceil((b - far + 1) / 2 * q)), j1 = Math.min(q, Math.floor((b + far + 1) / 2 * q));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const s = Math.tan((i / q * 2 - 1) * Math.PI / 4), t = Math.tan((j / q * 2 - 1) * Math.PI / 4), h = R / Math.sqrt(1 + s * s + t * t), px = (n.x + r.x * s + u.x * t) * h, py = (n.y + r.y * s + u.y * t) * h, pz = (n.z + r.z * s + u.z * t) * h, e = Math.abs(px * x[0] + py * x[1] + pz * x[2]), g = Math.abs(px * z[0] + py * z[1] + pz * z[2]);
+      const out = l ? (e < w && g < l ? Math.max(e - w, g - l) : Math.hypot(Math.max(0, e - w), Math.max(0, g - l))) : Math.hypot(e, g) - w, v = Math.min(255, Math.max(0, out * 255)), o = (j * M + i) * 4 + 3; if (v < m[o]) m[o] = v;
+    }
+  }
+}
+self.onmessage = async ({ data: { faces, urls, step, clear } }) => {
   for (const f of faces) try {
     const [h, b, m] = (await Promise.all([urls.h, urls.b, urls.m].map(async u => unpack(await get(u[f]))))).map(q => q.data);
     const n = b.length / 8, bio = new Uint8Array(n * 8); for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { bio[i * 4 + k] = b[i * 8 + k]; bio[(n + i) * 4 + k] = b[i * 8 + 4 + k]; }       // two pictures of four instead of one of eight
-    const s = slopes(h, f, step), z = spans(h); self.postMessage({ f, h, bio, m, s, z }, [h.buffer, bio.buffer, m.buffer, s.buffer, z.buffer]);
+    grows(m, f, clear); const s = slopes(h, f, step), z = spans(h); self.postMessage({ f, h, bio, m, s, z }, [h.buffer, bio.buffer, m.buffer, s.buffer, z.buffer]);
   } catch (e) { self.postMessage({ f, error: String(e.message || e) }); }
 };

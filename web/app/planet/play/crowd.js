@@ -8,6 +8,7 @@ import { Person } from '/web/app/planet/people/person.js';
 import { Anim } from '/web/app/planet/people/anim.js';
 import { disc, glider } from '/web/app/planet/people/gear.js';
 import { made, PROPS } from '/web/app/planet/story/props.js';
+import { FEET } from '/web/app/planet/core/grass.js';
 export const MODES = ['walk', 'air', 'swim', 'dive', 'glide', 'ride', 'seat', 'held'], RIDE = .2;      // RIDE: how high the record's top is over the ground
 const { max, sin } = Math, _m = new T.Matrix4(), _s = new V3(), _a = new V3(), _b = new V3(), _q = new T.Quaternion(), _n = new V3();
 export class Body {
@@ -56,6 +57,7 @@ export class Crowd {
   frame(dt, camera, net) {
     const w = this.w, near2 = w.e.q.persons, me = this.me; if ((this.sorted -= dt) <= 0) { this.sorted = .25; for (const b of this.list) b.away = toDrawn(b.p, _a).distanceTo(camera.position); this.list.sort((a, b) => (b.mine - a.mine) || a.away - b.away); let i = 0; for (const b of this.list) { b.level = b.mine ? 0 : i < near2[0] && b.away < 14 ? 0 : i < near2[1] && b.away < 45 ? 1 : 2; if (!b.mine) i++; b.person.level?.(b.level); } }
     camera.getWorldDirection(_b); for (const b of this.list) { if (!b.mine && net) this.follow(b, dt, net); toDrawn(_a.copy(b.d).multiplyScalar(R + b.y + .7), _s); const far = _s.distanceTo(camera.position), front = _s.sub(camera.position).dot(_b), seen = far < 260 && (front > -2 || far < 6); b.pose(dt, seen ? b.level : 3, camera); if (b.mine && w.view.first) b.group.visible = false; }
+    const F = FEET.axFeet.value; let n = 0; for (const b of this.list) { if (n > 10) break; if (b.hide || b.away > 50 || b.mode === 'glide' || b.y - w.e.terrain.height(b.d) > 1.1) continue; F[n++].set(b.p.x, b.p.y, b.p.z, b.mode === 'ride' ? 1.3 : b.mode === 'swim' ? .9 : .55 + Math.min(.35, b.speed * .05)); } F[n].w = 0;       // grass and flowers make way for them
     return me;
   }
   // Who stands nearest to d (not me), within r metres.

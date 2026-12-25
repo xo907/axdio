@@ -37,6 +37,7 @@ void main() { float a = uv0.x * PI, w = uv0.y * 2. - 1., e = sign(w) * w * w * P
 
 
 /* ---- Clouds ---- */
+const FILL = 1.32;                                         // the sky lights a little more than it would, so that shade stays friendly
 const LOW = 460, THICK = 270;                              // metres: where the clouds begin, how thick they are at most
 const FRAME = /* glsl */`
 vec3 skyDir(vec2 uv, vec3 up, vec3 e, vec3 n) { vec2 p = uv * 2. - 1.; float r = length(p); vec2 a = r > 1e-5 ? p / r : vec2(1., 0.); float h = pow(1. - min(r, 1.), 1.45) * 1.5707963; return up * sin(h) + (e * a.x + n * a.y) * cos(h); }
@@ -73,6 +74,8 @@ uniform sampler2D cloudA, cloudB; uniform float cloudMix, stars, space, discs; u
 float h31(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 vec3 starsAt(vec3 v) { vec3 c = vec3(0.); for (int k = 0; k < 2; k++) { float g = k == 0 ? 46. : 97.; vec3 q = v * g, i = floor(q), f = q - i - .5; float a = h31(i + float(k) * 17.); if (a > .86) { vec3 o = (vec3(h31(i + 3.1), h31(i + 5.7), h31(i + 9.2)) - .5) * .6; float d = length(f - o), b = pow(fract(a * 91.7), 5.) + .06; b *= .75 + .25 * sin(axTime * (1. + 3. * fract(a * 37.)) + a * 90.); c += mix(vec3(1., .78, .6), vec3(.7, .84, 1.), fract(a * 53.)) * b * smoothstep(.11, .0, d) * (k == 0 ? 1.4 : .5); } }
   float band = exp(-pow(dot(v, normalize(vec3(.35, .55, .75))) * 3.1, 2.)); vec4 n = texture(axNoise, v * .9), m = texture(axNoise, v * 2.7 + .3); return c + mix(vec3(.5, .58, .95), vec3(.95, .72, .6), m.b * .5) * band * pow(n.r * .55 + m.r * .4 + m.g * .2, 3.2) * .075; }
+// The cloud picture is coarser than the screen: read smoothly (a cubic curve from four looks), or one sees its dots.
+vec4 cloudAt(sampler2D s, vec2 uv, bool fine) { if (!fine) return texture(s, uv); vec2 n = vec2(textureSize(s, 0)), p = uv * n - .5, f = fract(p); p -= f; vec2 w0 = (1. - f) * (1. - f) * (1. - f) / 6., w1 = 2. / 3. - f * f * (1. - .5 * f), w3 = f * f * f / 6., w2 = 1. - w0 - w1 - w3, g0 = w0 + w1, g1 = w2 + w3, h0 = (p - .5 + w1 / g0) / n, h1 = (p + 1.5 + w3 / g1) / n; return (texture(s, h0) * g0.x + texture(s, vec2(h1.x, h0.y)) * g1.x) * g0.y + (texture(s, vec2(h0.x, h1.y)) * g0.x + texture(s, h1) * g1.x) * g1.y; }
 vec3 domeAt(vec3 v, bool full) {
   float mu = axRise(dot(v, axC)); vec3 side = v - axC * dot(v, axC), c = axSky(mu, v) * mix(1., exp(-asin(clamp(mu, 0., 1.)) * 6.5), space);      // from far above only a rim of air is left
   if (full) {
@@ -81,7 +84,7 @@ vec3 domeAt(vec3 v, bool full) {
     c += sunSee * discs * hz * (smoothstep(.0165, .0145, ds) * (1. - .45 * pow(ds / .0165, 2.)) * 210. + exp(-ds * 46.) * .9 + exp(-ds * 11.) * .09);
     if (dm < .3) { float k = smoothstep(.0305, .0292, dm); vec3 e = normalize(v + axSun * m), q = v * 13.; float cr = texture(axNoise, v * 7. + .1).g, big = texture(axNoise, v * 2.6 + .6).r; vec3 face = moonSee * (.62 + .5 * smoothstep(.35, .7, big)) * (.8 + .4 * cr); c = mix(c, c + face * 26., k * hz * discs) + moonSee * discs * hz * (exp(-dm * 30.) * .55 + exp(-dm * 9.) * .06); }
   }
-  if (axCloud.x > 0. && mu > 0.) { vec3 cv = side / max(length(side), 1e-5) * sqrt(max(0., 1. - mu * mu)) + axC * mu; if (full) { vec3 q = axCloudR * v; cv += (texture(axNoise, q * 6.3).rgb - .5) * .006 + (texture(axNoise, q * 17. + .3).rgb - .5) * .0032; } vec4 a = texture(cloudA, skyAt(cv, aC, aE, aN)), b = texture(cloudB, skyAt(cv, bC, bE, bN)), k = mix(a, b, cloudMix); if (full) { float e = (texture(axNoise, axCloudR * v * 13.).b - .5) * 1.9 * k.a * (1. - k.a), n = clamp(k.a + e, 0., 1.); k.rgb *= (1. - n) / max(1. - k.a, .02); k.a = n; } float f = smoothstep(0., .035, mu) * (1. - space); c = mix(c, c * k.a + k.rgb, f); }
+  if (axCloud.x > 0. && mu > 0.) { vec3 cv = side / max(length(side), 1e-5) * sqrt(max(0., 1. - mu * mu)) + axC * mu; if (full) { vec3 q = axCloudR * v; cv += (texture(axNoise, q * 6.3).rgb - .5) * .006 + (texture(axNoise, q * 17. + .3).rgb - .5) * .0032; } vec4 a = cloudAt(cloudA, skyAt(cv, aC, aE, aN), full), b = cloudAt(cloudB, skyAt(cv, bC, bE, bN), full), k = mix(a, b, cloudMix); if (full) { float e = (texture(axNoise, axCloudR * v * 13.).b - .5) * 1.9 * k.a * (1. - k.a), n = clamp(k.a + e, 0., 1.); k.rgb *= (1. - n) / max(1. - k.a, .02); k.a = n; } float f = smoothstep(0., .035, mu) * (1. - space); c = mix(c, c * k.a + k.rgb, f); }
   return c;
 }`;
 const FACES = `vec3 faceDir(int f, vec2 u) { vec2 p = u * 2. - 1.; return normalize(f == 0 ? vec3(1., -p.y, -p.x) : f == 1 ? vec3(-1., -p.y, p.x) : f == 2 ? vec3(p.x, 1., p.y) : f == 3 ? vec3(p.x, -1., -p.y) : f == 4 ? vec3(p.x, -p.y, 1.) : vec3(-p.x, -p.y, -1.)); }`;
@@ -143,7 +146,7 @@ export class Sky {
     const a = this.sh; for (const v of a) v.set(0, 0, 0); const h = T.DataUtils.fromHalfFloat, B = [.282095 * PI, .488603 * 2 * PI / 3, 1.092548 * PI / 4, .315392 * PI / 4, .546274 * PI / 4];
     for (let f = 0; f < 6; f++) for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const o = (j * 24 + f * 4 + i) * 4, u = (i + .5) / 2 - 1, v = (j + .5) / 2 - 1, k = 1 / sqrt(1 + u * u + v * v), w = .25 * k * k * k, [x, y, z] = [[1, -v, -u], [-1, -v, u], [u, 1, v], [u, -1, -v], [u, -v, 1], [-u, -v, -1]][f].map(n => n * k), L = _v.set(h(px[o]), h(px[o + 1]), h(px[o + 2])); if (!(L.x + L.y + L.z < 1e5)) continue;
       const Y = [.282095, .488603 * y, .488603 * z, .488603 * x, 1.092548 * x * y, 1.092548 * y * z, .315392 * (3 * z * z - 1), 1.092548 * x * z, .546274 * (x * x - y * y)]; for (let n = 0; n < 9; n++) a[n].addScaledVector(L, w * Y[n]); }
-    [0, 1, 1, 1, 2, 2, 3, 2, 4].forEach((b, n) => a[n].multiplyScalar(B[b])); if (now) a.forEach((v, n) => U.axSH.value[n].copy(v));
+    [0, 1, 1, 1, 2, 2, 3, 2, 4].forEach((b, n) => a[n].multiplyScalar(B[b] * FILL)); if (now) a.forEach((v, n) => U.axSH.value[n].copy(v));
   }
   ease(dt) { const k = damp(1.6, dt); this.sh.forEach((v, n) => U.axSH.value[n].lerp(v, k)); }
   settle(c, sun, up, o) { this.first = true; this.age = 1e9; this.lum = 5; for (let i = 0; i < (this.passes || 2); i++) { this.first = true; this.tile = 0; this.again = i > 0; this.frame(0, c, sun, up, o); } this.again = false; this.lum = 5; this.frame(0, c, sun, up, o); this.lum = 4; }
