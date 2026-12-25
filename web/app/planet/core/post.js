@@ -9,7 +9,7 @@ const DEPTH = `uniform highp sampler2D depth; uniform vec4 lens; uniform vec2 fu
 vec3 spot(ivec2 i) { i = clamp(i, ivec2(0), ivec2(full) - 1); float d = texelFetch(depth, i, 0).r * 2. - 1., z = 2. * lens.x * lens.y / (lens.y + lens.x - d * (lens.y - lens.x)); return vec3(((vec2(i) + .5) / full * 2. - 1.) * lens.zw * z, -z); }`;
 const AO = `${DEPTH} uniform float reach;
 void main() {
-  ivec2 at = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(1), ivec2(full) - 2); vec3 P = spot(at); float z = -P.z; if (z > 260.) { gl_FragColor = vec4(1., z, 0., 1.); return; } vec3 l = spot(at - ivec2(1, 0)), r = spot(at + ivec2(1, 0)), b = spot(at - ivec2(0, 1)), t = spot(at + ivec2(0, 1));
+  ivec2 at = clamp(ivec2(gl_FragCoord.xy) * 2, ivec2(2), ivec2(full) - 3); vec3 P = spot(at); float z = -P.z; if (z > 260.) { gl_FragColor = vec4(1., z, 0., 1.); return; } vec3 l = spot(at - ivec2(1, 0)), r = spot(at + ivec2(1, 0)), b = spot(at - ivec2(0, 1)), t = spot(at + ivec2(0, 1));
   vec3 dx = abs(r.z - P.z) < abs(l.z - P.z) ? r - P : P - l, dy = abs(t.z - P.z) < abs(b.z - P.z) ? t - P : P - b, N = normalize(cross(dx, dy)), V = normalize(-P); float size = reach * (1. + z * .035), rad = min(size / (lens.w * z) * .5, .16), n1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))), n2 = fract(n1 * 7.31 + .37), sum = 0.; vec2 asp = vec2(lens.w / lens.z, 1.);
   for (int i = 0; i < 2; i++) {
     float ph = (float(i) + n1) * 1.5707963; vec2 w = vec2(cos(ph), sin(ph)); vec3 d = vec3(w, 0.), o = d - dot(d, V) * V, ax = normalize(cross(d, V)), pn = N - ax * dot(N, ax); float pl = length(pn), cn = clamp(dot(pn, V) / max(pl, 1e-4), 0., 1.), n = sign(dot(o, pn)) * acos(cn), lo0 = cos(n + 1.5707963), lo1 = cos(n - 1.5707963), h0 = lo0, h1 = lo1;

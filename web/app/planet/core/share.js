@@ -20,6 +20,7 @@ export const U = {
   axSea: val(new V4(0, 0, 0, 0)),                                       // how deep the eye is under water (metres, 0 above), and the water's colour in this light
   axLampN: val(0), axLampP: val(Array.from({ length: 24 }, () => new V4(0, 0, 0, 1))), axLampC: val(Array.from({ length: 24 }, () => new V4())),       // the lamps round the player (core/lamps.js): where they're drawn and how far they reach, their light
   axNight: val(0),                                                      // 1 when lamps and windows are lit
+  axHush: val(cube), axWake: val(new V4(0, 1, 0, -1)), axWakeC: val(new T.Color(1, 1, 1)),       // how pale the lands are (core/hush.js), the ring of colour that runs over one: from where, how far it is by now (metres; -1: none), its light
   axGlow: val(1),                                                       // how bright lamps and glowing things look now (more at night)
 };
 export const GLSL = { warp: /* glsl */`
@@ -42,12 +43,17 @@ vec3 axEye() { return cameraPosition - axC * AX_R; }
 `, light: /* glsl */`
 #ifndef AX_LIGHT
 #define AX_LIGHT
-uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow, axNight; uniform mediump sampler3D axNoise; uniform mat3 axCloudR; uniform vec4 axSea;
+uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow, axNight; uniform mediump sampler3D axNoise; uniform mat3 axCloudR; uniform vec4 axSea; uniform samplerCube axHush; uniform vec4 axWake; uniform vec3 axWakeC;
 float axOcc = 1., axLit = 1.;                                // a material can set these before the light is worked out: how open to the sky, how much sun gets there
 vec3 axAmbient(vec3 n) {                                     // light from all of the sky on a surface that looks along n
   return max(axSH[0] + axSH[1] * n.y + axSH[2] * n.z + axSH[3] * n.x + axSH[4] * (n.x * n.y) + axSH[5] * (n.y * n.z) + axSH[6] * (3. * n.z * n.z - 1.) + axSH[7] * (n.x * n.z) + axSH[8] * (n.x * n.x - n.y * n.y), vec3(0.));
 }
 vec3 axMirror(vec3 r, float rough) { return textureLod(axEnv, r, rough * (2. - rough) * 5.).rgb * axEnvK; }
+// A colour as pale as its land is just now (p: from the planet's middle), and the light of the ring that wakes it.
+vec3 axHushOver(vec3 c, vec3 p) {
+  vec2 h = texture(axHush, p).rg * 1.25 - .25; float ring = 0.; if (axWake.w >= 0.) { float s = acos(clamp(dot(normalize(p), axWake.xyz), -1., 1.)) * AX_R - axWake.w; h.r = mix(h.r, h.g, smoothstep(-16., 0., s)); ring = exp(-s * s * (s > 0. ? .5 : .02)) * smoothstep(0., 12., axWake.w); }
+  float l = dot(c, vec3(.27, .62, .11)); return mix(c, l * vec3(1.03, 1.06, 1.12), h.r * .56) + axWakeC * ring * (l * 1.6 + .08 * axGlow);
+}
 // The sky's own colour in a direction (without sun, stars and clouds). up: how high above the horizon, -1 to 1.
 vec2 axSkyUv(float up, vec3 v) { vec3 side = v - axC * dot(v, axC); float l = length(side), a = l > 1e-4 ? acos(clamp(dot(side / l, axSkyX), -1., 1.)) : 0., e = asin(clamp(up, -1., 1.)); return vec2(a / 3.14159265, .5 + .5 * sign(e) * sqrt(abs(e) / 1.5707963)); }
 vec3 axSky(float up, vec3 v) { return texture(axSkyV, axSkyUv(up, v)).rgb; }
@@ -142,6 +148,9 @@ if (axK > 0.) {
   C.opaque_fragment = WAS.opaque_fragment + /* glsl */`
 #ifndef AX_NO_AIR
 if (axK > 0.) {
+  #if !defined(AX_ALIVE) && !defined(AX_ADDS)
+    gl_FragColor.rgb = axHushOver(gl_FragColor.rgb, vAxP.xyz);
+  #endif
   #ifdef AX_ADDS
     gl_FragColor.rgb = axHazeOnly(gl_FragColor.rgb, vAxW, vAxP.w);
   #else

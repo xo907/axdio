@@ -20,6 +20,8 @@ import { Music } from '/web/app/planet/play/music.js';
 import { Fx } from '/web/app/planet/play/fx.js';
 import { Sound } from '/web/app/planet/play/sound.js';
 import { Crowd, MODES } from '/web/app/planet/play/crowd.js';
+import { Hush } from '/web/app/planet/core/hush.js';
+import { SURF } from '/web/app/planet/core/groundlook.js';
 import { REGIONS } from '/web/app/planet/play/regions.js';
 const { min, max, abs, sin, cos, floor, PI } = Math, _a = new V3(), _b = new V3(), _c = new V3(), _p = new V3(), _w8 = new Float32Array(8), _m4 = new Float32Array(4), CELL = 128;
 export class World {
@@ -32,10 +34,14 @@ export class World {
   /* ---- Coming here ---- */
   // spot: { d, f, h } to start at; step(k, text): how far it is with loading.
   async open(spot, look, step = () => {}) {
-    const e = this.e; this.map = await e.assets.json('world/places.json'); this.waters(this.map); e.waters(this.map); const t = this.map.places.town, d = spot ? new V3(...spot.d).normalize() : near(new V3(...t.d), new V3(...t.f), 3, 17, new V3()), f = spot?.f ? new V3(...spot.f) : toward(d, new V3(...t.d)); this.walk.d.copy(d); e.c = this.walk.d; step(.05);
-    await Promise.all([e.load(d, k => step(.05 + k * .5)), this.places.open((key, p) => this.livecode(key, p))]); if (!this.alive) return; step(.6); e.size(); const me = this.crowd.add(this.user, look, true); this.me = me; me.d = this.walk.d; me.f = this.walk.f; me.v = this.walk.v; await this.around(d, 6000); step(.8); await Promise.race([me.person.ready, new Promise(r => setTimeout(r, 9000))]); this.walk.put(d, f, spot ? this.solids.floor(d, (spot.h ?? 1e4) + .6) : undefined); this.view.behind(this.walk.d, this.walk.f); step(.9);
+    const e = this.e; this.map = await e.assets.json('world/places.json'); this.waters(this.map); e.waters(this.map); ['town', 'harbour', 'mill'].forEach((k, i) => { const p = this.map.places[k]; SURF.axPaved.value[i].set(...p.d, cos((p.r + 4) / R)); }); const t = this.map.places.town, d = spot ? new V3(...spot.d).normalize() : near(new V3(...t.d), new V3(...t.f), 3, 17, new V3()), f = spot?.f ? new V3(...spot.f) : toward(d, new V3(...t.d)); this.walk.d.copy(d); e.c = this.walk.d; step(.05);
+    await Promise.all([e.load(d, k => step(.05 + k * .5)), this.places.open((key, p) => this.livecode(key, p))]); if (!this.alive) return; this.hush = new Hush(e.terrain); e.each.add(this.hush); this.hushed(); step(.6); e.size(); const me = this.crowd.add(this.user, look, true); this.me = me; me.d = this.walk.d; me.f = this.walk.f; me.v = this.walk.v; await this.around(d, 6000); step(.8); await Promise.race([me.person.ready, new Promise(r => setTimeout(r, 9000))]); this.walk.put(d, f, spot ? this.solids.floor(d, (spot.h ?? 1e4) + .6) : undefined); this.view.behind(this.walk.d, this.walk.f); step(.9);
     for (const x of this.features.values()) await this.start(x); this.input.first = (ev, down) => this.busy?.key?.(ev, down) || false; step(1);
   }
+  // How pale the lands are: the story says which instruments are awake.
+  hushed() { this.hush.set(REGIONS.map(r => this.awakened.has(r.great) ? -.18 : r.key === 'meadow' ? .28 : 1)); }
+  // An instrument wakes: colour runs out from it.
+  wakes(key) { if (this.awakened.has(key)) return Promise.resolve(); this.awakened.add(key); const r = REGIONS.find(x => x.great === key), p = this.map.places[key]; this.say('awake', { key, region: r }); return r ? this.hush.wake(r.i, new V3(...p.d).normalize(), r.accent) : Promise.resolve(); }
   // Until the places near d are there (or it takes too long).
   async around(d, long = 4000) { const t0 = performance.now(), want = Object.values(this.places.all).filter(p => dist(p.d, d) < p.far + 60); while (performance.now() - t0 < long && want.some(p => p.state !== 2)) { this.places.wait = 0; this.places.frame(.5, this.e); await new Promise(r => setTimeout(r, 30)); } }
   async livecode(key, p) { try { const m = await import(this.o.url ? this.o.url(`/web/app/planet/places/${key}.js`) : `/web/app/planet/places/${key}.js`); return m.default(this, p) || {}; } catch (err) { console.error('planet:', key, err); return {}; } }
@@ -120,7 +126,7 @@ export class World {
   land(dt) {
     const m = this.walk, e = this.e, me = this.me; this.night = e.lamps.night || 0; e.terrain.biome(m.d, _w8); for (let i = 0; i < 8; i++) this.weights[i] = lerp(this.weights[i], _w8[i], this.frames < 3 ? 1 : damp(.5, dt)); let h = 0, k = 0, u = 0, top = 0; for (let i = 0; i < 8; i++) { const w = this.weights[i], a = REGIONS[i].air; h += a[0] * w; k += a[1] * w; u += a[2] * w; if (w > this.weights[top]) top = i; } const x = this.weather, sky = this.sky || {}; x.haze = h * (1 + (sky.haze || 0) * 3); x.mist = k * (1 + (sky.mist || 0) * 3); x.mistUp = u; if (sky.cover != null) x.cover = sky.cover; this.cold = clamp(this.weights[3] * .7 + clamp((m.y - 120) / 60) * .5 - (this.warm || 0));
     if (this.weights[top] > .55 && this.region !== REGIONS[top]) { this.regionFor = this.regionNext === top ? this.regionFor + dt : 0; this.regionNext = top; if (this.regionFor > 1.2 || !this.region) { const was = this.region; this.region = REGIONS[top]; this.say('region', { region: this.region, was }); } } else this.regionNext = -1;
-    if ((this.placeWait = (this.placeWait || 0) - dt) < 0) { this.placeWait = .5; let best = null, far = 1e9; for (const [key, p] of Object.entries(this.map.places)) { if (p.kind === 'lookout') continue; const v = p.v ||= new V3(...p.d), q = dist(v, m.d) - p.r; if (q < 6 && q < far) { far = q; best = key; } } if (best !== this.place) { this.place = best; if (best) this.say('place', { key: best, place: this.map.places[best] }); } this.hour = hourAt(e.sun, m.d); this.sunUp = sunHeight(e.sun, m.d); }
+    if ((this.placeWait = (this.placeWait || 0) - dt) < 0) { this.placeWait = .5; let best = null, far = 1e9; for (const [key, p] of Object.entries(this.map.places)) { if (p.kind === 'view') continue; const v = p.v ||= new V3(...p.d), q = dist(v, m.d) - p.r; if (q < 6 && q < far) { far = q; best = key; } } if (best !== this.place) { this.place = best; if (best) this.say('place', { key: best, place: this.map.places[best] }); } this.hour = hourAt(e.sun, m.d); this.sunUp = sunHeight(e.sun, m.d); }
     if (me && !this.busy) { const v = this.view, s = me.s, side = v.f.dot(_a.crossVectors(m.d, m.f)), ahead = v.f.dot(m.f), b = this.crowd.nearest(m.d, 4); if (b && b.s.talk) s.look = this.toBody(b.head); else if (ahead > -.2) { (s.look ||= {}).x = side * 6; s.look.y = 1.3 - sin(v.pitch - .2) * 5; s.look.z = ahead * 6; } else s.look = null; }
   }
   toBody(p, out = {}) { const m = this.walk; _a.copy(p).addScaledVector(m.d, -(R + m.y)); _b.crossVectors(m.d, m.f); out.x = _a.dot(_b); out.y = p.dot(m.d) - R - m.y; out.z = _a.dot(m.f); return out; }

@@ -12,7 +12,7 @@ const { max, sin } = Math, _m = new T.Matrix4(), _s = new V3(), _a = new V3(), _
 export class Body {
   constructor(w, user, look, mine = false) {
     this.w = w; this.user = user; this.mine = mine; this.look = look; this.d = new V3(0, 1, 0); this.f = new V3(0, 0, 1); this.was = new V3(0, 0, 1); this.v = new V3(); this.y = 0; this.vy = 0; this.mode = 'walk'; this.speed = 0; this.p = new V3(); this.head = new V3(); this.level = -1; this.skip = hashText(user) % 4; this.born = 0; this.act = null; this.seat = null; this.hold = null; this.wet = 0; this.air = 0; this.turning = 0;
-    this.person = new Person(look, { level: mine ? 0 : 2 }); this.anim = new Anim(this.person, { on: (n, x) => this.hears(n, x) }); this.group = this.person.group; this.group.matrixAutoUpdate = true; w.e.scene.add(this.group); const s = this.s = this.anim.s; s.seed = hashText(user) % 1000 / 7; s.feet = (x, z) => { near(this.d, this.f, x, z, _n); return w.solids.floor(_n, this.y + .15, .06) - this.y; };
+    this.person = new Person(look, { level: mine ? 0 : 2 }); this.anim = new Anim(this.person, { on: (n, x) => this.hears(n, x) }); this.group = this.person.group; for (const m of Object.values(this.person.mats || {})) (m.defines ||= {}).AX_ALIVE = 1; this.group.matrixAutoUpdate = true; w.e.scene.add(this.group); const s = this.s = this.anim.s; s.seed = hashText(user) % 1000 / 7; s.feet = (x, z) => { near(this.d, this.f, x, z, _n); return w.solids.floor(_n, this.y + .15, .06) - this.y; };
   }
   wear(look) { this.look = look; this.gear?.forEach(g => g.removeFromParent()); this.gear = null; return this.person.wear(look); }
   // Does something: a key of ACTS, or null; when: planet time it began; more: data for it.

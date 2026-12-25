@@ -2,7 +2,7 @@
 import * as T from '/web/app/planet/lib/three.js';
 import { made } from '/web/app/planet/core/marks.js';
 import { stuff } from '/web/app/planet/core/stuff.js';
-const { sin, cos, PI, abs, sqrt } = Math; let mat = null; const M = () => mat ||= stuff();
+const { sin, cos, PI, abs, sqrt } = Math; let mat = null; const M = () => { if (!mat) { mat = stuff(); (mat.defines ||= {}).AX_ALIVE = 1; } return mat; };
 const put = (g, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { if (rx || ry || rz) g.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(rx, ry, rz))); return g.translate(x, y, z); };
 const join = list => T.mergeGeometries(list.map(g => { const q = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', 'tint', 'mat'].includes(k)) q.deleteAttribute(k); return q; }));
 const mesh = g => { const m = new T.Mesh(g, M()); m.castShadow = m.receiveShadow = true; return m; };
