@@ -21,6 +21,7 @@ import { Fx } from '/web/app/planet/play/fx.js';
 import { Sound } from '/web/app/planet/play/sound.js';
 import { Crowd, MODES } from '/web/app/planet/play/crowd.js';
 import { Hush } from '/web/app/planet/core/hush.js';
+import { Flora } from '/web/app/planet/nature/flora.js';
 import { SURF } from '/web/app/planet/core/groundlook.js';
 import { REGIONS } from '/web/app/planet/play/regions.js';
 const { min, max, abs, sin, cos, floor, PI } = Math, _a = new V3(), _b = new V3(), _c = new V3(), _p = new V3(), _w8 = new Float32Array(8), _m4 = new Float32Array(4), CELL = 128;
@@ -34,8 +35,8 @@ export class World {
   /* ---- Coming here ---- */
   // spot: { d, f, h } to start at; step(k, text): how far it is with loading.
   async open(spot, look, step = () => {}) {
-    const e = this.e; this.map = await e.assets.json('world/places.json'); this.waters(this.map); e.waters(this.map); ['town', 'harbour', 'mill'].forEach((k, i) => { const p = this.map.places[k]; SURF.axPaved.value[i].set(...p.d, cos((p.r + 4) / R)); }); const t = this.map.places.town, d = spot ? new V3(...spot.d).normalize() : near(new V3(...t.d), new V3(...t.f), 3, 17, new V3()), f = spot?.f ? new V3(...spot.f) : toward(d, new V3(...t.d)); this.walk.d.copy(d); e.c = this.walk.d; step(.05);
-    await Promise.all([e.load(d, k => step(.05 + k * .5)), this.places.open((key, p) => this.livecode(key, p))]); if (!this.alive) return; this.hush = new Hush(e.terrain); e.each.add(this.hush); this.hushed(); step(.6); e.size(); const me = this.crowd.add(this.user, look, true); this.me = me; me.d = this.walk.d; me.f = this.walk.f; me.v = this.walk.v; await this.around(d, 6000); step(.8); await Promise.race([me.person.ready, new Promise(r => setTimeout(r, 9000))]); this.walk.put(d, f, spot ? this.solids.floor(d, (spot.h ?? 1e4) + .6) : undefined); this.view.behind(this.walk.d, this.walk.f); step(.9);
+    const e = this.e; this.map = await e.assets.json('world/places.json'); this.waters(this.map); e.waters(this.map); ['town', 'harbour', 'mill'].forEach((k, i) => { const p = this.map.places[k]; SURF.axPaved.value[i].set(...p.d, cos((p.r + 4) / R)); }); const t = this.map.places.town, d = spot ? new V3(...spot.d).normalize() : near(new V3(...t.d), new V3(...t.f), 4.2, 19.2, new V3()), f = spot?.f ? new V3(...spot.f) : toward(d, new V3(...t.d)); this.walk.d.copy(d); e.c = this.walk.d; step(.05);
+    await Promise.all([e.load(d, k => step(.05 + k * .5)), this.places.open((key, p) => this.livecode(key, p))]); if (!this.alive) return; this.hush = new Hush(e.terrain); e.each.add(this.hush); this.hushed(); step(.6); if (!this.o.bare) try { this.flora = await new Flora(e, this.solids).open(); } catch (err) { console.error('planet: plants', err); this.flora = null; } e.size(); const me = this.crowd.add(this.user, look, true); this.me = me; me.d = this.walk.d; me.f = this.walk.f; me.v = this.walk.v; await this.around(d, 6000); step(.8); await Promise.race([me.person.ready, new Promise(r => setTimeout(r, 9000))]); this.walk.put(d, f, spot ? this.solids.floor(d, (spot.h ?? 1e4) + .6) : undefined); this.view.behind(this.walk.d, this.walk.f); step(.9);
     for (const x of this.features.values()) await this.start(x); this.input.first = (ev, down) => this.busy?.key?.(ev, down) || false; step(1);
   }
   // How pale the lands are: the story says which instruments are awake.
