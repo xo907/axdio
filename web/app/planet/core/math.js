@@ -34,6 +34,11 @@ const _q = new T.Quaternion(), _m = new T.Matrix4(), _x = new V3(), _f = new V3(
 export const face = (q, d, f) => { _x.crossVectors(d, f).normalize(); _f.crossVectors(_x, d); return q.setFromRotationMatrix(_m.makeBasis(_x, d, _f)); };
 export const place = (m, d, f, h = 0, scale = 1) => { _x.crossVectors(d, f).normalize(); _f.crossVectors(_x, d); m.makeBasis(_x, d, _f); const r = R + h; if (scale !== 1) m.scale(_x.set(scale, scale, scale)); return m.setPosition(d.x * r, d.y * r, d.z * r); };
 
+// Which way f looks at d as one number (0 to TAU), and back. Measured from a direction carried there from the town, so only the town's exact far side is an odd spot.
+const _h = new V3(), _k = new V3();
+export const heading = (d, f) => { carry(_h.set(0, 0, 1), POLE, d); return (atan2(_k.crossVectors(_h, f).dot(d), _h.dot(f)) + TAU) % TAU; };
+export const aim = (d, a, out = new V3()) => carry(out.set(0, 0, 1), POLE, d).applyAxisAngle(d, a);
+
 /* ---- The six faces: normal, right, up (right x up = normal) ---- */
 export const FACES = [
   [[1, 0, 0], [0, 0, -1], [0, 1, 0]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], [[0, 1, 0], [1, 0, 0], [0, 0, -1]],
