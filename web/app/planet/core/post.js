@@ -19,12 +19,12 @@ void main() {
   gl_FragColor = vec4(clamp(sum * .5, 0., 1.), z, 0., 1.);
 }`;
 const SOFT = `uniform sampler2D ao; uniform vec2 px; void main() { vec2 c = texture(ao, uv0).rg; float s = 0., w = 0.; for (int y = -2; y < 2; y++) for (int x = -2; x < 2; x++) { vec2 t = texture(ao, uv0 + (vec2(x, y) + .5) * px).rg; float k = exp(-abs(t.y - c.y) / (c.y * .03 + .02)); s += t.x * k; w += k; } gl_FragColor = vec4(s / max(w, 1e-3), c.y, 0., 1.); }`;
-const DOWN = `uniform sampler2D map; uniform vec2 px; uniform float first; vec3 g(float x, float y) { return texture(map, uv0 + vec2(x, y) * px).rgb; } float k(vec3 c) { return 1. / (1. + max(c.r, max(c.g, c.b)) * first); }
+const DOWN = `uniform sampler2D map; uniform vec2 px; uniform float first; vec3 g(float x, float y) { vec3 c = texture(map, uv0 + vec2(x, y) * px).rgb; return all(lessThan(c, vec3(6e4))) ? max(c, vec3(0.)) : vec3(0.); } float k(vec3 c) { return 1. / (1. + max(c.r, max(c.g, c.b)) * first); }
 void main() { vec3 a = g(-1., -1.) , b = g(1., -1.), c = g(-1., 1.), d = g(1., 1.), e = g(0., 0.), f = g(-2., 0.), h = g(2., 0.), i = g(0., -2.), j = g(0., 2.), l = g(-2., -2.), m = g(2., -2.), n = g(-2., 2.), o = g(2., 2.);
   vec3 A = (a + b + c + d) * .25, B = (l + i + f + e) * .25, C = (i + m + e + h) * .25, D = (f + e + n + j) * .25, E = (e + h + j + o) * .25; float wa = .5 * k(A), wb = .125 * k(B), wc = .125 * k(C), wd = .125 * k(D), we = .125 * k(E); gl_FragColor = vec4(min((A * wa + B * wb + C * wc + D * wd + E * we) / (wa + wb + wc + wd + we), vec3(4e3)), 1.); }`;
 const UP = `uniform sampler2D map, fine; uniform vec2 px; uniform float mixIn; void main() { vec3 s = texture(map, uv0).rgb * 4.; for (int i = 0; i < 4; i++) { float a = i < 2 ? -1. : 1., b = (i & 1) == 0 ? -1. : 1.; s += texture(map, uv0 + vec2(a, b) * px).rgb + 2. * texture(map, uv0 + (i < 2 ? vec2(b, 0.) : vec2(0., b)) * px).rgb; } gl_FragColor = vec4(mix(texture(fine, uv0).rgb, s / 16., mixIn), 1.); }`;
 const LAST = `${TONE} uniform sampler2D map, ao, glow; uniform vec2 px, screen; uniform float exposure, shade, bloom, sharp, warm, grey, fade, time; uniform vec3 tint;
-vec3 at(vec2 u) { return texture(map, u).rgb; }
+vec3 at(vec2 u) { vec3 c = texture(map, u).rgb; return all(lessThan(c, vec3(6e4))) ? c : vec3(0.); }      // what isn't a number stays out
 vec3 cubic(vec2 u) { vec2 p = u / px, c = floor(p - .5) + .5, f = p - c, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), s = w1 + w2, o = w2 / s; vec2 a = (c - 1.) * px, b = (c + o) * px, d = (c + 2.) * px;
   vec3 r = at(vec2(b.x, a.y)) * s.x * w0.y + at(vec2(a.x, b.y)) * w0.x * s.y + at(b) * s.x * s.y + at(vec2(d.x, b.y)) * w3.x * s.y + at(vec2(b.x, d.y)) * s.x * w3.y; return max(r / (s.x * w0.y + w0.x * s.y + s.x * s.y + w3.x * s.y + s.x * w3.y), 0.); }
 void main() {

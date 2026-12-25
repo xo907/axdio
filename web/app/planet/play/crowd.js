@@ -7,6 +7,7 @@ import { toDrawn } from '/web/app/planet/core/warp.js';
 import { Person } from '/web/app/planet/people/person.js';
 import { Anim } from '/web/app/planet/people/anim.js';
 import { disc, glider } from '/web/app/planet/people/gear.js';
+import { made, PROPS } from '/web/app/planet/story/props.js';
 export const MODES = ['walk', 'air', 'swim', 'dive', 'glide', 'ride', 'seat', 'held'], RIDE = .2;      // RIDE: how high the record's top is over the ground
 const { max, sin } = Math, _m = new T.Matrix4(), _s = new V3(), _a = new V3(), _b = new V3(), _q = new T.Quaternion(), _n = new V3();
 export class Body {
@@ -21,18 +22,24 @@ export class Body {
   // Works out how they stand and draws them so. detail: 0 near ... 2 far, 3 out of sight.
   pose(dt, detail, camera) {
     const w = this.w, s = this.s, d = this.d, f = this.f; _s.crossVectors(d, f); const turn = _a.crossVectors(this.was, f).dot(d) / max(dt, 1e-3); this.was.copy(f); this.turning = lerp(this.turning, clamp(turn, -9, 9), damp(12, dt));
-    s.mode = this.seat ? 'seat' : this.mode; s.speed = this.speed; s.side = this.v.dot(_s); s.ahead = this.v.dot(f); s.turn = this.turning; s.lean = this.lean || 0; s.vy = this.vy; s.left = this.air = this.mode === 'air' ? this.air + dt : 0; s.t = w.time; s.beat = w.music.beat; s.energy = w.music.on ? w.music.energy : 0; s.hold = this.hold; s.seat = this.seat?.kind || null; s.top = this.seat?.top ?? 0; if (detail < 3) { const g = w.e.terrain.height(d); s.high = max(0, this.y - g); w.e.terrain.normal(d, _n); s.rise = -_n.dot(f) / max(.2, _n.dot(d)); }
+    s.mode = this.seat ? 'seat' : this.mode; s.speed = this.speed; s.side = this.v.dot(_s); s.ahead = this.v.dot(f); s.turn = this.turning; s.lean = this.lean || 0; s.vy = this.vy; s.left = this.air = this.mode === 'air' ? this.air + dt : 0; s.t = w.time; s.beat = w.music.beat; s.energy = w.music.on ? w.music.energy : 0; s.hold = this.hold ? this.hold.split(':')[0] : null; s.seat = this.seat?.kind || null; s.top = this.seat?.top ?? 0; if (detail < 3) { const g = w.e.terrain.height(d); s.high = max(0, this.y - g); w.e.terrain.normal(d, _n); s.rise = -_n.dot(f) / max(.2, _n.dot(d)); }
     this.wet = this.mode === 'swim' || this.mode === 'dive' ? 1 : max(0, this.wet - dt / 40); s.wet = this.wet; s.cold = this.mine ? w.cold || 0 : 0;
     const up = this.mode === 'ride' ? RIDE + .02 * sin(w.time * 2.1 + s.seed) : 0; place(_m, d, f, this.y + up); _m.decompose(this.group.position, this.group.quaternion, _b); this.p.copy(d).multiplyScalar(R + this.y); this.head.copy(d).multiplyScalar(R + this.y + up + (this.seat ? (this.seat.top || 0) + .95 : this.person.height || 1.5));
     this.group.visible = detail < 3 && !this.hide; if (detail < 3) { if (detail < 2 || (w.frames + this.skip) % 3 === 0) { this.anim.frame(detail === 2 ? dt * 3 : dt, detail); this.person.update(detail === 2 ? dt * 3 : dt, camera); } } this.carry(dt, detail < 3);
   }
+  // What they have in their hands: 'carry:nest' (both arms, in front) or 'hold:lantern' (hangs from the right hand).
+  holds(seen) {
+    if (this.held?.key !== this.hold) { this.held?.o?.removeFromParent(); this.held?.o?.geometry.dispose(); this.held = null; if (!this.hold) return; const [how, what] = this.hold.split(':'), o = PROPS.includes(what) ? made(what) : null; this.held = { key: this.hold, how, o }; if (o) this.w.e.scene.add(o); }
+    const h = this.held, o = h?.o; if (!o) return; o.visible = seen && !this.hide; if (!o.visible) return; if (h.how === 'carry') { this.anim.hand('L', _m); _a.setFromMatrixPosition(_m); this.anim.hand('R', _m); _b.setFromMatrixPosition(_m); _a.add(_b).multiplyScalar(.5); if (_a.z < .12 || _a.y < .4) _a.set(0, (this.person.height || 1.5) * .47, .3); _a.y -= .03; _a.z += .05; o.position.copy(_a).applyQuaternion(this.group.quaternion).add(this.group.position); o.quaternion.copy(this.group.quaternion); } else { this.anim.hand('R', _m); _m.premultiply(this.group.matrixWorld.compose(this.group.position, this.group.quaternion, this.group.scale)); _m.decompose(o.position, o.quaternion, _b); }
+  }
   // The record under their feet and the glider over their head.
   carry(dt, seen) {
+    if (this.hold || this.held) this.holds(seen);
     const ride = this.mode === 'ride' && seen && !this.hide, fly = this.mode === 'glide' && seen && !this.hide; this.kd = clamp((this.kd || 0) + (ride ? dt : -dt) * 5); this.kg = clamp((this.kg || 0) + (fly ? dt : -dt) * 5); if (!this.gear && (ride || fly)) { const g = this.look.gear || {}; this.gear = [disc(g.disc), glider(g.glider)]; this.w.e.scene.add(...this.gear); } if (!this.gear) return; const [a, b] = this.gear;
     a.visible = this.kd > .02 && seen; b.visible = this.kg > .02 && seen; if (a.visible) { a.position.copy(this.group.position).addScaledVector(this.d, -.022); a.quaternion.copy(this.group.quaternion).multiply(_q.setFromEuler(_e.set(clamp((this.s.ahead || 0) * .006, -.1, .14) + (this.s.rise || 0) * -.6, 0, (this.lean || 0) * -.32))); a.scale.setScalar(.2 + .8 * this.kd); a.spin.rotation.y -= dt * (3.5 + this.speed * .5); }
     if (b.visible) { this.anim.hand?.('L', _m); _a.setFromMatrixPosition(_m); this.anim.hand?.('R', _m); _b.setFromMatrixPosition(_m); _a.add(_b).multiplyScalar(.5); if (_a.lengthSq() < .1) _a.set(0, 1.72, .1); b.position.copy(_a).applyQuaternion(this.group.quaternion).add(this.group.position); b.quaternion.copy(this.group.quaternion).multiply(_q.setFromEuler(_e.set(-.05 + clamp(-this.vy - 1.7, -2, 4) * .09, 0, (this.lean || 0) * -.5 + sin(this.w.time * 1.7) * .02))); b.scale.setScalar(.25 + .75 * this.kg); }
   }
-  gone() { this.group.removeFromParent(); this.gear?.forEach(g => g.removeFromParent()); this.person.dispose(); }
+  gone() { this.hold = null; this.holds(false); this.group.removeFromParent(); this.gear?.forEach(g => g.removeFromParent()); this.person.dispose(); }
 }
 const _e = new T.Euler();
 export class Crowd {

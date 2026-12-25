@@ -25,7 +25,7 @@ export class Engine {
   size(w = this.canvas.clientWidth, h = this.canvas.clientHeight, dpr = devicePixelRatio) { const px = Math.min(dpr, this.q.px); this.r.setSize(Math.round(w * dpr), Math.round(h * dpr), false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.post.size(w * px * this.scale, h * px * this.scale); this.cw = w; this.ch = h; }
   /* One picture. now: the planet's time in seconds. The camera stands in the drawn world, c is where the player is. */
   frame(dt, now, first = false) {
-    const cam = this.camera, up = Math.max(0, cam.position.length() - R); sunAt(now, this.sun); U.axTime.value = now % 7200; Warp.centre(this.c, up); cam.updateMatrixWorld(); this.scene.updateMatrixWorld();
+    const cam = this.camera, up = Math.max(0, cam.position.length() - R); sunAt(now, this.sun); U.axTime.value = now % 7200; Warp.centre(this.c, up); U.axDip.value = Math.acos(1 / (1 + U.axK.value * up)); cam.updateMatrixWorld(); this.scene.updateMatrixWorld();
     const air = U.axAir.value, w = this.weather; air.set((w.haze ?? .00042), (w.mist ?? .00055), w.mistUp ?? 42, 0);
     { const deep = U.axSea.value, b = this.sea = Math.max(0, R - cam.position.length()); deep.x = b; if (b > 0) { const k = U.axSH.value, a = this.c, s = U.axSunC.value, l = Math.abs(this.sun.dot(a)) * .8, v = i => Math.max(0, k[0].getComponent(i) + k[1].getComponent(i) * a.y + k[2].getComponent(i) * a.z + k[3].getComponent(i) * a.x); deep.y = .03 * (v(0) + s.r * l); deep.z = .125 * (v(1) + s.g * l); deep.w = .15 * (v(2) + s.b * l); } }
     if (first) this.sky.settle(this.c, this.sun, up, w); else this.sky.frame(dt, this.c, this.sun, up, w);

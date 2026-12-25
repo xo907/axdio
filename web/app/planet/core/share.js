@@ -15,7 +15,7 @@ export const U = {
   axSun: val(new V3(0, 1, 0)), axSunC: val(new T.Color(1, 1, 1)),       // the sun itself (also when it's down) and its light
   axSM: val(Array.from({ length: 4 }, () => new T.Matrix4())), axSB: val(Array.from({ length: 4 }, () => new V4(0, 0, 0, 0))),       // the shadow maps: where, and (along the normal, in depth, size of a texel, unused)
   axSH: val(Array.from({ length: 9 }, () => new V3())), axEnv: val(cube), axEnvK: val(1),       // light from the sky: smooth all round, and sharp for reflections
-  axSkyV: val(black), axSkyX: val(new V3(1, 0, 0)), axAir: val(new V4(0, 0, 90, 0)), axAirC: val(new T.Color(1, 1, 1)),       // the sky as a picture (azimuth from the sun, height), the way to the sun along the ground; air: thin haze and mist per metre, how high the mist reaches
+  axSkyV: val(black), axSkyX: val(new V3(1, 0, 0)), axAir: val(new V4(0, 0, 90, 0)), axAirC: val(new T.Color(1, 1, 1)), axDip: val(0),       // the sky as a picture (azimuth from the sun, height), the way to the sun along the ground; air: thin haze and mist per metre, how high the mist reaches
   axNoise: val(noise), axWave: val(noise), axCloud: val(new V4(0, 0, 0, 0)), axCloudR: val(new T.Matrix3()), axWet: val(0),       // clouds: how much sky they cover, how dark their shadows are, how high they are; where they've moved to
   axSea: val(new V4(0, 0, 0, 0)),                                       // how deep the eye is under water (metres, 0 above), and the water's colour in this light
   axLampN: val(0), axLampP: val(Array.from({ length: 24 }, () => new V4(0, 0, 0, 1))), axLampC: val(Array.from({ length: 24 }, () => new V4())),       // the lamps round the player (core/lamps.js): where they're drawn and how far they reach, their light
@@ -43,7 +43,7 @@ vec3 axEye() { return cameraPosition - axC * AX_R; }
 `, light: /* glsl */`
 #ifndef AX_LIGHT
 #define AX_LIGHT
-uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow, axNight; uniform mediump sampler3D axNoise; uniform mat3 axCloudR; uniform vec4 axSea; uniform samplerCube axHush; uniform vec4 axWake; uniform vec3 axWakeC;
+uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow, axNight, axDip; uniform mediump sampler3D axNoise; uniform mat3 axCloudR; uniform vec4 axSea; uniform samplerCube axHush; uniform vec4 axWake; uniform vec3 axWakeC;
 float axOcc = 1., axLit = 1.;                                // a material can set these before the light is worked out: how open to the sky, how much sun gets there
 vec3 axAmbient(vec3 n) {                                     // light from all of the sky on a surface that looks along n
   return max(axSH[0] + axSH[1] * n.y + axSH[2] * n.z + axSH[3] * n.x + axSH[4] * (n.x * n.y) + axSH[5] * (n.y * n.z) + axSH[6] * (3. * n.z * n.z - 1.) + axSH[7] * (n.x * n.z) + axSH[8] * (n.x * n.x - n.y * n.y), vec3(0.));
@@ -52,10 +52,12 @@ vec3 axMirror(vec3 r, float rough) { return textureLod(axEnv, r, rough * (2. - r
 // A colour as pale as its land is just now (p: from the planet's middle), and the light of the ring that wakes it.
 vec3 axHushOver(vec3 c, vec3 p) {
   vec2 h = texture(axHush, p).rg * 1.25 - .25; float ring = 0.; if (axWake.w >= 0.) { float s = acos(clamp(dot(normalize(p), axWake.xyz), -1., 1.)) * AX_R - axWake.w; h.r = mix(h.r, h.g, smoothstep(-16., 0., s)); ring = exp(-s * s * (s > 0. ? .5 : .02)) * smoothstep(0., 12., axWake.w); }
-  float l = dot(c, vec3(.27, .62, .11)); return mix(c, l * vec3(1.03, 1.06, 1.12), h.r * .56) + axWakeC * ring * (l * 1.6 + .08 * axGlow);
+  float l = dot(c, vec3(.27, .62, .11)); return mix(c, l * vec3(1.1, 1.05, .98), h.r > 0. ? h.r * .36 : h.r * .56) + axWakeC * ring * (l * 1.6 + .08 * axGlow);
 }
 // The sky's own colour in a direction (without sun, stars and clouds). up: how high above the horizon, -1 to 1.
 vec2 axSkyUv(float up, vec3 v) { vec3 side = v - axC * dot(v, axC); float l = length(side), a = l > 1e-4 ? acos(clamp(dot(side / l, axSkyX), -1., 1.)) : 0., e = asin(clamp(up, -1., 1.)); return vec2(a / 3.14159265, .5 + .5 * sign(e) * sqrt(abs(e) / 1.5707963)); }
+// From high up the ball's edge lies lower than level (by axDip), and the sky reaches down to it: how high v is over that edge (a sine).
+float axRise(float up) { float e = asin(clamp(up, -1., 1.)) + axDip; return sin(e > 0. ? e * 1.5707963 / (1.5707963 + axDip) : e * 1.5707963 / max(1.5707963 - axDip, .1)); }
 vec3 axSky(float up, vec3 v) { return texture(axSkyV, axSkyUv(up, v)).rgb; }
 float axCloudAt(vec3 d) { vec3 q = axCloudR * d; float a = texture(axNoise, q * .62 + .5).r, b = texture(axNoise, q * 2.3 + .21).r, c = texture(axNoise, q * 9.1 + .6).g; return smoothstep(1. - axCloud.x, 1. - axCloud.x + .36, a * .62 + b * .3 + c * .14); }
 float axCloudShade(vec3 p) { if (axCloud.y <= 0.) return 1.; return 1. - axCloud.y * axCloudAt(normalize(normalize(p) + axSun * (axCloud.z / AX_R))); }

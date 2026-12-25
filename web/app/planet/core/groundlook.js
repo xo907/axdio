@@ -4,7 +4,7 @@
 import * as T from '/web/app/planet/lib/three.js';
 import { U, hook, into } from '/web/app/planet/core/share.js';
 import { GROUND } from '/web/app/planet/core/terrain.js';
-import { GU } from '/web/app/planet/core/grass.js';
+import { GU, FIELD } from '/web/app/planet/core/grass.js';
 export const LAYERS = ['turf', 'meadow', 'litter', 'moss', 'cliff', 'scree', 'snow', 'ice', 'ash', 'slate', 'stubble', 'redrock', 'dune', 'beach', 'pebbles', 'path', 'cobble', 'seabed', 'mud', 'field'];
 const AVG = { turf: '#6b7f3a', meadow: '#8c8f4a', litter: '#6e5a3e', moss: '#5c6b32', cliff: '#8b8880', scree: '#8d8a82', snow: '#eef2f6', ice: '#c4dbe8', ash: '#4a4a52', slate: '#5b5d66', stubble: '#b99a5b', redrock: '#a8623f', dune: '#d0a878', beach: '#dccba6', pebbles: '#9a9284', path: '#9b7f5d', cobble: '#96918a', seabed: '#b9ad8c', mud: '#6d5a45', field: '#7d6245' };       // until the pictures are here
 // biome: [usual, tint], [patches, tint], [steep, tint], from how steep (metres up per metre), to, how much of the patches, their size (m)
@@ -29,7 +29,8 @@ export function ground(m, shape, q) {
     Object.assign(s.uniforms, SURF, GU); shape(s); const fine = q.tex >= 1024 || q.maps.length > 1;
     s.fragmentShader = into(s.fragmentShader, '#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>
 varying vec3 vAb; ${GROUND}
-uniform highp sampler2DArray axGc, axGn; uniform vec4 axGT[24], axGB[8], axPaved[6]; uniform float axGS[${LAYERS.length}]; uniform vec2 axSnow; uniform vec4 gHow[8]; uniform vec3 gRoot[8], gTip[8];
+uniform highp sampler2DArray axGc, axGn; uniform vec4 axGT[24], axGB[8], axPaved[6]; uniform float axGS[${LAYERS.length}]; uniform vec2 axSnow; uniform vec4 gHow[8]; uniform vec3 gRoot[8], gTip[8]; uniform vec4 gBl[16], axWind;
+${FIELD}
 vec3 gC, gB; float gR, gO, gW, gH;                            // summed up: colour, bump, roughness, dark corners, weight; height of the last
 vec3 gD, gE, gF, gN; vec2 gM; float gFar, gHi;                // here: up, the face's two directions, the ground's normal; metres on the face; how far away; height
 vec2 gGx, gGy, gHd; float gPx;                              // how the metres change from pixel to pixel (looks inside branches must not guess that), metres a pixel covers
@@ -49,6 +50,10 @@ void lay(vec4 l, float w, bool side) {
     if (t.z > .04) { LOOK2(gM * z, z) k = n.xy * 2. - 1.; a += a4 * t.z; b += (gE * k.x + gF * k.y) * t.z; r += n.z * t.z; o += n.w * t.z; }
     b *= 1.35;
   }
+  ${fine ? `if (gFar < 15.) {                                       // close up: the same stuff once more, finer, or it would be a blur
+    float t = smoothstep(15., 2.5, gFar), q = z * (side ? 5.3 : 3.9); vec2 u = gM, gx = gGx, gy = gGy; if (side) { vec3 s = abs(vec3(dot(gN, gE), dot(gN, gF), dot(gN, gD) * .8)); if (s.x > s.y && s.x > s.z) { u = vec2(gM.y, gHi); gx = vec2(gGx.y, gHd.x); gy = vec2(gGy.y, gHd.y); } else if (s.y > s.z) { u = vec2(gM.x, gHi); gx = vec2(gGx.x, gHd.x); gy = vec2(gGy.x, gHd.y); } }
+    vec2 j = u.yx * vec2(q, -q) + .31; a4 = textureGrad(axGc, vec3(j, l.w), gx.yx * vec2(q, -q), gy.yx * vec2(q, -q)); n = textureGrad(axGn, vec3(j, l.w), gx.yx * vec2(q, -q), gy.yx * vec2(q, -q)); vec3 mean = textureLod(axGc, vec3(.5, .5, l.w), 9.).rgb; a.rgb *= mix(vec3(1.), clamp(a4.rgb / max(mean, vec3(.02)), .45, 1.9), t * .6); a.a = mix(a.a, a.a * .7 + a4.a * .3, t); vec2 e = n.xy * 2. - 1.; b += (gE * -e.y + gF * e.x) * t * (side ? .55 : .4); o *= mix(1., n.w, t * .6);
+  }` : ''}
   gH = a.a; w *= .06 + pow(clamp(a.a + w * .5, 0., 1.6), 4.); gC += a.rgb * l.rgb * w; gB += b * w; gR += r * w; gO += o * w; gW += w;
 }
 void biome(int i, float w, float steep, vec3 n) { vec4 b = axGB[i]; float st = smoothstep(b.x, b.y, steep + (n.z - .5) * .5), al = smoothstep(.5, .66, textureLod(axNoise, gD * (600. * .19) * b.w + float(i) * .37, far3(.19 * b.w)).r * .8 + n.y * .25) * step(.001, b.z); al *= min(1., b.z * 1.6); lay(axGT[i * 3 + 2], w * st, true); lay(axGT[i * 3], w * (1. - st) * (1. - al), false); lay(axGT[i * 3 + 1], w * (1. - st) * al, false); }`, '#include <map_fragment>', `
@@ -61,7 +66,8 @@ biome(i1, 1. - t2, steep, nz); if (t2 > .02) biome(i2, t2, steep, nz);
 float deep = smoothstep(-.6, -3.2, gHi + (nz.y - .5) * 2.); if (deep > .01) { float o = gW; vec3 oc = gC, ob = gB; float r = gR, oo = gO; gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., 1., .98, 17.), 1., false); float k = max(gW, 1e-4), h = max(o, 1e-4); gC = mix(oc / h, gC / k, deep); gB = mix(ob / h, gB / k, deep); gR = mix(r / h, gR / k, deep); gO = mix(oo / h, gO / k, deep); gW = 1.; }
 vec3 col = gC / gW, bump = gB / gW; float ro = gR / gW, ao = gO / gW, hold = gH;
 { // under grass it's darker and has the grass's colour; further off than blades are drawn, it looks like them
-  float cl = texture(axNoise, gD * 600. * .043).r, pa = texture(axNoise, gD * 600. * .0091 + .4).r, k = mix(gHow[i1].x, gHow[i2].x, t2) * smoothstep(.95, .55, steep) * smoothstep(.5, .05, mk.r) * mk.a * smoothstep(.7, 1.6, gHi) * mix(1., smoothstep(.12, .5, cl * .7 + pa * .5), .75); vec3 ro3 = mix(gRoot[i1], gRoot[i2], t2), ti = mix(gTip[i1], gTip[i2], t2), all = mix(ro3, ti, .5) * (.86 + .3 * nz.z) * (1. + (nz.x - .5) * .4);
+  float cl = texture(axNoise, gD * 600. * .043).r, pa = texture(axNoise, gD * 600. * .0091 + .4).r, k = mix(gHow[i1].x, gHow[i2].x, t2) * smoothstep(.95, .55, steep) * smoothstep(.5, .05, mk.r) * mk.a * smoothstep(.7, 1.6, gHi) * mix(1., smoothstep(.12, .5, cl * .7 + pa * .5), .75); vec3 ro3 = mix(gRoot[i1], gRoot[i2], t2), ti = mix(gTip[i1], gTip[i2], t2), all = mix(ro3, ti, .68) * (.9 + .3 * nz.z) * (1. + (nz.x - .5) * .4);
+  float off = smoothstep(18., 80., gFar); if (off > .01 && k > .02) { vec3 P = gD * 600., wd = normalize(axWind.xyz - gD * dot(axWind.xyz, gD)); float g = axGust(P, wd); all *= mix(1., .9 + .62 * g * g, off * .9); float hu = axHue(P); vec4 bl = mix(mix(gBl[i1 * 2], gBl[i2 * 2], t2), mix(gBl[i1 * 2 + 1], gBl[i2 * 2 + 1], t2), hu); all = mix(all, bl.rgb * .8, bl.a * axBlooms(P) * .3 * off); }      // wind and flowers
   float l = dot(col, vec3(.3, .6, .1)); col = mix(col, mix(ro3 * (.55 + l * 1.2), all, smoothstep(12., 90., gFar)), min(1., k * 1.25) * mix(.72, .8, smoothstep(12., 90., gFar)));
 }
 { // what lies on top: roads and squares, banks, snow

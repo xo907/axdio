@@ -2,8 +2,8 @@
    per world) puts those near me into it, lets them look up when I come and talk with me (story/talk.js). The story moves
    them with put(). voice: how high they speak (Hz) and how fast; idle: what they do when nobody's there. */
 import { R, V3, dist, toward, damp, tangent } from '/web/app/planet/core/math.js';
-import { spotAt } from '/web/app/planet/core/places.js';
 import { Body } from '/web/app/planet/play/crowd.js';
+import { find } from '/web/app/planet/story/steps.js';
 const wear = (top, legs, o = {}) => ({ top, ...(legs ? { legs } : {}), ...o });
 export const FOLK = {
   opus: { name: 'Opus', job: 'Postmaster', at: ['town', 'opus'], voice: [290, .9], idle: ['read', 'think'], look: { kind: 'owl', fur: ['#8a6040', '#e2c79e', '#5a3b26'], eyes: { c: '#ffad2e' }, build: { belly: .6, tall: -.5 }, wear: wear({ id: 'waistcoat', c: ['#2f4a6b', '#d9a441'] }, null, { bag: { id: 'satchel', c: ['#8a5530', '#d9a441'] }, hat: { id: 'postcap', c: ['#2f4a6b', '#d9a441'] } }) } },
@@ -31,7 +31,7 @@ export class Folk {
   constructor(w) { this.key = 'folk'; this.w = w; this.all = {}; for (const k of Object.keys(FOLK)) this.all[k] = { key: k, ...FOLK[k], body: null, spot: null, away: false, told: 0 }; this.wait = 0; }
   /* Puts somebody somewhere else: { d, f, h } or [place, mark], or null: back where they belong. */
   put(key, to) { const p = this.all[key]; p.to = to; p.spot = null; if (p.body) this.stand(p); }
-  where(p) { if (p.to && !Array.isArray(p.to)) return p.to; const [pl, mark] = p.to || p.at, a = this.w.places.all[pl]; if (a?.state === 2) return a.marks[mark] || a.marks.keeper || spotAt(a, [2, 0, 2, 0]); const q = this.w.map.places[pl]; if (!q) return null; return { d: new V3(...q.d), f: new V3(...q.f), h: q.h, rough: true }; }
+  where(p) { return find(this.w, p.to || p.at); }
   stand(p) { const s = this.where(p); if (!s) return; const b = p.body; p.spot = s; b.d.copy(s.d).normalize(); tangent(b.f.copy(s.f), b.d); p.home = b.f.clone(); b.y = this.w.solids.floor(b.d, (s.h ?? 0) + .5); }
   near(d, r) { let best = null; for (const p of Object.values(this.all)) if (p.body && !p.away) { const k = dist(p.body.d, d); if (k < r && Math.abs(p.body.y - this.w.walk.y) < 3) { r = k; best = p; } } return best; }
   frame(dt, w) {

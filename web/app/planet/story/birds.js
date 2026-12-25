@@ -1,0 +1,19 @@
+/* Axdio — The planet: a few swallows that fly round somebody. flock(w, n).circle(point, radius, dt), .away(): off into the sky. */
+import * as T from '/web/app/planet/lib/three.js';
+import { V3, damp } from '/web/app/planet/core/math.js';
+import { made } from '/web/app/planet/core/marks.js';
+import { stuff } from '/web/app/planet/core/stuff.js';
+const { sin, cos, PI } = Math, _p = new V3(), _u = new V3(), _m = new T.Matrix4(), _q = new T.Quaternion(), _x = new V3(), _z = new V3(); let kit = null;
+// Body along z, wings hinged at their roots.
+function parts() {
+  if (kit) return kit; const one = g => { g = g.index ? g.toNonIndexed() : g; return g; }, wing = s => { const h = new T.Shape(); h.moveTo(0, .035); h.quadraticCurveTo(.09, .055, .17, -.005); h.quadraticCurveTo(.21, -.05, .235, -.12); h.quadraticCurveTo(.15, -.045, 0, -.045); const g = new T.ExtrudeGeometry(h, { depth: .003, bevelEnabled: true, bevelSize: .002, bevelThickness: .002, bevelSegments: 1, curveSegments: 10 }).rotateX(PI / 2); if (s < 0) { g.scale(-1, 1, 1); const i = g.attributes.position.array, n = g.attributes.normal.array; for (let k = 0; k < i.length; k += 9) for (let c = 0; c < 3; c++) { [i[k + 3 + c], i[k + 6 + c]] = [i[k + 6 + c], i[k + 3 + c]]; [n[k + 3 + c], n[k + 6 + c]] = [n[k + 6 + c], n[k + 3 + c]]; } } return made('feather', '#28375c', one(g)); };
+  const body = T.mergeGeometries([made('feather', '#2a3a62', one(new T.SphereGeometry(.036, 18, 12).scale(.9, .85, 2.1))), made('feather', '#f3e6d3', one(new T.SphereGeometry(.031, 16, 10).scale(.86, .8, 1.95).translate(0, -.009, .004))), made('feather', '#2a3a62', one(new T.SphereGeometry(.027, 16, 12).translate(0, .012, .076))), made('feather', '#b5482f', one(new T.SphereGeometry(.019, 14, 10).translate(0, .001, .088))), made('horn', '#26222c', one(new T.ConeGeometry(.007, .022, 8).rotateX(PI / 2).translate(0, .01, .11))), ...[-1, 1].map(s => made('feather', '#28375c', one(new T.ConeGeometry(.012, .13, 6).scale(1, 1, .25).rotateX(-PI / 2).rotateY(s * .2).translate(s * .022, .004, -.125))))]);
+  const mat = stuff(); (mat.defines ||= {}).AX_ALIVE = 1; return kit = { body, l: wing(1), r: wing(-1), mat };
+}
+export function flock(w, n) {
+  const k = parts(), g = new T.Group(), birds = []; for (let i = 0; i < n; i++) { const b = new T.Group(), body = new T.Mesh(k.body, k.mat), l = new T.Mesh(k.l, k.mat), r = new T.Mesh(k.r, k.mat); body.castShadow = l.castShadow = r.castShadow = true; l.position.set(.02, .012, .02); r.position.set(-.02, .012, .02); b.add(body, l, r); b.l = l; b.r = r; b.t = i * 2.1; b.v = new V3(); b.scale.setScalar(1.35); g.add(b); birds.push(b); } w.e.scene.add(g); let last = 0, r = 3;
+  const f = { group: g, circle(p, radius, dt) {
+    last = w.frames; g.visible = true; r += (radius - r) * damp(1.2, dt); const up = _u.copy(p).normalize(); _x.set(up.y, -up.x, 0); if (_x.lengthSq() < .01) _x.set(0, up.z, -up.y); _x.normalize(); _z.crossVectors(_x, up); for (const b of birds) { b.t += dt * (2.6 / Math.max(.8, r)) * 1.7; const a = b.t + sin(b.t * .37) * .8, k2 = r * (1 + .22 * sin(b.t * .9)); _p.copy(p).addScaledVector(_x, cos(a) * k2).addScaledVector(_z, sin(a) * k2).addScaledVector(up, .35 + sin(b.t * 1.3 + b.id) * .35); if (!b.set) { b.position.copy(_p); b.set = true; } _p.sub(b.position); b.position.addScaledVector(_p, damp(5, dt)); b.v.lerp(_p.divideScalar(Math.max(dt, .01)), damp(6, dt)); const dir = _p.copy(b.v); if (dir.lengthSq() > .01) { _m.lookAt(b.position, _z2.copy(b.position).sub(dir), up); b.quaternion.slerp(_q.setFromRotationMatrix(_m), damp(7, dt)); } const flap = sin(w.time * 21 + b.id * 1.7), glide = sin(b.t * .8) > .35 ? .15 : 1; b.l.rotation.z = flap * .9 * glide + .12; b.r.rotation.z = -b.l.rotation.z; } },
+  shut() { g.removeFromParent(); w.features.delete(f.key); }, frame() { if (w.frames - last > 90) f.shut(); }, key: 'flock' + Math.random(), open_: true }; w.add(f); return f;
+}
+const _z2 = new V3();

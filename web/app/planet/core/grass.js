@@ -8,10 +8,16 @@ import { U, hook, into } from '/web/app/planet/core/share.js';
 import { GROUND } from '/web/app/planet/core/terrain.js';
 const SIDE = R * Math.PI / 2, RINGS = [[512, 3, 0, 6.5, 1, 25], [256, 2, 5, 18, 1.35, 36], [128, 1, 14, 46, 2.3, 40], [64, 1, 38, 112, 4.6, 36]];       // tiles along a face, bends per blade, from and to (m), how much wider, blades along a tile
 // biome: [how thick it stands, how high (m), root colour, tip colour, how dry the wind sounds: sway]
-const HOW = [[1, .34, '#38571a', '#8fb23c', 1], [.42, .27, '#27401a', '#6d9440', .7], [.34, .17, '#4a5a2a', '#9aa35a', .8], [.05, .2, '#66705c', '#c9cbb0', .8], [.62, .4, '#0f2b3a', '#3f9aa6', .8], [1, .72, '#8a6a2a', '#e6c065', 1.25], [.035, .3, '#7a6a3a', '#c8b070', .9], [.13, .46, '#6d7440', '#c6c07c', 1.1]];
+const HOW = [[1, .34, '#38571a', '#8fb23c', 1], [.42, .27, '#27401a', '#6d9440', .7], [.34, .17, '#4a5a2a', '#9aa35a', .8], [.03, .24, '#7a6f58', '#cdbf98', .8], [.62, .4, '#0f2b3a', '#3f9aa6', .8], [1, .72, '#8a6a2a', '#e6c065', 1.25], [.035, .3, '#7a6a3a', '#c8b070', .9], [.13, .46, '#6d7440', '#c6c07c', 1.1]];
+// Blossoms among the blades: two colours a biome, and how many. They stand in patches; from afar the ground takes on their colour.
+const BLOOM = [['#fff3d6', '#ffc93c', .9], ['#e9e4ff', '#a9c4ff', .4], ['#f7d6ff', '#ffe08a', .55], ['#ffffff', '#cfe0ff', 0], ['#9ff4e4', '#ffe9a0', .8], ['#e8432e', '#5a78d8', .85], ['#ff9ac0', '#ffd9a0', .5], ['#ffd6e4', '#fff3c0', .5]];
 const lin = h => { const c = new T.Color(h); return new T.Vector3(c.r, c.g, c.b); };
 export const FEET = { axFeet: { value: Array.from({ length: 12 }, () => new T.Vector4(0, 0, 0, 0)) } };                       // who bends it: where (from the planet's middle) and how wide
-export const GU = { gHow: { value: HOW.map(h => new T.Vector4(h[0], h[1], h[4], 0)) }, gRoot: { value: HOW.map(h => lin(h[2])) }, gTip: { value: HOW.map(h => lin(h[3])) } };
+export const GU = { gHow: { value: HOW.map(h => new T.Vector4(h[0], h[1], h[4], 0)) }, gRoot: { value: HOW.map(h => lin(h[2])) }, gTip: { value: HOW.map(h => lin(h[3])) }, gBl: { value: BLOOM.flatMap(b => [0, 1].map(i => { const c = lin(b[i]); return new T.Vector4(c.x, c.y, c.z, b[2]); })) } };
+// How strong a gust is at P (real metres), and where flowers stand: the same for blades and for the ground far off.
+export const FIELD = `float axGust(vec3 P, vec3 wd) { return textureLod(axNoise, (P - wd * axTime * 5.5) * .017, 0.).r; }
+float axBlooms(vec3 P) { return smoothstep(.53, .66, textureLod(axNoise, P * .0173 + .7, 0.).r) * (.35 + .65 * smoothstep(.4, .6, textureLod(axNoise, P * .11 + .2, 0.).r)); }
+float axHue(vec3 P) { return smoothstep(.47, .53, textureLod(axNoise, P * .0069 + .31, 0.).r); }`;
 export class Grass {
   constructor(q, terrain) {
     this.q = q; this.terrain = terrain; this.group = new T.Group(); this.on = q.grass > 0; if (!this.on) { this.rings = []; return; } const reach = q.reach / 112, many = q.grass < 1 ? 3 : 4;
@@ -24,24 +30,26 @@ export class Grass {
   }
   shade(s, side, size, from, to, wide, bends) {
     s.vertexShader = into(s.vertexShader, '#include <common>', `#include <common>
-attribute vec4 tile; varying vec3 gCol; varying vec2 gT; uniform vec4 axFeet[12], gHow[8], axWind; uniform vec3 gRoot[8], gTip[8]; uniform highp sampler3D axNoise; uniform float axTime;
+attribute vec4 tile; varying vec3 gCol; varying vec2 gT; uniform vec4 axFeet[12], gHow[8], axWind; uniform vec4 gBl[16]; uniform vec3 gRoot[8], gTip[8]; uniform highp sampler3D axNoise; uniform float axTime;
 ${GROUND}
+${FIELD}
 vec4 h4(vec2 p) { vec4 q = fract(vec4(p.xyxy) * vec4(.1031, .1030, .0973, .1099)); q += dot(q, q.wzxy + 33.33); return fract((q.xxyz + q.yzzw) * q.zywx); }`, '#include <beginnormal_vertex>', `
 vec3 objectNormal = vec3(0., 1., 0.), transformed = vec3(0.); gCol = vec3(0.); gT = vec2(position.z, 0.); {
   float id = position.x, i = mod(id, ${side}.), j = floor(id / ${side}.); vec2 seed = vec2(i, j) + floor(tile.yz * 4096. + .5) * .37 + tile.x * 91.; vec4 r = h4(seed), r2 = h4(seed + 57.3); vec2 ab = tile.yz + (vec2(i, j) + r.xy) / ${side}. * ${size.toFixed(8)}; int f = int(tile.x + .5); ab = clamp(ab, -1., 1.);
   vec3 d = axDir(f, ab); float co = dot(d, axC), far = atan(length(d - axC * co), co) * AX_R; vec3 P0 = d * AX_R;
   vec4 mk = textureLod(axMsk, vec3(axTexel(ab, 1025.), f), 0.); vec2 bw = axTexel(ab + (textureLod(axNoise, P0 * .0113, 0.).rb - .5) * .012, 513.); vec4 b0 = textureLod(axBio, vec3(bw, f * 2), 0.), b1 = textureLod(axBio, vec3(bw, f * 2 + 1), 0.);
-  vec4 how = vec4(0.); vec3 root = vec3(0.), tip = vec3(0.); float sum = 0.; for (int k = 0; k < 8; k++) { float w = k < 4 ? b0[k] : b1[k - 4]; w *= w; how += gHow[k] * w; root += gRoot[k] * w; tip += gTip[k] * w; sum += w; } how /= sum; root /= sum; tip /= sum;
+  vec4 how = vec4(0.), ba = vec4(0.), bb = vec4(0.); vec3 root = vec3(0.), tip = vec3(0.); float sum = 0.; for (int k = 0; k < 8; k++) { float w = k < 4 ? b0[k] : b1[k - 4]; w *= w; how += gHow[k] * w; root += gRoot[k] * w; tip += gTip[k] * w; ba += gBl[k * 2] * w; bb += gBl[k * 2 + 1] * w; sum += w; } how /= sum; root /= sum; tip /= sum; ba /= sum; bb /= sum;
   vec2 sl = textureLod(axNm, vec3(axTexel(ab, float(textureSize(axNm, 0).x)), f), 0.).rg; vec3 up = axGroundUp(f, d, sl); float hi = axHeight(f, ab), clump = textureLod(axNoise, P0 * .043, 0.).r, patchy = textureLod(axNoise, P0 * .0091 + .4, 0.).r;
-  float thick = how.x * smoothstep(.95, .55, length(sl)) * smoothstep(.5, .05, mk.r) * smoothstep(.6, .15, mk.g) * mk.a * smoothstep(.7, 1.6, hi) * mix(1., smoothstep(.12, .5, clump * .7 + patchy * .5), .75);
-  float in1 = smoothstep(${from.toFixed(1)}, ${(from * 1.28 + .01).toFixed(1)}, far + r2.x * 2.) + ${from ? '0.' : '1.'}, out1 = 1. - smoothstep(${(to * .74).toFixed(1)}, ${to.toFixed(1)}, far + r2.y * 3.), grow = min(in1, 1.) * out1; float tall = how.y * (.62 + .62 * r.z) * (.72 + .55 * clump) * mix(.45, 1., smoothstep(0., .5, thick)) * grow;
+  float thick = how.x * smoothstep(.95, .55, length(sl)) * smoothstep(.5, .05, mk.r) * smoothstep(.6, .15, mk.g) * mk.a * smoothstep(.7, 1.6, hi) * mix(1., smoothstep(.12, .5, clump * .7 + patchy * .5), .75), rich = smoothstep(.1, .55, thick);
+  thick = mix(thick * 2.6 * smoothstep(.5, .6, textureLod(axNoise, P0 * .83, 0.).r), thick, rich);      // poor ground: tufts, not single blades
+  bool bloom = fract(r2.w * 19.7 + r.x * 7.1) < ba.a * axBlooms(P0) * .11; float in1 = smoothstep(${from.toFixed(1)}, ${(from * 1.28 + .01).toFixed(1)}, far + r2.x * 2.) + ${from ? '0.' : '1.'}, out1 = 1. - smoothstep(${(to * .74).toFixed(1)}, ${to.toFixed(1)}, far + r2.y * 3.), grow = min(in1, 1.) * out1; float tall = how.y * (.62 + .62 * r.z) * (.72 + .55 * clump) * mix(.5, 1., rich) * (bloom ? 1.12 : 1.) * grow;
   if (r2.z < thick && tall > .01) {
-    float t = position.z, an = r.w * 6.2832; vec3 e1 = normalize(cross(d, abs(d.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), e2 = cross(d, e1), face = e1 * cos(an) + e2 * sin(an), side = cross(d, face);
-    vec3 wd = normalize(axWind.xyz - d * dot(axWind.xyz, d)); float gust = textureLod(axNoise, (P0 - wd * axTime * 5.5) * .017, 0.).r, flut = sin(axTime * (3. + 3. * r2.w) + r.x * 40. + dot(P0, wd) * 1.7); vec3 lean = face * (.16 + .5 * r2.x) * tall + wd * axWind.w * how.z * tall * (gust * gust * 1.5 + flut * .1 * (.4 + gust));
+    float t = position.z, an = r.w * 6.2832; if (bloom) t = ${bends > 2 ? 't < .1 ? 0. : t < .5 ? .84 : t < .9 ? .93 : 1.' : bends > 1 ? 't < .1 ? 0. : t < .9 ? .88 : 1.' : 't'};       // a stem and a small head vec3 e1 = normalize(cross(d, abs(d.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), e2 = cross(d, e1), face = e1 * cos(an) + e2 * sin(an), side = cross(d, face);
+    vec3 wd = normalize(axWind.xyz - d * dot(axWind.xyz, d)); float gust = axGust(P0, wd), flut = sin(axTime * (3. + 3. * r2.w) + r.x * 40. + dot(P0, wd) * 1.7); vec3 lean = face * (.16 + .5 * r2.x) * tall + wd * axWind.w * how.z * tall * (gust * gust * 1.5 + flut * .1 * (.4 + gust));
     for (int k = 0; k < 12; k++) { if (axFeet[k].w <= 0.) break; vec3 v = P0 + d * hi - axFeet[k].xyz; v -= d * dot(v, d); float l = length(v), p = 1. - smoothstep(axFeet[k].w * .35, axFeet[k].w, l); if (p > 0.) { lean += v / max(l, .02) * p * tall * 1.25; tall *= 1. - .45 * p; } }
     float bend = length(lean); lean *= min(1., tall * .94 / max(bend, 1e-4)); bend = min(bend, tall * .94); float curve = t * t; vec3 at = d * (t * sqrt(max(0., tall * tall - bend * bend * curve))) + lean * curve; vec3 grd = normalize(d * tall + lean * 2. * t);
-    float w = (.0062 + .0052 * r2.y) * ${wide.toFixed(2)} * (1. + how.y * .5) * (1. - t * t * .82) * (1. + far * .012); transformed = d * (AX_R + hi - .02) + at + side * position.y * w; vec3 n = normalize(cross(side, grd)); n = normalize(n + side * position.y * .55); if (dot(n, up) < 0.) n = -n; objectNormal = normalize(mix(up, n, ${bends > 1 ? '.42' : '.2'}));
-    float v1 = textureLod(axNoise, P0 * .0113, 0.).r; vec3 c = mix(root, tip, pow(t, 1.25)) * (.8 + .42 * r.z) * (1. + (v1 - .5) * .45); c = mix(c, c * vec3(1.22, 1.02, .62), step(.78, r2.w) * .55); gCol = c; gT = vec2(t, far);
+    float w = (.0062 + .0052 * r2.y) * ${wide.toFixed(2)} * (1. + how.y * .5) * (1. - t * t * .82) * (1. + far * .012) * mix(.72, 1., rich); if (bloom) w = t < .5 ? .004 : ${bends > 2 ? 't < .9 ? .004 : t < .99 ? .017 + .012 * r.x : 0.' : 't < .99 ? (.02 + .012 * r.x) * ' + (wide > 2 ? '1.8' : '1.2') + ' : 0.'}; transformed = d * (AX_R + hi - .02) + at + side * position.y * w; vec3 n = normalize(cross(side, grd)); n = normalize(n + side * position.y * .55); if (dot(n, up) < 0.) n = -n; objectNormal = normalize(mix(up, n, ${bends > 1 ? '.42' : '.2'}));
+    float v1 = textureLod(axNoise, P0 * .0113, 0.).r; vec3 c = mix(root, tip, pow(t, 1.25)) * (.8 + .42 * r.z) * (1. + (v1 - .5) * .45); c = mix(c, c * vec3(1.22, 1.02, .62), step(.78, r2.w) * .55); c *= .9 + .62 * gust * gust; if (bloom) c = mix(c, mix(ba.rgb, bb.rgb, axHue(P0)) * (.8 + .35 * r.z), smoothstep(.85, .92, t)); gCol = c; gT = vec2(t, far);
   }
 }`, '#include <begin_vertex>', '');
     s.fragmentShader = into(s.fragmentShader, '#include <common>', `#include <common>

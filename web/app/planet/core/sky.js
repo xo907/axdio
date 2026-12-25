@@ -74,14 +74,14 @@ float h31(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fra
 vec3 starsAt(vec3 v) { vec3 c = vec3(0.); for (int k = 0; k < 2; k++) { float g = k == 0 ? 46. : 97.; vec3 q = v * g, i = floor(q), f = q - i - .5; float a = h31(i + float(k) * 17.); if (a > .86) { vec3 o = (vec3(h31(i + 3.1), h31(i + 5.7), h31(i + 9.2)) - .5) * .6; float d = length(f - o), b = pow(fract(a * 91.7), 5.) + .06; b *= .75 + .25 * sin(axTime * (1. + 3. * fract(a * 37.)) + a * 90.); c += mix(vec3(1., .78, .6), vec3(.7, .84, 1.), fract(a * 53.)) * b * smoothstep(.11, .0, d) * (k == 0 ? 1.4 : .5); } }
   float band = exp(-pow(dot(v, normalize(vec3(.35, .55, .75))) * 3.1, 2.)); vec4 n = texture(axNoise, v * .9), m = texture(axNoise, v * 2.7 + .3); return c + mix(vec3(.5, .58, .95), vec3(.95, .72, .6), m.b * .5) * band * pow(n.r * .55 + m.r * .4 + m.g * .2, 3.2) * .075; }
 vec3 domeAt(vec3 v, bool full) {
-  float mu = dot(v, axC); vec3 c = axSky(mu, v);
+  float mu = axRise(dot(v, axC)); vec3 side = v - axC * dot(v, axC), c = axSky(mu, v) * mix(1., exp(-asin(clamp(mu, 0., 1.)) * 6.5), space);      // from far above only a rim of air is left
   if (full) {
-    float se = 1. - space; if (stars > .001) c += starsAt(starTurn * v) * stars * smoothstep(-.02, .22, mu + space);
+    if (stars > .001) c += starsAt(starTurn * v) * stars * smoothstep(-.02, .22, mu + space);
     float s = dot(v, axSun), m = -s, hz = smoothstep(-.012, .004, mu + space); float ds = acos(clamp(s, -1., 1.)), dm = acos(clamp(m, -1., 1.));
     c += sunSee * discs * hz * (smoothstep(.0165, .0145, ds) * (1. - .45 * pow(ds / .0165, 2.)) * 210. + exp(-ds * 46.) * .9 + exp(-ds * 11.) * .09);
     if (dm < .3) { float k = smoothstep(.0305, .0292, dm); vec3 e = normalize(v + axSun * m), q = v * 13.; float cr = texture(axNoise, v * 7. + .1).g, big = texture(axNoise, v * 2.6 + .6).r; vec3 face = moonSee * (.62 + .5 * smoothstep(.35, .7, big)) * (.8 + .4 * cr); c = mix(c, c + face * 26., k * hz * discs) + moonSee * discs * hz * (exp(-dm * 30.) * .55 + exp(-dm * 9.) * .06); }
   }
-  if (axCloud.x > 0. && mu > 0.) { vec3 cv = v; if (full) { vec3 q = axCloudR * v; cv += (texture(axNoise, q * 6.3).rgb - .5) * .006 + (texture(axNoise, q * 17. + .3).rgb - .5) * .0032; } vec4 a = texture(cloudA, skyAt(cv, aC, aE, aN)), b = texture(cloudB, skyAt(cv, bC, bE, bN)), k = mix(a, b, cloudMix); if (full) { float e = (texture(axNoise, axCloudR * v * 13.).b - .5) * 1.9 * k.a * (1. - k.a), n = clamp(k.a + e, 0., 1.); k.rgb *= (1. - n) / max(1. - k.a, .02); k.a = n; } float f = smoothstep(0., .035, mu) * (1. - space); c = mix(c, c * k.a + k.rgb, f); }
+  if (axCloud.x > 0. && mu > 0.) { vec3 cv = side / max(length(side), 1e-5) * sqrt(max(0., 1. - mu * mu)) + axC * mu; if (full) { vec3 q = axCloudR * v; cv += (texture(axNoise, q * 6.3).rgb - .5) * .006 + (texture(axNoise, q * 17. + .3).rgb - .5) * .0032; } vec4 a = texture(cloudA, skyAt(cv, aC, aE, aN)), b = texture(cloudB, skyAt(cv, bC, bE, bN)), k = mix(a, b, cloudMix); if (full) { float e = (texture(axNoise, axCloudR * v * 13.).b - .5) * 1.9 * k.a * (1. - k.a), n = clamp(k.a + e, 0., 1.); k.rgb *= (1. - n) / max(1. - k.a, .02); k.a = n; } float f = smoothstep(0., .035, mu) * (1. - space); c = mix(c, c * k.a + k.rgb, f); }
   return c;
 }`;
 const FACES = `vec3 faceDir(int f, vec2 u) { vec2 p = u * 2. - 1.; return normalize(f == 0 ? vec3(1., -p.y, -p.x) : f == 1 ? vec3(-1., -p.y, p.x) : f == 2 ? vec3(p.x, 1., p.y) : f == 3 ? vec3(p.x, -1., -p.y) : f == 4 ? vec3(p.x, -p.y, 1.) : vec3(-p.x, -p.y, -1.)); }`;
