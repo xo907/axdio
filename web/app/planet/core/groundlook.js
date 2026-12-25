@@ -32,23 +32,27 @@ varying vec3 vAb; ${GROUND}
 uniform highp sampler2DArray axGc, axGn; uniform vec4 axGT[24], axGB[8], axPaved[6]; uniform float axGS[${LAYERS.length}]; uniform vec2 axSnow; uniform vec4 gHow[8]; uniform vec3 gRoot[8], gTip[8];
 vec3 gC, gB; float gR, gO, gW, gH;                            // summed up: colour, bump, roughness, dark corners, weight; height of the last
 vec3 gD, gE, gF, gN; vec2 gM; float gFar, gHi;                // here: up, the face's two directions, the ground's normal; metres on the face; how far away; height
+vec2 gGx, gGy, gHd; float gPx;                              // how the metres change from pixel to pixel (looks inside branches must not guess that), metres a pixel covers
+#define LOOK2(u, k) a4 = textureGrad(axGc, vec3(u, l.w), gGx * (k), gGy * (k)); n = textureGrad(axGn, vec3(u, l.w), gGx * (k), gGy * (k));
+#define LOOK3(u, gx, gy) a4 = textureGrad(axGc, vec3(u, l.w), gx, gy); n = textureGrad(axGn, vec3(u, l.w), gx, gy);
+float far3(float scale) { return log2(max(gPx * scale * 64., 1.)); }
 void lay(vec4 l, float w, bool side) {
-  if (w < .015) return; int i = int(l.w + .5); float z = axGS[i]; vec4 a; vec3 b; float r, o; vec2 k;
+  if (w < .015) return; int i = int(l.w + .5); float z = axGS[i]; vec4 a, a4, n; vec3 b; float r, o; vec2 k;
   if (!side) {
-    vec2 u = gM * z; a = texture(axGc, vec3(u, l.w)); vec4 n = texture(axGn, vec3(u, l.w));
-    ${fine ? 'if (gFar > 14.) { float t = smoothstep(14., 70., gFar) * .72; vec2 v = u.yx * vec2(-.187, .187); a = mix(a, texture(axGc, vec3(v, l.w)), t); n = mix(n, texture(axGn, vec3(v, l.w)), t * .7); }' : ''}
-    k = n.xy * 2. - 1.; b = gE * k.x + gF * k.y; r = n.z; o = n.w;
+    vec2 u = gM * z; LOOK2(u, z) a = a4; vec4 m = n;
+    ${fine ? 'if (gFar > 14.) { float t = smoothstep(14., 70., gFar) * .72; vec2 v = u.yx * vec2(-.187, .187); a4 = textureGrad(axGc, vec3(v, l.w), gGx.yx * z * vec2(-.187, .187), gGy.yx * z * vec2(-.187, .187)); n = textureGrad(axGn, vec3(v, l.w), gGx.yx * z * vec2(-.187, .187), gGy.yx * z * vec2(-.187, .187)); a = mix(a, a4, t); m = mix(m, n, t * .7); }' : ''}
+    k = m.xy * 2. - 1.; b = gE * k.x + gF * k.y; r = m.z; o = m.w;
   } else {
     vec3 t = pow(abs(vec3(dot(gN, gE), dot(gN, gF), dot(gN, gD) * .7)), vec3(4.)); t /= t.x + t.y + t.z; a = vec4(0.); b = vec3(0.); r = o = 0.; z *= .62;
-    if (t.x > .04) { vec3 u = vec3(gM.y * z, gHi * z, l.w); vec4 n = texture(axGn, u); k = n.xy * 2. - 1.; a += texture(axGc, u) * t.x; b += (gF * k.x + gD * k.y) * t.x; r += n.z * t.x; o += n.w * t.x; }
-    if (t.y > .04) { vec3 u = vec3(gM.x * z, gHi * z, l.w); vec4 n = texture(axGn, u); k = n.xy * 2. - 1.; a += texture(axGc, u) * t.y; b += (gE * k.x + gD * k.y) * t.y; r += n.z * t.y; o += n.w * t.y; }
-    if (t.z > .04) { vec3 u = vec3(gM * z, l.w); vec4 n = texture(axGn, u); k = n.xy * 2. - 1.; a += texture(axGc, u) * t.z; b += (gE * k.x + gF * k.y) * t.z; r += n.z * t.z; o += n.w * t.z; }
+    if (t.x > .04) { LOOK3(vec2(gM.y, gHi) * z, vec2(gGx.y, gHd.x) * z, vec2(gGy.y, gHd.y) * z) k = n.xy * 2. - 1.; a += a4 * t.x; b += (gF * k.x + gD * k.y) * t.x; r += n.z * t.x; o += n.w * t.x; }
+    if (t.y > .04) { LOOK3(vec2(gM.x, gHi) * z, vec2(gGx.x, gHd.x) * z, vec2(gGy.x, gHd.y) * z) k = n.xy * 2. - 1.; a += a4 * t.y; b += (gE * k.x + gD * k.y) * t.y; r += n.z * t.y; o += n.w * t.y; }
+    if (t.z > .04) { LOOK2(gM * z, z) k = n.xy * 2. - 1.; a += a4 * t.z; b += (gE * k.x + gF * k.y) * t.z; r += n.z * t.z; o += n.w * t.z; }
     b *= 1.35;
   }
   gH = a.a; w *= .06 + pow(clamp(a.a + w * .5, 0., 1.6), 4.); gC += a.rgb * l.rgb * w; gB += b * w; gR += r * w; gO += o * w; gW += w;
 }
-void biome(int i, float w, float steep, vec3 n) { vec4 b = axGB[i]; float st = smoothstep(b.x, b.y, steep + (n.z - .5) * .5), al = smoothstep(.5, .66, texture(axNoise, gD * (600. * .19) * b.w + float(i) * .37).r * .8 + n.y * .25) * step(.001, b.z); al *= min(1., b.z * 1.6); lay(axGT[i * 3 + 2], w * st, true); lay(axGT[i * 3], w * (1. - st) * (1. - al), false); lay(axGT[i * 3 + 1], w * (1. - st) * al, false); }`, '#include <map_fragment>', `
-int face = int(vAb.z + .5); vec2 ab = vAb.xy; gD = normalize(vAxP.xyz); gE = normalize(AXF[face * 3 + 1] - gD * dot(AXF[face * 3 + 1], gD)); gF = cross(gD, gE); gM = ab * 471.238898; gFar = length(vViewPosition); gHi = vAxP.w;
+void biome(int i, float w, float steep, vec3 n) { vec4 b = axGB[i]; float st = smoothstep(b.x, b.y, steep + (n.z - .5) * .5), al = smoothstep(.5, .66, textureLod(axNoise, gD * (600. * .19) * b.w + float(i) * .37, far3(.19 * b.w)).r * .8 + n.y * .25) * step(.001, b.z); al *= min(1., b.z * 1.6); lay(axGT[i * 3 + 2], w * st, true); lay(axGT[i * 3], w * (1. - st) * (1. - al), false); lay(axGT[i * 3 + 1], w * (1. - st) * al, false); }`, '#include <map_fragment>', `
+int face = int(vAb.z + .5); vec2 ab = vAb.xy; gD = normalize(vAxP.xyz); gE = normalize(AXF[face * 3 + 1] - gD * dot(AXF[face * 3 + 1], gD)); gF = cross(gD, gE); gM = ab * 471.238898; gFar = length(vViewPosition); gHi = vAxP.w; gGx = dFdx(gM); gGy = dFdy(gM); gHd = vec2(dFdx(gHi), dFdy(gHi)); gPx = max(length(gGx), length(gGy)) + .0001;
 vec2 sl = texture(axNm, vec3(axTexel(ab, ${q.tex < 1024 ? '513.' : '1025.'}), face)).rg; float steep = length(sl); gN = normalize(gD - gE * sl.x - gF * sl.y); gC = gB = vec3(0.); gR = gO = gW = 0.;
 vec3 nz = vec3(texture(axNoise, vAxP.xyz * .0113).r, texture(axNoise, vAxP.xyz * .047).b, texture(axNoise, vAxP.xyz * .19).b); vec4 mk = texture(axMsk, vec3(axTexel(ab, 1025.), face)); vec2 bw = axTexel(ab + (nz.xy - .5) * .02 + (nz.zy - .5) * .006, 513.);
 vec4 b0 = texture(axBio, vec3(bw, face * 2)), b1 = texture(axBio, vec3(bw, face * 2 + 1)); int i1 = 7, i2 = 7; float w1 = 0., w2 = 0.; for (int i = 0; i < 8; i++) { float w = i < 4 ? b0[i] : b1[i - 4]; if (w > w1) { i2 = i1; w2 = w1; i1 = i; w1 = w; } else if (w > w2) { i2 = i; w2 = w; } }
@@ -67,7 +71,7 @@ vec3 col = gC / gW, bump = gB / gW; float ro = gR / gW, ao = gO / gW, hold = gH;
 }
 { float v = (nz.x - .5) * .5 + (nz.y - .5) * .34; col *= 1. + v; col = mix(col, col * vec3(1.1, 1.0, .82), clamp(nz.x * 2.2 - .9, 0., 1.) * .5 * (b0.x + b0.y + b1.y)); }
 float shore = smoothstep(1.1, .1, gHi + (nz.y - .5) * .7) * step(-3., gHi), damp = max(max(shore, smoothstep(.45, .95, mk.g)), axWet * .8); col *= mix(1., .56, damp); ro = mix(ro, .42, damp * .85);
-if (gHi < .2) { vec3 q = vAxP.xyz; float t = axTime * .35, a = texture(axNoise, q / 5.3 + vec3(t * .06, t * .04, 0.)).g, b = texture(axNoise, q / 4.7 - vec3(0., t * .05, t * .06) + .4).g; col *= 1. + pow(1. - abs(a - b), 9.) * 1.5 * exp(gHi * .28) * smoothstep(.2, -.35, gHi); }       // light dancing on the sea floor
+if (gHi < .2) { vec3 q = vAxP.xyz; float t = axTime * .35, a = textureLod(axNoise, q / 5.3 + vec3(t * .06, t * .04, 0.), far3(.19)).g, b = textureLod(axNoise, q / 4.7 - vec3(0., t * .05, t * .06) + .4, far3(.21)).g; col *= 1. + pow(1. - abs(a - b), 9.) * 1.5 * exp(gHi * .28) * smoothstep(.2, -.35, gHi); }       // light dancing on the sea floor
 diffuseColor.rgb = col; axOcc = ao * mix(.5, 1., mk.b);`, '#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(ro, .08, 1.);', '#include <normal_fragment_maps>', `
 { vec3 up = normalize(vAxW + axC / axK), t = gD + up, n = normalize(gN + bump * ${fine ? '.95' : '.8'}); n = n - t * (dot(t, n) / (1. + dot(gD, up))) + up * (2. * dot(gD, n)); normal = normalize(mat3(viewMatrix) * n); }`, '#include <normal_fragment_begin>', 'vec3 normal = vec3(0., 0., 1.), nonPerturbedNormal = normal; float faceDirection = 1.;');
   }, 'ground' + q.tex);

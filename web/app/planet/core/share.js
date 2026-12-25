@@ -17,6 +17,8 @@ export const U = {
   axSH: val(Array.from({ length: 9 }, () => new V3())), axEnv: val(cube), axEnvK: val(1),       // light from the sky: smooth all round, and sharp for reflections
   axSkyV: val(black), axSkyX: val(new V3(1, 0, 0)), axAir: val(new V4(0, 0, 90, 0)), axAirC: val(new T.Color(1, 1, 1)),       // the sky as a picture (azimuth from the sun, height), the way to the sun along the ground; air: thin haze and mist per metre, how high the mist reaches
   axNoise: val(noise), axWave: val(noise), axCloud: val(new V4(0, 0, 0, 0)), axCloudR: val(new T.Matrix3()), axWet: val(0),       // clouds: how much sky they cover, how dark their shadows are, how high they are; where they've moved to
+  axSea: val(new V4(0, 0, 0, 0)),                                       // how deep the eye is under water (metres, 0 above), and the water's colour in this light
+  axLampN: val(0), axLampP: val(Array.from({ length: 24 }, () => new V4(0, 0, 0, 1))), axLampC: val(Array.from({ length: 24 }, () => new V4())),       // the lamps round the player (core/lamps.js): where they're drawn and how far they reach, their light
   axGlow: val(1),                                                       // how bright lamps and glowing things look now (more at night)
 };
 export const GLSL = { warp: /* glsl */`
@@ -39,7 +41,7 @@ vec3 axEye() { return cameraPosition - axC * AX_R; }
 `, light: /* glsl */`
 #ifndef AX_LIGHT
 #define AX_LIGHT
-uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow; uniform mediump sampler3D axNoise; uniform mat3 axCloudR;
+uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow; uniform mediump sampler3D axNoise; uniform mat3 axCloudR; uniform vec4 axSea;
 float axOcc = 1., axLit = 1.;                                // a material can set these before the light is worked out: how open to the sky, how much sun gets there
 vec3 axAmbient(vec3 n) {                                     // light from all of the sky on a surface that looks along n
   return max(axSH[0] + axSH[1] * n.y + axSH[2] * n.z + axSH[3] * n.x + axSH[4] * (n.x * n.y) + axSH[5] * (n.y * n.z) + axSH[6] * (3. * n.z * n.z - 1.) + axSH[7] * (n.x * n.z) + axSH[8] * (n.x * n.x - n.y * n.y), vec3(0.));
@@ -52,11 +54,13 @@ float axCloudAt(vec3 d) { vec3 q = axCloudR * d; float a = texture(axNoise, q * 
 float axCloudShade(vec3 p) { if (axCloud.y <= 0.) return 1.; return 1. - axCloud.y * axCloudAt(normalize(normalize(p) + axSun * (axCloud.z / AX_R))); }
 // What's left of a colour after the air between it and the eye, and what the air adds. w: where it's drawn, h: metres above the sea.
 vec3 axAirOut(float far, float h) { float a = clamp(length(axEye() + axC * AX_R) - AX_R, 0., 4000.), k = (h - a) / axAir.z, m = exp(-max(a, 0.) / axAir.z) * (abs(k) < 1e-3 ? 1. : (1. - exp(-k)) / k); return exp(-far * (axAir.x * vec3(.42, .86, 1.75) + axAir.y * min(m, 4.) * axAirC)); }
+// The same for an eye under water: colours sink into blue-green, light comes from above.
+vec3 axDeep(vec3 c, vec3 dir, float far, float h) { float up = dot(dir, axC), way = up > .001 ? min(far, axSea.x / up) : far; vec3 keep = exp(-way * vec3(.17, .046, .038)); if (h < 0.) c *= exp(h * vec3(.12, .02, .014)); return c * keep + axSea.yzw * exp(-max(0., axSea.x - min(way, 22.) * up * .6) * vec3(.075, .03, .022)) * (.72 + .5 * max(up, -.6)) * (1. - keep); }
 vec3 axHaze(vec3 c, vec3 w, float h) {
-  vec3 v = w - axEye(); float far = length(v); if (axAir.x + axAir.y <= 0.) return c; vec3 dir = v / max(far, 1e-4), keep = axAirOut(far, h);
+  vec3 v = w - axEye(); float far = length(v); vec3 dir = v / max(far, 1e-4), keep; if (axSea.x > 0.) return axDeep(c, dir, far, h); if (axAir.x + axAir.y <= 0.) return c; keep = axAirOut(far, h);
   return c * keep + axSky(max(dot(dir, axC), .025), dir) * (1. - keep);
 }
-vec3 axHazeOnly(vec3 c, vec3 w, float h) { return axAir.x + axAir.y <= 0. ? c : c * axAirOut(length(w - axEye()), h); }
+vec3 axHazeOnly(vec3 c, vec3 w, float h) { return axSea.x > 0. ? c * exp(-length(w - axEye()) * vec3(.17, .046, .038)) : axAir.x + axAir.y <= 0. ? c : c * axAirOut(length(w - axEye()), h); }
 #endif
 `, shadow: /* glsl */`
 #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -97,11 +101,12 @@ float axSunSeen(vec3 w, vec3 n) {
 const C = T.ShaderChunk, WAS = { ...C }; let level = 0;
 function change(name, ...pairs) { let s = WAS[name]; for (const [from, to] of pairs) { if (!s.includes(from)) throw new Error('three.js changed ' + name); s = s.replace(from, to); } C[name] = s; }
 const cut = (name, from, to) => { const s = WAS[name], i = s.indexOf(from), j = s.indexOf(to, i); if (i < 0 || j < 0) throw new Error('three.js changed ' + name); return s.slice(i, j + to.length); };
+export const LAMPS = [0, 3, 8, 14, 24];                    // how many lamps light things at once, by level
 /* Puts it all in (again with another level: the materials there are then need needsUpdate). */
 export function install(lv = 3) {
   if (level === lv) return; const first = !level; level = lv;
   C.ax_warp = GLSL.warp; C.ax_light = GLSL.warp + GLSL.light;
-  C.common = WAS.common + `\n#define AX_LEVEL ${lv}\n` + GLSL.warp;
+  C.common = WAS.common + `\n#define AX_LEVEL ${lv}\n#define AX_LAMPS ${LAMPS[lv]}\n` + GLSL.warp;
   C.project_vertex = /* glsl */`
 vec4 mvPosition = vec4(transformed, 1.);
 #ifdef USE_BATCHING
@@ -132,7 +137,7 @@ if (axK > 0.) {
 #endif`]);
   C.fog_pars_vertex = WAS.fog_pars_vertex + '\nvarying vec3 vAxW; varying vec4 vAxP;';                                   // where it's drawn (from under the player); where it is (from the planet's middle) and how high above the sea
   C.fog_vertex = WAS.fog_vertex + '\nvAxW = axW; vAxP = vec4(axP, length(axP) - AX_R);';
-  C.fog_pars_fragment = WAS.fog_pars_fragment + '\nvarying vec3 vAxW; varying vec4 vAxP;\n' + GLSL.light;
+  C.fog_pars_fragment = WAS.fog_pars_fragment + '\nvarying vec3 vAxW; varying vec4 vAxP;\n#if AX_LAMPS > 0\nuniform int axLampN; uniform vec4 axLampP[AX_LAMPS], axLampC[AX_LAMPS];\n#endif\n' + GLSL.light;
   C.opaque_fragment = WAS.opaque_fragment + /* glsl */`
 #ifndef AX_NO_AIR
 if (axK > 0.) {
@@ -162,6 +167,9 @@ if (axK > 0.) {
       AX_THROUGH
     #endif
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+    #if AX_LAMPS > 0
+      for (int i = 0; i < AX_LAMPS; i ++) { if (i >= axLampN) break; vec3 l = axLampP[i].xyz - vAxW; float q = dot(l, l), r = axLampP[i].w; if (q > r * r) continue; float k = 1. - q * q / (r * r * r * r); directLight.direction = normalize(mat3(viewMatrix) * l); directLight.color = axLampC[i].rgb * (k * k / (q + .3)) * mix(axOcc, 1., .5); directLight.visible = true; RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight); }
+    #endif
   } else {
     #pragma unroll_loop_start
     for (int i = 0; i < NUM_DIR_LIGHTS; i ++) {

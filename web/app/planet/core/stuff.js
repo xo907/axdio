@@ -6,9 +6,9 @@
    The pictures come from two texture sets, "stuff" (cloth, leather, metal ...) and "build" (planks, bricks ...). */
 import * as T from '/web/app/planet/lib/three.js';
 import { hook, into } from '/web/app/planet/core/share.js';
-const S = ['plain', 'felt', 'knit', 'rib', 'denim', 'cotton', 'canvas', 'corduroy', 'wool', 'velvet', 'silk', 'leather', 'suede', 'quilt', 'lace', 'straw', 'rope', 'rubber', 'wood', 'paint', 'worn', 'brass', 'steel', 'hammered', 'glaze', 'horn', 'cork', 'paper', 'fur', 'feather', 'vinyl', 'glass'];
-const B = ['planks', 'painted', 'parquet', 'logs', 'plaster', 'brick', 'ashlar', 'rubble', 'shingles', 'rooftiles', 'slateroof', 'thatch', 'tiles', 'marble', 'concrete', 'sheet', 'rust', 'carpet', 'canvasroof', 'hay'];
-export const STUFF = Object.fromEntries([...S.map((k, i) => [k, i]), ...B.map((k, i) => [k, i + 32])]), NAMES = { stuff: S, build: B };
+import { STUFF, NAMES, made } from '/web/app/planet/core/marks.js';
+const { stuff: S, build: B } = NAMES;
+export { STUFF, NAMES, made };
 // [metres a tile covers, roughness, metal, bump, fuzz] until the pictures are here (sizes and roughness then come with them)
 const LOOK = { plain: [.4, .55, 0, .3, 0], felt: [.25, .95, 0, .7, .5], knit: [.18, .9, 0, 1, .45], rib: [.12, .9, 0, 1, .4], denim: [.16, .85, 0, .8, .15], cotton: [.14, .88, 0, .7, .15], canvas: [.2, .85, 0, .8, .1], corduroy: [.16, .85, 0, 1, .4], wool: [.22, .95, 0, 1, .6], velvet: [.25, .7, 0, .5, 1], silk: [.3, .35, 0, .4, .35], leather: [.3, .5, 0, .8, .05], suede: [.3, .92, 0, .6, .5], quilt: [.3, .7, 0, 1, .2], lace: [.12, .85, 0, .8, .1], straw: [.2, .75, 0, 1, .05], rope: [.1, .9, 0, 1, .15], rubber: [.3, .65, 0, .4, 0], wood: [.6, .5, 0, .6, 0], paint: [.4, .32, 0, .35, 0], worn: [.6, .45, .1, .6, 0], brass: [.4, .28, 1, .4, 0], steel: [.4, .32, 1, .4, 0], hammered: [.4, .3, 1, 1, 0], glaze: [.5, .14, 0, .3, 0], horn: [.4, .35, 0, .4, 0], cork: [.25, .9, 0, .9, 0], paper: [.4, .85, 0, .4, 0], fur: [.2, .95, 0, 1, .8], feather: [.2, .8, 0, .9, .3], vinyl: [.3, .22, 0, .8, 0], glass: [.6, .05, 0, .1, 0],
   planks: [1.6, .75, 0, 1, 0], painted: [1.6, .55, 0, .9, 0], parquet: [1.6, .45, 0, .6, 0], logs: [1.6, .85, 0, 1, 0], plaster: [2, .85, 0, .7, 0], brick: [1.6, .85, 0, 1, 0], ashlar: [2.2, .8, 0, 1, 0], rubble: [2.4, .85, 0, 1, 0], shingles: [1.6, .8, 0, 1, 0], rooftiles: [1.6, .7, 0, 1, 0], slateroof: [1.6, .55, 0, 1, 0], thatch: [1.6, .95, 0, 1, .1], tiles: [1, .2, 0, .6, 0], marble: [2, .2, 0, .2, 0], concrete: [2, .8, 0, .6, 0], sheet: [1.6, .4, 1, .8, 0], rust: [1.6, .8, .5, .8, 0], carpet: [1, .95, 0, .8, .5], canvasroof: [1.6, .8, 0, .6, .1], hay: [1.2, .95, 0, 1, .1] };
@@ -34,10 +34,10 @@ Stuff stuffAt(int i, vec3 n) {
 }`;
 /* A material like that. o: anything for MeshStandardMaterial (or physical: { physical: true }); more(shader): further changes. */
 export function stuff(o = {}, more, key = '') {
-  const { physical, fine = true, ...rest } = o, m = new (physical ? T.MeshPhysicalMaterial : T.MeshStandardMaterial)({ ...rest });
+  const { physical, fine = true, packed = false, ...rest } = o, m = new (physical ? T.MeshPhysicalMaterial : T.MeshStandardMaterial)({ ...rest });
   hook(m, s => {
     Object.assign(s.uniforms, MU); s.vertexShader = into(s.vertexShader, '#include <common>', '#include <common>\n' + VERT, '#include <begin_vertex>', `#include <begin_vertex>
-vMat = floor(mat * 255. + .5); vOP = position; vON = normal; vTint = tint; vMu = uv;`);
+vMat = floor(mat * 255. + .5); vOP = position${packed ? ' * length(modelMatrix[0].xyz)' : ''}; vON = normal; vTint = tint; vMu = uv${packed ? ' * 64.' : ''};`);       // packed: numbers squeezed by tools/planet/build
     s.fragmentShader = into(s.fragmentShader, '#include <clipping_planes_pars_fragment>', '#include <clipping_planes_pars_fragment>\nfloat faceSign = 1.;\n' + FRAG(fine) + '\nStuff st; int stI; float stWear;', '#include <map_fragment>', `
 faceSign = gl_FrontFacing ? 1. : -1.; stI = int(vMat.x); st = stuffAt(stI, normalize(vNormal) * (gl_FrontFacing ? 1. : -1.)); vec3 paint = vTint.rgb * vTint.rgb * (vTint.rgb * .305306011 + .682171111) + vTint.rgb * .012522878; diffuseColor.rgb *= paint * st.c.rgb;
 stWear = vMat.w / 255.; if (stWear > 0.) { float k = smoothstep(.62, .3, st.c.a + (1. - stWear) * .7 - .1); diffuseColor.rgb = mix(diffuseColor.rgb, sA[stI].rgb * .9 * (.6 + .4 * dot(paint, vec3(.33))), k * .8); st.r = mix(st.r, .85, k); }
@@ -48,7 +48,5 @@ if (sK[stI].z > 0.) { float rim = pow(1. - clamp(dot(normal, geometryViewDir), 0
 #endif
  reflectedLight.indirectDiffuse += all * (diffuseColor.rgb * .7 + .02) * rim * sK[stI].z * .3183; }`);
     more?.(s);
-  }, 'stuff' + fine + key); m.defines = { ...m.defines }; return m;
+  }, 'stuff' + fine + packed + key); m.defines = { ...m.defines }; return m;
 }
-/* Gives a geometry its material: made('brass', '#c9a24b', geometry, { glow: 0-1, wear: 0-1, open: 0-1, by: 'uv' | 'sides' }). Fills tint and mat for all its vertices. */
-export function made(name, colour, g, o = {}) { const n = g.attributes.position.count, hex = new T.Color(colour).getHexString(), v = parseInt(hex, 16), tint = new Uint8Array(n * 4), mat = new Uint8Array(n * 4), i = STUFF[name]; if (i === undefined) throw new Error('no such stuff: ' + name); for (let k = 0; k < n; k++) { tint[k * 4] = v >> 16; tint[k * 4 + 1] = v >> 8 & 255; tint[k * 4 + 2] = v & 255; tint[k * 4 + 3] = Math.round((o.open ?? 1) * 255); mat[k * 4] = i; mat[k * 4 + 1] = Math.round((o.glow || 0) * 255); mat[k * 4 + 2] = o.by === 'uv' ? 0 : 1; mat[k * 4 + 3] = Math.round((o.wear || 0) * 255); } g.setAttribute('tint', new T.BufferAttribute(tint, 4, true)); g.setAttribute('mat', new T.BufferAttribute(mat, 4, true)); return g; }

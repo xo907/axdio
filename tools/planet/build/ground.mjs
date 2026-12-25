@@ -1,0 +1,10 @@
+/* The baked ground, for tools: how high it is, which way it leans, what grows there. */
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { gunzipSync } from 'node:zlib';
+import * as T from '/web/app/planet/lib/three.js'; import { R, toFace, clamp } from '/web/app/planet/core/math.js'; import { unpack } from '/web/app/planet/core/codec.js';
+const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../web/app/planet/assets/world'), N = 1024, S = N + 5, M = 1025, _p = [0, 0, 0], buf = f => { const b = fs.readFileSync(path.join(DIR, f)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
+const h = [], m = []; for (let f = 0; f < 6; f++) { h.push((await unpack(buf(`h${f}.bin`), b => new Uint8Array(gunzipSync(b)))).data); m.push((await unpack(buf(`m${f}.bin`), b => new Uint8Array(gunzipSync(b)))).data); }
+export const places = JSON.parse(fs.readFileSync(path.join(DIR, 'places.json'), 'utf8'));
+export function height(d) { const [f, a, b] = toFace(d, _p), x = clamp((a * .5 + .5) * N + 2, 0, S - 1.001), y = clamp((b * .5 + .5) * N + 2, 0, S - 1.001), i = x | 0, j = y | 0, u = x - i, v = y - j, o = j * S + i, g = h[f]; return ((g[o] * (1 - u) + g[o + 1] * u) * (1 - v) + (g[o + S] * (1 - u) + g[o + S + 1] * u) * v) / 100 - 100; }
+const _a = new T.Vector3(), _b = new T.Vector3(), _v = new T.Vector3();
+export function normal(d, out = new T.Vector3(), e = .7) { _a.set(Math.abs(d.y) < .9 ? 0 : 1, Math.abs(d.y) < .9 ? 1 : 0, 0).cross(d).normalize(); _b.crossVectors(d, _a); const k = e / R, x = (height(_v.copy(d).addScaledVector(_a, k)) - height(_v.copy(d).addScaledVector(_a, -k))) / (2 * e), y = (height(_v.copy(d).addScaledVector(_b, k)) - height(_v.copy(d).addScaledVector(_b, -k))) / (2 * e); return out.copy(d).addScaledVector(_a, -x).addScaledVector(_b, -y).normalize(); }
+export function mask(d) { const [f, a, b] = toFace(d, _p), i = Math.round(clamp((a * .5 + .5) * (M - 1), 0, M - 1)), j = Math.round(clamp((b * .5 + .5) * (M - 1), 0, M - 1)), o = (j * M + i) * 4; return [m[f][o] / 255, m[f][o + 1] / 255, m[f][o + 2] / 255, m[f][o + 3] / 255]; }

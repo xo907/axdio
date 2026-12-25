@@ -42,7 +42,7 @@ const FRAME = /* glsl */`
 vec3 skyDir(vec2 uv, vec3 up, vec3 e, vec3 n) { vec2 p = uv * 2. - 1.; float r = length(p); vec2 a = r > 1e-5 ? p / r : vec2(1., 0.); float h = pow(1. - min(r, 1.), 1.45) * 1.5707963; return up * sin(h) + (e * a.x + n * a.y) * cos(h); }
 vec2 skyAt(vec3 v, vec3 up, vec3 e, vec3 n) { float h = asin(clamp(dot(v, up), 0., 1.)); vec2 a = vec2(dot(v, e), dot(v, n)); float l = length(a); return .5 + .5 * (l > 1e-5 ? a / l : vec2(1., 0.)) * (1. - pow(h / 1.5707963, .689655)); }`;
 const CLOUDS = `${GLSL.warp}${GLSL.light}
-uniform vec3 kE, kN, lamp, lampC; uniform float eye, steps, seed; ${FRAME}
+uniform vec3 kE, kN, lamp, lampC, wC, wE, wN, moved; uniform float eye, steps, seed, keep; uniform vec2 jig; uniform sampler2D was; ${FRAME}
 const float W = ${WIDE}.;
 float body(vec3 d, float hh, float t) {                    // how thick the cloud is at a place: hh 0 at the bottom, 1 at the top
   if (hh <= 0. || hh >= 1.) return 0.; vec3 q = axCloudR * d; float a = texture(axNoise, q * .83 + .5).r, b = texture(axNoise, q * 2.9 + .21).r, k = smoothstep(1. - axCloud.x, 1. - axCloud.x + .34, a * .6 + b * .32 + .07); if (k <= .01) return 0.;
@@ -52,7 +52,7 @@ float body(vec3 d, float hh, float t) {                    // how thick the clou
 }
 float hg(float c, float g) { return (1. - g * g) / (4. * 3.14159265 * pow(1. + g * g - 2. * g * c, 1.5)); }
 void main() {
-  vec3 v = skyDir(uv0, axC, kE, kN); float mu = dot(v, axC); vec3 side = v - axC * mu; float l = length(side); side = l > 1e-5 ? side / l : kE; float r0 = W + eye, rr = r0 * r0 * (mu * mu - 1.), t0 = -r0 * mu + sqrt(rr + (W + ${LOW}.) * (W + ${LOW}.)), t1 = -r0 * mu + sqrt(rr + (W + ${LOW + THICK}.) * (W + ${LOW + THICK}.));
+  vec3 v = skyDir(uv0 + jig, axC, kE, kN); float mu = dot(v, axC); vec3 side = v - axC * mu; float l = length(side); side = l > 1e-5 ? side / l : kE; float r0 = W + eye, rr = r0 * r0 * (mu * mu - 1.), t0 = -r0 * mu + sqrt(rr + (W + ${LOW}.) * (W + ${LOW}.)), t1 = -r0 * mu + sqrt(rr + (W + ${LOW + THICK}.) * (W + ${LOW + THICK}.));
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + seed), dt = min((t1 - t0) / steps, 26.), T = 1., far = 0., fw = 0., cs = dot(v, lamp); vec3 L = vec3(0.), ambHi = axAmbient(axC) / 3.14159265, ambLo = axAmbient(-axC) / 3.14159265;
   float ph0 = mix(hg(cs, .78), hg(cs, -.2), .42), ph1 = mix(hg(cs, .45), hg(cs, -.12), .45), ph2 = hg(cs, .15), t = t0 + jit * dt * .34, full = 0.;
   for (int i = 0; i < int(steps) * 3; i++) {               // long strides through clear air, short ones inside a cloud
@@ -64,7 +64,7 @@ void main() {
   }
   if (T < .012) T = 0.;
   if (fw > 0.) { float k = exp(-pow(far / fw / 5200., 1.6)); L = L * k + axSky(max(mu, .02), v) * (1. - k) * (1. - T); }
-  gl_FragColor = vec4(L, T);
+  vec4 now = vec4(L, T); if (keep > 0.) { vec3 p = normalize(v * (fw > 0. ? far / fw : 1600.) + moved); now = mix(now, texture(was, skyAt(p, wC, wE, wN)), keep); } gl_FragColor = now;
 }`;
 
 /* ---- What one sees when looking up ---- */
@@ -81,7 +81,7 @@ vec3 domeAt(vec3 v, bool full) {
     c += sunSee * discs * hz * (smoothstep(.0165, .0145, ds) * (1. - .45 * pow(ds / .0165, 2.)) * 210. + exp(-ds * 46.) * .9 + exp(-ds * 11.) * .09);
     if (dm < .3) { float k = smoothstep(.0305, .0292, dm); vec3 e = normalize(v + axSun * m), q = v * 13.; float cr = texture(axNoise, v * 7. + .1).g, big = texture(axNoise, v * 2.6 + .6).r; vec3 face = moonSee * (.62 + .5 * smoothstep(.35, .7, big)) * (.8 + .4 * cr); c = mix(c, c + face * 26., k * hz * discs) + moonSee * discs * hz * (exp(-dm * 30.) * .55 + exp(-dm * 9.) * .06); }
   }
-  if (axCloud.x > 0. && mu > 0.) { vec4 a = texture(cloudA, skyAt(v, aC, aE, aN)), b = texture(cloudB, skyAt(v, bC, bE, bN)), k = mix(a, b, cloudMix); float f = smoothstep(0., .035, mu) * (1. - space); c = mix(c, c * k.a + k.rgb, f); }
+  if (axCloud.x > 0. && mu > 0.) { vec3 cv = v; if (full) { vec3 q = axCloudR * v; cv += (texture(axNoise, q * 6.3).rgb - .5) * .006 + (texture(axNoise, q * 17. + .3).rgb - .5) * .0032; } vec4 a = texture(cloudA, skyAt(cv, aC, aE, aN)), b = texture(cloudB, skyAt(cv, bC, bE, bN)), k = mix(a, b, cloudMix); if (full) { float e = (texture(axNoise, axCloudR * v * 13.).b - .5) * 1.9 * k.a * (1. - k.a), n = clamp(k.a + e, 0., 1.); k.rgb *= (1. - n) / max(1. - k.a, .02); k.a = n; } float f = smoothstep(0., .035, mu) * (1. - space); c = mix(c, c * k.a + k.rgb, f); }
   return c;
 }`;
 const FACES = `vec3 faceDir(int f, vec2 u) { vec2 p = u * 2. - 1.; return normalize(f == 0 ? vec3(1., -p.y, -p.x) : f == 1 ? vec3(-1., -p.y, p.x) : f == 2 ? vec3(p.x, 1., p.y) : f == 3 ? vec3(p.x, -1., -p.y) : f == 4 ? vec3(p.x, -p.y, 1.) : vec3(-p.x, -p.y, -1.)); }`;
@@ -96,13 +96,13 @@ export class Sky {
     const mie = { value: this.mie }, th = { value: this.t1.texture }, mn = { value: this.t2.texture };
     this.p1 = paint(THROUGH, { mieK: mie }); this.p2 = paint(MANY, { mieK: mie, through: th }); this.p3 = paint(VIEW, { mieK: mie, through: th, many: mn, sunUp: { value: 1 }, eyeKm: { value: .5 }, night: { value: new T.Color() }, nightLow: { value: new T.Color() }, power: { value: new T.Vector2(SUN, MOON) } });
     const n = q.clouds; this.pan = [0, 1, 2].map(() => ({ t: target(n, n), C: new T.Vector3(0, 1, 0), E: new T.Vector3(1, 0, 0), N: new T.Vector3(0, 0, 1) })); this.tile = 0; this.tiles = q.clouds > 700 ? 8 : 6;
-    this.pc = paint(CLOUDS, { kE: { value: new T.Vector3() }, kN: { value: new T.Vector3() }, lamp: { value: this.lamp }, lampC: { value: new T.Color() }, eye: { value: 2 }, steps: { value: q.steps }, seed: { value: 0 } });
+    this.pc = paint(CLOUDS, { kE: { value: new T.Vector3() }, kN: { value: new T.Vector3() }, lamp: { value: this.lamp }, lampC: { value: new T.Color() }, eye: { value: 2 }, steps: { value: q.steps }, seed: { value: 0 }, was: { value: null }, keep: { value: 0 }, jig: { value: new T.Vector2() }, moved: { value: new T.Vector3() }, wC: { value: new T.Vector3() }, wE: { value: new T.Vector3() }, wN: { value: new T.Vector3() } }); this.seen = 0;
     this.u = { cloudA: { value: this.pan[0].t.texture }, cloudB: { value: this.pan[1].t.texture }, cloudMix: { value: 0 }, stars: { value: 0 }, space: { value: 0 }, discs: { value: 1 }, sunSee: { value: new T.Color() }, moonSee: { value: new T.Color() }, starTurn: { value: new T.Matrix3() } }; for (const [k, i] of [['a', 0], ['b', 1]]) for (const c of 'CEN') this.u[k + c] = { value: this.pan[i][c].clone() };
     this.env = new T.WebGLCubeRenderTarget(q.sky > 1 ? 128 : 64, { type: T.HalfFloatType, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, depthBuffer: false }); this.small = target(24, 4, { minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.lod = q.sky > 1 ? 5 : 4;
-    this.pe = paint(`${GLSL.warp}${GLSL.light}${DOME}${FACES} uniform int face; uniform vec3 ground; void main() { vec3 v = faceDir(face, uv0); float mu = dot(v, axC); vec3 c = min(domeAt(normalize(v + axC * max(0., .01 - mu)), false), vec3(60.)), g = ground * (axAmbient(axC) + axSunC * max(dot(axC, axSun.y == axSun.y ? axSun : axSun), 0.)) / 3.14159265; gl_FragColor = vec4(mix(c, mix(axSky(.02, v), g, smoothstep(0., -.25, mu)), smoothstep(.01, -.01, mu)), 1.); }`, { ...this.u, face: { value: 0 }, ground: { value: this.floor } });
+    this.pe = paint(`${GLSL.warp}${GLSL.light}${DOME}${FACES} uniform int face; uniform vec3 ground; void main() { vec3 v = faceDir(face, uv0); float mu = dot(v, axC); vec3 c = min(domeAt(normalize(v + axC * max(0., .01 - mu)), false), vec3(60.)), g = ground * (axAmbient(axC) + axSunC * max(dot(axC, axSun), 0.)) / 3.14159265; gl_FragColor = vec4(mix(c, mix(axSky(.02, v), g, smoothstep(0., -.25, mu)), smoothstep(.01, -.01, mu)), 1.); }`, { ...this.u, face: { value: 0 }, ground: { value: this.floor } });
     this.ps = paint(`${GLSL.warp}${GLSL.light}${FACES} uniform float lod; void main() { int f = int(gl_FragCoord.x) / 4; vec2 u = (vec2(mod(floor(gl_FragCoord.x), 4.), floor(gl_FragCoord.y)) + .5) / 4.; gl_FragColor = vec4(textureLod(axEnv, faceDir(f, u), lod).rgb, 1.); }`, { lod: { value: this.lod } });
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 1, 3, -1, 1, -1, 3, 1]), 3));
-    this.dome = new T.Mesh(g, new T.ShaderMaterial({ uniforms: { ...this.u, back: { value: new T.Matrix4() } }, depthWrite: false, depthFunc: T.LessEqualDepth, vertexShader: 'uniform mat4 back; varying vec3 vd; void main() { vec4 a = back * vec4(position.xy, 1., 1.), b = back * vec4(position.xy, -1., 1.); vd = a.xyz / a.w - b.xyz / b.w; gl_Position = vec4(position.xy, 1., 1.); }', fragmentShader: `${GLSL.warp}${GLSL.light}${DOME} varying vec3 vd; void main() { gl_FragColor = vec4(domeAt(normalize(vd), true), 1.); }` }));
+    this.dome = new T.Mesh(g, new T.ShaderMaterial({ uniforms: { ...this.u, back: { value: new T.Matrix4() } }, depthWrite: false, depthFunc: T.LessEqualDepth, vertexShader: 'uniform mat4 back; varying vec3 vd; void main() { vec4 a = back * vec4(position.xy, 1., 1.), b = back * vec4(position.xy, -1., 1.); vd = a.xyz / a.w - b.xyz / b.w; gl_Position = vec4(position.xy, 1., 1.); }', fragmentShader: `${GLSL.warp}${GLSL.light}${DOME} varying vec3 vd; void main() { vec3 v = normalize(vd), c = domeAt(v, true); if (axSea.x > 0. && dot(v, axC) < .02) c = axDeep(c, v, 4000., 0.); gl_FragColor = vec4(c, 1.); }` }));
     this.dome.frustumCulled = false; this.dome.renderOrder = 50; this.dome.name = 'sky'; this.dome.onBeforeRender = (r, s, cam) => { this.dome.material.uniforms.back.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse); };
     U.axSkyV.value = this.t3.texture; U.axEnv.value = this.env.texture; this.sh = Array.from({ length: 9 }, () => new T.Vector3()); this.age = 1e9; this.first = true; this.lum = 5; this.lightning = 0;
   }
@@ -124,12 +124,12 @@ export class Sky {
     const cl = U.axCloud.value; this.cover = o.cover ?? this.cover; cl.set(this.cover > .02 ? this.cover * .7 + .1 : 0, day > .02 && this.cover > .02 ? .72 * step3(-1, 6, deg) : 0, LOW * .72, THICK);
     this.clouds(c, up, this.first); this.light(dt, c); this.first = false;
     // How the eye gets used to the light: mostly, not all the way, so that nights are nights.
-    const l = v => v.x * .2126 + v.y * .7152 + v.z * .0722, lit = (C.r * .2126 + C.g * .7152 + C.b * .0722) * (.3 + .7 * Math.abs(sin(h))) + max(.004, l(_v.copy(this.sh[0]).addScaledVector(this.sh[1], c.y).addScaledVector(this.sh[2], c.z).addScaledVector(this.sh[3], c.x))); this.want = .64 * Math.pow(6 / lit, .74); this.exposure = this.lum === 5 ? this.want : lerp(this.exposure, this.want, damp(.7, dt)); this.lum = lit; U.axGlow.value = Math.pow(1 / this.exposure, .86) * 1.5;
+    const l = v => v.x * .2126 + v.y * .7152 + v.z * .0722, lit = (C.r * .2126 + C.g * .7152 + C.b * .0722) * (.3 + .7 * Math.abs(sin(h))) + max(.004, l(_v.copy(this.sh[0]).addScaledVector(this.sh[1], c.y).addScaledVector(this.sh[2], c.z).addScaledVector(this.sh[3], c.x))); this.want = .64 * Math.pow(6 / lit, .74); this.exposure = this.lum === 5 || !(this.exposure > 0) ? this.want : lerp(this.exposure, this.want, damp(.7, dt)); this.lum = lit; U.axGlow.value = Math.pow(1 / this.exposure, .86) * 1.5;
   }
   clouds(c, up, all) {                                     // the next few tiles; when a picture is whole, the old one melts into it
     if (U.axCloud.value.x <= 0) return; const n = this.tiles * this.tiles, p = this.pan[2], q = this.pc.uniforms, t = p.t; const go = i => { const w = t.width / this.tiles, x = i % this.tiles, y = i / this.tiles | 0; t.scissorTest = true; t.scissor.set(Math.floor(x * w), Math.floor(y * w), Math.ceil(w), Math.ceil(w)); run(this.r, this.pc, t); };
     for (let k = all ? n : 1; k > 0; k--) {
-      if (!this.tile) { this.frameOf(p, c); q.kE.value.copy(p.E); q.kN.value.copy(p.N); q.lampC.value.copy(U.axSunC.value); q.eye.value = min(up, LOW - 40); q.seed.value = Math.random(); } const keep = _c.copy(U.axC.value); U.axC.value.copy(p.C); go(this.tile); U.axC.value.copy(keep); this.tile++;
+      if (!this.tile) { this.frameOf(p, c); q.kE.value.copy(p.E); q.kN.value.copy(p.N); q.lampC.value.copy(U.axSunC.value); q.eye.value = min(up, LOW - 40); q.seed.value = Math.random(); const w = this.pan[1], far = w.C.angleTo(p.C) * R; q.was.value = w.t.texture; q.wC.value.copy(w.C); q.wE.value.copy(w.E); q.wN.value.copy(w.N); q.moved.value.subVectors(p.C, w.C).multiplyScalar(R); if (all && !this.again || far > 90) this.seen = 0; q.keep.value = this.seen ? Math.min(.72, this.seen / (this.seen + 1)) : 0; this.seen++; q.jig.value.set((Math.random() - .5) / p.t.width, (Math.random() - .5) / p.t.width); } const keep = _c.copy(U.axC.value); U.axC.value.copy(p.C); go(this.tile); U.axC.value.copy(keep); this.tile++;
       if (this.tile === n) { this.tile = 0; const [a, b, d] = this.pan; this.pan = [b, d, a]; for (const [s, i] of [['a', 0], ['b', 1]]) { const e = this.pan[i]; for (const v of 'CEN') this.u[s + v].value.copy(e[v]); this.u['cloud' + s.toUpperCase()].value = e.t.texture; } if (all) { this.u.cloudA.value = this.pan[1].t.texture; for (const v of 'CEN') this.u['a' + v].value.copy(this.pan[1][v]); } }
     }
     this.u.cloudMix.value = all ? 1 : this.tile / n;
@@ -146,7 +146,7 @@ export class Sky {
     [0, 1, 1, 1, 2, 2, 3, 2, 4].forEach((b, n) => a[n].multiplyScalar(B[b])); if (now) a.forEach((v, n) => U.axSH.value[n].copy(v));
   }
   ease(dt) { const k = damp(1.6, dt); this.sh.forEach((v, n) => U.axSH.value[n].lerp(v, k)); }
-  settle(c, sun, up, o) { this.first = true; this.age = 1e9; this.lum = 5; for (let i = 0; i < 2; i++) { this.first = true; this.tile = 0; this.frame(0, c, sun, up, o); } this.lum = 5; this.frame(0, c, sun, up, o); this.lum = 4; }
+  settle(c, sun, up, o) { this.first = true; this.age = 1e9; this.lum = 5; for (let i = 0; i < (this.passes || 2); i++) { this.first = true; this.tile = 0; this.again = i > 0; this.frame(0, c, sun, up, o); } this.again = false; this.lum = 5; this.frame(0, c, sun, up, o); this.lum = 4; }
   dispose() { for (const t of [this.t1, this.t2, this.t3, this.env, this.small, ...this.pan.map(p => p.t)]) t.dispose(); for (const m of [this.p1, this.p2, this.p3, this.pc, this.pe, this.ps, this.dome.material]) m.dispose(); this.dome.geometry.dispose(); }
 }
 const _m = new T.Matrix4(), _v = new T.Vector3(), _c = new T.Vector3(), _dark = U.axEnv.value;

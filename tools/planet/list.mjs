@@ -1,0 +1,6 @@
+/* Writes web/app/planet/assets/list.js: a mark of the contents and the size of every file there. Run it after any of them changed (tests/test_planet.py checks that it was). */
+import fs from 'node:fs'; import path from 'node:path'; import { createHash } from 'node:crypto'; import { fileURLToPath } from 'node:url';
+const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../web/app/planet/assets'), out = {};
+const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (!/\.(js|md|part)$/.test(e.name)) { const b = fs.readFileSync(p); out[path.relative(DIR, p)] = [createHash('sha256').update(b).digest('hex').slice(0, 10), b.length]; } } };
+walk(DIR); fs.writeFileSync(path.join(DIR, 'list.js'), `/* Axdio — The planet: every file here with a mark of its contents and its size (written by tools/planet/list.mjs). */\nexport const LIST = {\n${Object.entries(out).map(([k, [h, n]]) => `  '${k}': ['${h}', ${n}],`).join('\n')}\n};\n`);
+console.log(Object.keys(out).length, 'files,', (Object.values(out).reduce((a, [, n]) => a + n, 0) / 1e6).toFixed(1), 'MB');

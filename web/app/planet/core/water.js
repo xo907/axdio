@@ -25,7 +25,7 @@ export class Water {
     if (!ix.length) return; const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aFlow', new T.BufferAttribute(new Float32Array(flow), 3)); g.setAttribute('normal', new T.BufferAttribute(new Float32Array(pos.length).fill(1), 3)); g.setIndex(ix); this.fresh = this.piece(g, false); this.fresh.frustumCulled = false;
   }
   look(m, sea) {
-    const q = this.q, clear = q.water > 1, mirror = q.water > 2; m.defines = { ...m.defines, AX_NO_AIR: '', AX_OWN_NORMAL: '' }; m.side = sea ? T.FrontSide : T.DoubleSide;
+    const q = this.q, clear = q.water > 1, mirror = q.water > 2; m.defines = { ...m.defines, AX_NO_AIR: '', AX_OWN_NORMAL: '' }; m.side = T.DoubleSide;
     hook(m, s => {
       Object.assign(s.uniforms, this.u); s.vertexShader = into(s.vertexShader, '#include <common>', `#include <common>
 varying vec4 vWave; varying vec3 vFlow; uniform vec3 wE, wN; uniform float axTime, wStorm; ${sea ? '' : 'attribute vec3 aFlow;'} ${clear ? '' : GROUND + 'varying float vDeep;'}`, '#include <begin_vertex>', sea ? `
@@ -47,7 +47,11 @@ diffuseColor.rgb = vec3(.86, .9, .92) * wFoam;`, '#include <roughnessmap_fragmen
 { vec3 day = (axAmbient(axC) + axSunC * max(dot(axC, axSun), -dot(axC, axSun)) * .8) / 3.14159265, ab = ${sea ? 'vec3(.46, .085, .062)' : 'vec3(.55, .2, .24)'}, tint = ${sea ? 'vec3(.012, .1, .115)' : 'vec3(.03, .075, .05)'}; float F = .02 + .98 * pow(1. - max(dot(normal, eye), 0.), 5.); F *= 1. - wFoam; vec3 rv = reflect(-eye, normal), rw = normalize(rv * mat3(viewMatrix)); float rl = dot(rw, axC); if (rl < .02) rw = normalize(rw + axC * (.02 - rl)); vec3 sky = axMirror(rw, roughnessFactor * .7);
 ${mirror ? `if (F > .03 && far < 420.) { vec3 o = -vViewPosition, d = rv; float k = .35 + far * .02, hit = 0.; vec3 q; vec2 u; for (int i = 0; i < ${q.water > 3 ? 26 : 14}; i++) { q = o + d * k; if (q.z > -.1) break; vec4 c = projectionMatrix * vec4(q, 1.); u = c.xy / c.w * .5 + .5; if (u.x < 0. || u.x > 1. || u.y < 0. || u.y > 1.) break; float z = wFar(u); if (z < -q.z && z > -q.z - k * .5 - 1.) { hit = 1.; float a = k / 1.32, b = k; for (int j = 0; j < 4; j++) { float m = (a + b) * .5; q = o + d * m; c = projectionMatrix * vec4(q, 1.); u = c.xy / c.w * .5 + .5; if (wFar(u) < -q.z) b = m; else a = m; } break; } k *= 1.32; } if (hit > 0.) { vec2 e = smoothstep(vec2(0.), vec2(.08), u) * smoothstep(vec2(1.), vec2(.92), u); sky = mix(sky, min(texture(wScene, u).rgb, vec3(12.)), e.x * e.y); } }` : ''}
   vec3 glint = reflectedLight.directSpecular, foam = totalDiffuse, keep = axAirOut(far, 0.), hz = axSky(max(dot(-eye * mat3(viewMatrix), axC), .025), -eye * mat3(viewMatrix)) * (1. - keep), body = tint * day * (1. - exp(-wThick * .32)) * 3.; vec3 pass = exp(-ab * (wThick + deep * .4));
-  ${clear ? `outgoingLight = under * pass * (1. - F) * (1. - wFoam) + (body * (1. - F) * (1. - wFoam) + sky * F + glint + foam) * keep + hz * (1. - pass * (1. - F)); gl_FragColor = vec4(outgoingLight, 1.);` : `float a = 1. - (pass.g * .8 + pass.r * .2) * (1. - F); a = max(a, wFoam); gl_FragColor = vec4(((body * (1. - F) + sky * F + glint + foam) / max(a, .02)) * keep + hz, a);`}
+  ${clear ? `outgoingLight = under * pass * (1. - F) * (1. - wFoam) + (body * (1. - F) * (1. - wFoam) + sky * F + glint + foam) * keep + hz * (1. - pass * (1. - F)); gl_FragColor = vec4(outgoingLight, 1.);
+  ${sea ? `if (axSea.x > 0.) {                                      // from below: the sky through a round window, beyond it the water mirrors itself
+    vec3 lift2 = mat3(viewMatrix) * lift; float ca = max(dot(normal, -eye), 0.), win = smoothstep(.6, .74, ca + nv.x * .4); vec2 b2 = clamp(uv + nv.xy * .16, vec2(.002), vec2(.998)); vec3 sky2 = texture(wScene, b2).rgb, dir2 = -eye * mat3(viewMatrix); float slope = smoothstep(.02, .3, length(nv.xy));
+    vec3 inner = axSea.yzw * (.55 + .7 * slope) + day * .05 * slope; gl_FragColor = vec4(axDeep(mix(inner, sky2 * .96 + day * .035 * slope + foam * .4, win), dir2, far, 0.), 1.);
+  }` : ''}` : `float a = 1. - (pass.g * .8 + pass.r * .2) * (1. - F); a = max(a, wFoam); gl_FragColor = vec4(((body * (1. - F) + sky * F + glint + foam) / max(a, .02)) * keep + hz, a);`}
 }`);
     }, `water ${sea} ${q.water}`);
   }
