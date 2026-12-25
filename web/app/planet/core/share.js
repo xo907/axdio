@@ -19,6 +19,7 @@ export const U = {
   axNoise: val(noise), axWave: val(noise), axCloud: val(new V4(0, 0, 0, 0)), axCloudR: val(new T.Matrix3()), axWet: val(0),       // clouds: how much sky they cover, how dark their shadows are, how high they are; where they've moved to
   axSea: val(new V4(0, 0, 0, 0)),                                       // how deep the eye is under water (metres, 0 above), and the water's colour in this light
   axLampN: val(0), axLampP: val(Array.from({ length: 24 }, () => new V4(0, 0, 0, 1))), axLampC: val(Array.from({ length: 24 }, () => new V4())),       // the lamps round the player (core/lamps.js): where they're drawn and how far they reach, their light
+  axNight: val(0),                                                      // 1 when lamps and windows are lit
   axGlow: val(1),                                                       // how bright lamps and glowing things look now (more at night)
 };
 export const GLSL = { warp: /* glsl */`
@@ -41,7 +42,7 @@ vec3 axEye() { return cameraPosition - axC * AX_R; }
 `, light: /* glsl */`
 #ifndef AX_LIGHT
 #define AX_LIGHT
-uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow; uniform mediump sampler3D axNoise; uniform mat3 axCloudR; uniform vec4 axSea;
+uniform vec3 axSH[9], axSun, axSunC, axSkyX, axAirC; uniform samplerCube axEnv; uniform sampler2D axSkyV; uniform vec4 axAir, axCloud; uniform float axEnvK, axTime, axWet, axGlow, axNight; uniform mediump sampler3D axNoise; uniform mat3 axCloudR; uniform vec4 axSea;
 float axOcc = 1., axLit = 1.;                                // a material can set these before the light is worked out: how open to the sky, how much sun gets there
 vec3 axAmbient(vec3 n) {                                     // light from all of the sky on a surface that looks along n
   return max(axSH[0] + axSH[1] * n.y + axSH[2] * n.z + axSH[3] * n.x + axSH[4] * (n.x * n.y) + axSH[5] * (n.y * n.z) + axSH[6] * (3. * n.z * n.z - 1.) + axSH[7] * (n.x * n.z) + axSH[8] * (n.x * n.x - n.y * n.y), vec3(0.));
@@ -50,7 +51,7 @@ vec3 axMirror(vec3 r, float rough) { return textureLod(axEnv, r, rough * (2. - r
 // The sky's own colour in a direction (without sun, stars and clouds). up: how high above the horizon, -1 to 1.
 vec2 axSkyUv(float up, vec3 v) { vec3 side = v - axC * dot(v, axC); float l = length(side), a = l > 1e-4 ? acos(clamp(dot(side / l, axSkyX), -1., 1.)) : 0., e = asin(clamp(up, -1., 1.)); return vec2(a / 3.14159265, .5 + .5 * sign(e) * sqrt(abs(e) / 1.5707963)); }
 vec3 axSky(float up, vec3 v) { return texture(axSkyV, axSkyUv(up, v)).rgb; }
-float axCloudAt(vec3 d) { vec3 q = axCloudR * d; float a = texture(axNoise, q * .83 + .5).r, b = texture(axNoise, q * 2.9 + .21).r, c = texture(axNoise, q * 9.1 + .6).g; return smoothstep(1. - axCloud.x, 1. - axCloud.x + .34, a * .6 + b * .32 + c * .14); }
+float axCloudAt(vec3 d) { vec3 q = axCloudR * d; float a = texture(axNoise, q * .62 + .5).r, b = texture(axNoise, q * 2.3 + .21).r, c = texture(axNoise, q * 9.1 + .6).g; return smoothstep(1. - axCloud.x, 1. - axCloud.x + .36, a * .62 + b * .3 + c * .14); }
 float axCloudShade(vec3 p) { if (axCloud.y <= 0.) return 1.; return 1. - axCloud.y * axCloudAt(normalize(normalize(p) + axSun * (axCloud.z / AX_R))); }
 // What's left of a colour after the air between it and the eye, and what the air adds. w: where it's drawn, h: metres above the sea.
 vec3 axAirOut(float far, float h) { float a = clamp(length(axEye() + axC * AX_R) - AX_R, 0., 4000.), k = (h - a) / axAir.z, m = exp(-max(a, 0.) / axAir.z) * (abs(k) < 1e-3 ? 1. : (1. - exp(-k)) / k); return exp(-far * (axAir.x * vec3(.42, .86, 1.75) + axAir.y * min(m, 4.) * axAirC)); }

@@ -50,8 +50,12 @@ export class Solids {
       hits += any; if (!any) break; }
     return hits;
   }
-  /* How far a look from the real place (d, y) along the ground direction e and up by k metres per metre gets before something's in its way, at most far. For the camera. */
-  clear(d, y, e, k, far, r = .18) { let was = 0; for (let s = .25; s <= far + .001; s += .25) { const a = s / R; _d.set(d.x * cos(a) + e.x * sin(a), d.y * cos(a) + e.y * sin(a), d.z * cos(a) + e.z * sin(a)); const h = y + k * s; if (h < this.terrain.height(_d) + r) return was; for (const t of this.at(_d)) { local(t.d, t.f, _d, _l); if (_l.x * _l.x + _l.z * _l.z > (t.far + r) ** 2) continue; for (const q of t.shapes) { if (q.thin || q.see) continue; const top = topAt(q, _l.x, _l.z, r); if (top > -1e8 && h < t.h + top + r && h > t.h + q.y[0] - r) return was; } } was = s; } return far; }
+  /* How far one can see from the real place (d, y) along the ground direction e and upwards (across and up metres per metre looked), at most far metres, before something's in the way. For the camera. */
+  sight(d, y, e, across, up, far, r = .18) {
+    let was = 0; for (let s = .2; s <= far + .001; s += .2) { const a = s * across / R; _d.set(d.x * cos(a) + e.x * sin(a), d.y * cos(a) + e.y * sin(a), d.z * cos(a) + e.z * sin(a)); const h = y + up * s; if (h < this.terrain.height(_d) + r) return was;
+      for (const t of this.at(_d)) { local(t.d, t.f, _d, _l); if (_l.x * _l.x + _l.z * _l.z > (t.far + r) ** 2) continue; for (const q of t.shapes) { if (q.thin || q.see) continue; const top = topAt(q, _l.x, _l.z, r); if (top > -1e8 && h < t.h + top + r && h > t.h + q.y[0] - r) return was; } } was = s; }
+    return far;
+  }
 }
 const NONE = [], _l = { x: 0, z: 0 };
 function topAt(s, x, z, r) {                              // height of a shape's top over a point, or nothing

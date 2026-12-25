@@ -37,23 +37,23 @@ void main() { float a = uv0.x * PI, w = uv0.y * 2. - 1., e = sign(w) * w * w * P
 
 
 /* ---- Clouds ---- */
-const LOW = 430, THICK = 360;                              // metres: where the clouds begin, how thick they are at most
+const LOW = 460, THICK = 270;                              // metres: where the clouds begin, how thick they are at most
 const FRAME = /* glsl */`
 vec3 skyDir(vec2 uv, vec3 up, vec3 e, vec3 n) { vec2 p = uv * 2. - 1.; float r = length(p); vec2 a = r > 1e-5 ? p / r : vec2(1., 0.); float h = pow(1. - min(r, 1.), 1.45) * 1.5707963; return up * sin(h) + (e * a.x + n * a.y) * cos(h); }
 vec2 skyAt(vec3 v, vec3 up, vec3 e, vec3 n) { float h = asin(clamp(dot(v, up), 0., 1.)); vec2 a = vec2(dot(v, e), dot(v, n)); float l = length(a); return .5 + .5 * (l > 1e-5 ? a / l : vec2(1., 0.)) * (1. - pow(h / 1.5707963, .689655)); }`;
 const CLOUDS = `${GLSL.warp}${GLSL.light}
-uniform vec3 kE, kN, lamp, lampC, wC, wE, wN, moved; uniform float eye, steps, seed, keep; uniform vec2 jig; uniform sampler2D was; ${FRAME}
+uniform vec3 kE, kN, lamp, lampC, wC, wE, wN, moved; uniform float eye, steps, seed, keep, amb; uniform vec2 jig; uniform sampler2D was; ${FRAME}
 const float W = ${WIDE}.;
 float body(vec3 d, float hh, float t) {                    // how thick the cloud is at a place: hh 0 at the bottom, 1 at the top
-  if (hh <= 0. || hh >= 1.) return 0.; vec3 q = axCloudR * d; float a = texture(axNoise, q * .83 + .5).r, b = texture(axNoise, q * 2.9 + .21).r, k = smoothstep(1. - axCloud.x, 1. - axCloud.x + .34, a * .6 + b * .32 + .07); if (k <= .01) return 0.;
-  float top = hh / (.3 + .7 * k), g = smoothstep(0., .09, hh) * (1. - smoothstep(.3, 1., top)); if (g <= .01) return 0.;
-  vec3 p = q * (600. + ${LOW}. + hh * ${THICK}.) * 1.0; float n = texture(axNoise, p / 610. + vec3(0., axTime * .0004, 0.)).r * .78 + texture(axNoise, p / 211. + .4).g * .22, s = clamp((n * g - (1. - k * .92)) / max(k * .92, .01), 0., 1.) * k; if (s <= .003) return 0.;
+  if (hh <= 0. || hh >= 1.) return 0.; vec3 q = axCloudR * d; float a = texture(axNoise, q * .62 + .5).r, b = texture(axNoise, q * 2.3 + .21).r, k = smoothstep(1. - axCloud.x, 1. - axCloud.x + .4, a * .62 + b * .3 + .07); if (k <= .01) return 0.;
+  float top = hh / (.22 + .78 * k * k), g = smoothstep(0., .06, hh) * (1. - smoothstep(.35, 1., top)); if (g <= .01) return 0.;
+  vec3 p = q * (600. + ${LOW}. + hh * ${THICK}.) * 1.0; float n = texture(axNoise, p / 560. + vec3(0., axTime * .0004, 0.)).r * .62 + texture(axNoise, p / 233. + .4).r * .22 + texture(axNoise, p / 97.).g * .16, s = clamp((n * g - (1. - k * .92)) / max(k * .92, .01), 0., 1.) * k; if (s <= .003) return 0.;
   float w = texture(axNoise, p / 118. - vec3(0., axTime * .0012, 0.)).g; if (t < 2400.) w = w * .66 + texture(axNoise, p / 41. + vec3(axTime * .002, 0., 0.)).g * .34; w = mix(1. - w, w, .25 * clamp(1. - hh * 6., 0., 1.)); return clamp((s - w * .36 * (1. - s)) * 1.7, 0., 1.);
 }
 float hg(float c, float g) { return (1. - g * g) / (4. * 3.14159265 * pow(1. + g * g - 2. * g * c, 1.5)); }
 void main() {
   vec3 v = skyDir(uv0 + jig, axC, kE, kN); float mu = dot(v, axC); vec3 side = v - axC * mu; float l = length(side); side = l > 1e-5 ? side / l : kE; float r0 = W + eye, rr = r0 * r0 * (mu * mu - 1.), t0 = -r0 * mu + sqrt(rr + (W + ${LOW}.) * (W + ${LOW}.)), t1 = -r0 * mu + sqrt(rr + (W + ${LOW + THICK}.) * (W + ${LOW + THICK}.));
-  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + seed), dt = min((t1 - t0) / steps, 26.), T = 1., far = 0., fw = 0., cs = dot(v, lamp); vec3 L = vec3(0.), ambHi = axAmbient(axC) / 3.14159265, ambLo = axAmbient(-axC) / 3.14159265;
+  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + seed), dt = min((t1 - t0) / steps, 26.), T = 1., far = 0., fw = 0., cs = dot(v, lamp); vec3 L = vec3(0.), ambHi = axAmbient(axC) / 3.14159265 * amb, ambLo = axAmbient(-axC) / 3.14159265 * amb;
   float ph0 = mix(hg(cs, .78), hg(cs, -.2), .42), ph1 = mix(hg(cs, .45), hg(cs, -.12), .45), ph2 = hg(cs, .15), t = t0 + jit * dt * .34, full = 0.;
   for (int i = 0; i < int(steps) * 3; i++) {               // long strides through clear air, short ones inside a cloud
     if (t > t1 || T < .012) break; float x = t * l, y = r0 + t * mu, r = sqrt(x * x + y * y), al = atan(x, y) * W / AX_R, hh = (r - W - ${LOW}.) / ${THICK}.; if (al > 2.9) break; vec3 d = axC * cos(al) + side * sin(al); float k = body(d, hh, t);
@@ -72,7 +72,7 @@ export const DOME = /* glsl */`
 uniform sampler2D cloudA, cloudB; uniform float cloudMix, stars, space, discs; uniform vec3 aE, aN, aC, bE, bN, bC, sunSee, moonSee; uniform mat3 starTurn; ${FRAME}
 float h31(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 vec3 starsAt(vec3 v) { vec3 c = vec3(0.); for (int k = 0; k < 2; k++) { float g = k == 0 ? 46. : 97.; vec3 q = v * g, i = floor(q), f = q - i - .5; float a = h31(i + float(k) * 17.); if (a > .86) { vec3 o = (vec3(h31(i + 3.1), h31(i + 5.7), h31(i + 9.2)) - .5) * .6; float d = length(f - o), b = pow(fract(a * 91.7), 5.) + .06; b *= .75 + .25 * sin(axTime * (1. + 3. * fract(a * 37.)) + a * 90.); c += mix(vec3(1., .78, .6), vec3(.7, .84, 1.), fract(a * 53.)) * b * smoothstep(.11, .0, d) * (k == 0 ? 1.4 : .5); } }
-  float band = exp(-pow(dot(v, normalize(vec3(.35, .55, .75))) * 3.1, 2.)); vec4 n = texture(axNoise, v * .9), m = texture(axNoise, v * 2.7 + .3); return c + vec3(.52, .6, .95) * band * pow(n.r * .7 + m.g * .5, 2.6) * .16; }
+  float band = exp(-pow(dot(v, normalize(vec3(.35, .55, .75))) * 3.1, 2.)); vec4 n = texture(axNoise, v * .9), m = texture(axNoise, v * 2.7 + .3); return c + mix(vec3(.5, .58, .95), vec3(.95, .72, .6), m.b * .5) * band * pow(n.r * .55 + m.r * .4 + m.g * .2, 3.2) * .075; }
 vec3 domeAt(vec3 v, bool full) {
   float mu = dot(v, axC); vec3 c = axSky(mu, v);
   if (full) {
@@ -96,7 +96,7 @@ export class Sky {
     const mie = { value: this.mie }, th = { value: this.t1.texture }, mn = { value: this.t2.texture };
     this.p1 = paint(THROUGH, { mieK: mie }); this.p2 = paint(MANY, { mieK: mie, through: th }); this.p3 = paint(VIEW, { mieK: mie, through: th, many: mn, sunUp: { value: 1 }, eyeKm: { value: .5 }, night: { value: new T.Color() }, nightLow: { value: new T.Color() }, power: { value: new T.Vector2(SUN, MOON) } });
     const n = q.clouds; this.pan = [0, 1, 2].map(() => ({ t: target(n, n), C: new T.Vector3(0, 1, 0), E: new T.Vector3(1, 0, 0), N: new T.Vector3(0, 0, 1) })); this.tile = 0; this.tiles = q.clouds > 700 ? 8 : 6;
-    this.pc = paint(CLOUDS, { kE: { value: new T.Vector3() }, kN: { value: new T.Vector3() }, lamp: { value: this.lamp }, lampC: { value: new T.Color() }, eye: { value: 2 }, steps: { value: q.steps }, seed: { value: 0 }, was: { value: null }, keep: { value: 0 }, jig: { value: new T.Vector2() }, moved: { value: new T.Vector3() }, wC: { value: new T.Vector3() }, wE: { value: new T.Vector3() }, wN: { value: new T.Vector3() } }); this.seen = 0;
+    this.pc = paint(CLOUDS, { kE: { value: new T.Vector3() }, kN: { value: new T.Vector3() }, lamp: { value: this.lamp }, lampC: { value: new T.Color() }, eye: { value: 2 }, steps: { value: q.steps }, seed: { value: 0 }, amb: { value: 1 }, was: { value: null }, keep: { value: 0 }, jig: { value: new T.Vector2() }, moved: { value: new T.Vector3() }, wC: { value: new T.Vector3() }, wE: { value: new T.Vector3() }, wN: { value: new T.Vector3() } }); this.seen = 0;
     this.u = { cloudA: { value: this.pan[0].t.texture }, cloudB: { value: this.pan[1].t.texture }, cloudMix: { value: 0 }, stars: { value: 0 }, space: { value: 0 }, discs: { value: 1 }, sunSee: { value: new T.Color() }, moonSee: { value: new T.Color() }, starTurn: { value: new T.Matrix3() } }; for (const [k, i] of [['a', 0], ['b', 1]]) for (const c of 'CEN') this.u[k + c] = { value: this.pan[i][c].clone() };
     this.env = new T.WebGLCubeRenderTarget(q.sky > 1 ? 128 : 64, { type: T.HalfFloatType, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, depthBuffer: false }); this.small = target(24, 4, { minFilter: T.NearestFilter, magFilter: T.NearestFilter }); this.lod = q.sky > 1 ? 5 : 4;
     this.pe = paint(`${GLSL.warp}${GLSL.light}${DOME}${FACES} uniform int face; uniform vec3 ground; void main() { vec3 v = faceDir(face, uv0); float mu = dot(v, axC); vec3 c = min(domeAt(normalize(v + axC * max(0., .01 - mu)), false), vec3(60.)), g = ground * (axAmbient(axC) + axSunC * max(dot(axC, axSun), 0.)) / 3.14159265; gl_FragColor = vec4(mix(c, mix(axSky(.02, v), g, smoothstep(0., -.25, mu)), smoothstep(.01, -.01, mu)), 1.); }`, { ...this.u, face: { value: 0 }, ground: { value: this.floor } });
@@ -129,7 +129,7 @@ export class Sky {
   clouds(c, up, all) {                                     // the next few tiles; when a picture is whole, the old one melts into it
     if (U.axCloud.value.x <= 0) return; const n = this.tiles * this.tiles, p = this.pan[2], q = this.pc.uniforms, t = p.t; const go = i => { const w = t.width / this.tiles, x = i % this.tiles, y = i / this.tiles | 0; t.scissorTest = true; t.scissor.set(Math.floor(x * w), Math.floor(y * w), Math.ceil(w), Math.ceil(w)); run(this.r, this.pc, t); };
     for (let k = all ? n : 1; k > 0; k--) {
-      if (!this.tile) { this.frameOf(p, c); q.kE.value.copy(p.E); q.kN.value.copy(p.N); q.lampC.value.copy(U.axSunC.value); q.eye.value = min(up, LOW - 40); q.seed.value = Math.random(); const w = this.pan[1], far = w.C.angleTo(p.C) * R; q.was.value = w.t.texture; q.wC.value.copy(w.C); q.wE.value.copy(w.E); q.wN.value.copy(w.N); q.moved.value.subVectors(p.C, w.C).multiplyScalar(R); if (all && !this.again || far > 90) this.seen = 0; q.keep.value = this.seen ? Math.min(.72, this.seen / (this.seen + 1)) : 0; this.seen++; q.jig.value.set((Math.random() - .5) / p.t.width, (Math.random() - .5) / p.t.width); } const keep = _c.copy(U.axC.value); U.axC.value.copy(p.C); go(this.tile); U.axC.value.copy(keep); this.tile++;
+      if (!this.tile) { this.frameOf(p, c); q.kE.value.copy(p.E); q.kN.value.copy(p.N); q.lampC.value.copy(U.axSunC.value).multiplyScalar(this.deg > -1.4 ? 1 : .2); q.amb.value = lerp(.22, 1, this.day); q.eye.value = min(up, LOW - 40); q.seed.value = Math.random(); const w = this.pan[1], far = w.C.angleTo(p.C) * R; q.was.value = w.t.texture; q.wC.value.copy(w.C); q.wE.value.copy(w.E); q.wN.value.copy(w.N); q.moved.value.subVectors(p.C, w.C).multiplyScalar(R); if (all && !this.again || far > 90) this.seen = 0; q.keep.value = this.seen ? Math.min(.72, this.seen / (this.seen + 1)) : 0; this.seen++; q.jig.value.set((Math.random() - .5) / p.t.width, (Math.random() - .5) / p.t.width); } const keep = _c.copy(U.axC.value); U.axC.value.copy(p.C); go(this.tile); U.axC.value.copy(keep); this.tile++;
       if (this.tile === n) { this.tile = 0; const [a, b, d] = this.pan; this.pan = [b, d, a]; for (const [s, i] of [['a', 0], ['b', 1]]) { const e = this.pan[i]; for (const v of 'CEN') this.u[s + v].value.copy(e[v]); this.u['cloud' + s.toUpperCase()].value = e.t.texture; } if (all) { this.u.cloudA.value = this.pan[1].t.texture; for (const v of 'CEN') this.u['a' + v].value.copy(this.pan[1][v]); } }
     }
     this.u.cloudMix.value = all ? 1 : this.tile / n;

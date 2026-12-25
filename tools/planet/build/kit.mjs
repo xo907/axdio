@@ -13,14 +13,14 @@ export class Kit {
   // How high the ground is at x, z, from this kit's floor.
   ground(x, z) { if (this.part0) return 0; const p = _v.set(x, 0, z).applyMatrix4(this.m), a = this.all; near(a.d, a.f, p.x, p.z, _d); return ground.height(_d) - a.h - p.y; }
   /* Puts a shape there. what: a name from core/marks.js (STUFF), colour: '#rrggbb' or a list to pick from.
-     x y z turn tilt lean: where and how it stands (turn round y, tilt round x, lean round z) · wear glow 0-1 · by: 'uv' (the grain runs along the shape: planks, cloth, wood) or 'sides' (default) ·
+     x y z turn tilt lean: where and how it stands (turn round y, tilt round x, lean round z) · wear, glow (always) or lit (when it gets dark: windows, lamps) 0-1 · by: 'uv' (the grain runs along the shape: planks, cloth, wood) or 'sides' (default) ·
      vary: how much its colour differs by chance (.04) · paint(v, n, c): changes the colour c of a corner at v · solid: true (its box), 'round' or 'ramp' · thin, soft: see core/solids.js ·
      small: true (only drawn from nearby) · inside: true (likewise, nearer still) */
   add(what, colour, shape, o = {}) {
-    o = { ...this.opts, ...o }; const { x = 0, y = 0, z = 0, turn = 0, tilt = 0, lean = 0, wear = 0, glow = 0, vary = .04, by = 'sides', paint } = o; const g = shape.clone(), m = new T.Matrix4().makeRotationFromEuler(new T.Euler(tilt, turn, lean, 'YXZ')).setPosition(x, y, z);
+    o = { ...this.opts, ...o }; const { x = 0, y = 0, z = 0, turn = 0, tilt = 0, lean = 0, wear = 0, glow = 0, lit = 0, vary = .04, by = 'sides', paint } = o; const g = shape.clone(), m = new T.Matrix4().makeRotationFromEuler(new T.Euler(tilt, turn, lean, 'YXZ')).setPosition(x, y, z);
     if (o.solid) this.bump(g, o, m); if (Array.isArray(colour)) colour = this.pick(colour); _c.set(colour); if (vary) { const k = 1 + (this.rand() - .5) * 2 * vary * 2, h = {}; _c.getHSL(h); _c.setHSL((h.h + (this.rand() - .5) * vary * .25 + 1) % 1, min(1, h.s * (1 + (this.rand() - .5) * vary)), min(1, h.l * k)); }
     if (by === 'uv' && this.rand) { const u = g.attributes.uv, du = this.rand() * 3, dv = this.rand() * 3; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) + du, u.getY(i) + dv); }
-    if (!g.attributes.uv) g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]); made(what, _c, g, { wear, glow, by });
+    if (!g.attributes.uv) g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]); made(what, _c, g, { wear, glow, lit, by });
     if (paint) { const p = g.attributes.position, n = g.attributes.normal, t = g.attributes.tint, a = new T.Vector3(), b = new T.Vector3(), c = new T.Color(); for (let i = 0; i < p.count; i++) { a.fromBufferAttribute(p, i); b.fromBufferAttribute(n, i); c.copy(_c); const r = paint(a, b, c) || c, h = r.getHex(); t.array[i * 4] = h >> 16; t.array[i * 4 + 1] = h >> 8 & 255; t.array[i * 4 + 2] = h & 255; } }
     g.applyMatrix4(m); g.applyMatrix4(this.m); this.all.pieces.push({ g, small: !!o.small, inside: !!o.inside, part: this.part0 || null, noAO: !!o.noAO }); return this;
   }
@@ -32,7 +32,7 @@ export class Kit {
   seat(x, y, z, turn = 0, kind = 'chair') { this.all.seats.push({ at: this.frame(x, y, z, turn), kind }); return this; }
   // Where something can be done: id is what the place's live code (web/app/planet/places/<key>.js) gets, say: what the button says.
   spot(id, x, y, z, { r = 1.6, say = '', turn = 0 } = {}) { this.all.spots.push({ id, at: this.frame(x, y, z, turn), r, say }); return this; }
-  // A real light: power about 1 for a lantern, 3 for a street lamp; reach in metres; when: 'night' or 'always'; flicker 0-1. Give the lamp itself glow: 1 as well.
+  // A real light: power about 1 for a lantern, 3 for a street lamp; reach in metres; when: 'night' or 'always'; flicker 0-1. Give the lamp itself lit: 1 as well.
   lamp(x, y, z, { colour = '#ffd9a0', power = 1, reach = 9, when = 'night', flicker = 0 } = {}) { this.all.lamps.push({ at: this.frame(x, y, z, 0), colour, power, reach, when, flicker }); return this; }
   // A named place for the live code.
   mark(name, x = 0, y = 0, z = 0, turn = 0) { this.all.marks[name] = this.frame(x, y, z, turn); return this; }

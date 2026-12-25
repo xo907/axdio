@@ -11,12 +11,13 @@ import { Post } from '/web/app/planet/core/post.js';
 import { Grass } from '/web/app/planet/core/grass.js';
 import { Water, WATER } from '/web/app/planet/core/water.js';
 import { Assets, WORLD } from '/web/app/planet/core/assets.js';
+import { Lamps } from '/web/app/planet/core/lamps.js';
 export class Engine {
   constructor(canvas, level = 3, more = {}) {
     install(level); this.level = level; const q = this.q = { ...LEVELS[level], ...more }; this.canvas = canvas;
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, depth: false, powerPreference: 'high-performance' }); r.toneMapping = T.NoToneMapping; r.outputColorSpace = T.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap; r.info.autoReset = false; r.setPixelRatio(1);
     this.scene = new T.Scene(); this.camera = new T.PerspectiveCamera(55, 1, .15, 9000); this.camera.layers.mask = 5; this.c = new T.Vector3(0, 1, 0); this.sun = new T.Vector3(); this.scale = 1; this.weather = {}; this.each = new Set();       // things with frame(dt, engine)
-    this.assets = new Assets(r, q); this.terrain = new Terrain(q, WORLD); this.sky = new Sky(r, q); this.light = new Light(this.scene, q); this.post = new Post(r, q); this.grass = new Grass(q, this.terrain); this.each.add(this.grass); this.scene.add(this.terrain.group, this.grass.group, this.sky.dome);
+    this.assets = new Assets(r, q); this.terrain = new Terrain(q, WORLD); this.sky = new Sky(r, q); this.light = new Light(this.scene, q); this.post = new Post(r, q); this.grass = new Grass(q, this.terrain); this.lamps = new Lamps(level); this.each.add(this.grass); this.each.add(this.lamps); this.scene.add(this.terrain.group, this.grass.group, this.sky.dome, this.lamps.mesh);
   }
   // Lakes and rivers come from places.json.
   waters(places) { this.water = new Water(this.q, places); this.each.add(this.water); this.scene.add(this.water.group); }

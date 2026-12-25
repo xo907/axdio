@@ -1,7 +1,7 @@
 /* Axdio — The planet: the one material for everything that was made: houses, instruments, furniture, clothes. Each vertex says
    what it's made of, so a whole house or outfit is a single draw call. Attributes:
    position (metres), normal, uv (metres along the surface, grain along v; needn't be there if everything lies "from three sides"),
-   tint (4 bytes: sRGB, and how open it is to the light: 255 open, 0 a dark corner), mat (4 bytes: number in STUFF, glow, 0: lies by uv,
+   tint (4 bytes: sRGB, and how open it is to the light: 255 open, 0 a dark corner), mat (4 bytes: number in STUFF, glow (1-127: in the dark, 128-255: always), 0: lies by uv,
    1: from three sides by position, wear 0-255: how much of the finish has rubbed off).
    The pictures come from two texture sets, "stuff" (cloth, leather, metal ...) and "build" (planks, bricks ...). */
 import * as T from '/web/app/planet/lib/three.js';
@@ -41,7 +41,7 @@ vMat = floor(mat * 255. + .5); vOP = position${packed ? ' * length(modelMatrix[0
     s.fragmentShader = into(s.fragmentShader, '#include <clipping_planes_pars_fragment>', '#include <clipping_planes_pars_fragment>\nfloat faceSign = 1.;\n' + FRAG(fine) + '\nStuff st; int stI; float stWear;', '#include <map_fragment>', `
 faceSign = gl_FrontFacing ? 1. : -1.; stI = int(vMat.x); st = stuffAt(stI, normalize(vNormal) * (gl_FrontFacing ? 1. : -1.)); vec3 paint = vTint.rgb * vTint.rgb * (vTint.rgb * .305306011 + .682171111) + vTint.rgb * .012522878; diffuseColor.rgb *= paint * st.c.rgb;
 stWear = vMat.w / 255.; if (stWear > 0.) { float k = smoothstep(.62, .3, st.c.a + (1. - stWear) * .7 - .1); diffuseColor.rgb = mix(diffuseColor.rgb, sA[stI].rgb * .9 * (.6 + .4 * dot(paint, vec3(.33))), k * .8); st.r = mix(st.r, .85, k); }
-axOcc = (vTint.a * .85 + .15) * mix(1., st.o, .8); axLit = mix(.55, 1., smoothstep(0., .45, vTint.a));`, '#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(st.r * roughness, .04, 1.);', '#include <metalnessmap_fragment>', 'float metalnessFactor = sK[stI].y * (1. - .8 * stWear * smoothstep(.6, .3, st.c.a));', '#include <normal_fragment_maps>', 'normal = normalize(normal + st.b * sK[stI].w);', '#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vMat.y > 0.) totalEmissiveRadiance += paint * (vMat.y / 255.) * axGlow * 2.6;', '#include <aomap_fragment>', `#include <aomap_fragment>
+axOcc = (vTint.a * .85 + .15) * mix(1., st.o, .8); axLit = mix(.55, 1., smoothstep(0., .45, vTint.a));`, '#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(st.r * roughness, .04, 1.);', '#include <metalnessmap_fragment>', 'float metalnessFactor = sK[stI].y * (1. - .8 * stWear * smoothstep(.6, .3, st.c.a));', '#include <normal_fragment_maps>', 'normal = normalize(normal + st.b * sK[stI].w);', '#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (vMat.y > 0.) totalEmissiveRadiance += paint * (vMat.y > 127.5 ? (vMat.y - 128.) / 127. : vMat.y / 127. * axNight) * axGlow * 2.6;', '#include <aomap_fragment>', `#include <aomap_fragment>
 if (sK[stI].z > 0.) { float rim = pow(1. - clamp(dot(normal, geometryViewDir), 0., 1.), 3.); vec3 all = irradiance;
 #if NUM_DIR_LIGHTS > 0
  all += directLight.color * clamp(dot(normal, directLight.direction) * .5 + .5, 0., 1.) * .6;
