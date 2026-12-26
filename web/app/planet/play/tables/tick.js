@@ -1,0 +1,23 @@
+/* Axdio — The planet: Tick, the metronome who plays with whoever sits alone. A wooden body that leans a little when it thinks,
+   a brass arm that swings to the music, and two eyes on its dial. */
+import * as T from '/web/app/planet/lib/three.js';
+import { made } from '/web/app/planet/core/stuff.js';
+import { put, join } from '/web/app/planet/play/ways.js';
+import { turned, bead, slab, oblong } from '/web/app/planet/play/tables/kit.js';
+const { sin, cos, PI, min, max, exp } = Math, BRASS = '#e2b257', DIAL = -.13;       // how far the front leans back
+function body() {
+  const s = new T.Shape(); s.moveTo(-.105, 0); s.lineTo(.105, 0); s.lineTo(.054, .36); s.quadraticCurveTo(.05, .385, .03, .39); s.lineTo(-.03, .39); s.quadraticCurveTo(-.05, .385, -.054, .36); s.closePath(); const g = new T.ExtrudeGeometry(s, { depth: .15, bevelEnabled: true, bevelSize: .008, bevelThickness: .008, bevelSegments: 4, curveSegments: 6 }), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, (p.getZ(i) - .075) * (1 - p.getY(i) * 1.45)); g.computeVertexNormals();
+  const dial = new T.Shape(); dial.moveTo(-.068, .075); dial.lineTo(.068, .075); dial.lineTo(.036, .345); dial.lineTo(-.036, .345); dial.closePath(); const lay = (g, y, z) => put(g, 0, y, z, DIAL), eye = x => [lay(turned([[0, .0125], [.0095, .010], [.0145, .004], [.015, 0]].reverse(), 22).rotateX(PI / 2).translate(x, 0, 0), .285, .058)];
+  return join([made('wood', '#9a5a34', g, { by: 'sides', wear: .12 }), made('wood', '#5b2f1e', put(slab(oblong(.26, .21, .02), 0, .03, .006), 0, .03, 0), { by: 'sides', wear: .1 }), ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => made('brass', BRASS, turned([[0, 0], [.012, 0], ...bead(.014, .004, .026, .005, 7), [.008, .032]], 18).translate(x * .1, 0, z * .075), { by: 'sides' })), made('paper', '#f3e3c0', put(new T.ShapeGeometry(dial), 0, .0, .0905, DIAL * .82), { by: 'sides' }), ...[0, 1, 2, 3, 4, 5, 6].map(i => made('paper', '#6b4a35', put(new T.PlaneGeometry(i % 2 ? .02 : .034, .0022), 0, .1 + i * .022, .0915 - (.1 + i * .022) * .1075, DIAL * .82), { by: 'sides' })), ...[-1, 1].flatMap(s => eye(s * .021)).map(g => made('glaze', '#241a22', g, { by: 'sides' })), ...[-1, 1].map(s => made('glaze', '#ffffff', new T.SphereGeometry(.0034, 10, 8).translate(s * .021 + .005, .2925, .0735), { by: 'sides', glow: .3 })), made('brass', BRASS, turned([[.03, .395], ...bead(.024, .397, .41, .006, 7), ...bead(.009, .413, .435, .006, 7), [0, .437]], 24), { by: 'sides' }), made('brass', BRASS, put(turned([[0, 0], [.009, 0], [.009, .012], [.004, .016], [.004, .03]], 14), .106, .13, 0, 0, 0, -PI / 2), { by: 'sides' }), made('brass', BRASS, slab(oblong(.05, .012, .005), 0, .006, .0015).rotateZ(-PI / 2).translate(.137, .13, 0), { by: 'sides' })]);
+}
+const arm = () => join([made('brass', BRASS, new T.BoxGeometry(.0052, .3, .0026).translate(0, .15, 0), { by: 'sides' }), made('brass', BRASS, put(turned([[0, -.006], ...bead(.013, -.006, .006, .002, 5), [0, .006]], 24), 0, 0, 0, PI / 2), { by: 'sides' }), made('paint', '#d8503a', put(turned([[0, -.007], [.02, -.007], ...bead(.024, -.006, .006, .002, 5), [.02, .007], [0, .007]], 28), 0, .2, 0, PI / 2), { by: 'sides', wear: .1 })]);
+export class Tick {
+  constructor(w, mat) { this.w = w; const g = this.g = new T.Group(); g.matrixAutoUpdate = true; for (const [k, x] of [['b', body()], ['a', arm()]]) { const m = this[k] = new T.Mesh(x, mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = true; g.add(m); } this.a.position.set(0, .085, .088); this.k = 0; this.on = false; g.visible = false; this.hop = 1; }
+  // Onto a table: x, y, z in its metres; from: which way it looks.
+  sit(table, x, y, z, ry, s) { table.group.add(this.g); this.g.position.set(x, y, z); this.y = y; this.ry = ry; this.g.rotation.y = ry; this.s = s; this.on = true; }
+  nod() { this.hop = 0; }
+  frame(dt, thinks) {
+    const g = this.g; this.k = this.on ? min(1, this.k + dt * 2.6) : max(0, this.k - dt * 4); g.visible = this.k > .01; if (!g.visible) return; const t = this.k, calm = this.w.view.calm, big = 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2, m = this.w.music, b = m?.on && m.beat ? m.beat : this.w.time * 1.4; this.t = (this.t || 0) + ((thinks ? 1 : 0) - (this.t || 0)) * (1 - exp(-dt * 6)); this.hop = min(1, this.hop + dt * 2.4); g.scale.setScalar(max(.001, big) * this.s); g.position.y = this.y + (calm ? 0 : sin(this.hop * PI) * .06 * this.s); g.rotation.z = calm ? 0 : sin(this.w.time * 2.6) * .05 * this.t; g.rotation.x = .06 * this.t; const swing = calm ? .2 : cos(b * PI) * (.36 - .14 * this.t); this.a.rotation.set(DIAL * .82, 0, swing);
+  }
+  dispose() { this.g.removeFromParent(); this.a.geometry.dispose(); this.b.geometry.dispose(); }
+}
