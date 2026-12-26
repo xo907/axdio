@@ -54,7 +54,12 @@ export class Ways {
   wake() { const w = this.w, m = w.walk; m.gear.moon = w.awake('crescent'); m.gear.lungs = w.awake('light'); const on = w.awake('drum'); for (const s of this.skins) s.solid.shapes[0].soft = on ? 1.75 : .2; }
   /* ---- Strings ---- */
   // The way of a string: points along it every few metres, hanging a little, never into a hill.
-  string(a, b) { const n = 64, long = dist(a.d, b.d), g = this.w.e.terrain, pts = []; for (let i = 0; i <= n; i++) { const t = i / n, d = new V3().copy(a.d).lerp(b.d, t).normalize(); pts.push({ d, h: lerp(a.h, b.h, t) - long * .035 * 4 * t * (1 - t), g: g.height(d) + (i && i < n ? 3.4 : 0) }); } for (let k = 0; k < 40; k++) for (let i = 1; i < n; i++) pts[i].h = max(pts[i].g, k ? pts[i].h * .5 + (pts[i - 1].h + pts[i + 1].h) * .25 : pts[i].h); return { a, b, pts, long, n, mid: pts[n >> 1].d }; }
+  string(a, b) {
+    const long = dist(a.d, b.d), n = clamp(Math.round(long / 5), 24, 170), g = this.w.e.terrain, D = [], h = [], pts = []; for (let i = 0; i <= n; i++) { const t = i / n, d = new V3().copy(a.d).lerp(b.d, t).normalize(); D.push(d); h.push(max(lerp(a.h, b.h, t) - long * .035 * 4 * t * (1 - t), g.height(d) + (i && i < n ? 3.4 : 0))); }
+    // Over hills it bows: at each point the mean of what its neighbours need at most, which is never too low and has no corners.
+    const most = (i, r) => { let m = -1e9; for (let k = max(0, i - r); k <= min(n, i + r); k++) m = max(m, h[k]); return m; }; for (let i = 0; i <= n; i++) { const r = min(Math.round(n * .055), i, n - i); let sum = 0, all = 0; for (let k = -2 * r; k <= 2 * r; k++) { const w = 2 * r + 1 - abs(k); sum += most(clamp(i + k, 0, n), 2 * r) * w; all += w; } pts.push({ d: D[i], h: r ? sum / all : h[i] }); }
+    return { a, b, pts, long, n, mid: pts[n >> 1].d };
+  }
   at(l, t, out = {}) { const x = clamp(t) * l.n, i = min(l.n - 1, x | 0), k = x - i, p = l.pts[i], q = l.pts[i + 1]; (out.d ||= new V3()).copy(p.d).lerp(q.d, k).normalize(); out.h = lerp(p.h, q.h, k); tangent((out.f ||= new V3()).subVectors(q.d, p.d), out.d); out.up = (q.h - p.h) / (l.long / l.n); return out; }
   cord() {
     const pos = [], next = [], ext = [], ix = []; this.lines.forEach((l, li) => { l.pts.forEach((p, i) => { const q = l.pts[min(l.n, i + 1)], o = l.pts[max(0, i - 1)]; for (const s of [-1, 1]) { pos.push(p.d.x * (R + p.h), p.d.y * (R + p.h), p.d.z * (R + p.h)); next.push(q.d.x * (R + q.h) - o.d.x * (R + o.h), q.d.y * (R + q.h) - o.d.y * (R + o.h), q.d.z * (R + q.h) - o.d.z * (R + o.h)); ext.push(s, i / l.n, li, l.long); } if (i < l.n) { const e = pos.length / 3 - 2; ix.push(e, e + 1, e + 2, e + 1, e + 3, e + 2); } }); });
