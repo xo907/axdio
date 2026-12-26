@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.108.0
+
+- **Song radio & endless queue with external discovery.** Starting song radio—or letting an album, single song, or search pick finish—now keeps playing infinitely with a balanced mix of your library and similar external music whenever a library source / downloader is active, using strict genre compatibility (e.g. Rock stays Rock instead of drifting into Rap).
+- Playing a single song from Search no longer queues the rest of the search results with the same or similar title; it moves straight into different, highly similar music.
+- **Listen to what your friends are playing.** Clicking a song or artist on a friend's profile, in Friend Activity, in Notes, or in Blend now fetches and plays it—whether it's an external track or in their personal library—or opens the artist's page instead of saying it isn't in your library.
+- **iOS Search tab fix.** Fixed history, keyboard focus, viewport scroll, and WebKit compositing issues that could leave the Search tab blacked out and unresponsive on iOS.
+
 ## 2.107.0
 
 - **Updates and restarts no longer end a listening party.** The queue, the votes, the chat, everyone's place on the planet, board games, pool and arena matches are all still there when the server is back.
