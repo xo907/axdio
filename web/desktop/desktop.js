@@ -20,7 +20,7 @@ const {
   Smart, smartForm, smartFormInit, smartSummary, fmtLong, itSmart, Radio, itStation, Book, BOOK_SPEEDS, itBooks, itBook, Pod, itPodcasts, itPodcast, curTime, Browse, albumsCover, itGenre, itDecade, itFolder, TagEdit, LyrSync,
   RECENTS, touchRecent, SEARCHES, rememberSearch, forgetSearch, clearSearches,
   Off, dlBadge, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput,
-  audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, play, togglePlay, shuffleAll, next, prev,
+  audio, D, P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, playCtx, playTrackAlone, playSearchTrack, Autoplay, play, togglePlay, shuffleAll, next, prev,
   setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove, queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, stageTrack,
   SL, setSleep, sleepLabel, trackChanged, LY, lyMsg, syncLyrics, Connect, Remote, volNow, mutedNow, share, trackLink, albumLink, artistLink,
   avatarHtml, libItems, libWithFolders, itPlFolder, itAlbum, itArtist, itPlaylist, itSearchPl, itLiked, itDownloads, itMix, itFromKey, searchItem, itemIds, itemCtx, plCover, PlCovers, mixCover, emptyHtml, COMP_RE, chunkRender, dragSort,
@@ -126,7 +126,13 @@ function openItem(k, id) {
   else if (k === 'station') Radio.play(id);
   else if (k === 'list') go('list', { kind: id });
   else if (k === 'genre' || k === 'decade' || k === 'folder') go(k, { id });
-  else if (k === 'track') { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); }
+  else if (k === 'track') {
+    const t = L.tracks[+id];
+    if (t) {
+      if (V.route && V.route.view === 'search') { rememberSearch('track', t.rel); playSearchTrack(t.id); }
+      else playTrackAlone(t.id);
+    }
+  }
 }
 window.addEventListener('popstate', e => {
   NAV.idx = (e.state && e.state.idx) || 0;
@@ -191,7 +197,7 @@ const shufBtn = () => `<button class="act-btn${P.shuffle ? ' on' : ''}" data-shu
 const dlBtn = ctx => `<button class="act-btn" data-act="dl-ctx" data-dlc="${ctx.rid}" data-tip="Download"></button>`;
 const moreBtn = (k, id) => `<button class="act-btn" data-act="item-more" data-k="${k}" data-id="${esc(id)}" data-tip="More options">${ic('more-h')}</button>`;
 const hoverPlay = it => `<button class="hover-play" data-act="item-play" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-hp="${esc(it.ck)}"` : ''} aria-label="Play">${playIcon(P.ctx && it.ck === P.ctx.recent && isPlaying())}</button>`;
-const openAttrs = it => `data-act="open" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-ck="${esc(it.ck)}"` : ''}`;
+const openAttrs = it => `data-act="open" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-ck="${esc(it.ck)}"` : ''}${it.u ? ` data-u="${esc(it.u)}"` : ''}`;
 const cardHtml = it => `<div class="card${it.circle ? ' circle' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${openAttrs(it)} draggable="true"><div class="card-img">${it.cover}${it.pct != null ? `<div class="card-bar"><i style="width:${Math.max(2, Math.round(it.pct * 100))}%"></i></div>` : ''}${it.k !== 'list' && !it.ext ? hoverPlay(it) : ''}</div><div class="card-t">${esc(it.title)}</div><div class="card-s clamp2">${esc(it.sub)}</div></div>`;
 const quickHtml = it => `<div class="qt${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${openAttrs(it)} draggable="true"><div class="qt-art">${it.cover}</div><div class="qt-t clamp2">${esc(it.title)}</div>${EQB}${hoverPlay(it)}</div>`;
 function shelf(title, items, o = {}) {
@@ -537,8 +543,9 @@ VIEWS.artist = (el, p) => {
   const popCtx = vctx('artist', ar.key, ar.name, ctx.ids, 'artist:' + ar.key);
   const following = U.follows.includes(ar.key);
   const plays = ar.trackIds.reduce((s, id) => s + (U.plays.get(L.tracks[id].rel) || 0), 0);
-  let h = vhead(ar.name, ctx) + `<div class="art-banner"><div class="bimg" style="background-image:${esc(cssUrl(coverUrl(ar.cover)))}"></div><div><div class="verified">${ic('check-c')}In your library</div><h1 class="art-name">${esc(ar.name)}</h1><div>${count(ar.trackIds.length, 'song')} • ${count(ar.albumIds.length, 'release')}${plays ? ` • ${count(plays, 'play')} by you` : ''}</div></div></div>`
-    + `<div class="actions">${playBtn(ctx)}${shufBtn()}<button class="pill-btn${following ? ' on' : ''}" data-act="follow" data-id="${ar.id}" data-follow="${ar.id}">${following ? 'Following' : 'Follow'}</button>${moreBtn('artist', ar.id)}</div><div class="content">`;
+  const badge = !ar.ext ? `<div class="verified">${ic('check-c')}In your library</div>` : ar.ext === Src.FRIEND ? `<div class="verified">${ic('people')}From a friend's listening</div>` : '';
+  let h = vhead(ar.name, ctx) + `<div class="art-banner"><div class="bimg" style="background-image:${esc(cssUrl(coverUrl(ar.cover)))}"></div><div>${badge}<h1 class="art-name">${esc(ar.name)}</h1><div>${count(ar.trackIds.length, 'song')} • ${count(ar.albumIds.length, 'release')}${plays ? ` • ${count(plays, 'play')} by you` : ''}</div></div></div>`
+    + `<div class="actions">${playBtn(ctx)}${shufBtn()}${!ar.ext ? `<button class="pill-btn${following ? ' on' : ''}" data-act="follow" data-id="${ar.id}" data-follow="${ar.id}">${following ? 'Following' : 'Follow'}</button>${moreBtn('artist', ar.id)}` : ''}</div><div class="content">`;
   const likedN = ar.trackIds.filter(id => U.likedSet.has(L.tracks[id].rel)).length;
   h += `<div class="art-cols"><section><div class="sec-h"><h2>Popular</h2></div>${tableShell(popCtx, { limit: st.more ? 10 : 5, noHead: true, noAlbum: true, plays: true })}${pop.length > 5 ? `<button class="see-more" data-act="artist-more">${st.more ? 'Show less' : 'See more'}</button>` : ''}</section>`
     + (likedN ? `<section><div class="sec-h"><h2>Liked songs</h2></div><div class="liked-card" data-act="go" data-view="liked"><div class="la">${img(coverUrl(ar.cover))}<span class="hd">${ic('heart-f')}</span></div><div><b>You've liked ${count(likedN, 'song')}</b><div class="muted" style="font-size:13px;margin-top:4px">By ${esc(ar.name)}</div></div></div></section>` : '<div></div>') + '</div>';
@@ -553,7 +560,12 @@ VIEWS.artist = (el, p) => {
   el.innerHTML = h + '</div>';
   fillTables(el);
   paint(ar.cover);
-  if (!ar.ext && Src.on()) Src.findArtist(ar.name).then(a => {
+  if (ar.ext && Src.on()) {
+    Src.findArtist(ar.name).then(a => {
+      if (!a || V.route.view !== 'artist' || V.route.params.key !== p.key) return;
+      go('artist', { key: Src.artist(a).key, name: ar.name }, { replace: true });
+    });
+  } else if (!ar.ext && Src.on()) Src.findArtist(ar.name).then(a => {
     const box = el.querySelector('.actions');
     if (!a || !box || V.route.view !== 'artist' || V.route.params.key !== p.key) return;
     box.insertAdjacentHTML('beforeend', `<button class="pill-btn" data-act="go" data-view="artist" data-id="${Src.artist(a).id}">More releases</button>`);
@@ -1303,7 +1315,7 @@ function trRow(t, i, o = {}) {
   const liked = U.likedSet.has(t.rel) || Src.liked(t), off = !navigator.onLine && !Off.set.has(t.rel);
   return `<div class="tr trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}${Hidden.has(t.id) ? ' hid' : ''}" data-t="${t.id}" data-i="${i}" draggable="true">`
     + `<div class="c-num"><span class="n">${o.trackNo ? (t.no || i + 1) : i + 1}</span>${EQB}<button class="c-play" data-act="row-play" tabindex="-1" aria-label="Play ${esc(t.title)}">${ic(P.cur === t.id && isPlaying() ? 'pause' : 'play')}</button></div>`
-    + `<div class="c-title">${o.noArt ? '' : `<div class="art">${img(coverUrl(t.rel, 96))}</div>`}<div class="flex1"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && t.ext !== Src.LENT && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span class="who">${credits(t)}</span></div></div></div>`
+    + `<div class="c-title">${o.noArt ? '' : `<div class="art">${img(coverUrl(t.rel, 96))}</div>`}<div class="flex1"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && !Src.isLent(t.ext) && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span class="who">${credits(t)}</span></div></div></div>`
     + (o.noAlbum ? '' : `<div class="c-album"><a class="lnk" data-act="go" data-view="album" data-id="${t.albumId}">${esc(albumOf(t).title)}</a></div>`)
     + `<div class="c-end">${o.by ? o.by(t) : ''}${o.add ? `<button class="row-add" data-act="pl-add-one" data-t="${t.id}" data-tip="Add to this playlist">${ic('add')}</button>` : ''}${Src.on() ? `<span class="get-slot">${t.ext ? srcRowGet(t) : ''}</span>` : ''}<button class="row-like${liked ? ' liked' : ''}" data-act="like" data-t="${t.id}" data-tip="${liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}">${ic(liked ? 'heart-f' : 'heart')}</button>${o.plays ? `<span class="plays">${U.plays.get(t.rel) ? nf(U.plays.get(t.rel)) : ''}</span>` : ''}<button class="row-more" data-act="row-more" data-tip="More options for ${esc(t.title)}">${ic('more-h')}</button></div></div>`;
 }
@@ -1342,8 +1354,13 @@ function playRow(row) {
   if (!t) return;
   if (!navigator.onLine && !Off.set.has(t.rel)) { toast("This song isn't downloaded"); return; }
   if (!ctx) { playTrackAlone(id); return; }
+  if (ctx.type === 'search') {
+    if (P.cur === id && P.ctx && P.ctx.type === 'search-single') { togglePlay(); return; }
+    rememberSearch('track', t.rel);
+    const isLink = /^\s*(?:src:[^:]+:)?(?:https?:\/\/|[\w-]+\.[a-z]{2,}\/)/i.test(ctx.ref || '');
+    if (!isLink) { playSearchTrack(id); return; }
+  }
   if (P.cur === id && ctxPlaying(ctx)) { togglePlay(); return; }
-  if (ctx.type === 'search') rememberSearch('track', t.rel);
   playCtx(ctx, +row.dataset.i);
 }
 // Selection: click, Ctrl/Cmd+click to toggle, Shift+click for a range — like a file manager.
@@ -1508,7 +1525,7 @@ function renderNP(rp) {
   if (t.pod) { renderPodNP(rp, t, head); return; }
   if (Book.is(t)) { renderBookNP(rp, t, head); return; }
   const al = albumOf(t), ar = artistOf(t), liked = isLiked(t), following = U.follows.includes(ar.key);
-  const upId = P.queue.length ? P.queue[0] : (upcoming(1)[0] || {}).id;
+  const upId = P.queue.length ? P.queue[0] : ((upcoming(1)[0] || {}).id ?? Autoplay.nextId());
   const up = upId != null ? L.tracks[upId] : null;
   rp.innerHTML = head + `<div class="rp-body">`
     + `<div class="np-art">${img(coverUrl(t.rel))}<button class="expand" data-act="fullscreen" data-tip="Full screen">${ic('expand', 'sm')}</button></div>`
@@ -1605,7 +1622,10 @@ function renderQueuePanel(rp) {
   if (P.queue.length) h += `<div class="q-sec"><span>Next in queue</span><button data-act="q-clear">Clear queue</button></div><div id="q-user">${P.queue.map((id, i) => qrow(L.tracks[id], 'user', i)).join('')}</div>`;
   else if (QueueHistory && QueueHistory.stack.length) h += `<div class="q-sec"><span>Queue history</span><button data-act="queue-restore">Restore previous (${QueueHistory.stack[0].queue.length})</button></div>`;
   const up = upcoming(80);
+  const autoUp = !up.length ? Autoplay.upcoming(40) : null;
   if (up.length) h += `<div class="q-sec"><span>Next from: ${esc(P.ctx.name)}</span></div>${up.map(u => qrow(L.tracks[u.id], 'ctx', u.pos)).join('')}`;
+  else if (autoUp && autoUp.ids.length) h += `<div class="q-sec"><span>Autoplay · ${esc(autoUp.label)}</span></div>${autoUp.ids.map((id, i) => qrow(L.tracks[id], 'auto', i)).join('')}`;
+  else if (S.autoplay && Autoplay.busy) h += `<p class="list-foot">${ic('radio', 'sm')} Finding similar songs…</p>`;
   else if (S.autoplay) h += `<p class="list-foot">${ic('radio', 'sm')} Autoplay keeps similar music going after this.</p>`;
   rp.innerHTML = h + '</div>';
   const userList = byId('q-user');
@@ -2893,10 +2913,15 @@ function onSocial(what, data) {
 }
 
 /* --- Friend Activity (right panel) --- */
-function songLine(now) {
+function songLine(now, u) {
   if (!now) return '';
+  Social.regSong(now, u);
   const t = L.byRel.get(now.rel), title = t ? t.title : now.title, artist = t ? t.artist : now.artist, album = t ? albumOf(t).title : now.album;
-  return `<div class="fa-song"><a class="lnk" data-act="fa-play" data-rel="${esc(now.rel)}">${esc(title)}</a><span class="dot"></span><span class="ell">${esc(artist)}</span></div>`
+  const aid = now.item && now.item.artist_id ? now.item.artist_id : '', asrc = aid && now.item.src ? now.item.src : '';
+  const artHtml = artist
+    ? `<a class="lnk fa-art ell" data-act="fa-artist" data-artist="${esc(artist)}" data-u="${esc(u || '')}"${asrc ? ` data-src="${esc(asrc)}" data-aid="${esc(aid)}"` : ''}>${esc(artist)}</a>`
+    : '';
+  return `<div class="fa-song"><a class="lnk" data-act="fa-play" data-rel="${esc(now.rel)}" data-u="${esc(u || '')}">${esc(title)}</a>${artHtml ? `<span class="dot"></span>${artHtml}` : ''}</div>`
     + (album ? `<div class="fa-ctx">${ic('album', 'sm')}<span class="ell">${esc(album)}</span></div>` : '');
 }
 function renderFriendsPanel(rp) {
@@ -2914,7 +2939,7 @@ function renderFriendsPanel(rp) {
     h += list.map(a => {
       const n = (act.get(a.username) || a).now, live = n && n.live;
       const pty = (act.get(a.username) || a).party;
-      return `<div class="fa-row"><div class="fa-av-wrap" data-act="open-user" data-u="${esc(a.username)}">${personAvatar(a, 'fa-av')}${live ? '<span class="live-dot"></span>' : ''}</div><div class="flex1"><div class="fa-top"><b class="ell lnk" data-act="open-user" data-u="${esc(a.username)}">${esc(a.display_name)}</b><span class="fa-t">${live ? `<span class="fa-eq">${EQB}</span>` : n ? ago(n.t * 1000) : ''}</span></div>${n ? songLine(n) : `<div class="fa-ctx">${a.sharing === false ? 'Not sharing what they play' : 'Nothing played yet'}</div>`}${pty ? `<button class="fa-party" data-act="party-join" data-id="${esc(pty.id)}">${ic('party', 'sm')}<span class="ell">In ${esc(pty.name)} · Join</span></button>` : ''}</div></div>`;
+      return `<div class="fa-row"><div class="fa-av-wrap" data-act="open-user" data-u="${esc(a.username)}">${personAvatar(a, 'fa-av')}${live ? '<span class="live-dot"></span>' : ''}</div><div class="flex1"><div class="fa-top"><b class="ell lnk" data-act="open-user" data-u="${esc(a.username)}">${esc(a.display_name)}</b><span class="fa-t">${live ? `<span class="fa-eq">${EQB}</span>` : n ? ago(n.t * 1000) : ''}</span></div>${n ? songLine(n, a.username) : `<div class="fa-ctx">${a.sharing === false ? 'Not sharing what they play' : 'Nothing played yet'}</div>`}${pty ? `<button class="fa-party" data-act="party-join" data-id="${esc(pty.id)}">${ic('party', 'sm')}<span class="ell">In ${esc(pty.name)} · Join</span></button>` : ''}</div></div>`;
     }).join('');
   }
   const share = Social.me.settings && Social.me.settings.share_activity !== false;
@@ -2978,24 +3003,40 @@ VIEWS.user = (el, p) => {
   Social.profile(u).then(pr => {
     if (V.route !== route) return;
     const state = pr.state;
-    const tops = (pr.top_artists || []).map(n => L.artistByKey.get(String(n).toLowerCase())).filter(a => a && a.trackIds.length);
-    const recent = uniq((pr.recent || []).map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id)).slice(0, 10);
+    const artCovers = pr.top_artist_covers || {};
+    const topCards = (pr.top_artists || []).map(n => {
+      const ar = L.artistByKey.get(String(n).toLowerCase());
+      if (ar && !ar.ext && ar.trackIds.length) return itArtist(ar);
+      const cov = artCovers[n] || '';
+      return { k: 'fa-artist', id: n, u: pr.username, title: n, sub: 'Artist', cover: img(cov ? coverUrl(cov, 384) : PH), circle: true, ext: Src.FRIEND };
+    });
+    const ritems = pr.recent_items || {};
+    const recent = uniq((pr.recent || []).map(r => L.byRel.get(r) || (ritems[r] ? Src.track(ritems[r]) : null)).filter(Boolean).map(t => t.id)).slice(0, 10);
     let h = `<div class="vbg"></div><div class="prof-hero">${personAvatar(pr, 'lg')}<div class="flex1"><div class="hero-kind">Profile</div><h1>${esc(pr.display_name)}</h1><div class="hero-line"><span class="muted">@${esc(pr.username)}</span><span class="dot"></span><span>${count(pr.friends || 0, 'friend')}</span>${pr.mutual ? `<span class="dot"></span><span>${count(pr.mutual, 'mutual friend')}</span>` : ''}</div></div></div>`;
     h += `<div class="actions">${state === 'friend' ? '' : stateButtons(pr, state)}${state === 'friend' ? `<button class="pill-btn on" data-act="friend-more" data-u="${esc(pr.username)}">Friends ${ic('down', 'sm')}</button>${chatOn() ? `<button class="pill-btn" data-act="dm" data-u="${esc(pr.username)}">${ic('chat', 'sm')} Message</button>` : ''}` : ''}</div><div class="content">`;
     if (pr.now) {
+      Social.regSong(pr.now, pr.username);
       const t = L.byRel.get(pr.now.rel);
-      if (t) h += `<section class="sec"><div class="sec-h"><h2>${pr.now.live ? 'Listening now' : 'Last played'}</h2></div><div class="now-card" data-act="fa-play" data-rel="${esc(t.rel)}">${img(coverUrl(t.rel))}<div class="flex1"><b>${esc(t.title)}</b><span>${esc(t.artist)} • ${esc(albumOf(t).title)}</span></div>${pr.now.live ? `<span class="fa-eq">${EQB}</span>` : `<span class="muted">${agoText(pr.now.t * 1000)}</span>`}<button class="big-play" style="width:44px;height:44px" aria-label="Play">${ic('play')}</button></div></section>`;
+      const title = t ? t.title : pr.now.title, artist = t ? t.artist : pr.now.artist, album = t ? albumOf(t).title : pr.now.album;
+      const cov = t ? coverUrl(t.rel) : coverUrl(pr.now.cover || pr.now.rel);
+      const aid = pr.now.item && pr.now.item.artist_id ? pr.now.item.artist_id : '', asrc = aid && pr.now.item.src ? pr.now.item.src : '';
+      const artistHtml = artist
+        ? `<a class="lnk" data-act="fa-artist" data-artist="${esc(artist)}" data-u="${esc(pr.username)}"${asrc ? ` data-src="${esc(asrc)}" data-aid="${esc(aid)}"` : ''}>${esc(artist)}</a>`
+        : '';
+      h += `<section class="sec"><div class="sec-h"><h2>${pr.now.live ? 'Listening now' : 'Last played'}</h2></div><div class="now-card" data-act="fa-play" data-rel="${esc(pr.now.rel)}" data-u="${esc(pr.username)}">${img(cov)}<div class="flex1"><b>${esc(title)}</b><span>${artistHtml}${artistHtml && album ? ' • ' : ''}${esc(album || '')}</span></div>${pr.now.live ? `<span class="fa-eq">${EQB}</span>` : `<span class="muted">${agoText(pr.now.t * 1000)}</span>`}<button class="big-play" style="width:44px;height:44px" aria-label="Play">${ic('play')}</button></div></section>`;
     }
     if (window.AX.Achieve) h += window.AX.Achieve.profileHtml(pr);
     if (window.AX.ChatMedia) h += window.AX.ChatMedia.blendHtml(pr);
-    if (tops.length) h += shelf('Top artists', tops.map(itArtist), { kicker: 'From their listening' });
+    if (topCards.length) h += shelf('Top artists', topCards, { kicker: 'From their listening' });
     if (recent.length) { const ctx = vctx('list', 'user:' + u, `${pr.display_name}'s recent songs`, recent); h += `<section class="sec"><div class="sec-h"><h2>Recently played</h2></div>${tableShell(ctx, { noHead: true })}</section>`; }
     const shared = (pr.playlists || []).map(x => Collab.get(x.id)).filter(Boolean);
     if (shared.length) h += shelf('Playlists you make together', shared.map(itCollab));
     if (state !== 'friend' && !pr.now) h += `<p class="muted" style="padding:24px 0">${state === 'none' ? `Add ${esc(firstName(pr.display_name))} as a friend to see what they listen to.` : state === 'outgoing' ? 'Your friend request is waiting.' : ''}</p>`;
     el.innerHTML = h + '</div>';
     fillTables(el);
-    if (tops[0]) paint(tops[0].cover); else if (pr.avatar && S.dynColor) dominant(pr.avatar).then(c => { if (c && V.route === route) view.style.setProperty('--c', tone(c, .32, .25)); });
+    const firstLibTop = (pr.top_artists || []).map(n => L.artistByKey.get(String(n).toLowerCase())).find(a => a && !a.ext && a.trackIds.length);
+    const paintSrc = (firstLibTop && firstLibTop.cover) || (pr.top_artists && pr.top_artists[0] && artCovers[pr.top_artists[0]]) || (pr.now && (pr.now.cover || pr.now.rel)) || '';
+    if (paintSrc) paint(paintSrc); else if (pr.avatar && S.dynColor) dominant(pr.avatar).then(c => { if (c && V.route === route) view.style.setProperty('--c', tone(c, .32, .25)); });
     measure();
   }).catch(e => { if (V.route === route) el.innerHTML = `<div class="content" style="padding-top:100px">${emptyHtml('person', "Couldn't open this profile", e.message)}</div>`; });
 };
@@ -3062,7 +3103,12 @@ const dayLabel = ms => { const d = new Date(ms), t = new Date(); const y = new D
 const timeLabel = ms => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const linkify = s => s.replace(/(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 function attCard(a) {
-  if (a.k === 'missing') return `<div class="att missing">${ic('note')}<div class="att-meta"><b class="ell">${esc(a.title || 'Something')}</b><span>${esc(a.sub || '')} • not in this library</span></div></div>`;
+  if (a.k === 'missing') {
+    const o = a.orig || {};
+    if (o.k === 'track') return `<div class="att" data-act="fa-play" data-rel="${esc(o.rel || '')}" data-title="${esc(a.title || '')}" data-artist="${esc(o.sub || '')}" data-at="${a.at || 0}"><div class="att-art">${ic('note')}</div><div class="att-meta"><b class="ell">${esc(a.title || 'Song')}</b><span class="ell">${esc(a.sub || 'Song')}${a.at ? `<span class="att-at">${ic('play', 'sm')}${fmt(a.at)}</span>` : ''}</span></div><button class="att-play" data-act="fa-play" data-rel="${esc(o.rel || '')}" data-title="${esc(a.title || '')}" data-artist="${esc(o.sub || '')}" data-at="${a.at || 0}" aria-label="Play">${ic('play')}</button></div>`;
+    if (o.k === 'artist') return `<div class="att round" data-act="fa-artist" data-artist="${esc(a.title || '')}"><div class="att-art">${ic('person')}</div><div class="att-meta"><b class="ell">${esc(a.title || 'Artist')}</b><span class="ell">Artist</span></div></div>`;
+    return `<div class="att missing">${ic('note')}<div class="att-meta"><b class="ell">${esc(a.title || 'Something')}</b><span>${esc(a.sub || '')} • not in this library</span></div></div>`;
+  }
   const cover = a.k === 'track' ? img(coverUrl(a.t.rel)) : a.k === 'album' ? img(coverUrl(a.al.cover)) : a.k === 'artist' ? img(coverUrl(a.ar.cover)) : plCover(Collab.rels(a.id));
   return `<div class="att${a.k === 'artist' ? ' round' : ''}" data-act="att-open" data-k="${a.k}" data-id="${esc(a.id)}"><div class="att-art">${cover}</div><div class="att-meta"><b class="ell">${esc(a.title)}</b><span class="ell">${esc(a.sub)}${a.at ? `<span class="att-at">${ic('play', 'sm')}${fmt(a.at)}</span>` : ''}</span></div><button class="att-play" data-act="att-play" data-k="${a.k}" data-id="${esc(a.id)}" data-at="${a.at || 0}" aria-label="Play">${ic('play')}</button></div>`;
 }
@@ -3465,7 +3511,14 @@ const ACT = {
     else if (v === 'search') byId('q').focus();
     else go(v);
   },
-  open: b => openItem(b.dataset.k, b.dataset.id),
+  open: async b => {
+    if (b.dataset.k === 'fa-artist') {
+      const ar = await Social.resolveArtist(b.dataset.id, { username: b.dataset.u || '' });
+      if (ar) goArtist(ar.id);
+      return;
+    }
+    openItem(b.dataset.k, b.dataset.id);
+  },
   'hist-back': () => history.back(),
   'hist-fwd': () => history.forward(),
   'item-play': b => {
@@ -3549,7 +3602,11 @@ const ACT = {
     render(view.scrollTop);
   },
   'presence-off': async () => { if (await confirmDlg({ title: 'Turn off Discord status?', text: 'The helper on your computer stops working. You can set it up again any time.', ok: 'Turn off' })) { try { await presenceOff(); toast('Discord status turned off'); render(view.scrollTop); } catch (e) { toast(e.message); } } },
-  'fa-play': b => { const t = L.byRel.get(b.dataset.rel); if (t) playTrackAlone(t.id); else toast("That song isn't in the library"); },
+  'fa-play': b => Social.playSong(b.dataset.rel || '', { username: b.dataset.u || '', title: b.dataset.title || '', artist: b.dataset.artist || '', at: +b.dataset.at || 0 }),
+  'fa-artist': async b => {
+    const ar = await Social.resolveArtist(b.dataset.artist || b.dataset.id, { username: b.dataset.u || '', src: b.dataset.src || '', artist_id: b.dataset.aid || '' });
+    if (ar) goArtist(ar.id);
+  },
   'open-user': b => go('user', { u: b.dataset.u }),
   'friend-act': b => friendAct(b.dataset.a, b.dataset.u),
   'friend-more': b => menuAt(b, friendMenu(b.dataset.u)),
@@ -3659,7 +3716,7 @@ const ACT = {
   'radio-edit-cur': () => { const t = curTrack(); if (t && t.radio) radioDialog(t.radio.id); },
   'dl-remove-all': async () => { if (Off.set.size && await confirmDlg({ title: 'Remove all downloads?', text: `${count(Off.set.size, 'song')} will be removed from this browser.`, ok: 'Remove', danger: true })) { await Off.removeAll(); toast('All downloads removed'); } },
   'dl-cancel-all': () => { Off.cancel([...Off.queue, ...Off.active.keys()]); toast('Downloads cancelled'); render(view.scrollTop); },
-  'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); render(view.scrollTop); },
+  'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); if (S.autoplay) Autoplay.prefetch(); else Autoplay.clear(); UI.queue(); render(view.scrollTop); },
   'set-smartshuffle': () => { S.smartShuffle = !S.smartShuffle; saveS(); render(view.scrollTop); },
   'set-gapless': () => { S.gapless = !S.gapless; saveS(); render(view.scrollTop); },
   'set-smart': () => { S.smart = S.smart === false; saveS(); window.AX.SM.refresh(); render(view.scrollTop); },
@@ -3706,7 +3763,7 @@ document.addEventListener('click', e => {
   const row = e.target.closest('.tr[data-t]');
   if (row) { rowClick(row, e); return; }
   const q = e.target.closest('.qrow[data-q]');
-  if (q) { if (q.dataset.q === 'user') queueJump(+q.dataset.qi); else if (q.dataset.q === 'ctx') ctxJump(+q.dataset.qi); return; }
+  if (q) { if (q.dataset.q === 'user') queueJump(+q.dataset.qi); else if (q.dataset.q === 'auto') Autoplay.jump(+q.dataset.qi); else if (q.dataset.q === 'ctx') ctxJump(+q.dataset.qi); return; }
   if (SEL.tt && !e.target.closest('.tt, .cm, .modal-wrap')) { SEL.reset(); SEL.apply(); }
 });
 document.addEventListener('dblclick', e => { const row = e.target.closest('.tr[data-t]'); if (row && !e.target.closest('a, button')) playRow(row); });

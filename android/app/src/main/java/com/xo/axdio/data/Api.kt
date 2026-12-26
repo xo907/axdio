@@ -64,6 +64,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("smart_shuffle", true)
         set(v) = sp.edit().putBoolean("smart_shuffle", v).apply()
 
+    /** Autoplay (Settings → Playback): keep playing similar music (library + external) when a list or song ends. */
+    var autoplay: Boolean
+        get() = sp.getBoolean("autoplay", true)
+        set(v) = sp.edit().putBoolean("autoplay", v).apply()
+
     val signedIn get() = server.isNotEmpty() && (token.isNotEmpty() || guest)
 
     fun clearSession() = sp.edit().remove("token").remove("username").remove("guest").apply()

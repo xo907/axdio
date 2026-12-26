@@ -60,7 +60,8 @@ function editor() {
     el.addEventListener('click', async e => {
       const b = e.target.closest('[data-ntx]'); if (!b || b.dataset.ntx === 'close') return;
       const withSong = el.querySelector('#nt-song') && el.querySelector('#nt-song').checked;
-      const body = b.dataset.ntx === 'clear' ? { clear: true } : { text: ta.value, rel: withSong && song ? song.rel : null };
+      const body = b.dataset.ntx === 'clear' ? { clear: true }
+        : { text: ta.value, rel: withSong && song ? song.rel : null, ...(withSong && song && song.ext && song.item ? { item: song.item } : {}) };
       if (!body.clear && !body.text.trim() && !body.rel) { toast('Write something or add a song'); return; }
       try { await api('/api/social/note', body); close(); await refresh(); toast(body.clear ? 'Note removed' : 'Your note is up for 24 hours'); } catch (er) { toast(er.message); }
     });
@@ -68,23 +69,29 @@ function editor() {
 }
 function viewer(f) {
   const n = f.note, t = n.rel && L.byRel.get(n.rel), ago = AX.agoText ? AX.agoText(n.ts * 1000) : '';
+  const hasSong = !!(t || n.title), songTitle = t ? t.title : (n.title || ''), songArtist = t ? t.artist : (n.artist || '');
+  const songCov = t ? coverUrl(t.rel, 96) : (hasSong ? coverUrl(n.cover || n.rel, 96) : '');
   sheet(`<div class="nt-h"><span class="nt-who">${AX.personAvatar ? AX.personAvatar(f, 'nt-av') : ''}<span><b>${esc(f.display_name || f.username)}</b><small>${esc(ago)}</small></span></span><button data-ntx="close" aria-label="Close">${ic('close', 'sm')}</button></div>`
     + (n.text ? `<p class="nt-big">${esc(n.text)}</p>` : '')
-    + (t ? `<div class="nt-card"><img src="${esc(coverUrl(t.rel))}" alt=""><span><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></span><button class="nt-play" data-ntx="play" aria-label="Play">${ic('play')}</button></div>` : '')
+    + (hasSong ? `<div class="nt-card"><img src="${esc(songCov)}" alt=""><span><b>${esc(songTitle)}</b><small>${esc(songArtist)}</small></span><button class="nt-play" data-ntx="play" aria-label="Play">${ic('play')}</button></div>` : '')
     + `<div class="nt-react">${REACT.map(r => `<button data-ntx="react" data-r="${r}">${r}</button>`).join('')}</div>`
     + `<form class="nt-reply"><input id="nt-reply" maxlength="500" placeholder="Reply to ${esc(String(f.display_name || f.username).split(' ')[0])}…" autocomplete="off"><button aria-label="Send">${ic('send', 'sm')}</button></form>`, el => {
     const send = async text => {
       if (!AX.Chat || !AX.E2EE || AX.E2EE.state !== 'ready') { toast('Turn on private messages (in Messages) to reply'); return; }
       try {
         const c = await AX.Chat.dm(f.username);
-        const quote = `↪ Your note${n.text ? `: “${n.text}”` : ''}${t ? ` (${t.title})` : ''}\n${text}`;
+        const quote = `↪ Your note${n.text ? `: “${n.text}”` : ''}${songTitle ? ` (${songTitle})` : ''}\n${text}`;
         await AX.Chat.send(c.id, quote, t && AX.attachTrack ? { a: AX.attachTrack(t) } : {});
         close(); toast(`Sent to ${f.display_name || f.username}, end-to-end encrypted`);
       } catch (er) { toast(er.message); }
     };
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-ntx]'); if (!b) return;
-      if (b.dataset.ntx === 'play' && t) { AX.playTrackAlone(t.id); close(); }
+      if (b.dataset.ntx === 'play' && hasSong) {
+        if (t) AX.playTrackAlone(t.id);
+        else if (AX.Social && AX.Social.playSong) AX.Social.playSong({ rel: n.rel || '', title: songTitle, artist: songArtist, item: n.item || null, username: f.username });
+        close();
+      }
       else if (b.dataset.ntx === 'react') send(b.dataset.r);
     });
     el.querySelector('.nt-reply').addEventListener('submit', e => { e.preventDefault(); const v = el.querySelector('#nt-reply').value.trim(); if (v) send(v); });

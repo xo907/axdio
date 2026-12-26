@@ -321,7 +321,8 @@ fun SearchScreen() {
                 if (m.songs.isNotEmpty()) {
                     item { SectionHead("Songs", if (m.songs.size > 5) (if (showAllSongs) "Show less" else "Show all") else null) { showAllSongs = !showAllSongs } }
                     val shown = if (showAllSongs) m.songs else m.songs.take(5)
-                    itemsIndexed(shown, key = { _, t -> "s:" + t.rel }) { i, t -> TrackRow(t, { focus.clearFocus(); app.play(m.songs, i) }) }
+                    val isLink = Regex("""^\s*(https?://|[\w-]+\.[a-z]{2,}/)""", RegexOption.IGNORE_CASE).containsMatchIn(q)
+                    itemsIndexed(shown, key = { _, t -> "s:" + t.rel }) { i, t -> TrackRow(t, { focus.clearFocus(); if (isLink) app.play(m.songs, i) else app.playSearchSong(t) }) }
                 }
                 if (m.artists.isNotEmpty() || m.srcArtists.isNotEmpty()) item {
                     Column {
@@ -390,7 +391,7 @@ private fun TopResult(top: Any) {
                 when (top) {
                     is com.xo.axdio.data.Artist -> app.openArtist(top.name)
                     is com.xo.axdio.data.SrcArtist -> app.openSrcArtist(top.src, top.id)
-                    is com.xo.axdio.data.Track -> app.play(listOf(top))
+                    is com.xo.axdio.data.Track -> app.playSearchSong(top)
                 }
             }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             when (top) {
@@ -549,6 +550,7 @@ fun SettingsScreen() {
     var autoUpd by remember { mutableStateOf(app.updater.autoCheck) }
     var shareChats by remember { mutableStateOf(com.xo.axdio.share.ShareShortcuts.enabled(ctx)) }
     var smartShuffle by remember { mutableStateOf(prefs.smartShuffle) }
+    var autoplay by remember { mutableStateOf(prefs.autoplay) }
     if (showUpdate) UpdateDialog { showUpdate = false }
     SubPage("Settings") {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -569,6 +571,16 @@ fun SettingsScreen() {
             item { SettingRow("Streaming on mobile data", qCell.label) { pick = false } }
             item { Text("Lower qualities are converted to MP3 by your server and use less data. Changes apply from the next song.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             item { Header("Playback") }
+            item {
+                Row(Modifier.fillMaxWidth().clickable { autoplay = !autoplay; prefs.autoplay = autoplay }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Autoplay", style = MaterialTheme.typography.bodyLarge)
+                        Text("Keep listening to similar songs when your music ends", style = MaterialTheme.typography.bodySmall, color = TextMid)
+                    }
+                    androidx.compose.material3.Switch(autoplay, { autoplay = it; prefs.autoplay = it })
+                }
+            }
             item {
                 Row(Modifier.fillMaxWidth().clickable { smartShuffle = !smartShuffle; prefs.smartShuffle = smartShuffle }.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {

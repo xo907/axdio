@@ -587,7 +587,8 @@ const blends = new Map();
 function blendHtml(pr) {
   const b = pr && pr.blend, L = AX.L;
   if (!b || !Array.isArray(b.rels)) return '';
-  const tracks = b.rels.map(r => L.byRel.get(r)).filter(Boolean);
+  const items = b.items || {};
+  const tracks = b.rels.map(r => L.byRel.get(r) || (items[r] && AX.Src ? AX.Src.track(items[r]) : null)).filter(Boolean);
   if (!tracks.length) return '';
   const first = String(pr.display_name || pr.username).trim().split(/\s+/)[0];
   blends.set(pr.username, { name: `${first} + You`, ids: tracks.map(t => t.id) });

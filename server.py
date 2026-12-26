@@ -2312,8 +2312,18 @@ def _dev_meta(st):
     if cover.startswith("/api/sources/"):
         # The player's copy of a source's artwork ("/api/sources/<id>/art?u=…"): the artwork itself, for Discord.
         cover = (urllib.parse.parse_qs(urllib.parse.urlsplit(cover).query).get("u") or [""])[0]
-    return {"title": str(tr["title"])[:200], "artist": str(tr.get("artist") or "")[:200], "album": str(tr.get("album") or "")[:200],
-            "cover": cover[:1000] if cover.startswith("https://") else "", "duration": st.get("duration") or 0}
+    out = {"title": str(tr["title"])[:200], "artist": str(tr.get("artist") or "")[:200], "album": str(tr.get("album") or "")[:200],
+           "cover": cover[:1000] if cover.startswith("https://") else "", "duration": st.get("duration") or 0}
+    rel = str(st.get("rel_path") or item.get("path") or "")
+    if rel and is_source_path(rel):
+        raw_it = dict(item) if item else {}
+        if not raw_it.get("title"): raw_it["title"] = out["title"]
+        if not raw_it.get("artists") and out["artist"]: raw_it["artists"] = [out["artist"]]
+        if not raw_it.get("album") and out["album"]: raw_it["album"] = out["album"]
+        if not raw_it.get("duration") and out["duration"]: raw_it["duration"] = out["duration"]
+        src_it = _party_ext_item(rel, raw_it, {})
+        if src_it: out["item"] = src_it
+    return out
 
 def _dev_take(did):
     return device_command_queues.pop(did, []) if did else []
@@ -5983,7 +5993,8 @@ def api_player_now_playing():
                          "status": status, "is_playing": status == "STREAMING"}
     user = get_current_user()
     if user and rel and status == "STREAMING": scrobble_now_playing(user, rel)
-    if user and (rel or status != "STREAMING"): note_presence(user, rel, status == "STREAMING", data.get("pos"))
+    meta = _dev_meta({"rel_path": rel, "track": data.get("track"), "duration": data.get("duration")}) if isinstance(data.get("track"), dict) else None
+    if user and (rel or status != "STREAMING"): note_presence(user, rel, status == "STREAMING", data.get("pos"), meta)
     return jsonify({"ok": True})
 
 @app.before_request
@@ -11784,20 +11795,61 @@ def _iso_ts(v):
     try: return datetime.fromisoformat(str(v)).timestamp()
     except (TypeError, ValueError): return 0
 
+FRIEND_LENT = "_friend"   # the "src" of a server library song lent from a friend's listening (not in viewer's library yet)
+
+def _friend_lent_item(rel):
+    """A library song shaped like an External item so a friend without it in their library can show and play it."""
+    e = library_entry(rel)
+    if e is None: return None
+    title, no = sanitize_title_and_extract_num(to_clean_str(e.get("title"), _stem(rel)), rel)
+    return {"kind": "song", "src": FRIEND_LENT, "lib": True, "id": share_id("t", rel), "path": rel, "title": title,
+            "artists": [to_clean_str(e.get("artist"), "Unknown Artist")], "album": to_clean_str(e.get("album"), "Singles"),
+            "track": e.get("track_number") or no, "duration": float(e.get("duration") or 0)}
+
+def _enrich_now_for_viewer(now_obj, viewer, usable=None):
+    """Attach playable lent/external item metadata to a listening_now payload for `viewer` (outside users_lock)."""
+    if not isinstance(now_obj, dict): return now_obj
+    rel = now_obj.get("rel") or ""
+    if not rel: return now_obj
+    if is_source_path(rel):
+        it = now_obj.get("item")
+        src, _ = source_of(rel)
+        if src:
+            if usable is None: usable = {}
+            if src["id"] not in usable: usable[src["id"]] = source_usable(src)
+            if usable[src["id"]][0] and isinstance(it, dict) and it.get("src") == src["id"] and it.get("path") == rel:
+                if it.get("cover"): now_obj["cover"] = it["cover"]
+                return now_obj
+        now_obj.pop("item", None)
+        return now_obj
+    if viewer and not visible_to(rel, viewer):
+        it = _friend_lent_item(rel)
+        if it: now_obj["item"] = it
+    return now_obj
+
 def listening_now(user, rec):
     """What a friend is (or was last) listening to, if they share their activity."""
     if not social_rec(rec)["share_activity"]: return None
     p, now = _presence.get(user), time.time()
+    p_meta = None
     if p and now - p["t"] < 3 * 3600:
         rel, t, live = p["rel"], p["t"], p["playing"] and now - p["t"] < 90
+        p_meta = p.get("meta") if isinstance(p.get("meta"), dict) else None
     else:
         h = max(rec.get("history") or [], key=lambda x: x.get("last_played") or "", default=None)
         if not h or not h.get("rel_path"): return None
         rel, t, live = h["rel_path"], _iso_ts(h.get("last_played")), False
     with library_cache_lock: meta = library_cache_data.get(rel)
-    if not isinstance(meta, dict): return None
-    return {"rel": rel, "title": meta.get("title") or Path(rel).stem, "artist": meta.get("artist") or "",
-            "album": meta.get("album") or "", "t": t, "live": live}
+    if isinstance(meta, dict):
+        return {"rel": rel, "title": meta.get("title") or Path(rel).stem, "artist": meta.get("artist") or "",
+                "album": meta.get("album") or "", "t": t, "live": live}
+    if is_source_path(rel) and p_meta and p_meta.get("title"):
+        out = {"rel": rel, "title": p_meta.get("title") or "", "artist": p_meta.get("artist") or "",
+               "album": p_meta.get("album") or "", "t": t, "live": live}
+        if isinstance(p_meta.get("item"), dict) and p_meta["item"].get("path") == rel:
+            out["item"] = dict(p_meta["item"])
+        return out
+    return None
 
 # --- Friends ---
 @app.route("/api/social/me")
@@ -11889,6 +11941,9 @@ def social_activity():
             if rec and not rec.get("disabled"):
                 out.append(dict(user_card(f, rec), now=listening_now(f, rec), sharing=social_rec(rec)["share_activity"],
                                 party=party_badge(f, u) if party_on() else None))
+    usable = {}
+    for row in out:
+        if row.get("now"): _enrich_now_for_viewer(row["now"], u, usable)
     out.sort(key=lambda x: (not (x["now"] and x["now"]["live"]), -(x["now"]["t"] if x["now"] else 0), x["display_name"].lower()))
     return jsonify({"friends": out})
 
@@ -11896,6 +11951,7 @@ def social_activity():
 def social_profile(username):
     u = _me()
     username = username.lower()
+    artist_covers = {}
     with users_lock:
         rec = users_data.get(username)
         if not rec or rec.get("disabled") or u in social_rec(rec)["blocked"]: return jsonify({"error": "There's no one with that username."}), 404
@@ -11910,16 +11966,234 @@ def social_profile(username):
             counts = Counter()
             with library_cache_lock:
                 for h in hist[:600]:
-                    meta = library_cache_data.get(h.get("rel_path"))
+                    rel = h.get("rel_path")
+                    meta = library_cache_data.get(rel)
                     if isinstance(meta, dict):
-                        counts[extract_primary_artist(meta.get("artist"), meta.get("album_artist"))] += h.get("count", 1)
+                        pa = extract_primary_artist(meta.get("artist"), meta.get("album_artist"))
+                        counts[pa] += h.get("count", 1)
+                        if pa != "Unknown Artist" and pa not in artist_covers:
+                            artist_covers[pa] = rel
             out["top_artists"] = [a for a, _ in counts.most_common(10) if a != "Unknown Artist"]
             if state == "friend" and mine["share_activity"]: out["blend"] = blend(users_data[u], rec)
+    if state in ("friend", "self") and s["share_activity"]:
+        if out.get("now"): _enrich_now_for_viewer(out["now"], u)
+        recent_items = {}
+        for rel in out.get("recent") or ():
+            if rel and not is_source_path(rel) and not visible_to(rel, u):
+                it = _friend_lent_item(rel)
+                if it: recent_items[rel] = it
+        if recent_items: out["recent_items"] = recent_items
+        if artist_covers:
+            out["top_artist_covers"] = {a: artist_covers[a] for a in out.get("top_artists") or () if a in artist_covers}
+        if isinstance(out.get("blend"), dict):
+            bitems = {}
+            for rel in out["blend"].get("rels") or ():
+                if rel and not is_source_path(rel) and not visible_to(rel, u):
+                    it = _friend_lent_item(rel)
+                    if it: bitems[rel] = it
+            if bitems: out["blend"]["items"] = bitems
     if achievements_on() and state in ("friend", "self") and s["share_activity"]:
         out["achievements"] = achievements_public(username)      # outside users_lock: it reads the database
     if collab_on():
         out["playlists"] = [pl_summary(pl) for pl in playlists_of(u) if username in pl_members(pl)] if state != "self" else []
     return jsonify(out)
+
+def _friend_shares_activity(viewer, username):
+    """True when `viewer` is allowed to view/resolve `username`'s listening activity."""
+    if not viewer or not username: return False
+    username = str(username).strip().lower()
+    with users_lock:
+        rec = users_data.get(username)
+        if not rec or rec.get("disabled"): return False
+        if username == viewer: return True
+        if viewer in social_rec(rec)["blocked"]: return False
+        return relation(viewer, username) == "friend" and bool(social_rec(rec)["share_activity"])
+
+def _any_friend_has_rel(viewer, rel):
+    """True when a song on this server belongs to or was played/shared by one of `viewer`'s friends."""
+    if not rel or not library_entry(rel): return False
+    if visible_to(rel, viewer): return True
+    with users_lock:
+        friends = list(social_rec(users_data.get(viewer) or {})["friends"])
+        for f in friends:
+            rec = users_data.get(f)
+            if not rec or rec.get("disabled") or viewer in social_rec(rec)["blocked"]: continue
+            p = _presence.get(f)
+            if p and p.get("rel") == rel: return True
+            n = rec.get("note")
+            if n and n.get("rel") == rel and n.get("until", 0) > time.time(): return True
+            if any(h.get("rel_path") == rel for h in (rec.get("history") or [])[:400]): return True
+    owners = track_owners(rel)
+    return bool(owners and (owners & set(friends)))
+
+def _social_find_external_song(rel, title, artist):
+    """Find a playable external source item for a friend's song."""
+    title = str(title or "").strip()[:200]
+    artist = str(artist or "").strip()[:200]
+    primary = extract_primary_artist(artist, None) if artist else ""
+    if primary == "Unknown Artist": primary = ""
+    if rel and is_source_path(rel):
+        src, iid = source_of(rel)
+        if src and source_usable(src)[0] and SOURCE_ITEM_RE.fullmatch(iid or ""):
+            if src.get("song"):
+                raw, _ = _source_call(src, src["song"], iid, ttl=3600)
+                if isinstance(raw, dict):
+                    cand = raw.get("song") if isinstance(raw.get("song"), dict) else raw
+                    it = _source_item(src, "song", dict(cand, id=cand.get("id") or iid))
+                    if it and it.get("title"): return it
+            q = f"{artist} {title}".strip() or title or iid
+            if len(q) >= 2:
+                res, _ = _source_call(src, src["search"], q, ttl=900)
+                songs = _source_list(src, "song", (res or {}).get("songs"), 15)
+                exact = next((x for x in songs if x.get("id") == iid), None)
+                if exact: return exact
+                hit = _radio_match_seed_song(songs, title, artist) or (primary and primary != artist and _radio_match_seed_song(songs, title, primary))
+                if hit: return hit
+    q = f"{artist} {title}".strip() or title
+    if len(q) < 2: return None
+    for src in usable_sources():
+        res, _ = _source_call(src, src["search"], q, ttl=900)
+        songs = _source_list(src, "song", (res or {}).get("songs"), 15)
+        if not songs: continue
+        hit = _radio_match_seed_song(songs, title, artist)
+        if not hit and primary and primary != artist:
+            hit = _radio_match_seed_song(songs, title, primary)
+        if not hit and not artist:
+            hit = next((x for x in songs if _radio_titles_similar(x.get("title"), title)), None)
+        if hit: return hit
+    return None
+
+def _social_find_external_artist(name):
+    """Find an artist on active external sources by exact/normalized name (or via matching top songs)."""
+    name = str(name or "").strip()[:200]
+    if not name: return None
+    primary = extract_primary_artist(name, None)
+    targets = [name] + ([primary] if primary and primary != "Unknown Artist" and primary.lower() != name.lower() else [])
+    for target in targets:
+        tw = _smart_words(target)
+        if not tw: continue
+        for src in usable_sources():
+            res, _ = _source_call(src, src["search"], target, ttl=900)
+            if not isinstance(res, dict): continue
+            artists = _source_list(src, "artist", res.get("artists"), 15)
+            top = res.get("top")
+            if isinstance(top, dict) and top.get("kind") == "artist":
+                ta = _source_item(src, "artist", top)
+                if ta and not any(a["id"] == ta["id"] for a in artists): artists.insert(0, ta)
+            exact = next((a for a in artists if _smart_words(a.get("name")) == tw), None)
+            if exact: return exact
+            close = next((a for a in artists if a.get("name") and (tw in _smart_words(a["name"]) or _smart_words(a["name"]) in tw)), None)
+            if close: return close
+            # Fallback: extract artist_id from a matching song if the source didn't return an artists list
+            songs = _source_list(src, "song", res.get("songs"), 10)
+            for s in songs:
+                if s.get("artist_id") and _radio_artist_matches(s.get("artists") or [], target):
+                    return _source_item(src, "artist", {"id": s["artist_id"], "name": (s.get("artists") or [target])[0], "cover": ""})
+    return None
+
+@app.route("/api/social/resolve", methods=["POST"])
+def social_resolve():
+    """Resolve a song or artist from a friend's profile/activity so the listener can stream or browse it even when
+    it isn't in their own library."""
+    u = _me()
+    d = _json()
+    kind = str(d.get("kind") or "song").strip().lower()
+    username = str(d.get("username") or "").strip().lower()
+    if kind == "artist":
+        name = str(d.get("artist") or d.get("name") or "").strip()[:200]
+        if not name: return jsonify({"error": "No artist specified."}), 400
+        primary = extract_primary_artist(name, None)
+        names_lc = {name.lower()} | ({primary.lower()} if primary and primary != "Unknown Artist" else set())
+        # 1. Already in viewer's library?
+        with library_cache_lock:
+            for rel, meta in library_cache_data.items():
+                if not isinstance(meta, dict) or not visible_to(rel, u): continue
+                pa = extract_primary_artist(meta.get("artist"), meta.get("album_artist"))
+                art_raw = to_clean_str(meta.get("artist"), "")
+                if pa.lower() in names_lc or art_raw.lower() in names_lc:
+                    return jsonify({"kind": "library", "name": pa if pa != "Unknown Artist" else art_raw})
+        # 2. Direct external artist id (e.g. from friend's active external song)?
+        sid, aid = str(d.get("src") or "").strip(), str(d.get("artist_id") or "").strip()
+        if sid and aid and SOURCE_ITEM_RE.fullmatch(aid):
+            src = LIBRARY_SOURCES.get(sid)
+            if src and source_usable(src)[0]:
+                art = _source_item(src, "artist", {"id": aid, "name": name})
+                if art: return jsonify({"kind": "external", "artist": art})
+        # 3. Search active external sources for the full artist discography.
+        art = _social_find_external_artist(name)
+        if art: return jsonify({"kind": "external", "artist": art})
+        # 4. Fallback: lend this friend's tracks by that artist from the server library (e.g. when no external source is active).
+        if username and _friend_shares_activity(u, username):
+            play_counts = {}
+            friend_rels = set()
+            with users_lock:
+                rec = users_data.get(username) or {}
+                for h in rec.get("history") or ():
+                    r = h.get("rel_path")
+                    if r: play_counts[r] = max(play_counts.get(r, 0), int(h.get("count") or 1)); friend_rels.add(r)
+                p = _presence.get(username)
+                if p and p.get("rel"): friend_rels.add(p["rel"])
+            owned = {r for r, own in _owners_map().items() if username in own} if owners_on() else set()
+            cand_rels = friend_rels | owned
+            matched = []
+            canonical = name
+            with library_cache_lock:
+                for rel in cand_rels:
+                    meta = library_cache_data.get(rel)
+                    if not isinstance(meta, dict): continue
+                    pa = extract_primary_artist(meta.get("artist"), meta.get("album_artist"))
+                    art_raw = to_clean_str(meta.get("artist"), "")
+                    if pa.lower() in names_lc or art_raw.lower() in names_lc:
+                        if pa != "Unknown Artist": canonical = pa
+                        matched.append((-(play_counts.get(rel, 0)), to_clean_str(meta.get("album"), ""), int(meta.get("track_number") or 0), rel))
+            matched.sort()
+            tracks = [it for _, _, _, r in matched[:60] if (it := _friend_lent_item(r))]
+            if tracks:
+                return jsonify({"kind": "lent_artist", "name": canonical, "tracks": tracks})
+        msg = (f"Couldn't find {name} on your music sources." if usable_sources()
+               else f"{name} isn't in your library. Turn on an external music source to browse them.")
+        return jsonify({"error": msg}), 404
+
+    # kind == "song"
+    rel = str(d.get("rel") or "").strip()[:1000]
+    title = str(d.get("title") or "").strip()[:200]
+    artist = str(d.get("artist") or "").strip()[:200]
+    passed_item = d.get("item") if isinstance(d.get("item"), dict) else None
+    # 1. Already in viewer's own library?
+    if rel and not is_source_path(rel) and library_entry(rel) and visible_to(rel, u):
+        return jsonify({"kind": "library", "rel": rel})
+    # 2. Friend is playing an external source song: reuse verified item or fetch from source.
+    if rel and is_source_path(rel):
+        if username and _friend_shares_activity(u, username):
+            p = _presence.get(username)
+            p_it = (p.get("meta") or {}).get("item") if isinstance(p, dict) and p.get("rel") == rel else None
+            if isinstance(p_it, dict) and p_it.get("path") == rel:
+                checked = _party_ext_item(rel, p_it, {})
+                if checked: return jsonify({"kind": "external", "item": checked})
+        if passed_item:
+            checked = _party_ext_item(rel, passed_item, {})
+            if checked: return jsonify({"kind": "external", "item": checked})
+        hit = _social_find_external_song(rel, title, artist)
+        if hit: return jsonify({"kind": "external", "item": hit})
+    # 3. Song exists on this server's disk (e.g. owned by friend under per-listener libraries): lend it directly!
+    if rel and not is_source_path(rel) and library_entry(rel):
+        allowed = _friend_shares_activity(u, username) if username else _any_friend_has_rel(u, rel)
+        if allowed:
+            it = _friend_lent_item(rel)
+            if it: return jsonify({"kind": "lent", "rel": rel, "item": it})
+        elif username and not title:
+            return jsonify({"error": "This person isn't sharing their activity with you."}), 403
+    # 4. Match by title + artist in viewer's own library, then on active external sources.
+    if title:
+        found = _find_in_library([artist] if artist else [], title)
+        if found and visible_to(found, u):
+            return jsonify({"kind": "library", "rel": found})
+        hit = _social_find_external_song("", title, artist)
+        if hit: return jsonify({"kind": "external", "item": hit})
+    msg = (f"Couldn't find “{title}” on your music sources." if (usable_sources() and title)
+           else "Couldn't find that song on your music sources." if usable_sources()
+           else "That song isn't in your library. Turn on an external music source to play it.")
+    return jsonify({"error": msg}), 404
 
 # --- Blend: how two friends' tastes meet ---
 import itertools, math
@@ -11975,14 +12249,24 @@ NOTE_TTL = 86400
 
 def notes_on(): return social_on() and bool(cfg().get("feature_notes", True))
 
-def note_view(u):
+def note_view(u, viewer=None):
     rec = users_data.get(u) or {}
     n = rec.get("note")
     if not n or n.get("until", 0) <= time.time(): return None
     out = {"text": n.get("text") or "", "ts": n["ts"], "until": n["until"]}
-    meta = library_entry(n["rel"]) if n.get("rel") else None
-    if isinstance(meta, dict): out.update(rel=n["rel"], title=meta.get("title") or Path(n["rel"]).stem, artist=meta.get("artist") or "")
+    rel = n.get("rel")
+    meta = library_entry(rel) if rel and not is_source_path(rel) else None
+    if isinstance(meta, dict):
+        out.update(rel=rel, title=meta.get("title") or Path(rel).stem, artist=meta.get("artist") or "")
+    elif rel and is_source_path(rel) and isinstance(n.get("item"), dict) and n["item"].get("title"):
+        it = n["item"]
+        out.update(rel=rel, title=it.get("title") or "", artist=", ".join(it.get("artists") or []), item=dict(it))
+        if it.get("cover"): out["cover"] = it["cover"]
     return out
+
+def _enrich_note_for_viewer(note_obj, viewer, usable=None):
+    if not isinstance(note_obj, dict) or not note_obj.get("rel"): return note_obj
+    return _enrich_now_for_viewer(note_obj, viewer, usable)
 
 @app.route("/api/social/note", methods=["POST"])
 def social_note():
@@ -11990,16 +12274,25 @@ def social_note():
     if not notes_on(): return jsonify({"error": "Notes are turned off on this server.", "disabled": True}), 403
     d = _json()
     text = re.sub(r"\s+", " ", str(d.get("text") or "")).strip()[:60]
-    rel = d.get("rel") if isinstance(d.get("rel"), str) and isinstance(library_entry(d.get("rel")), dict) else None
+    raw_rel = d.get("rel") if isinstance(d.get("rel"), str) else None
+    rel, ext_item = None, None
+    if raw_rel and not is_source_path(raw_rel) and isinstance(library_entry(raw_rel), dict):
+        rel = raw_rel
+    elif raw_rel and is_source_path(raw_rel):
+        ext_item = _party_ext_item(raw_rel, d.get("item") if isinstance(d.get("item"), dict) else {}, {})
+        if ext_item: rel = raw_rel
     with users_lock:
         rec = users_data[u]
         if d.get("clear") or (not text and not rel): rec.pop("note", None)
         else:
             if not rate_ok(("note", u), 40, 3600): return jsonify({"error": "That's a lot of notes. Try again later."}), 429
-            rec["note"] = {"text": text, "rel": rel, "ts": time.time(), "until": time.time() + NOTE_TTL}
+            note_rec = {"text": text, "rel": rel, "ts": time.time(), "until": time.time() + NOTE_TTL}
+            if ext_item: note_rec["item"] = ext_item
+            rec["note"] = note_rec
         save_users(u)
         friends = list(social_rec(rec)["friends"])
         mine = note_view(u)
+    if mine: _enrich_note_for_viewer(mine, u)
     bump(friends + [u], "f")
     return jsonify({"note": mine})
 
@@ -12016,6 +12309,9 @@ def social_notes():
             n = note_view(f)
             if n: out.append(dict(user_card(f, rec), note=n))
         mine = note_view(u)
+    usable = {}
+    for row in out: _enrich_note_for_viewer(row["note"], u, usable)
+    if mine: _enrich_note_for_viewer(mine, u, usable)
     out.sort(key=lambda x: -x["note"]["ts"])
     return jsonify({"mine": mine, "friends": out})
 
@@ -21495,6 +21791,9 @@ def _mb_artist_id(name):
         users = {p.get("artist_mbid"): int(p.get("total_user_count") or 0) for p in pop if isinstance(p, dict)} if isinstance(pop, list) else {}
         same.sort(key=lambda a: -users.get(a["id"], 0))     # stable: MusicBrainz's order when ListenBrainz can't say
     best = same[0] if same else (arts[0] if arts and int(arts[0].get("score") or 0) >= 95 else None)
+    if best and best.get("id"):
+        with _similar_lock:
+            _similar_store()["mbid:" + want] = {"t": time.time(), "id": best["id"]}
     return best["id"] if best else None
 
 def _deezer_related(name):
@@ -21670,6 +21969,1108 @@ def side_project_names(name):
             try: _save_json_file(SIMILAR_FILE, _similar_store())
             except Exception as ex: logging.warning("Couldn't save side projects: %s", ex)
     return list(hit["names"])
+
+# ============================================================
+# HIGH-SIMILARITY SONG RADIO & INFINITE QUEUE ENGINE
+# ============================================================
+# Strictly similar library + external music for Song Radio, infinite Autoplay (album end, single song end),
+# and search-seeded playback. Enforces macro-genre compatibility (e.g. Rock never transitions to Rap),
+# deduplicates same/similar song titles (remasters, live versions, covers), verifies external seed matches
+# by both artist and title, and actively branches out to new external artists via both source radio and
+# ListenBrainz/Deezer/Last.fm similar-artist discovery when a library source (Downloader) is active.
+
+_RADIO_JUNK_GENRES = frozenset({"other", "unknown", "none", "misc", "general", "music", "genre", "na", "n a", "various"})
+
+# Compound/hybrid genres whose macro-genre must be pinned explicitly so they never bridge incompatible families
+# (for example, "Emo Rap" belongs to hiphop, NOT rock; "Pop Punk" belongs to rock, NOT generic pop).
+_RADIO_MACRO_EXACT = {
+    "emo rap": frozenset({"hiphop"}),
+    "cloud rap": frozenset({"hiphop"}),
+    "jazz rap": frozenset({"hiphop", "jazz"}),
+    "trap metal": frozenset({"hiphop", "metal"}),
+    "rap rock": frozenset({"rock", "hiphop"}),
+    "rap metal": frozenset({"metal", "hiphop"}),
+    "nu metal": frozenset({"metal", "rock"}),
+    "numetal": frozenset({"metal", "rock"}),
+    "pop punk": frozenset({"rock"}),
+    "pop rock": frozenset({"rock"}),
+    "indie rock": frozenset({"rock"}),
+    "alternative rock": frozenset({"rock"}),
+    "alt rock": frozenset({"rock"}),
+    "punk rock": frozenset({"rock"}),
+    "garage rock": frozenset({"rock"}),
+    "classic rock": frozenset({"rock"}),
+    "hard rock": frozenset({"rock"}),
+    "soft rock": frozenset({"rock"}),
+    "progressive rock": frozenset({"rock"}),
+    "psychedelic rock": frozenset({"rock"}),
+    "glam rock": frozenset({"rock"}),
+    "arena rock": frozenset({"rock"}),
+    "heartland rock": frozenset({"rock"}),
+    "southern rock": frozenset({"rock"}),
+    "stoner rock": frozenset({"rock"}),
+    "math rock": frozenset({"rock"}),
+    "noise rock": frozenset({"rock"}),
+    "surf rock": frozenset({"rock"}),
+    "blues rock": frozenset({"rock", "blues"}),
+    "folk rock": frozenset({"rock", "folk"}),
+    "country rock": frozenset({"rock", "country"}),
+    "jazz rock": frozenset({"rock", "jazz"}),
+    "chillhop": frozenset({"lofi_chill"}),
+    "jazzhop": frozenset({"lofi_chill", "jazz"}),
+    "lofi hiphop": frozenset({"lofi_chill", "hiphop"}),
+    "indie pop": frozenset({"pop", "rock"}),
+    "dream pop": frozenset({"pop", "rock"}),
+    "bedroom pop": frozenset({"pop", "lofi_chill"}),
+    "synthpop": frozenset({"pop", "electronic"}),
+    "electropop": frozenset({"pop", "electronic"}),
+    "dance pop": frozenset({"pop", "electronic"}),
+    "hyperpop": frozenset({"pop", "electronic"}),
+    "alt pop": frozenset({"pop"}),
+    "art pop": frozenset({"pop"}),
+    "kpop": frozenset({"pop"}),
+    "jpop": frozenset({"pop"}),
+    "cpop": frozenset({"pop"}),
+    "jrock": frozenset({"rock"}),
+    "latin trap": frozenset({"latin", "hiphop"}),
+    "latin pop": frozenset({"latin", "pop"}),
+    "country pop": frozenset({"country", "pop"}),
+    "indie folk": frozenset({"folk", "rock"}),
+    "folk metal": frozenset({"metal", "folk"}),
+    "industrial rock": frozenset({"rock", "electronic"}),
+    "industrial metal": frozenset({"metal", "electronic"}),
+    "electronic rock": frozenset({"rock", "electronic"}),
+    "indietronica": frozenset({"electronic", "rock"}),
+    "dance punk": frozenset({"rock", "electronic"}),
+    "g funk": frozenset({"hiphop", "rnb_soul"}),
+    "pluggnb": frozenset({"hiphop", "rnb_soul"}),
+    "afroswing": frozenset({"african", "hiphop"}),
+}
+
+_RADIO_MACRO_GROUPS = {
+    "rock": (
+        "rock", "alternative", "grunge", "shoegaze", "britpop", "postrock", "postpunk", "punk",
+        "hardcore", "posthardcore", "emo", "screamo", "emocore", "midwest emo", "rock and roll",
+        "rockabilly", "krautrock", "madchester", "slowcore", "sadcore", "gothic rock", "deathrock",
+        "newwave", "jrock", "riot grrrl", "oi", "no wave", "indie",
+    ),
+    "metal": (
+        "metal", "metalcore", "deathcore", "djent", "grindcore", "mathcore", "blackgaze",
+        "sludge", "doom", "postmetal", "heavy metal", "thrash metal", "death metal", "black metal",
+        "power metal", "progressive metal", "symphonic metal", "gothic metal", "groove metal",
+        "speed metal", "stoner metal", "alternative metal",
+    ),
+    "hiphop": (
+        "hiphop", "rap", "boom bap", "trap", "drill", "uk drill", "grime", "crunk", "snap",
+        "hyphy", "bounce", "phonk", "memphis rap", "horrorcore", "plugg", "rage", "turntablism",
+        "nerdcore", "gangsta rap", "conscious hiphop", "east coast hiphop", "west coast hiphop",
+        "southern hiphop", "underground hiphop",
+    ),
+    "electronic": (
+        "electronic", "electronica", "edm", "dance", "house", "techno", "trance", "psytrance",
+        "drum and bass", "jungle", "neurofunk", "breakbeat", "dubstep", "brostep", "riddim",
+        "uk garage", "2 step", "speed garage", "future garage", "electro", "synthwave", "retrowave",
+        "outrun", "darksynth", "ambient", "space ambient", "drone", "downtempo", "idm", "glitch",
+        "chiptune", "hardstyle", "gabber", "happy hardcore", "eurodance", "footwork", "juke",
+        "jersey club", "industrial", "ebm", "aggrotech", "vaporwave", "chillwave", "triphop",
+        "big beat", "breakcore", "moombahton", "future bass", "bassline", "darkwave", "coldwave",
+        "minimal wave", "witch house", "bitpop", "folktronica", "nu disco", "italo disco",
+    ),
+    "rnb_soul": (
+        "rnb", "soul", "neosoul", "funk", "p funk", "boogie", "electro funk", "motown",
+        "quiet storm", "new jack swing", "contemporary rnb", "alternative rnb", "northern soul",
+        "southern soul", "philly soul", "psychedelic soul", "blue eyed soul", "disco", "hinrg",
+        "gospel", "k rnb",
+    ),
+    "pop": (
+        "pop", "teen pop", "europop", "chamber pop", "baroque pop", "city pop", "power pop",
+        "jangle pop", "twee pop", "mandopop", "cantopop", "kpop", "jpop", "cpop",
+    ),
+    "jazz": (
+        "jazz", "bebop", "hard bop", "post bop", "swing", "big band", "dixieland", "ragtime",
+        "bossa nova", "fusion", "nu jazz", "acid jazz", "smooth jazz", "cool jazz", "free jazz",
+        "vocal jazz", "modal jazz", "ethio jazz",
+    ),
+    "blues": ("blues", "boogie woogie", "delta blues", "chicago blues", "electric blues", "acoustic blues", "desert blues"),
+    "country": ("country", "bluegrass", "americana", "honky tonk", "western swing", "red dirt", "nashville sound", "alt country", "outlaw country", "cowpunk"),
+    "folk": ("folk", "neofolk", "celtic", "sea shanty", "singersongwriter", "acoustic", "chamber folk", "contemporary folk", "traditional folk"),
+    "classical": (
+        "classical", "baroque", "romantic", "opera", "choral", "chamber music", "symphony",
+        "concerto", "minimalism", "neoclassical", "impressionism", "renaissance", "medieval",
+        "early music", "gregorian chant", "string quartet", "art song", "solo piano", "orchestral",
+        "contemporary classical",
+    ),
+    "latin": (
+        "latin", "salsa", "merengue", "bachata", "cumbia", "reggaeton", "tango", "bolero",
+        "mariachi", "ranchera", "norteno", "banda", "corridos", "regional mexican", "tejano",
+        "samba", "mpb", "son cubano", "mambo", "dembow", "vallenato", "sertanejo", "forro",
+        "pagode", "baile funk",
+    ),
+    "reggae": ("reggae", "dub", "dancehall", "ragga", "lovers rock", "rocksteady", "ska", "roots reggae"),
+    "african": ("african", "afrobeats", "afrobeat", "amapiano", "highlife", "afro house", "gqom", "kwaito", "soukous", "mbalax", "juju", "township", "mbaqanga"),
+    "soundtrack": ("soundtrack", "film score", "video game music", "anime", "anison", "musical", "show tunes", "score"),
+    "lofi_chill": ("lofi", "study beats", "chillout", "chill", "lounge", "balearic", "new age", "chillstep"),
+}
+
+_RADIO_MACRO_MAP = {}
+for _rm, _rterms in _RADIO_MACRO_GROUPS.items():
+    for _rt in _rterms:
+        _RADIO_MACRO_MAP.setdefault(_smart_gkey(_rt), set()).add(_rm)
+_RADIO_MACRO_MAP = {k: frozenset(v) for k, v in _RADIO_MACRO_MAP.items()}
+del _rm, _rterms, _rt
+
+_RADIO_MACRO_KEYWORDS = (
+    ("hiphop", ("hiphop", "rap", "trap", "drill", "phonk", "grime", "boom bap")),
+    ("metal", ("metal", "djent", "grindcore", "deathcore", "metalcore")),
+    ("rock", ("rock", "punk", "grunge", "shoegaze", "britpop", "emo", "hardcore", "postpunk", "postrock")),
+    ("electronic", ("electronic", "edm", "house", "techno", "trance", "dubstep", "drum and bass", "synthwave", "ambient", "electro", "industrial")),
+    ("rnb_soul", ("rnb", "soul", "funk", "motown", "disco", "gospel")),
+    ("classical", ("classical", "orchestr", "symphon", "baroque", "opera", "piano", "chamber")),
+    ("jazz", ("jazz", "bebop", "bossa nova", "swing")),
+    ("blues", ("blues",)),
+    ("country", ("country", "bluegrass", "americana")),
+    ("folk", ("folk", "celtic", "acoustic", "singersongwriter")),
+    ("latin", ("latin", "reggaeton", "salsa", "bachata", "cumbia", "mariachi", "corrido", "samba", "tango")),
+    ("reggae", ("reggae", "dancehall", "ska", "rocksteady")),
+    ("african", ("afrobeat", "amapiano", "highlife")),
+    ("soundtrack", ("soundtrack", "score", "anime", "video game")),
+    ("lofi_chill", ("lofi", "chill", "lounge")),
+    ("pop", ("pop",)),
+)
+
+# Closely adjacent macro families. Any pair NOT equal and NOT adjacent is a hard cross-genre clash
+# (e.g. rock vs hiphop, metal vs hiphop, rock vs classical, hiphop vs country).
+_RADIO_MACRO_ADJACENT = {
+    "rock": frozenset({"metal", "blues", "folk", "pop"}),
+    "metal": frozenset({"rock"}),
+    "hiphop": frozenset({"rnb_soul", "lofi_chill"}),
+    "electronic": frozenset({"pop", "lofi_chill"}),
+    "rnb_soul": frozenset({"hiphop", "pop", "jazz", "blues"}),
+    "pop": frozenset({"rock", "electronic", "rnb_soul"}),
+    "jazz": frozenset({"blues", "rnb_soul", "lofi_chill", "classical"}),
+    "blues": frozenset({"rock", "jazz", "rnb_soul", "country", "folk"}),
+    "country": frozenset({"folk", "blues", "rock"}),
+    "folk": frozenset({"country", "rock", "blues"}),
+    "classical": frozenset({"soundtrack", "jazz"}),
+    "latin": frozenset({"pop", "reggae"}),
+    "reggae": frozenset({"african", "latin"}),
+    "african": frozenset({"reggae", "rnb_soul"}),
+    "soundtrack": frozenset({"classical", "electronic"}),
+    "lofi_chill": frozenset({"electronic", "jazz", "hiphop"}),
+}
+
+_RADIO_BROAD_GENRES = frozenset({
+    "pop", "rock", "electronic", "hiphop", "rap", "metal",
+    "rnb", "soul", "jazz", "blues", "country", "folk", "classical", "latin", "dance",
+})
+
+_RADIO_TITLE_BRACKET_VER = re.compile(
+    r"\b(?:feat\.?|ft\.?|featuring|with|remaster(?:ed)?|live|acoustic|remix|version|edit|mix|explicit|clean|"
+    r"deluxe|bonus|mono|stereo|slowed|sped\s+up|instrumental|demo|unplugged|official|audio|video|lyric|from|reissue|19\d\d|20\d\d)\b",
+    re.IGNORECASE,
+)
+_RADIO_TITLE_BRACKETS = re.compile(r"[\(\[\{]([^\)\]\}]*)[\)\]\}]")
+_RADIO_TITLE_DASH_SUFFIX = re.compile(
+    r"\s+[-–—:]\s+(?:"
+    r"(?:19|20)\d{2}\s+remaster.*|remaster(?:ed)?.*|live(?:\s+at\b.*|\s+from\b.*|\s+in\b.*|\s+version.*|\s+session.*|$)|"
+    r"acoustic.*|remix.*|radio\s+edit.*|single\s+version.*|album\s+version.*|deluxe.*|"
+    r"instrumental.*|slowed.*|sped\s+up.*|mono\b.*|stereo\b.*|explicit.*|clean.*|demo.*|"
+    r"edit(?:ed)?.*|bonus.*|unplugged.*|cover.*|extended.*|original\s+mix.*|from\s+.*|feat\.?\s+.*"
+    r")$",
+    re.IGNORECASE,
+)
+_RADIO_TITLE_TRAIL_WORDS = re.compile(
+    r"\s+(?:(?:19|20)\d{2}\s+remaster(?:ed)?|remaster(?:ed)?(?:\s+(?:19|20)\d{2})?|live|acoustic|remix|"
+    r"radio\s+edit|single\s+version|album\s+version|instrumental|slowed|sped\s+up|deluxe|unplugged|explicit|clean|demo|karaoke)$",
+    re.IGNORECASE,
+)
+_RADIO_SPAM_TITLE_RE = re.compile(
+    r"\b(?:karaoke|tribute\s+to|in\s+the\s+style\s+of|8d\s+audio|nightcore|sped\s+up|"
+    r"slowed\s*(?:\+|&|and)\s*reverb|instrumental\s+cover|piano\s+cover|lullaby\s+version|ringtone|backing\s+track)\b",
+    re.IGNORECASE,
+)
+
+# Deezer top-level genre IDs (static public taxonomy) for fast online artist genre enrichment when tags are missing.
+_DEEZER_GENRE_IDS = {
+    2: "african", 16: "asian", 52: "french", 75: "latin", 81: "indian", 84: "country",
+    85: "alternative", 95: "children", 98: "classical", 106: "electronic", 113: "dance",
+    116: "hiphop", 129: "jazz", 132: "pop", 144: "reggae", 152: "rock", 153: "blues",
+    165: "rnb", 169: "soul", 173: "soundtrack", 197: "latin", 464: "metal", 466: "folk",
+}
+
+
+def _radio_base_title(title):
+    """Canonical base title with version/edition/featured suffixes removed, for deduplicating remasters & covers."""
+    s = str(title or "").strip()
+    if not s: return ""
+    # Remove trailing/inner brackets, and leading brackets only when they look like version/edition tags
+    # (keeps titles like "(Don't Fear) The Reaper" intact).
+    def _drop_bracket(m):
+        if m.start() > 1 or _RADIO_TITLE_BRACKET_VER.search(m.group(1)):
+            return " "
+        return m.group(0)
+    cleaned = _RADIO_TITLE_BRACKETS.sub(_drop_bracket, s)
+    cleaned = _RADIO_TITLE_DASH_SUFFIX.sub("", cleaned).strip()
+    base = _smart_words(cleaned)
+    for _ in range(2):
+        nxt = _RADIO_TITLE_TRAIL_WORDS.sub("", base).strip()
+        if nxt == base or not nxt: break
+        base = nxt
+    return base or _smart_words(s)
+
+
+def _radio_titles_similar(a, b):
+    """True when two song titles represent the same song, alternate version, remix, cover, or near-identical name."""
+    ba, bb = _radio_base_title(a), _radio_base_title(b)
+    if not ba or not bb: return False
+    if ba == bb: return True
+    short, long_ = (ba, bb) if len(ba) <= len(bb) else (bb, ba)
+    if len(short) >= 4 and long_.startswith(short + " "): return True
+    if len(short) >= 6 and " " in short and long_.endswith(" " + short): return True
+    wa, wb = set(ba.split()), set(bb.split())
+    if min(len(wa), len(wb)) >= 2 and (len(wa & wb) / len(wa | wb)) >= 0.75: return True
+    return False
+
+
+def _radio_is_spam_title(title):
+    return bool(_RADIO_SPAM_TITLE_RE.search(str(title or "")))
+
+
+def _radio_genre_keys(raw):
+    """Normalize a genre string or iterable of strings into canonical _smart_gkey tokens (junk filtered out)."""
+    if not raw: return frozenset()
+    parts = [raw] if isinstance(raw, str) else list(raw)
+    out = set()
+    for p in parts:
+        for piece in re.split(r"[;,/|]", str(p or "")):
+            g = _smart_gkey(piece)
+            if g and g not in _RADIO_JUNK_GENRES:
+                out.add(g)
+    return frozenset(out)
+
+
+@functools.lru_cache(maxsize=8192)
+def _radio_macro_of_genre(g):
+    """Map one canonical genre key (`_smart_gkey`) to its macro-genre family set."""
+    if not g or g in _RADIO_JUNK_GENRES: return frozenset()
+    if g in _RADIO_MACRO_EXACT: return _RADIO_MACRO_EXACT[g]
+    if g in _RADIO_MACRO_MAP: return _RADIO_MACRO_MAP[g]
+    out = set()
+    is_rap = "rap" in g or "hiphop" in g
+    for up in _smart_genre_up(g):
+        if is_rap and up in ("emo", "rock", "punk"): continue
+        if up in _RADIO_MACRO_MAP:
+            out.update(_RADIO_MACRO_MAP[up])
+    if out:
+        # Don't let generic "pop" dilute a more specific rock/metal/hiphop/country/folk genre unless explicitly pop
+        if len(out) > 1 and "pop" in out and not g.endswith("pop"):
+            out.discard("pop")
+        return frozenset(out)
+    for macro, kws in _RADIO_MACRO_KEYWORDS:
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(kw), g) for kw in kws):
+            out.add(macro)
+            if macro != "pop": break
+    return frozenset(out)
+
+
+def _radio_macro_genres(gkeys):
+    out = set()
+    for g in gkeys:
+        out.update(_radio_macro_of_genre(g))
+    return frozenset(out)
+
+
+def _radio_genre_score(seed_gkeys, cand_gkeys):
+    """(similarity 0..1 or -1 on clash, compatible bool) between two canonical genre sets."""
+    if not seed_gkeys or not cand_gkeys:
+        return 0.0, True
+    seed_macros = _radio_macro_genres(seed_gkeys)
+    cand_macros = _radio_macro_genres(cand_gkeys)
+    if seed_macros and cand_macros:
+        # Non-pop macro clash rule: "Pop; Rock" and "Pop; Hip-Hop" still hard-clash on Rock vs Hip-Hop.
+        seed_core = seed_macros - {"pop"}
+        cand_core = cand_macros - {"pop"}
+        if seed_core and cand_core and not (seed_core & cand_core):
+            adjacent = any(cm in _RADIO_MACRO_ADJACENT.get(sm, ()) for sm in seed_core for cm in cand_core)
+            if not adjacent:
+                return -1.0, False
+        elif not (seed_macros & cand_macros):
+            adjacent = any(cm in _RADIO_MACRO_ADJACENT.get(sm, ()) for sm in seed_macros for cm in cand_macros)
+            if not adjacent:
+                return -1.0, False
+    exact = seed_gkeys & cand_gkeys
+    specific_exact = exact - _RADIO_BROAD_GENRES
+    if specific_exact:
+        return 1.0, True
+    # Shared specific ancestors (e.g. "alternative rock" and "grunge" both under "alternative" + "rock")
+    seed_up = set(seed_gkeys)
+    for g in seed_gkeys: seed_up.update(_smart_genre_up(g))
+    cand_up = set(cand_gkeys)
+    for g in cand_gkeys: cand_up.update(_smart_genre_up(g))
+    shared_up = (seed_up & cand_up) - {"pop"}
+    specific_up = shared_up - _RADIO_BROAD_GENRES
+    if specific_up:
+        return 0.80, True
+    if exact - {"pop"}:
+        return 0.65, True
+    if seed_macros and cand_macros:
+        if (seed_macros - {"pop"}) & (cand_macros - {"pop"}):
+            return 0.55, True
+        if "pop" in seed_macros and "pop" in cand_macros:
+            return 0.35, True
+        # Adjacent macros only (e.g. rock vs metal, hiphop vs rnb_soul)
+        return 0.20, True
+    return 0.0, True
+
+
+def artist_library_genres(name, limit=4):
+    """Top genre tags for an artist from this server's local library (0 network calls)."""
+    if not name: return []
+    idx = share_index()
+    arts = idx.get("artists") or {}
+    if not arts: return []
+    key = str(name).strip().lower()
+    ar = arts.get(key)
+    if not ar:
+        k2 = _artist_keys_by_words(idx).get(_smart_words(name))
+        ar = arts.get(k2) if k2 else None
+    if not ar: return []
+    counts = Counter()
+    for t in ar.get("tracks") or ():
+        for g in _radio_genre_keys(_ss_genres(t)):
+            counts[g] += 1
+    return [g for g, _ in counts.most_common(limit)]
+
+
+def _artist_genres_online_fetch(name):
+    """Look up an artist's genres via MusicBrainz, Last.fm, or Deezer. Returns [gkey] or None on network failure."""
+    key = _smart_words(name)
+    if not key: return []
+    out, answered = [], False
+    # 1. MusicBrainz genres + tags (reuse cached MBID when available)
+    mbid = None
+    with _similar_lock:
+        mb_hit = _similar_store().get("mbid:" + key)
+        if isinstance(mb_hit, dict) and time.time() - float(mb_hit.get("t") or 0) < SIDE_TTL:
+            mbid = mb_hit.get("id")
+    if mbid:
+        d = http_json(f"{MB_API}/artist/{urllib.parse.quote(mbid)}?inc=genres+tags&fmt=json", host_gap=1.1, timeout=5, retries=0,
+                      agent=f"Axdio/{AXDIO_VERSION} ( https://github.com/xo907/axdio )")
+        if isinstance(d, dict):
+            answered = True
+            items = list(d.get("genres") or []) + list(d.get("tags") or [])
+            items.sort(key=lambda x: -int(x.get("count") or 0) if isinstance(x, dict) else 0)
+            for it in items:
+                if not isinstance(it, dict): continue
+                g = _smart_gkey(it.get("name"))
+                if g and g not in _RADIO_JUNK_GENRES and (_radio_macro_of_genre(g) or it in (d.get("genres") or [])):
+                    if g not in out: out.append(g)
+                if len(out) >= 5: break
+    # 2. Last.fm top tags when API key is set and we still need genres
+    if not out and cfg().get("lastfm_api_key"):
+        try: d = _lastfm("artist.getTopTags", {"artist": name, "autocorrect": 1}, signed=False)
+        except Exception: d = None
+        tags = ((d or {}).get("toptags") or {}).get("tag") if isinstance(d, dict) else None
+        if isinstance(tags, list):
+            answered = True
+            for it in tags[:12]:
+                if not isinstance(it, dict): continue
+                g = _smart_gkey(it.get("name"))
+                if g and g not in _RADIO_JUNK_GENRES and _radio_macro_of_genre(g) and g not in out:
+                    out.append(g)
+                if len(out) >= 5: break
+    # 3. Deezer artist top album genre_id (fast, no API key required)
+    if not out:
+        d = http_json("https://api.deezer.com/search/album?limit=5&q=" + urllib.parse.quote(f'artist:"{name}"'), host_gap=0.5, timeout=5, retries=0)
+        if isinstance(d, dict):
+            answered = True
+            counts = Counter()
+            for al in d.get("data") or []:
+                if not isinstance(al, dict): continue
+                an = (al.get("artist") or {}).get("name") or ""
+                if _smart_words(an) != key: continue
+                gid = int(al.get("genre_id") or 0)
+                if gid in _DEEZER_GENRE_IDS: counts[_DEEZER_GENRE_IDS[gid]] += 1
+            out = [g for g, _ in counts.most_common(3)]
+    return out if answered else None
+
+
+def artist_genres_known(name, allow_online=False):
+    """Canonical genres for an artist: local library tags first, then disk-cached (and optionally online) genres."""
+    lib_g = artist_library_genres(name)
+    if lib_g: return frozenset(lib_g)
+    key = _smart_words(name)
+    if not key: return frozenset()
+    gkey = "genres:" + key
+    with _similar_lock:
+        hit = _similar_store().get(gkey)
+    if isinstance(hit, dict) and time.time() - float(hit.get("t") or 0) < (SIDE_TTL if hit.get("ok") else SIMILAR_FAIL_TTL):
+        return frozenset(hit.get("genres") or ())
+    if not allow_online or not cfg().get("smart_similar_online", True) or app.config.get("TESTING"):
+        return frozenset(hit.get("genres") or ()) if isinstance(hit, dict) else frozenset()
+    with _similar_name_locks[gkey]:
+        with _similar_lock:
+            hit = _similar_store().get(gkey)
+        if isinstance(hit, dict) and time.time() - float(hit.get("t") or 0) < (SIDE_TTL if hit.get("ok") else SIMILAR_FAIL_TTL):
+            return frozenset(hit.get("genres") or ())
+        got = _artist_genres_online_fetch(name)
+        old = hit.get("genres") if isinstance(hit, dict) else None
+        hit = {"t": time.time(), "ok": got is not None, "genres": got if got is not None else (old or [])}
+        with _similar_lock:
+            _similar_store()[gkey] = hit
+            try: _save_json_file(SIMILAR_FILE, _similar_store())
+            except Exception as ex: logging.warning("Couldn't save artist genres: %s", ex)
+        return frozenset(hit["genres"])
+
+
+_radio_feat_cache = {"v": None, "peers": {}}
+
+
+def _radio_feat_peers(artist_words):
+    """Artists who directly share a featured/collaborative track credit with `artist_words` (never compilations)."""
+    idx = share_index()
+    arts = idx.get("artists") or {}
+    if not arts: return frozenset()
+    if _radio_feat_cache["v"] != idx.get("version"):
+        peers = collections.defaultdict(set)
+        for akey, ar in arts.items():
+            aw = _smart_words(akey)
+            if not aw: continue
+            for t in ar.get("tracks") or ():
+                credit = str(t.get("display_artist") or "")
+                if not credit or credit.lower() == akey: continue
+                for part in _SPLIT_CREDIT.split(credit):
+                    pw = _smart_words(part)
+                    if pw and pw != aw:
+                        peers[aw].add(pw); peers[pw].add(aw)
+        _radio_feat_cache.update(v=idx.get("version"), peers=dict(peers))
+    return _radio_feat_cache["peers"].get(artist_words, frozenset())
+
+
+def _radio_artist_matches(cand_artists, want_artist):
+    """True when `want_artist` genuinely matches one of the candidate song's credited artists."""
+    want = _smart_words(want_artist)
+    if not want: return True
+    want_parts = {_smart_words(p) for p in _SPLIT_CREDIT.split(str(want_artist)) if _smart_words(p)}
+    want_parts.add(want)
+    for a in cand_artists or ():
+        cw = _smart_words(a)
+        if not cw: continue
+        if cw in want_parts: return True
+        for wp in want_parts:
+            if len(wp) >= 4 and len(cw) >= 4 and (cw.startswith(wp + " ") or wp.startswith(cw + " ")):
+                return True
+        for part in _SPLIT_CREDIT.split(str(a)):
+            pw = _smart_words(part)
+            if pw and pw in want_parts: return True
+    return False
+
+
+def _radio_match_seed_song(songs, seed_title, seed_artist):
+    """Find the verified matching song for (seed_title, seed_artist) in source search results, or None.
+    Requires BOTH artist match (when artist is known) AND title match so wrong-artist hits never poison radio."""
+    want_title = _radio_base_title(seed_title)
+    if not want_title: return None
+    best, best_sc = None, -1.0
+    for x in songs or ():
+        if not isinstance(x, dict) or not x.get("id") or not x.get("title"): continue
+        arts = x.get("artists") or ([x["artist"]] if x.get("artist") else [])
+        if seed_artist and not _radio_artist_matches(arts, seed_artist):
+            continue
+        xt = _radio_base_title(x["title"])
+        if not xt: continue
+        if xt == want_title:
+            sc = 10.0
+        elif _radio_titles_similar(x["title"], seed_title):
+            sc = 6.0
+        else:
+            continue
+        if _radio_is_spam_title(x["title"]): sc -= 5.0
+        if re.search(r"\b(?:live|remix|cover|karaoke|slowed|sped up)\b", str(x["title"]), re.I): sc -= 1.5
+        if sc > best_sc:
+            best_sc, best = sc, x
+    return best
+
+
+def _radio_load_lufs():
+    lufs = {}
+    try:
+        with _db_lock:
+            for rel, data_s in db().execute("SELECT rel, data FROM analysis").fetchall():
+                try:
+                    d = json.loads(data_s)
+                    if isinstance(d.get("lufs"), (int, float)): lufs[rel] = float(d["lufs"])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return lufs
+
+
+def _radio_seed_profile(seed, album_rels, lufs_map):
+    """Extract normalized seed profile (title, artist, genres, macros, year, lufs, seasonal, spam) from a song or album."""
+    rel = str((seed or {}).get("rel") or "")
+    item = (seed or {}).get("item") if isinstance((seed or {}).get("item"), dict) else None
+    entry = library_entry(rel) if rel and not rel.startswith("@") else None
+
+    title = str((seed or {}).get("title") or (entry or {}).get("title") or (item or {}).get("title") or "").strip()
+    raw_artist = str((seed or {}).get("artist") or (entry or {}).get("display_artist") or (entry or {}).get("artist")
+                     or (entry or {}).get("album_artist") or ((item or {}).get("artists") or [""])[0] or "").strip()
+    artist = extract_primary_artist(raw_artist, (entry or {}).get("album_artist")) if raw_artist else ""
+    if artist == "Unknown Artist": artist = ""
+    album = str((seed or {}).get("album") or (entry or {}).get("album") or (item or {}).get("album") or "").strip()
+
+    genres = set(_radio_genre_keys((seed or {}).get("genre")))
+    if entry: genres.update(_radio_genre_keys(_ss_genres(entry)))
+    years, lufs_vals = [], []
+    y0 = int((seed or {}).get("year") or 0)
+    if y0 > 1900: years.append(y0)
+    elif entry and (_ss_year(entry) or 0) > 1900: years.append(_ss_year(entry))
+    if rel and rel in lufs_map: lufs_vals.append(lufs_map[rel])
+
+    # Album continuation: fold in every track of the finished album so an outro/skit never skews the vibe.
+    album_genre_counts = Counter()
+    album_artist_counts = Counter()
+    album_titles = []
+    for arel in (album_rels or ())[:60]:
+        ae = library_entry(arel)
+        if not ae: continue
+        if ae.get("title"): album_titles.append(ae["title"])
+        pa = extract_primary_artist(ae.get("artist"), ae.get("album_artist"))
+        if pa and pa != "Unknown Artist": album_artist_counts[pa] += 1
+        for g in _radio_genre_keys(_ss_genres(ae)): album_genre_counts[g] += 1
+        ay = _ss_year(ae) or 0
+        if ay > 1900: years.append(ay)
+        if arel in lufs_map: lufs_vals.append(lufs_map[arel])
+    if album_genre_counts:
+        for g, _ in album_genre_counts.most_common(4): genres.add(g)
+    if not artist and album_artist_counts:
+        artist = album_artist_counts.most_common(1)[0][0]
+
+    # Enrich genres from artist's other library tracks or cached/online artist genres when missing.
+    if artist:
+        if not genres:
+            genres.update(artist_genres_known(artist, allow_online=True))
+        else:
+            # Also add artist's primary library genre so a piano song mis-tagged "Pop" keeps its artist's Classical identity
+            for g in artist_library_genres(artist, limit=2): genres.add(g)
+
+    year = int(round(sum(years) / len(years))) if years else 0
+    lufs = (sum(lufs_vals) / len(lufs_vals)) if lufs_vals else None
+    seasonal = _smart_seasonal({"title": title, "album": album})
+    spam_ok = _radio_is_spam_title(title)
+    gkeys = frozenset(genres)
+    return {
+        "rel": rel, "title": title, "artist": artist, "artist_w": _smart_words(artist), "album": album,
+        "genres": gkeys, "macros": _radio_macro_genres(gkeys), "year": year, "lufs": lufs,
+        "seasonal": seasonal, "spam_ok": spam_ok, "item": item, "album_titles": album_titles,
+    }
+
+
+def _radio_external_picks(profile, sim_names, side_names, avoid_paths, avoid_titles, recent_items,
+                          lib_keys, lib_art_counts, srcs, want_n, offset=0):
+    """Fetch highly similar external tracks not already in the library, combining verified source radio
+    and direct similar-artist discovery (ListenBrainz/Deezer/Last.fm/MusicBrainz), strictly genre-locked."""
+    if not srcs or want_n <= 0: return []
+
+    seed_rel = profile["rel"]
+    seed_title = profile["title"]
+    seed_artist = profile["artist"]
+    seed_aw = profile["artist_w"]
+    seed_genres = profile["genres"]
+    seed_macros = profile["macros"]
+    sim_rank = {}
+    for i, nm in enumerate(sim_names):
+        w = _smart_words(nm)
+        if w and w != seed_aw: sim_rank.setdefault(w, 1.0 - 0.45 * i / max(1, len(sim_names)))
+    side_set = {_smart_words(nm) for nm in side_names if _smart_words(nm) and _smart_words(nm) != seed_aw}
+
+    def _in_lib(x):
+        if _source_item_rels(x): return True
+        arts = x.get("artists") or ()
+        k = (_norm(x.get("title")), _norm(arts[0] if arts else ""))
+        return k in lib_keys
+
+    def _title_blocked(title):
+        if not title: return True
+        if not profile["spam_ok"] and _radio_is_spam_title(title): return True
+        return any(_radio_titles_similar(title, bt) for bt in avoid_titles)
+
+    # --- Strategy A: Verified source radio (seed + recent in-genre external tracks on later batches) ---
+    radio_raw = []
+    def _run_source_radio(src):
+        found = []
+        if not src.get("radio"): return found
+        radio_ids_to_ask = []
+        its, iid = source_of(seed_rel)
+        if its and its["id"] == src["id"]:
+            radio_ids_to_ask.append(iid)
+        elif seed_title:
+            q = f"{seed_artist} {seed_title}".strip() if seed_artist else seed_title
+            d, _ = _source_call(src, src["search"], q, ttl=3600)
+            songs = _source_list(src, "song", d.get("songs") if isinstance(d, dict) else None, 20)
+            hit = _radio_match_seed_song(songs, seed_title, seed_artist)
+            if hit: radio_ids_to_ask.append(hit["id"])
+        # On later batches (infinite continuation), also explore radio of recent external tracks from this session
+        if offset > 0 or not radio_ids_to_ask:
+            for rit in (recent_items or ()):
+                r_src, r_id = source_of(str(rit.get("rel") or ""))
+                if r_src and r_src["id"] == src["id"] and r_id not in radio_ids_to_ask:
+                    radio_ids_to_ask.append(r_id)
+                if len(radio_ids_to_ask) >= 2: break
+        for rid in radio_ids_to_ask[:2]:
+            d, _ = _source_call(src, src["radio"], rid, ttl=3600)
+            for x in _source_list(src, "song", d.get("songs") if isinstance(d, dict) else d, 45):
+                found.append(x)
+        return found
+
+    # --- Strategy B: Direct similar-artist external discovery (guarantees branching out beyond the library!) ---
+    # Prefer similar artists the listener has 0 (or few) songs by in their library, rotating with `offset`.
+    discovery_pool = []
+    seen_disc = {seed_aw}
+    for nm in list(side_names) + list(sim_names):
+        w = _smart_words(nm)
+        if not w or w in seen_disc: continue
+        # Skip if local/cached artist genres hard-clash with the seed's macro-genre
+        known_g = artist_genres_known(nm, allow_online=False)
+        if seed_genres and known_g and not _radio_genre_score(seed_genres, known_g)[1]:
+            continue
+        seen_disc.add(w)
+        lib_cnt = lib_art_counts.get(w, 0)
+        discovery_pool.append((lib_cnt, nm, w))
+
+    # For truly infinite branching after many batches: expand 2nd-hop from a verified similar artist, strictly genre-locked!
+    if offset >= 2 and sim_names and not app.config.get("TESTING"):
+        hop_seed = sim_names[(offset - 2) % min(len(sim_names), 12)]
+        try: hop_names, hop_src = similar_artist_names(hop_seed)
+        except Exception: hop_names, hop_src = [], ""
+        if hop_src == "listenbrainz":
+            for nm in hop_names[:20]:
+                w = _smart_words(nm)
+                if not w or w in seen_disc: continue
+                known_g = artist_genres_known(nm, allow_online=False)
+                if seed_genres and known_g and not _radio_genre_score(seed_genres, known_g)[1]:
+                    continue
+                seen_disc.add(w)
+                discovery_pool.append((lib_art_counts.get(w, 0) + 1, nm, w))
+
+    # Sort primarily by fewest songs in user's library (0-song artists first -> maximum discovery!), preserving similarity order
+    discovery_pool.sort(key=lambda x: (0 if x[0] == 0 else (1 if x[0] <= 3 else 2)))
+    batch_artists = []
+    if discovery_pool:
+        n_pick = min(5, len(discovery_pool))
+        start_i = (offset * 3) % len(discovery_pool)
+        for k in range(n_pick):
+            batch_artists.append(discovery_pool[(start_i + k) % len(discovery_pool)][1])
+
+    # Sort sources so full-catalog sources with radio (e.g. YouTube Music) come first
+    srcs = sorted(srcs, key=lambda s: not bool(s.get("radio")))
+    primary_src = srcs[0]
+    def _run_artist_discovery(art_name):
+        found = []
+        for src in srcs[:2]:
+            d, _ = _source_call(src, src["search"], art_name, ttl=3600)
+            d = d if isinstance(d, dict) else {}
+            songs = [x for x in _source_list(src, "song", d.get("songs"), 15)
+                     if _radio_artist_matches(x.get("artists"), art_name)]
+            if len(songs) < 3 and src.get("artist"):
+                want_w = _smart_words(art_name)
+                for ar in _source_list(src, "artist", d.get("artists"), 5):
+                    if _smart_words(ar.get("name")) != want_w: continue
+                    page, _ = _source_call(src, src["artist"], ar["id"], ttl=3600)
+                    if isinstance(page, dict):
+                        songs += _source_list(src, "song", page.get("songs"), 12)
+                    break
+            if songs:
+                for x in songs: found.append((art_name, x))
+                break
+        return found
+
+    disc_raw = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        radio_futs = [pool.submit(_run_source_radio, s) for s in srcs if s.get("radio")]
+        disc_futs = [pool.submit(_run_artist_discovery, a) for a in batch_artists]
+        for f in radio_futs:
+            try: radio_raw.extend(f.result(timeout=10))
+            except Exception: pass
+        for f in disc_futs:
+            try: disc_raw.extend(f.result(timeout=10))
+            except Exception: pass
+
+    # Score, verify genre compatibility, and deduplicate external candidates
+    candidates = []   # (score, item, artist_w, reason)
+    seen_paths = set(avoid_paths)
+    seen_bt = set()
+
+    def _consider(x, base_score, reason, verified_sim=False):
+        path = x.get("path") or ""
+        title = x.get("title") or ""
+        if not path or path == seed_rel or path in seen_paths: return
+        if _in_lib(x) or _title_blocked(title): return
+        if not profile["seasonal"] and _smart_seasonal({"title": title, "album": x.get("album") or ""}): return
+        bt = _radio_base_title(title)
+        if bt and bt in seen_bt: return
+        cand_art = (x.get("artists") or [""])[0]
+        cand_aw = _smart_words(cand_art)
+        # Check genre compatibility against seed macro-genre
+        cand_g = _radio_genre_keys(x.get("genre")) or artist_genres_known(cand_art, allow_online=False)
+        g_sc, compat = _radio_genre_score(seed_genres, cand_g)
+        if not compat and cand_aw != seed_aw:
+            return
+        sc = base_score + (0.35 * max(0.0, g_sc))
+        if verified_sim: sc += 0.25
+        # Encourage discovering new artists not already owned in library
+        if cand_aw and cand_aw != seed_aw and lib_art_counts.get(cand_aw, 0) == 0:
+            sc += 0.18
+        seen_paths.add(path)
+        if bt: seen_bt.add(bt)
+        candidates.append((sc + random.random() * 0.12, x, cand_aw, reason))
+
+    # 1. Verified similar-artist discovery tracks (highest confidence, guaranteed external artists!)
+    for art_name, x in disc_raw:
+        aw = _smart_words(art_name)
+        sc = 1.15 + 0.3 * sim_rank.get(aw, 0.75)
+        _consider(x, sc, f"Discover · {art_name}", verified_sim=True)
+
+    # 2. Verified source-radio tracks (online genre check for unverified artists so YTM drift can't jump Rock -> Rap!)
+    unverified_artists = []
+    for x in radio_raw:
+        cand_art = (x.get("artists") or [""])[0]
+        cand_aw = _smart_words(cand_art)
+        if cand_aw and cand_aw != seed_aw and cand_aw not in sim_rank and cand_aw not in side_set:
+            if not artist_genres_known(cand_art, allow_online=False) and cand_art not in unverified_artists:
+                unverified_artists.append(cand_art)
+    if seed_macros and unverified_artists and not app.config.get("TESTING"):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(artist_genres_known, nm, True) for nm in unverified_artists[:8]]
+            for f in futs:
+                try: f.result(timeout=2.5)
+                except Exception: pass
+
+    for x in radio_raw:
+        cand_art = (x.get("artists") or [""])[0]
+        cand_aw = _smart_words(cand_art)
+        if cand_aw in sim_rank or cand_aw in side_set:
+            _consider(x, 1.10 + 0.3 * sim_rank.get(cand_aw, 0.8), f"Similar · {cand_art}", verified_sim=True)
+        elif cand_aw == seed_aw:
+            _consider(x, 0.85, f"More by {cand_art}", verified_sim=True)
+        else:
+            cand_g = _radio_genre_keys(x.get("genre")) or artist_genres_known(cand_art, allow_online=False)
+            g_sc, compat = _radio_genre_score(seed_genres, cand_g)
+            if not compat: continue
+            if seed_macros and cand_g and g_sc >= 0.5:
+                _consider(x, 0.95, f"Similar · {cand_art or 'External'}", verified_sim=False)
+            elif not seed_macros or not cand_g:
+                # Unknown genre from source radio: lower tier behind verified similar artists
+                _consider(x, 0.60, f"Similar · {cand_art or 'External'}", verified_sim=False)
+
+    # 3. Specific subgenre fallback only if Strategies A + B found very few external tracks
+    if len(candidates) < 3 and seed_genres:
+        specific = [g for g in seed_genres if g not in _RADIO_BROAD_GENRES]
+        query_g = specific[0] if specific else next((g for g in seed_genres if g != "pop"), "")
+        if query_g:
+            d, _ = _source_call(primary_src, primary_src["search"], f"{query_g} music", ttl=3600)
+            for x in _source_list(primary_src, "song", (d if isinstance(d, dict) else {}).get("songs"), 20):
+                _consider(x, 0.70, f"Explore · {query_g.title()}", verified_sim=False)
+
+    candidates.sort(key=lambda r: -r[0])
+    # Diversity cap per artist so external discovery spans many similar artists
+    out, per_art = [], Counter()
+    seed_ext_cap = 2
+    for _, x, aw, reason in candidates:
+        cap = seed_ext_cap if aw == seed_aw else 2
+        if aw and per_art[aw] >= cap: continue
+        per_art[aw] += 1
+        out.append({"kind": "external", "rel": x["path"], "item": x, "artist_w": aw, "title": x.get("title") or "", "reason": reason})
+        if len(out) >= want_n: break
+    return out
+
+
+def _radio_interleave(lib_picks, ext_picks, seed_aw, seed_is_ext, count, avoid_titles):
+    """Weave library and external tracks into a balanced, diverse sequence with no back-to-back artists
+    and no duplicate/similar titles."""
+    out = []
+    seen_rels = set()
+    seen_titles = list(avoid_titles)
+    per_art = Counter()
+    seed_cap = max(1, count // 5)
+    other_cap = 2
+    last_aw = ""
+
+    def _can_take(entry, relax_artist=False):
+        if entry["rel"] in seen_rels: return False
+        aw = entry["artist_w"]
+        if not relax_artist and aw and aw == last_aw: return False
+        cap = seed_cap if (aw and aw == seed_aw) else other_cap
+        if not relax_artist and aw and per_art[aw] >= cap: return False
+        if entry["title"] and any(_radio_titles_similar(entry["title"], t) for t in seen_titles): return False
+        return True
+
+    def _pop_next(pool, relax_artist=False):
+        for i, entry in enumerate(pool):
+            if _can_take(entry, relax_artist=relax_artist):
+                return pool.pop(i)
+        return None
+
+    lib_q = list(lib_picks)
+    ext_q = list(ext_picks)
+    want_ext = bool(seed_is_ext)
+
+    # Primary pass: strict spacing & artist caps, alternating Library / External (~50/50 when both present)
+    while len(out) < count and (lib_q or ext_q):
+        primary, secondary = (ext_q, lib_q) if want_ext else (lib_q, ext_q)
+        picked = _pop_next(primary, relax_artist=False) or _pop_next(secondary, relax_artist=False)
+        if not picked: break
+        out.append(picked)
+        seen_rels.add(picked["rel"])
+        if picked["title"]: seen_titles.append(picked["title"])
+        if picked["artist_w"]:
+            per_art[picked["artist_w"]] += 1
+            last_aw = picked["artist_w"]
+        want_ext = not want_ext
+
+    # Secondary pass: if strict artist spacing left slots unfilled, relax back-to-back / cap constraints
+    # (still NEVER allows duplicate rels or same/similar titles!).
+    if len(out) < count and (lib_q or ext_q):
+        rest = []
+        while lib_q or ext_q:
+            if not want_ext and lib_q: rest.append(lib_q.pop(0))
+            elif ext_q: rest.append(ext_q.pop(0))
+            elif lib_q: rest.append(lib_q.pop(0))
+            want_ext = not want_ext
+        for entry in rest:
+            if len(out) >= count: break
+            if _can_take(entry, relax_artist=True):
+                out.append(entry)
+                seen_rels.add(entry["rel"])
+                if entry["title"]: seen_titles.append(entry["title"])
+    return out
+
+
+def radio_similar_queue(username, seed, mode="song", album_rels=(), album_titles=(), recent=(), exclude=(),
+                        exclude_titles=(), count=20, include_external=True, offset=0):
+    """Build a strictly similar batch of library + external songs for Song Radio, infinite Autoplay,
+    album continuation, or post-search continuation."""
+    count = max(1, min(40, int(count or 20)))
+    offset = max(0, int(offset or 0))
+    lufs_map = _radio_load_lufs()
+    profile = _radio_seed_profile(seed, album_rels, lufs_map)
+
+    hidden, clean_mode, liked_set = set(), False, set()
+    if username:
+        with users_lock:
+            u = users_data.get(username) or {}
+            bucket, _ = _profile_bucket(u)
+            prefs = bucket.get("preferences") or {}
+            hidden = set(clean_hidden(prefs.get("hidden")))
+            clean_mode = bool(prefs.get("clean_mode"))
+            liked_set = set(bucket.get("liked") or ())
+
+    # Similar artists & side projects for the seed artist (verified online similarity only; never co-listening noise)
+    sim_names, side_names = [], []
+    if profile["artist"]:
+        try:
+            names, src = similar_artist_names(profile["artist"])
+            if src == "listenbrainz": sim_names = list(names)
+        except Exception:
+            pass
+        if not app.config.get("TESTING"):
+            try: side_names = side_project_names(profile["artist"])
+            except Exception: pass
+
+    sim_rank = {}
+    for i, nm in enumerate(sim_names):
+        w = _smart_words(nm)
+        if w and w != profile["artist_w"]:
+            sim_rank.setdefault(w, 0.95 - 0.40 * i / max(1, len(sim_names)))
+    side_set = {_smart_words(nm) for nm in side_names if _smart_words(nm) and _smart_words(nm) != profile["artist_w"]}
+    feat_peers = _radio_feat_peers(profile["artist_w"]) if profile["artist_w"] else frozenset()
+
+    avoid_paths = {str(r) for r in (exclude or ()) if r}
+    if profile["rel"]: avoid_paths.add(profile["rel"])
+    for r in (album_rels or ()):
+        if r: avoid_paths.add(str(r))
+
+    # Separate hard-blocked seed/album titles (never repeat same-named covers/remasters of the seed)
+    # from recent session titles (which can relax gracefully after exhausting a small library).
+    seed_block_titles = []
+    if profile["title"]: seed_block_titles.append(profile["title"])
+    seed_block_titles.extend(profile["album_titles"])
+    seed_block_titles.extend(str(t) for t in (album_titles or ()) if t)
+    recent_block_titles = [str(t) for t in (exclude_titles or ()) if t]
+    avoid_titles = seed_block_titles + recent_block_titles
+
+    # Prepare library snapshot visible to this user
+    with library_cache_lock:
+        lib_items = list(library_cache_data.items())
+    foreign = foreign_rels(username)
+    if foreign: lib_items = [(r, m) for r, m in lib_items if r not in foreign]
+
+    lib_keys = set()
+    lib_art_counts = Counter()
+    art_genres_cache = {}
+    album_sizes = Counter()
+    for rel, m in lib_items:
+        if not isinstance(m, dict) or m.get("book"): continue
+        pa = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+        aw = _smart_words(pa)
+        if aw: lib_art_counts[aw] += 1
+        lib_keys.add((_norm(m.get("title")), _norm(pa)))
+        alb = _norm(m.get("album") or "")
+        if alb and aw: album_sizes[(aw, alb)] += 1
+
+    # Start external discovery concurrently while we score the local library!
+    srcs = usable_sources() if include_external else []
+    ext_want = count if srcs else 0
+    ext_future = None
+    ext_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1) if srcs else None
+    if ext_pool:
+        ext_future = ext_pool.submit(
+            _radio_external_picks, profile, sim_names, side_names, set(avoid_paths),
+            list(avoid_titles), recent, lib_keys, lib_art_counts, srcs, ext_want, offset,
+        )
+
+    # Score local library tracks with strict similarity & hard macro-genre guardrails
+    seed_aw = profile["artist_w"]
+    seed_g = profile["genres"]
+    seed_macros = profile["macros"]
+    seed_y = profile["year"]
+    seed_lufs = profile["lufs"]
+    rng = random.Random()
+
+    strict_lib = []   # all strictly similar library tracks (before exclude filtering, so infinite relaxation stays in-genre!)
+    for rel, m in lib_items:
+        if not isinstance(m, dict) or m.get("book"): continue
+        if rel == profile["rel"] or rel in hidden: continue
+        if clean_mode and m.get("explicit"): continue
+        title = str(m.get("title") or "")
+        if not title: continue
+        if not profile["seasonal"] and _smart_seasonal(m): continue
+        if not profile["spam_ok"] and _radio_is_spam_title(title): continue
+        if any(_radio_titles_similar(title, bt) for bt in seed_block_titles): continue
+
+        pa = extract_primary_artist(m.get("artist"), m.get("album_artist"))
+        aw = _smart_words(pa)
+        if aw not in art_genres_cache:
+            art_genres_cache[aw] = _radio_genre_keys(artist_library_genres(pa))
+        cand_g = _radio_genre_keys(_ss_genres(m)) or art_genres_cache[aw]
+
+        a_sc = 0.0
+        reason = ""
+        if seed_aw and aw == seed_aw:
+            a_sc, reason = 0.90, f"More by {pa}"
+        elif aw in sim_rank:
+            a_sc, reason = sim_rank[aw], f"Similar to {profile['artist']}"
+        elif aw in side_set:
+            a_sc, reason = 0.88, f"Related to {profile['artist']}"
+        elif aw in feat_peers:
+            a_sc, reason = 0.55, f"Collaborator with {profile['artist']}"
+
+        g_sc, compat = _radio_genre_score(seed_g, cand_g)
+        # Hard cross-genre rejection (e.g. Rock seed vs Rap candidate -> rejected!)
+        if not compat and aw != seed_aw:
+            continue
+        # Without verified artist similarity, require strong genre alignment (same core macro or specific subgenre)
+        if a_sc <= 0.0:
+            if g_sc < 0.50: continue
+            reason = "Similar style"
+        elif seed_macros and cand_g and g_sc == 0.20 and a_sc < 0.70:
+            # Weak artist link + only adjacent macro genre -> skip to keep high similarity
+            continue
+
+        cy = _ss_year(m) or 0
+        era = 0.0
+        if seed_y and cy:
+            dy = abs(seed_y - cy)
+            era = 0.14 if dy <= 3 else (0.09 if dy <= 7 else (0.04 if dy <= 12 else (-0.06 if dy > 25 and a_sc < 0.7 else 0.0)))
+        sonic = 0.0
+        clufs = lufs_map.get(rel)
+        if seed_lufs is not None and clufs is not None:
+            dl = abs(seed_lufs - clufs)
+            sonic = 0.14 if dl <= 2.5 else (0.07 if dl <= 5.0 else (-0.12 if dl > 10.0 else 0.0))
+        alb_bonus = 0.0
+        if mode == "album":
+            alb = _norm(m.get("album") or "")
+            if alb and album_sizes.get((aw, alb), 0) >= 4 and g_sc >= 0.50:
+                alb_bonus = 0.10
+        like_bonus = 0.04 if rel in liked_set else 0.0
+        total = a_sc + 0.65 * max(0.0, g_sc) + era + sonic + alb_bonus + like_bonus + rng.random() * 0.14
+        strict_lib.append((total, {"kind": "library", "rel": rel, "artist_w": aw, "title": title, "reason": reason}))
+
+    strict_lib.sort(key=lambda x: -x[0])
+    lib_picks = [
+        entry for _, entry in strict_lib
+        if entry["rel"] not in avoid_paths and not any(_radio_titles_similar(entry["title"], bt) for bt in recent_block_titles)
+    ]
+
+    # Collect external discovery picks
+    ext_picks = []
+    if ext_future:
+        try: ext_picks = ext_future.result(timeout=12)
+        except Exception: ext_picks = []
+        finally: ext_pool.shutdown(wait=False)
+
+    # Infinite library relaxation (only when both unseen library + external are thin):
+    # revisit older strictly-similar library tracks (still never touching recent tracks or unrelated genres!)
+    exclude_list = [str(r) for r in (exclude or ()) if r]
+    active_title_blocks = list(avoid_titles)
+    if len(lib_picks) + len(ext_picks) < min(6, count) and strict_lib:
+        for back in (60, 20, 6, 1):
+            if len(lib_picks) + len(ext_picks) >= min(6, count): break
+            recent_block = set(exclude_list[-back:])
+            if profile["rel"]: recent_block.add(profile["rel"])
+            recent_t = recent_block_titles[-back:]
+            active_title_blocks = seed_block_titles + recent_t
+            seen_lib = {e["rel"] for e in lib_picks}
+            for _, entry in strict_lib:
+                if entry["rel"] in recent_block or entry["rel"] in seen_lib: continue
+                if any(_radio_titles_similar(entry["title"], bt) for bt in recent_t): continue
+                lib_picks.append(entry); seen_lib.add(entry["rel"])
+
+    seed_is_ext = profile["rel"].startswith("@")
+    mixed = _radio_interleave(lib_picks, ext_picks, seed_aw, seed_is_ext, count, active_title_blocks)
+
+    label_target = profile["album"] if mode == "album" and profile["album"] else (profile["title"] or profile["artist"] or "this song")
+    tracks_out = []
+    for e in mixed:
+        row = {"kind": e["kind"], "rel": e["rel"], "reason": e["reason"]}
+        if e["kind"] == "external": row["item"] = e["item"]
+        tracks_out.append(row)
+
+    return {
+        "tracks": tracks_out,
+        "seed_genres": sorted(profile["genres"]),
+        "seed_macros": sorted(profile["macros"]),
+        "similar_artists": sim_names[:20],
+        "has_external": bool(srcs),
+        "label": f"Similar to {label_target}",
+    }
+
+
+@app.route("/api/similar/queue", methods=["POST"])
+def api_similar_queue():
+    """Return a batch of strictly similar library + external songs for Song Radio, infinite Autoplay,
+    album continuation, or search playback."""
+    body = request.get_json(silent=True) or {}
+    seed = body.get("seed") if isinstance(body.get("seed"), dict) else {}
+    mode = str(body.get("mode") or "song").strip().lower()
+    if mode not in ("song", "album", "autoplay", "search"): mode = "song"
+    album_rels = body.get("album_rels") if isinstance(body.get("album_rels"), list) else []
+    album_titles = body.get("album_titles") if isinstance(body.get("album_titles"), list) else []
+    recent = body.get("recent") if isinstance(body.get("recent"), list) else []
+    exclude = body.get("exclude") if isinstance(body.get("exclude"), list) else []
+    exclude_titles = body.get("exclude_titles") if isinstance(body.get("exclude_titles"), list) else []
+    try: count = int(body.get("count") or 20)
+    except (TypeError, ValueError): count = 20
+    try: offset = int(body.get("offset") or 0)
+    except (TypeError, ValueError): offset = 0
+    include_external = body.get("include_external", True) is not False
+    res = radio_similar_queue(
+        get_current_user(), seed, mode=mode, album_rels=album_rels, album_titles=album_titles,
+        recent=recent, exclude=exclude, exclude_titles=exclude_titles, count=count,
+        include_external=include_external, offset=offset,
+    )
+    return jsonify(res)
 
 def _smart_lib_artists(lib):
     """Every artist the library's songs credit, as rule words."""

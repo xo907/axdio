@@ -231,6 +231,49 @@ class Sources(private val repo: Repository) {
         return r.flatMap { it.artists }.firstOrNull { norm(it.name) == n }
     }
 
+    /** Strictly similar library + external songs for Song Radio, infinite Autoplay, album end, or search playback. */
+    suspend fun similarQueue(
+        seed: Track,
+        mode: String = "song",
+        exclude: List<String> = emptyList(),
+        excludeTitles: List<String> = emptyList(),
+        albumRels: List<String> = emptyList(),
+        albumTitles: List<String> = emptyList(),
+        offset: Int = 0,
+        count: Int = 20,
+    ): List<Track> {
+        val seedObj = JSONObject()
+            .put("rel", seed.rel)
+            .put("title", seed.title)
+            .put("artist", seed.displayArtist.ifEmpty { seed.artist })
+            .put("album", seed.album)
+        seed.item?.let { raw -> runCatching { JSONObject(raw) }.getOrNull()?.let { seedObj.put("item", it) } }
+        val body = JSONObject()
+            .put("seed", seedObj)
+            .put("mode", mode)
+            .put("album_rels", JSONArray(albumRels))
+            .put("album_titles", JSONArray(albumTitles))
+            .put("exclude", JSONArray(exclude))
+            .put("exclude_titles", JSONArray(excludeTitles))
+            .put("count", count)
+            .put("offset", offset)
+            .put("include_external", on)
+        val res = runCatching { api.postPath("/api/similar/queue", body) }.getOrNull() ?: return emptyList()
+        val lib = repo.library.value
+        val hidden = repo.user.value.hidden
+        val seen = HashSet<String>()
+        val out = ArrayList<Track>()
+        for (row in res.optJSONArray("tracks").objs()) {
+            val t = when (row.optString("kind")) {
+                "external" -> row.optJSONObject("item")?.let { fromItem(it) }
+                else -> row.optString("rel").takeIf { it.isNotEmpty() }?.let { lib.byRel[it] }
+            } ?: continue
+            if (t.rel in hidden || !seen.add(t.rel)) continue
+            out += t
+        }
+        return out
+    }
+
     /** Albums the library doesn't have, like a song (the source's radio of it), for Home. */
     suspend fun recommend(seed: Track, n: Int = 8): List<SrcAlbum> {
         val src = _list.value.firstOrNull { it.radio && (seed.src == null || it.id == seed.src) } ?: return emptyList()
@@ -238,9 +281,14 @@ class Sources(private val repo: Repository) {
         @Suppress("UNCHECKED_CAST")
         (pages[key] as? List<SrcAlbum>)?.let { return it }
         val id = if (seed.isExt) idOf(seed) else {
-            val r = runCatching { api.getPath("/api/sources/search?c=2&q=" + Uri.encode("${seed.title} ${seed.artist}")) }.getOrNull()
+            val r = runCatching { api.getPath("/api/sources/search?c=2&q=" + Uri.encode("${seed.artist} ${seed.title}")) }.getOrNull()
             val songs = r?.optJSONArray("sources").objs().firstOrNull { it.optString("id") == src.id }?.optJSONArray("songs").objs()
-            (songs.firstOrNull { norm(it.optString("title")) == norm(seed.title) } ?: songs.firstOrNull())?.optString("id")
+            val wantA = norm(seed.artist)
+            val wantT = norm(seed.title)
+            songs.firstOrNull { s ->
+                val a = norm(s.optJSONArray("artists")?.optString(0) ?: s.optString("artist"))
+                (wantA.isEmpty() || a == wantA || (wantA.length >= 4 && (a.contains(wantA) || wantA.contains(a)))) && norm(s.optString("title")) == wantT
+            }?.optString("id")
         } ?: return emptyList()
         val items = runCatching { api.getPath("/api/sources/${src.id}/radio/" + Uri.encode(id)).optJSONArray("songs").objs() }.getOrDefault(emptyList())
         val seen = HashSet<String>(); val out = ArrayList<SrcAlbum>()

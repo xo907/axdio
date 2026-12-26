@@ -41,6 +41,8 @@ class AppState(val repo: Repository, val player: PlayerConnection, val nav: NavH
     }
 
     fun play(tracks: List<Track>, start: Int = 0) { playable(tracks, start)?.let { (t, s) -> player.play(t, s) } }
+    fun playSearchSong(track: Track) { playable(listOf(track), 0)?.let { (t, _) -> player.play(t, 0, mode = "search") } }
+    fun startSongRadio(track: Track) { playable(listOf(track), 0)?.let { (t, _) -> player.startSongRadio(t.first()) } }
     fun shuffle(tracks: List<Track>) { playable(tracks, 0)?.let { (t, _) -> player.play(t, 0, shuffle = true) } }
 
     fun openAlbum(a: Album) = go("album/" + enc(a.key))

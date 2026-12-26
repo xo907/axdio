@@ -205,7 +205,7 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         orderIdx = idx
     }
 
-    fun play(tracks0: List<Track>, start0: Int = 0, shuffle: Boolean = false) {
+    fun play(tracks0: List<Track>, start0: Int = 0, shuffle: Boolean = false, mode: String = "") {
         if (tracks0.isEmpty()) return
         // Hidden songs ("Hide song") stay out of the list; the song the list starts on still plays (picked by hand),
         // unless shuffle picks the start. A list of only hidden songs plays as it is.
@@ -217,11 +217,28 @@ class PlayerConnection(activityContext: Context, private val api: Api) {
         if (Party.active) { (if (shuffle && start == 0) tracks.random() else tracks.getOrNull(start))?.let { Party.playRel(it.rel) }; return }
         val c = controller ?: return
         holdUntil = System.currentTimeMillis() + 5_000
+        PlaybackService.noteNewList(mode)
         c.shuffleModeEnabled = shuffle
         c.playWhenReady = true
         val first = if (shuffle && start == 0) tracks.indices.random() else start
         c.setMediaItems(tracks.map { it.toMediaItem(api) }, first, 0)
         c.prepare()
+    }
+
+    /** Start an endless Song Radio from a library or external song (strictly similar library + external mix). */
+    fun startSongRadio(track: Track) {
+        if (Party.active) { Party.playRel(track.rel); return }
+        if (shown != null) {
+            AxdioApp.instance.repo.toast("Starting ${track.title} radio…")
+            scope.launch {
+                val more = AxdioApp.instance.repo.sources.similarQueue(track, mode = "song", exclude = listOf(track.rel), excludeTitles = listOf(track.title), count = 25)
+                playThere(listOf(track) + more.filter { it.rel != track.rel }, 0, false)
+            }
+            return
+        }
+        holdUntil = System.currentTimeMillis() + 5_000
+        AxdioApp.instance.repo.toast("Starting ${track.title} radio…")
+        PlaybackService.startSongRadio(track)
     }
 
     /** Podcast episodes: in the order given (no shuffle), the first from where the listener was. */

@@ -26,7 +26,7 @@ const {
   ring, dlBadge, dlChanged, updateDlButton, toggleCtxDownload, EQ_BANDS, EQ_PRESETS, EQ_OUTPUTS, eqLabel,
   FX, setBoost, toggleNormalize, toggleEq, setEqPreset, setEqBand, setEqOutput, audio, D,
   P, CTX, WV, makeCtx, regCtx, curTrack, ctxPlaying, isPlaying, buildOrder,
-  playCtx, playTrackAlone, load, play, pause, togglePlay, shuffleAll, next,
+  playCtx, playTrackAlone, playSearchTrack, Autoplay, load, play, pause, togglePlay, shuffleAll, next,
   prev, setShuffle, cycleRepeat, addToQueue, upcoming, queueSongs, queueSongsName, queueJump, ctxJump, queueRemove,
   queueMove, queueClear, QueueHistory, seek, setVolume, toggleMute, applyVolume, stageTrack, SL,
   setSleep, sleepLabel, saveState, trackChanged, refreshLike, updatePlayButtons, updateModes, syncMediaSession,
@@ -42,42 +42,138 @@ const {
 // One browser history entry per open page / tab switch / overlay, so Android back and iOS swipe-back
 // close things in the order they were opened.
 const H = {
-  st: [], skip: 0, waiters: [],
+  st: [], skip: 0, waiters: [], pending: [], timer: 0,
+  _arm() {
+    clearTimeout(this.timer);
+    // Watchdog: if iOS Safari/PWA swallows or coalesces popstate (e.g. truncated history on resume or rapid pops),
+    // never leave H.skip wedged > 0 (which would trap sheets, overlays, Back and tab switches).
+    this.timer = setTimeout(() => { if (this.skip) this._flush(); }, 350);
+  },
+  _flush() {
+    clearTimeout(this.timer); this.timer = 0;
+    this.skip = 0;
+    const pend = this.pending.splice(0);
+    for (const entry of pend) {
+      if (entry._closed) continue;
+      history.pushState({ axd: this.st.length + 1 }, '');
+      this.st.push(entry);
+    }
+    this.waiters.splice(0).forEach(f => f());
+  },
   push(entry) {
-    if (this.skip) { this.waiters.push(() => this.push(entry)); return; }
+    if (!entry || entry._closed) return;
+    if (this.skip) { this.pending.push(entry); return; }
     history.pushState({ axd: this.st.length + 1 }, '');
     this.st.push(entry);
   },
-  top() { return this.st[this.st.length - 1]; },
+  top() { return this.pending.length ? this.pending[this.pending.length - 1] : this.st[this.st.length - 1]; },
   pop(n = 1) {
     n = Math.min(n, this.st.length);
     if (!n) return Promise.resolve();
     const closing = this.st.splice(this.st.length - n, n).reverse();
-    closing.forEach((e, i) => e.close(i));
+    closing.forEach((e, i) => { if (!e._closed) { e._closed = true; e.close(i); } });
     this.skip++;
+    this._arm();
     return new Promise(res => { this.waiters.push(res); history.go(-n); });
   },
   layersOnTop() { let n = 0; for (let i = this.st.length - 1; i >= 0 && this.st[i].kind === 'layer'; i--) n++; return n; },
-  closeEntry(entry) { const i = this.st.lastIndexOf(entry); return i < 0 ? Promise.resolve() : this.pop(this.st.length - i); },
+  closeEntry(entry) {
+    if (!entry) return Promise.resolve();
+    const pi = this.pending.lastIndexOf(entry);
+    if (pi >= 0) {
+      this.pending.splice(pi, 1);
+      if (!entry._closed) { entry._closed = true; entry.close(0); }
+      return Promise.resolve();
+    }
+    const i = this.st.lastIndexOf(entry);
+    if (i < 0) {
+      if (!entry._closed) { entry._closed = true; entry.close(0); }
+      return Promise.resolve();
+    }
+    return this.pop(this.st.length - i);
+  },
 };
 window.addEventListener('popstate', () => {
-  if (H.skip) { H.skip--; if (!H.skip) H.waiters.splice(0).forEach(f => f()); return; }
+  if (H.skip) { H.skip--; if (!H.skip) H._flush(); return; }
   const e = H.st.pop();
-  if (e) e.close(0);
+  if (e && !e._closed) { e._closed = true; e.close(0); }
 });
-const afterLayers = fn => H.pop(H.layersOnTop()).then(fn);
+const afterLayers = fn => {
+  // Also close any layers still waiting in H.pending so nothing can stay stranded over the app.
+  for (let i = H.pending.length - 1; i >= 0; i--) {
+    if (H.pending[i].kind === 'layer') {
+      const e = H.pending.splice(i, 1)[0];
+      if (!e._closed) { e._closed = true; e.close(0); }
+    }
+  }
+  return H.pop(H.layersOnTop()).then(fn);
+};
 
 let kbLast = false;               // the last input was a key, not a touch or click (see kbEnter)
 const T = { tab: 'home', stacks: { home: [], search: [], library: [] }, seq: 0 };
 const VIEWS = {};
 const curPage = () => { const s = T.stacks[T.tab]; return s[s.length - 1]; };
+const KB_TYPING = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type]), input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], input[type=tel]';
+const isTypingEl = el => !!(el && el.matches && el.matches(KB_TYPING) && !el.readOnly && !el.disabled);
+function resetViewportScroll(force) {
+  const app = byId('app');
+  if (app) { if (app.scrollLeft) app.scrollLeft = 0; if (app.scrollTop) app.scrollTop = 0; }
+  if (document.documentElement.scrollLeft) document.documentElement.scrollLeft = 0;
+  if (document.body.scrollLeft) document.body.scrollLeft = 0;
+  if (force || !document.body.classList.contains('kb')) {
+    if (window.scrollX || window.scrollY || document.documentElement.scrollTop || document.body.scrollTop) {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
+  }
+}
+function blurInside(root) {
+  const a = document.activeElement;
+  if (!a || a === document.body || (root && !root.contains(a))) return;
+  const wasTyping = isTypingEl(a);
+  try { a.blur(); } catch (e) { /* ignore */ }
+  // Removing or hiding (display:none) a focused input on iOS WebKit does not reliably fire focusout,
+  // which can leave body.kb stuck (hiding #nav/#mini) and the viewport scrolled off into blank background.
+  if (wasTyping) {
+    document.body.classList.remove('kb');
+    resetViewportScroll(true);
+    setTimeout(() => { if (!isTypingEl(document.activeElement)) { document.body.classList.remove('kb'); resetViewportScroll(true); } }, 80);
+    setTimeout(() => { if (!isTypingEl(document.activeElement)) { document.body.classList.remove('kb'); resetViewportScroll(true); } }, 350);
+  }
+}
+function clearPageAnim(pg) {
+  if (!pg) return;
+  if (pg._animTimer) { clearTimeout(pg._animTimer); pg._animTimer = 0; }
+  pg.el.classList.remove('enter', 'fade', 'leave');
+}
+function syncVisiblePages(active) {
+  const app = byId('app'), keep = new Set();
+  for (const tab of Object.keys(T.stacks)) {
+    for (const pg of T.stacks[tab]) {
+      keep.add(pg.el);
+      if (pg === active) continue;
+      if (pg._hideTimer) { clearTimeout(pg._hideTimer); pg._hideTimer = 0; }
+      clearPageAnim(pg);
+      if (!pg.el.hidden) hidePage(pg);
+    }
+  }
+  // Remove any orphaned non-leaving page nodes so nothing stale can sit on top of the active tab.
+  if (app) {
+    for (const child of [...app.children]) {
+      if (child.classList && child.classList.contains('page') && !keep.has(child) && !child.classList.contains('leave')) {
+        child.remove();
+      }
+    }
+  }
+}
 function mkPage(view, params, tab) {
   const el = document.createElement('section');
   el.className = 'page';
   el.dataset.view = view;
   el.hidden = true;
   byId('app').appendChild(el);
-  const pg = { id: ++T.seq, el, view, params: params || {}, tab, scroll: 0, ctxs: [], cleanup: [], dirty: false, state: null, heroEnd: 260, stickAt: 1e9 };
+  const pg = { id: ++T.seq, el, view, params: params || {}, tab, scroll: 0, ctxs: [], cleanup: [], dirty: false, state: null, heroEnd: 260, stickAt: 1e9, _hideTimer: 0, _animTimer: 0 };
   let raf = 0;
   el.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; onPageScroll(pg); }); }, { passive: true });
   renderPage(pg);
@@ -113,59 +209,115 @@ function pageCtx(pg, type, ref, name, ids, recent) {
   return ctx;
 }
 function showPage(pg, anim) {
+  if (!pg) return;
+  if (pg._hideTimer) { clearTimeout(pg._hideTimer); pg._hideTimer = 0; }
+  const app = byId('app');
+  if (app && !pg.el.isConnected) app.appendChild(pg.el);
+  clearPageAnim(pg);
   pg.el.hidden = false;
+  pg.el.style.display = ''; pg.el.style.opacity = ''; pg.el.style.visibility = ''; pg.el.style.pointerEvents = '';
   document.body.classList.toggle('in-chat', pg.view === 'thread' && pg.el.classList.contains('chat'));
-  if (anim) { pg.el.classList.remove('enter', 'fade', 'leave'); void pg.el.offsetWidth; pg.el.classList.add(anim); }
-  if (pg.dirty) renderPage(pg);
+  if (anim && !REDUCED.matches) {
+    void pg.el.offsetWidth;
+    pg.el.classList.add(anim);
+    const done = () => { pg.el.removeEventListener('animationend', done); if (pg._animTimer) { clearTimeout(pg._animTimer); pg._animTimer = 0; } pg.el.classList.remove(anim); };
+    pg.el.addEventListener('animationend', done, { once: true });
+    pg._animTimer = setTimeout(done, 380);
+  }
+  if (pg.dirty || !pg.el.childElementCount) renderPage(pg);
   pg.el.scrollTop = pg.scroll;
   onPageScroll(pg);
+  resetViewportScroll();
   // Runs synchronously inside the tap that opened the page, so iOS still allows focus() to raise the keyboard.
-  if (pg.afterShow) { const f = pg.afterShow; pg.afterShow = null; f(); }
+  if (pg.afterShow) { const f = pg.afterShow; pg.afterShow = null; f(); resetViewportScroll(); }
 }
-function hidePage(pg) { pg.scroll = pg.el.scrollTop; pg.el.hidden = true; }
+function hidePage(pg) {
+  if (!pg) return;
+  if (pg._hideTimer) { clearTimeout(pg._hideTimer); pg._hideTimer = 0; }
+  clearPageAnim(pg);
+  blurInside(pg.el);
+  pg.scroll = pg.el.scrollTop;
+  pg.el.hidden = true;
+}
 function destroyPage(pg, anim) {
+  if (!pg) return;
+  if (pg._hideTimer) { clearTimeout(pg._hideTimer); pg._hideTimer = 0; }
+  if (pg._animTimer) { clearTimeout(pg._animTimer); pg._animTimer = 0; }
+  blurInside(pg.el);
   pg.ctxs.forEach(id => CTX.delete(id)); pg.cleanup.forEach(f => f());
-  if (anim) { pg.el.classList.remove('enter', 'fade'); pg.el.classList.add('leave'); setTimeout(() => pg.el.remove(), 230); }
-  else pg.el.remove();
+  if (anim && !REDUCED.matches) {
+    pg.el.classList.remove('enter', 'fade'); pg.el.classList.add('leave');
+    const rm = () => { pg.el.removeEventListener('animationend', rm); pg.el.remove(); };
+    pg.el.addEventListener('animationend', rm, { once: true });
+    setTimeout(rm, 260);
+  } else pg.el.remove();
 }
 function pushPage(view, params = {}) {
   const tab = T.tab, stack = T.stacks[tab], prev = stack[stack.length - 1];
-  if (prev) prev.scroll = prev.el.scrollTop;
-  const pg = mkPage(view, params, tab), from = document.activeElement;
+  const from = document.activeElement;
+  if (prev) { prev.scroll = prev.el.scrollTop; blurInside(prev.el); }
+  const pg = mkPage(view, params, tab);
   stack.push(pg);
-  showPage(pg, 'enter');
+  // Find focuses its <input> synchronously on open: use a fade instead of a horizontal translateX(28%) slide so
+  // iOS WebKit never scrolls #app horizontally to keep the translated input in view.
+  const anim = view === 'find' ? 'fade' : 'enter';
+  showPage(pg, anim);
   kbEnter(pg, from);
   if (window.AX.Plugins) window.AX.Plugins.route({ view, params, tab });
-  if (prev) setTimeout(() => { if (prev !== curPage() && !prev.el.hidden && stack.includes(prev)) hidePage(prev); }, 340);
-  H.push({ kind: 'page', tab, close: i => popPage(tab, i === 0) });
+  if (prev) {
+    if (prev._hideTimer) clearTimeout(prev._hideTimer);
+    if (REDUCED.matches) { if (prev !== curPage() && !prev.el.hidden && stack.includes(prev)) hidePage(prev); }
+    else prev._hideTimer = setTimeout(() => { prev._hideTimer = 0; if (prev !== curPage() && !prev.el.hidden && stack.includes(prev)) hidePage(prev); }, 340);
+  }
+  const entry = { kind: 'page', tab, pg, close: i => { if (T.stacks[tab].includes(pg)) popPage(tab, i === 0, pg); } };
+  pg._entry = entry;
+  H.push(entry);
   return pg;
 }
-function popPage(tab, anim = true) {
+function popPage(tab, anim = true, targetPg = null) {
   const stack = T.stacks[tab];
   if (stack.length <= 1) return;
-  const pg = stack.pop(), top = stack[stack.length - 1];
+  let pg;
+  if (targetPg) {
+    const idx = stack.lastIndexOf(targetPg);
+    if (idx <= 0) return;
+    pg = stack.splice(idx, 1)[0];
+  } else {
+    pg = stack.pop();
+  }
+  const top = stack[stack.length - 1];
   if (tab === T.tab) { showPage(top); destroyPage(pg, anim); kbLeave(pg, top); } else destroyPage(pg, false);
 }
 function showTab(tab) {
-  if (tab === T.tab && curPage()) return;
-  const cur = curPage();
-  if (cur) hidePage(cur);
-  T.tab = tab;
+  const same = tab === T.tab && curPage();
+  if (!same) {
+    const cur = curPage();
+    if (cur) hidePage(cur);
+    T.tab = tab;
+  }
   if (!T.stacks[tab].length) T.stacks[tab].push(mkPage(tab, {}, tab));
-  showPage(curPage(), 'fade');
+  const target = curPage();
+  syncVisiblePages(target);
+  if (!same || target.el.hidden || !target.el.isConnected || !target.el.childElementCount) {
+    showPage(target, same ? null : 'fade');
+  } else {
+    resetViewportScroll();
+  }
   $$('.nav-tab').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
 function switchTab(tab) {
   haptic();
   if (tab === T.tab) {
+    const st = T.stacks[tab];
     let n = 0;
     for (let i = H.st.length - 1; i >= 0 && H.st[i].kind === 'page' && H.st[i].tab === tab; i--) n++;
     if (n) { H.pop(n); return; }
     // Pages of this tab that history no longer holds (opened before switching tabs and back): close them all the same.
-    const st = T.stacks[tab];
-    if (st.length > 1) { while (st.length > 1) popPage(tab, st.length === 2); return; }
+    if (st.length > 1) { while (st.length > 1) popPage(tab, st.length === 2); syncVisiblePages(curPage()); resetViewportScroll(true); return; }
     const pg = curPage();
-    if (pg.el.scrollTop > 0) pg.el.scrollTo({ top: 0, behavior: smooth() });
+    syncVisiblePages(pg);
+    if (!pg || pg.el.hidden || !pg.el.isConnected || !pg.el.childElementCount) showTab(tab);
+    else if (pg.el.scrollTop > 0) pg.el.scrollTo({ top: 0, behavior: smooth() });
     else if (tab === 'search') openPage('find');
     return;
   }
@@ -219,7 +371,15 @@ function openItem(k, id) {
     case 'station': Radio.play(id); return null;
     case 'list': return openPage('list', { kind: id });
     case 'genre': case 'decade': case 'folder': return openPage(k, { id: id || '' });
-    case 'track': { const t = L.tracks[+id]; if (t) playTrackAlone(t.id); return null; }
+    case 'track': {
+      const t = L.tracks[+id];
+      if (t) {
+        const pg = curPage();
+        if (pg && pg.view === 'find') playSearchTrack(t.id);
+        else playTrackAlone(t.id);
+      }
+      return null;
+    }
     default: return null;
   }
 }
@@ -250,7 +410,7 @@ function paint(pg, rel) {
 }
 function afterRender(pg) { $$('[data-dlc]', pg.el).forEach(updateDlButton); }
 
-const attrs = it => `data-act="open" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-ck="${esc(it.ck)}"` : ''}`;
+const attrs = it => `data-act="open" data-k="${it.k}" data-id="${esc(it.id)}"${it.ck ? ` data-ck="${esc(it.ck)}"` : ''}${it.u ? ` data-u="${esc(it.u)}"` : ''}`;
 const cardHtml = it => `<div class="card${it.circle ? ' circle' : ''}${P.ctx && it.ck === P.ctx.recent ? ' ctx-playing' : ''}" ${attrs(it)}><div class="card-img">${it.cover}${it.pct != null ? `<div class="card-bar"><i style="width:${Math.max(2, Math.round(it.pct * 100))}%"></i></div>` : ''}</div><div class="card-t ell">${esc(it.title)}</div><div class="card-s clamp2">${esc(it.sub)}</div></div>`;
 const rowHtml = (it, big) => `<div class="row${big ? ' big' : ''}${it.circle ? ' circle' : ''}" ${attrs(it)}><div class="row-art">${it.cover}</div><div class="meta"><div class="t">${esc(it.title)}</div><div class="s">${it.pinned ? `<span class="pinned">${ic('pin')}</span>` : ''}<span>${esc(it.sub)}</span></div></div></div>`;
 const quickHtml = it => `<div class="qt" ${attrs(it)}><div class="qt-art">${it.cover}</div><div class="qt-t clamp2">${esc(it.title)}</div>${EQB}</div>`;
@@ -264,7 +424,7 @@ function trackRow(t, i, o = {}) {
   const lead = o.num ? `<div class="num"><span class="num-n">${i + 1}</span>${EQB}</div>` : o.noArt ? '' : `<div class="row-art">${img(coverUrl(t.rel, 96))}${EQB}</div>`;
   const tail = o.tail != null ? o.tail : t.ext ? srcRowTail(t)
     : `<button class="row-act${liked ? ' liked' : ''}" data-act="like" data-t="${t.id}" aria-label="${liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}">${ic(liked ? 'heart-f' : 'heart', 'md')}</button><button class="row-act" data-act="more" data-t="${t.id}" aria-label="More options for ${esc(t.title)}">${ic('more-v', 'md')}</button>`;
-  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}${Hidden.has(t.id) ? ' hid' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && t.ext !== Src.LENT && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
+  return `<div class="trk${P.cur === t.id ? ' playing' : ''}${off ? ' off' : ''}${Hidden.has(t.id) ? ' hid' : ''}" data-t="${t.id}" data-i="${i}">${o.drag ? `<div class="drag-h" data-drag aria-label="Reorder">${ic('drag')}</div>` : ''}${lead}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${t.ext && !Src.isLent(t.ext) && featOn('ext_badge') ? '<span class="src-badge">External</span>' : ''}${Hidden.has(t.id) ? '<span class="src-badge">Hidden</span>' : ''}<span class="dl-slot" data-dl="${t.id}">${dlBadge(t.rel)}</span><span>${esc(o.sub != null ? o.sub : t.artist)}</span></div></div>${tail}</div>`;
 }
 function srcRowTail(t) {
   const lk = Src.liked(t);
@@ -473,7 +633,7 @@ VIEWS.search = pg => {
   const tops = topArtists(8);
   const arts = (tops.length >= 4 ? tops : shuffled(L.artists.filter(a => a.trackIds.length >= 8), rand)).slice(0, 8);
   const gs = Browse.genres().slice(0, 6);
-  if (gs.length >= 2) h += `<div class="sec-h"><h2>Your genres</h2>${Browse.genres().length > gs.length ? '<button class="more" data-act="open" data-k="list" data-id="genres">Show all</button>' : ''}</div><div class="browse">${gs.map(g => { const al = g.albumIds.map(a => L.albums[a]).find(a => a.hc); return `<div class="tile" style="background:${PALETTE[[...g.key].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length]}" data-act="open" data-k="genre" data-id="${esc(g.key)}"><span>${esc(g.name)}</span>${al ? img(coverUrl(al.cover, 192)) : `<div class="tile-ic">${ic('genre')}</div>`}</div>`; }).join('')}</div>`;
+  if (gs.length >= 2) h += `<div class="sec-h"><h2>Your genres</h2>${Browse.genres().length > gs.length ? '<button class="more" data-act="open" data-k="list" data-id="genres">Show all</button>' : ''}</div><div class="browse">${gs.map(g => { const al = g.albumIds.map(a => L.albums[a]).find(a => a && a.hc); return `<div class="tile" style="background:${PALETTE[[...g.key].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length]}" data-act="open" data-k="genre" data-id="${esc(g.key)}"><span>${esc(g.name)}</span>${al ? img(coverUrl(al.cover, 192)) : `<div class="tile-ic">${ic('genre')}</div>`}</div>`; }).join('')}</div>`;
   h += `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.slice(4).filter(b => !b[4] || b[4]()).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div>`;
   pg.el.innerHTML = h;
 };
@@ -481,8 +641,9 @@ VIEWS.search = pg => {
 /* Active search page */
 VIEWS.find = pg => {
   const st = pg.state || (pg.state = { q: '', f: 'top' });
-  pg.el.innerHTML = `<div class="find-h"><label class="find-in">${ic('search', 'md')}<input type="search" enterkeyhint="search" placeholder="What do you want to listen to?" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search" value="${esc(st.q)}"><button class="clear" type="button" aria-label="Clear" ${st.q ? '' : 'hidden'}>${ic('close', 'md')}</button></label><button class="find-cancel" data-act="back">Cancel</button></div><div class="chips find-chips" ${st.q ? '' : 'hidden'}></div><div class="find-body"></div>`;
+  pg.el.innerHTML = `<div class="find-h"><label class="find-in">${ic('search', 'md')}<input type="search" enterkeyhint="search" placeholder="What do you want to listen to?" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search" value="${esc(st.q)}"><button class="clear" type="button" aria-label="Clear" ${st.q ? '' : 'hidden'}>${ic('close', 'md')}</button></label><button class="find-cancel" data-act="find-cancel">Cancel</button></div><div class="chips find-chips" ${st.q ? '' : 'hidden'}></div><div class="find-body"></div>`;
   const input = pg.el.querySelector('input'), clear = pg.el.querySelector('.clear'), chips = pg.el.querySelector('.find-chips'), body = pg.el.querySelector('.find-body');
+  const focusInput = () => { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } resetViewportScroll(); };
   const run = () => {
     st.q = input.value;
     clear.hidden = !st.q; chips.hidden = !st.q.trim();
@@ -507,12 +668,12 @@ VIEWS.find = pg => {
   const look = () => { Src.enter(input.value); run(); };
   pg.lookFurther = look;
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { look(); input.blur(); } });
-  clear.addEventListener('click', e => { e.preventDefault(); input.value = ''; run(); input.focus(); });
+  clear.addEventListener('click', e => { e.preventDefault(); input.value = ''; run(); focusInput(); });
   chips.addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) { st.f = b.dataset.f; run(); pg.el.scrollTop = 0; } });
-  body.addEventListener('touchstart', () => input.blur(), { passive: true });
+  body.addEventListener('touchstart', () => { if (document.activeElement === input) input.blur(); }, { passive: true });
   pg.rerunSearch = run;
   run();
-  if (!st.q) { if (pg.el.hidden) pg.afterShow = () => input.focus(); else input.focus(); }
+  if (!st.q) { if (pg.el.hidden) pg.afterShow = focusInput; else focusInput(); }
 };
 // Songs found by their lyrics: a row each, with the line the words are on under the artist. Tapping one plays it.
 function lyricHits(hits, q) {
@@ -522,7 +683,8 @@ const lyricNote = ly => (ly && ly.reading ? '<p class="lyhit-note">Axdio is stil
 function searchResults(pg, res, f, q, ly) {
   const lyHits = ly ? ly.hits : [];
   const songsCtx = pageCtx(pg, 'search', q, `Search: ${q}`, res.songs);
-  const artistIt = res.artists.map(id => itArtist(L.artists[id])), albumIt = res.albums.map(id => itAlbum(L.albums[id]));
+  const artistIt = res.artists.map(id => L.artists[id]).filter(Boolean).map(itArtist);
+  const albumIt = res.albums.map(id => L.albums[id]).filter(Boolean).map(itAlbum);
   const plIt = res.playlists.map(itSearchPl).filter(Boolean);
   const none = Src.pending(q) ? `<div class="src-searching"><div class="src-orb">${ic('search')}</div><h3>Searching for “${esc(q)}”</h3><p>Looking beyond your library…</p></div>`
     : Src.canLook(q) ? `<div class="src-none" data-act="src-look">${emptyHtml('search', `Nothing in your library for “${q}”`, 'Tap Search to look beyond your library.')}</div>`
@@ -538,9 +700,9 @@ function searchResults(pg, res, f, q, ly) {
   if (!res.top) return lyHits.length ? '<div class="sec-h"><h2>Lyrics</h2></div>' + lyricHits(lyHits.slice(0, 8), q) + lyricNote(ly) : none;
   let h = '';
   const top = res.top;
-  if (top.k === 'artist') { const ar = L.artists[top.id]; h += `<div class="top-res circle" data-act="open" data-k="artist" data-id="${ar.id}"><div class="row-art">${img(coverUrl(ar.cover))}</div><div><div class="t">${esc(ar.name)}</div><div class="s">Artist${ar.ext ? '' : ' • ' + count(ar.trackIds.length, 'song')}</div></div></div>`; }
-  else if (top.k === 'album') { const al = L.albums[top.id]; h += `<div class="top-res" data-act="open" data-k="album" data-id="${al.id}"><div class="row-art">${img(coverUrl(al.cover))}</div><div><div class="t">${esc(al.title)}</div><div class="s">${al.type} • ${esc(albumArtist(al))}</div></div></div>`; }
-  else { const t = L.tracks[top.id]; h += `<div class="top-res" data-act="open" data-k="track" data-id="${t.id}"><div class="row-art">${img(coverUrl(t.rel, 192))}</div><div><div class="t">${esc(t.title)}</div><div class="s">Song • ${esc(t.artist)}</div></div></div>`; }
+  if (top.k === 'artist') { const ar = L.artists[top.id]; if (ar) h += `<div class="top-res circle" data-act="open" data-k="artist" data-id="${ar.id}"><div class="row-art">${img(coverUrl(ar.cover))}</div><div><div class="t">${esc(ar.name)}</div><div class="s">Artist${ar.ext ? '' : ' • ' + count(ar.trackIds.length, 'song')}</div></div></div>`; }
+  else if (top.k === 'album') { const al = L.albums[top.id]; if (al) h += `<div class="top-res" data-act="open" data-k="album" data-id="${al.id}"><div class="row-art">${img(coverUrl(al.cover))}</div><div><div class="t">${esc(al.title)}</div><div class="s">${al.type} • ${esc(albumArtist(al))}</div></div></div>`; }
+  else { const t = L.tracks[top.id]; if (t) h += `<div class="top-res" data-act="open" data-k="track" data-id="${t.id}"><div class="row-art">${img(coverUrl(t.rel, 192))}</div><div><div class="t">${esc(t.title)}</div><div class="s">Song • ${esc(t.artist)}</div></div></div>`; }
   if (res.songs.length) h += `<div class="sec-h"><h2>Songs</h2>${res.songs.length > 5 ? '<button class="more" data-act="find-filter" data-f="songs">Show all</button>' : ''}</div>` + trackList(songsCtx, { limit: 5 });
   const shown = new Set(res.songs.slice(0, 5)), lyMore = lyHits.filter(x => !shown.has(x.t.id));
   if (lyMore.length) h += `<div class="sec-h"><h2>Lyrics</h2>${lyMore.length > 3 ? '<button class="more" data-act="find-filter" data-f="lyrics">Show all</button>' : ''}</div>` + lyricHits(lyMore.slice(0, 3), q);
@@ -714,9 +876,12 @@ VIEWS.artist = pg => {
   const pop = popular(ar, 10);
   const ctx = pageCtx(pg, 'artist', ar.key, ar.name, uniq(pop.concat(ar.albumIds.flatMap(id => L.albums[id].trackIds), ar.trackIds)), 'artist:' + ar.key);
   const following = U.follows.includes(ar.key);
+  const subTxt = !ar.ext ? `${count(ar.trackIds.length, 'song')} • ${count(ar.albumIds.length, 'release')} in your library`
+    : ar.ext === Src.FRIEND ? `${count(ar.trackIds.length, 'song')} • from a friend's listening`
+    : `${count(ar.trackIds.length, 'song')} • ${count(ar.albumIds.length, 'release')}`;
   let h = topbar(ar.name, ctx) + `<div class="art-hero">${img(coverUrl(ar.cover))}<h1 class="art-name">${esc(ar.name)}</h1></div>`
-    + `<div class="art-sub">${count(ar.trackIds.length, 'song')} • ${count(ar.albumIds.length, 'release')} in your library</div>`
-    + `<div class="actions"><button class="pill-btn${following ? ' on' : ''}" data-act="follow" data-id="${ar.id}" data-follow="${ar.id}">${following ? 'Following' : 'Follow'}</button><button class="ib" data-act="more-ctx" data-k="artist" data-id="${ar.id}" aria-label="More options">${ic('more-v')}</button><span class="flex1"></span>${shuffleBtn()}${playBtn(ctx)}</div>`
+    + `<div class="art-sub">${subTxt}</div>`
+    + `<div class="actions">${!ar.ext ? `<button class="pill-btn${following ? ' on' : ''}" data-act="follow" data-id="${ar.id}" data-follow="${ar.id}">${following ? 'Following' : 'Follow'}</button><button class="ib" data-act="more-ctx" data-k="artist" data-id="${ar.id}" aria-label="More options">${ic('more-v')}</button>` : ''}<span class="flex1"></span>${shuffleBtn()}${playBtn(ctx)}</div>`
     + `<div class="sec-h"><h2>Popular</h2></div><div class="rows" data-ctx="${ctx.rid}">${pop.slice(0, st.more ? 10 : 5).map((id, i) => trackRow(L.tracks[id], i, { num: true, sub: L.tracks[id].artist === ar.name ? albumOf(L.tracks[id]).title : L.tracks[id].artist })).join('')}</div>`
     + (pop.length > 5 ? `<button class="see-more" data-act="artist-more">${st.more ? 'Show less' : 'See more'}</button>` : '');
   const likedN = ar.trackIds.filter(id => U.likedSet.has(L.tracks[id].rel)).length;
@@ -733,7 +898,13 @@ VIEWS.artist = pg => {
   h += shelf('Appears on', [...ar.compIds].map(id => itAlbum(L.albums[id])));
   pg.el.innerHTML = h;
   paint(pg, ar.cover);
-  if (!ar.ext && Src.on()) Src.findArtist(ar.name).then(a => {
+  if (ar.ext && Src.on()) {
+    Src.findArtist(ar.name).then(a => {
+      if (!a || !pg.el.isConnected || pg.params.key !== ar.key) return;
+      pg.params.key = Src.artist(a).key;
+      renderPage(pg, true);
+    });
+  } else if (!ar.ext && Src.on()) Src.findArtist(ar.name).then(a => {
     const box = pg.el.querySelector('.actions');
     if (!a || !box || box.querySelector('[data-src-artist]')) return;
     box.querySelector('.flex1').insertAdjacentHTML('beforebegin', `<button class="pill-btn" data-src-artist data-act="open" data-k="artist" data-id="${Src.artist(a).id}">More releases</button>`);
@@ -1508,11 +1679,12 @@ function onSocial(what, data) {
 function friendsShelf() {
   if (!socialOn()) return '';
   if (now() - Social.activityAt > 60000) Social.loadActivity();
-  const items = Social.activity.filter(a => a.now && L.byRel.get(a.now.rel)).slice(0, 12);
+  const items = Social.activity.filter(a => a.now).slice(0, 12);
   if (!items.length) return '';
   return `<div class="sec-h"><h2>Friends are listening to</h2><button class="more" data-act="nav" data-view="friends">See all</button></div><div class="shelf" tabindex="0">${items.map(a => {
-    const t = L.byRel.get(a.now.rel);
-    return `<div class="card fr-card" data-act="fa-play" data-rel="${esc(t.rel)}"><div class="card-img">${img(coverUrl(t.rel))}</div><span class="fr-av">${personAvatar(a)}${a.now.live ? '<i class="live"></i>' : ''}</span><div class="card-t ell">${esc(t.title)}</div><div class="card-s ell">${esc(firstName(a.display_name))} • ${a.now.live ? 'now' : ago(a.now.t * 1000)}</div></div>`;
+    Social.regSong(a.now, a.username);
+    const t = L.byRel.get(a.now.rel), title = t ? t.title : a.now.title, cov = t ? coverUrl(t.rel) : coverUrl(a.now.cover || a.now.rel);
+    return `<div class="card fr-card" data-act="fa-play" data-rel="${esc(a.now.rel)}" data-u="${esc(a.username)}"><div class="card-img">${img(cov)}</div><span class="fr-av">${personAvatar(a)}${a.now.live ? '<i class="live"></i>' : ''}</span><div class="card-t ell">${esc(title)}</div><div class="card-s ell">${esc(firstName(a.display_name))} • ${a.now.live ? 'now' : ago(a.now.t * 1000)}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -1540,8 +1712,9 @@ VIEWS.friends = pg => {
     const parties = new Map(Social.activity.filter(a => a.party).map(a => [a.username, a.party]));
     if (now() - Social.activityAt > 60000) Social.loadActivity();
     h += friends.length ? friends.map(c => { const n = act.get(c.username), t = n && L.byRel.get(n.rel), pty = parties.get(c.username);
+      const title = t ? t.title : (n && n.title), artist = t ? t.artist : (n && n.artist);
       return personRow(c, pty ? `<button class="btn primary sm" data-act="party-join" data-id="${esc(pty.id)}">Join</button>` : stateTail(c, 'friend'),
-        pty ? `In ${esc(pty.name)}` : n && t ? `${n.live ? '▶ ' : ''}${esc(t.title)} • ${esc(t.artist)}` : ''); }).join('')
+        pty ? `In ${esc(pty.name)}` : n && title ? `${n.live ? '▶ ' : ''}${esc(title)}${artist ? ` • ${esc(artist)}` : ''}` : ''); }).join('')
       : emptyHtml('people', 'No friends yet', 'Find people on this server by their name or username.', '<button class="btn light" data-act="fr-tab" data-t="find">Find people</button>');
   } else if (st.tab === 'requests') {
     if (inc.length) h += `<div class="set-sec">Waiting for you</div>` + inc.map(c => personRow(c, stateTail(c, 'incoming'))).join('');
@@ -1570,21 +1743,40 @@ VIEWS.user = pg => {
   Social.profile(u).then(pr => {
     if (!pg.el.isConnected) return;
     const state = pr.state;
-    const tops = (pr.top_artists || []).map(n => L.artistByKey.get(String(n).toLowerCase())).filter(a => a && a.trackIds.length);
-    const recent = uniq((pr.recent || []).map(r => L.byRel.get(r)).filter(Boolean).map(t => t.id)).slice(0, 10);
+    const artCovers = pr.top_artist_covers || {};
+    const topCards = (pr.top_artists || []).map(n => {
+      const ar = L.artistByKey.get(String(n).toLowerCase());
+      if (ar && !ar.ext && ar.trackIds.length) return itArtist(ar);
+      const cov = artCovers[n] || '';
+      return { k: 'fa-artist', id: n, u: pr.username, title: n, sub: 'Artist', cover: img(cov ? coverUrl(cov, 384) : PH), circle: true, ext: Src.FRIEND };
+    });
+    const ritems = pr.recent_items || {};
+    const recent = uniq((pr.recent || []).map(r => L.byRel.get(r) || (ritems[r] ? Src.track(ritems[r]) : null)).filter(Boolean).map(t => t.id)).slice(0, 10);
     let h = topbar(pr.display_name) + `<div class="wash"></div><div class="prof-hero">${personAvatar(pr, 'lg')}<h1>${esc(pr.display_name)}</h1><div class="muted">@${esc(pr.username)} • ${count(pr.friends || 0, 'friend')}${pr.mutual ? ` • ${count(pr.mutual, 'mutual friend')}` : ''}</div><div style="display:flex;gap:10px;margin-top:14px">`
       + (state === 'friend' ? `<button class="pill-btn on" data-act="friend-more" data-u="${esc(u)}">Friends</button>${chatOn() ? `<button class="pill-btn" data-act="dm" data-u="${esc(u)}">Message</button>` : ''}` : stateTail(pr, state)) + `</div></div>`;
-    if (pr.now) { const t = L.byRel.get(pr.now.rel); if (t) h += `<div class="sec-h"><h2>${pr.now.live ? 'Listening now' : 'Last played'}</h2></div><div class="rows">${trackRow(t, 0, { sub: `${t.artist} • ${pr.now.live ? 'now' : agoText(pr.now.t * 1000)}` })}</div>`; }
+    if (pr.now) {
+      Social.regSong(pr.now, pr.username);
+      const t = L.byRel.get(pr.now.rel);
+      const title = t ? t.title : pr.now.title, artist = t ? t.artist : pr.now.artist;
+      const cov = t ? coverUrl(t.rel, 96) : coverUrl(pr.now.cover || pr.now.rel, 96);
+      const aid = pr.now.item && pr.now.item.artist_id ? pr.now.item.artist_id : '', asrc = aid && pr.now.item.src ? pr.now.item.src : '';
+      const artistHtml = artist
+        ? `<a class="lnk" data-act="fa-artist" data-artist="${esc(artist)}" data-u="${esc(pr.username)}"${asrc ? ` data-src="${esc(asrc)}" data-aid="${esc(aid)}"` : ''}>${esc(artist)}</a>`
+        : '';
+      h += `<div class="sec-h"><h2>${pr.now.live ? 'Listening now' : 'Last played'}</h2></div><div class="rows"><div class="row" data-act="fa-play" data-rel="${esc(pr.now.rel)}" data-u="${esc(pr.username)}"><div class="row-art">${img(cov)}</div><div class="meta"><div class="t">${esc(title)}</div><div class="s"><span>${artistHtml}${artistHtml ? ' • ' : ''}${pr.now.live ? 'now' : agoText(pr.now.t * 1000)}</span></div></div><button class="row-act" data-act="fa-play" data-rel="${esc(pr.now.rel)}" data-u="${esc(pr.username)}" aria-label="Play">${ic('play', 'md')}</button></div></div>`;
+    }
     if (window.AX.Achieve) h += `<div class="axm-blend-wrap">${window.AX.Achieve.profileHtml(pr)}</div>`;
     if (window.AX.ChatMedia) h += `<div class="axm-blend-wrap">${window.AX.ChatMedia.blendHtml(pr)}</div>`;
-    h += shelf('Top artists', tops.map(itArtist), { kicker: 'From their listening' });
+    h += shelf('Top artists', topCards, { kicker: 'From their listening' });
     if (recent.length) { const ctx = pageCtx(pg, 'list', 'user:' + u, `${pr.display_name}'s recent songs`, recent); h += `<div class="sec-h"><h2>Recently played</h2></div>${trackList(ctx)}`; }
     const shared = (pr.playlists || []).map(x => Collab.get(x.id)).filter(Boolean);
     if (shared.length) h += `<div class="sec-h"><h2>Playlists you make together</h2></div>` + shared.map(p => rowHtml(itCollab(p), true)).join('');
     if (state !== 'friend' && !pr.now) h += `<p class="list-foot" style="text-align:center">${state === 'outgoing' ? 'Your friend request is waiting.' : `Add ${esc(firstName(pr.display_name))} as a friend to see what they listen to.`}</p>`;
     pg.el.innerHTML = h;
     afterRender(pg);
-    if (tops[0]) paint(pg, tops[0].cover);
+    const firstLibTop = (pr.top_artists || []).map(n => L.artistByKey.get(String(n).toLowerCase())).find(a => a && !a.ext && a.trackIds.length);
+    const paintSrc = (firstLibTop && firstLibTop.cover) || (pr.top_artists && pr.top_artists[0] && artCovers[pr.top_artists[0]]) || (pr.now && (pr.now.cover || pr.now.rel)) || '';
+    if (paintSrc) paint(pg, paintSrc);
   }).catch(e => { if (pg.el.isConnected) pg.el.innerHTML = topbar('Profile') + `<div style="padding-top:calc(var(--sat) + 70px)">${emptyHtml('person', "Couldn't open this profile", e.message)}</div>`; });
 };
 async function friendAct(a, u) {
@@ -1644,7 +1836,12 @@ const dayLabel = ms => { const d = new Date(ms), t = new Date(), y = new Date();
 const timeLabel = ms => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const linkify = s => s.replace(/(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 function attCard(a) {
-  if (a.k === 'missing') return `<div class="att missing">${ic('note')}<div class="att-meta"><b>${esc(a.title || 'Something')}</b><span>${esc(a.sub || '')} • not in this library</span></div></div>`;
+  if (a.k === 'missing') {
+    const o = a.orig || {};
+    if (o.k === 'track') return `<div class="att" data-act="fa-play" data-rel="${esc(o.rel || '')}" data-title="${esc(a.title || '')}" data-artist="${esc(o.sub || '')}" data-at="${a.at || 0}"><div class="att-art">${ic('note')}</div><div class="att-meta"><b>${esc(a.title || 'Song')}</b><span>${esc(a.sub || 'Song')}${a.at ? `<span class="att-at">${ic('play', 'sm')}${fmt(a.at)}</span>` : ''}</span></div><button class="att-play" data-act="fa-play" data-rel="${esc(o.rel || '')}" data-title="${esc(a.title || '')}" data-artist="${esc(o.sub || '')}" data-at="${a.at || 0}" aria-label="Play">${ic('play')}</button></div>`;
+    if (o.k === 'artist') return `<div class="att round" data-act="fa-artist" data-artist="${esc(a.title || '')}"><div class="att-art">${ic('person')}</div><div class="att-meta"><b>${esc(a.title || 'Artist')}</b><span>Artist</span></div></div>`;
+    return `<div class="att missing">${ic('note')}<div class="att-meta"><b>${esc(a.title || 'Something')}</b><span>${esc(a.sub || '')} • not in this library</span></div></div>`;
+  }
   const cover = a.k === 'track' ? img(coverUrl(a.t.rel)) : a.k === 'album' ? img(coverUrl(a.al.cover)) : a.k === 'artist' ? img(coverUrl(a.ar.cover)) : plCover(Collab.rels(a.id));
   return `<div class="att${a.k === 'artist' ? ' round' : ''}" data-act="att-open" data-k="${a.k}" data-id="${esc(a.id)}"><div class="att-art">${cover}</div><div class="att-meta"><b>${esc(a.title)}</b><span>${esc(a.sub)}${a.at ? `<span class="att-at">${ic('play', 'sm')}${fmt(a.at)}</span>` : ''}</span></div><button class="att-play" data-act="att-play" data-k="${a.k}" data-id="${esc(a.id)}" data-at="${a.at || 0}" aria-label="Play">${ic('play')}</button></div>`;
 }
@@ -2006,12 +2203,21 @@ function addToCollabSheet(id) {
    10. Sheets, dialogs & toasts
    ====================================================================== */
 function openLayer(el, entryClose) {
+  let closed = false;
   byId('layers').appendChild(el);
-  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('open')));
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!closed) el.classList.add('open'); }));
   // Keyboard and screen-reader focus moves into the sheet or dialog, stays there, and comes back when it closes.
   const box = el.querySelector('.sheet, .dialog') || el, release = holdFocus(box, { focus: false });
-  setTimeout(() => { if (box.isConnected && !box.contains(document.activeElement)) box.focus({ preventScroll: true }); }, 0);
-  const entry = { kind: 'layer', close: () => { el.classList.remove('open'); setTimeout(() => el.remove(), 320); release(); if (entryClose) entryClose(); } };
+  setTimeout(() => { if (!closed && box.isConnected && !box.contains(document.activeElement)) box.focus({ preventScroll: true }); }, 0);
+  const entry = { kind: 'layer', close: () => {
+    if (closed) return;
+    closed = true;
+    blurInside(el);
+    el.classList.remove('open');
+    setTimeout(() => el.remove(), 320);
+    release();
+    if (entryClose) entryClose();
+  } };
   H.push(entry);
   return entry;
 }
@@ -2089,7 +2295,7 @@ function trackSheet(t, o = {}) {
 // A song from a source (not in the library yet): queue it, get it, or go to where it's from.
 function srcTrackSheet(t, o) {
   const al = albumOf(t), ar = artistOf(t), can = Src.canGet(t.ext) && !Src.wasAsked(t.item);
-  openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, t.ext !== Src.LENT && featOn('ext_badge') ? `${t.artist} • External` : t.artist) + '<div class="sheet-body">'
+  openSheet(sheetHead(img(coverUrl(t.rel, 96)), t.title, !Src.isLent(t.ext) && featOn('ext_badge') ? `${t.artist} • External` : t.artist) + '<div class="sheet-body">'
     + (can ? si('get', 'dl', 'Get it into the library') : '')
     + si('queue', 'queue', 'Add to queue') + si('next', 'next', 'Play next')
     + si('sradio', 'radio', 'Start song radio')
@@ -3048,7 +3254,10 @@ function renderQueue() {
   if (P.queue.length) h += `<div class="q-sec"><span>Next in queue</span><button data-act="q-clear">Clear queue</button></div><div class="rows" id="q-user">${P.queue.map((id, i) => qrow(id, i, 'user', true)).join('')}</div>`;
   else if (QueueHistory && QueueHistory.stack.length) h += `<div class="q-sec"><span>Queue history</span><button data-act="queue-restore">Restore previous (${QueueHistory.stack[0].queue.length})</button></div>`;
   const up = upcoming(60);
+  const autoUp = !up.length ? Autoplay.upcoming(40) : null;
   if (up.length) h += `<div class="q-sec"><span>Next from: ${esc(P.ctx.name)}</span></div><div class="rows">${up.map(u => qrow(u.id, u.pos, 'ctx', false)).join('')}</div>`;
+  else if (autoUp && autoUp.ids.length) h += `<div class="q-sec"><span>Autoplay · ${esc(autoUp.label)}</span></div><div class="rows">${autoUp.ids.map((id, i) => qrow(id, i, 'auto', false)).join('')}</div>`;
+  else if (S.autoplay && Autoplay.busy) h += `<div class="list-foot">${ic('radio', 'sm')} Finding similar songs…</div>`;
   else if (S.autoplay) h += `<div class="list-foot">${ic('radio', 'sm')} Autoplay will keep similar music going after this.</div>`;
   el.qBody.innerHTML = h;
   const userList = byId('q-user');
@@ -3059,7 +3268,7 @@ el.qBody.addEventListener('click', e => {
   const row = e.target.closest('.trk[data-q]'); if (!row) return;
   e.stopPropagation();
   const i = +row.dataset.qi;
-  if (row.dataset.q === 'user') queueJump(i); else ctxJump(i);
+  if (row.dataset.q === 'user') queueJump(i); else if (row.dataset.q === 'auto') Autoplay.jump(i); else ctxJump(i);
   haptic();
 }, true);
 
@@ -3081,11 +3290,27 @@ const ACT = {
   'install-app': async () => { if (await installApp() === 'ios') iosGuideSheet(); },
   'app-banner-close': b => { LS.setRaw(APP_BANNER, String(Date.now())); const x = b.closest('.app-banner'); if (x) x.remove(); },
   back: goBack,
+  'find-cancel': () => {
+    const pg = curPage();
+    if (pg) blurInside(pg.el);
+    if (pg && pg.view === 'find') {
+      if (pg._entry && H.top() === pg._entry) { H.closeEntry(pg._entry); return; }
+      if (pg._entry) pg._entry._closed = true;
+      popPage(pg.tab, true, pg);
+      return;
+    }
+    goBack();
+  },
   tab: b => switchTab(b.dataset.tab),
   nav: b => { if (b.dataset.view === curPage().view) return; openPage(b.dataset.view, {}); },
   'set-sec': b => openPage('settings', { sec: b.dataset.sec }),
-  open: b => {
+  open: async b => {
     const k = b.dataset.k, id = b.dataset.id;
+    if (k === 'fa-artist') {
+      const ar = await Social.resolveArtist(id, { username: b.dataset.u || '' });
+      if (ar) openPage('artist', { id: ar.id });
+      return;
+    }
     const pg = curPage();
     if (pg && pg.view === 'find') {
       const key = k === 'album' ? L.albums[+id] && L.albums[+id].key : k === 'artist' ? L.artists[+id] && L.artists[+id].key : k === 'track' ? L.tracks[+id] && L.tracks[+id].rel : id;
@@ -3207,7 +3432,7 @@ const ACT = {
   'px-menu': b => { const it = window.AX.Plugins && window.AX.Plugins.menuItems()[+b.dataset.i]; if (it) it.run(); },
   'dl-remove-all': async () => { if (Off.set.size && await confirmDlg({ title: 'Remove all downloads?', text: `${count(Off.set.size, 'song')} will be removed from this device.`, ok: 'Remove', danger: true })) { await Off.removeAll(); toast('All downloads removed'); } },
   'dl-cancel-all': () => { Off.cancel([...Off.queue, ...Off.active.keys()]); toast('Downloads cancelled'); markDirty(['downloads'], true); },
-  'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); markDirty(['settings'], true); },
+  'set-autoplay': () => { S.autoplay = !S.autoplay; saveS(); if (S.autoplay) Autoplay.prefetch(); else Autoplay.clear(); UI.queue(); markDirty(['settings'], true); },
   'set-smartshuffle': () => { S.smartShuffle = !S.smartShuffle; saveS(); markDirty(['settings'], true); },
   'set-smart': () => { S.smart = S.smart === false; saveS(); window.AX.SM.refresh(); markDirty(['settings'], true); },
   'set-xf': xfSheet,
@@ -3225,7 +3450,11 @@ const ACT = {
   'clear-cache': async () => { if (!(await confirmDlg({ title: 'Clear cached data?', text: 'The library will be downloaded again. Your downloads, likes and playlists are kept.', ok: 'Clear' }))) return; try { await caches.delete(META_CACHE); } catch (e) { /* ignore */ } location.reload(); },
   'desktop-site': () => { document.cookie = 'axdio_view=desktop; path=/; max-age=31536000; samesite=lax'; location.href = '/'; },
   logout: async () => { if (await confirmDlg({ title: 'Log out?', text: 'Downloads stay on this device.', ok: 'Log out' })) { Social.stop(); signOut(); } },
-  'fa-play': b => { const t = L.byRel.get(b.dataset.rel); if (t) playTrackAlone(t.id); },
+  'fa-play': b => Social.playSong(b.dataset.rel || '', { username: b.dataset.u || '', title: b.dataset.title || '', artist: b.dataset.artist || '', at: +b.dataset.at || 0 }),
+  'fa-artist': async b => {
+    const ar = await Social.resolveArtist(b.dataset.artist || b.dataset.id, { username: b.dataset.u || '', src: b.dataset.src || '', artist_id: b.dataset.aid || '' });
+    if (ar) openPage('artist', { id: ar.id });
+  },
   'discord-link': () => discordLink(),
   'discord-unlink': async () => { if (await confirmDlg({ title: 'Disconnect Discord?', text: "You won't be able to sign in with Discord until you connect it again.", ok: 'Disconnect' })) { try { await discordUnlink(); toast('Discord disconnected'); markDirty(['settings'], true); } catch (e) { toast(e.message); } } },
   'presence-setup': () => presenceSheet(),
@@ -3291,18 +3520,35 @@ function longPress(target) {
 // On-screen keyboard: while a text field has focus on a touch screen, body.kb hides the bottom bar and mini player
 // (iOS keeps fixed bars on the page behind the keyboard and shows them floating mid-screen as it scrolls the page up).
 // When the keyboard goes away, iOS can leave the whole page scrolled up by its height: put it back.
-const TYPING = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type]), input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], input[type=tel]';
-const isTyping = el => !!(el && el.matches && el.matches(TYPING) && !el.readOnly && !el.disabled);
 const touchScreen = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })();
 if (touchScreen) {
-  document.addEventListener('focusin', e => { if (isTyping(e.target)) document.body.classList.add('kb'); });
-  document.addEventListener('focusout', () => setTimeout(() => {
-    if (isTyping(document.activeElement)) return;   // moved to the next field: the keyboard stays up
+  const clearKbSoon = () => {
+    if (isTypingEl(document.activeElement)) return;   // moved to the next field: the keyboard stays up
     document.body.classList.remove('kb');
-    if (window.scrollY || document.documentElement.scrollTop) window.scrollTo(0, 0);
-  }, 60));
+    resetViewportScroll(true);
+  };
+  document.addEventListener('focusin', e => {
+    if (isTypingEl(e.target)) { document.body.classList.add('kb'); resetViewportScroll(); }
+  });
+  document.addEventListener('focusout', () => {
+    setTimeout(clearKbSoon, 60);
+    // iOS keyboard dismissal animates for ~250-350ms and can adjust viewport scroll at the end.
+    setTimeout(clearKbSoon, 340);
+  });
+  if (window.visualViewport) {
+    const onVv = () => {
+      if (!isTypingEl(document.activeElement)) {
+        document.body.classList.remove('kb');
+        resetViewportScroll(true);
+      } else {
+        resetViewportScroll();
+      }
+    };
+    window.visualViewport.addEventListener('resize', onVv);
+    window.visualViewport.addEventListener('scroll', onVv);
+  }
 }
-// iPhone/iPad Home Screen app: keep the root anchored at (0, 0) after rotation, resume, or keyboard dismissal
+// iPhone/iPad: keep the root anchored at (0, 0) after rotation, resume, or keyboard dismissal
 // (the full-screen height itself is handled by CSS 100vh in standalone mode rather than negative bottom offsets).
 const VP = { probe: null };
 function vpProbe() {
@@ -3322,9 +3568,10 @@ function vpProbe() {
   return { boxH: Math.round(r.bottom), bodyH, navBottom, screenH, innerH: window.innerHeight, vvH: window.visualViewport ? Math.round(visualViewport.height) : null,
     clientH: document.documentElement.clientHeight, sat: parseFloat(cs.paddingTop) || 0, sab: parseFloat(cs.paddingBottom) || 0, land };
 }
-if (IOS && STANDALONE) {
+if (IOS) {
   const resetView = () => {
-    if (!document.body.classList.contains('kb') && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0);
+    if (!isTypingEl(document.activeElement)) { document.body.classList.remove('kb'); resetViewportScroll(true); }
+    else resetViewportScroll();
     if (VP.info) vpInfo(true);
   };
   window.addEventListener('load', resetView);
@@ -3410,9 +3657,15 @@ function playRow(row) {
   if (!navigator.onLine && !Off.set.has(t.rel)) { toast("This song isn't downloaded"); return; }
   const list = row.closest('[data-ctx]'), ctx = list && CTX.get(list.dataset.ctx);
   if (!ctx) { playTrackAlone(id); return; }
+  if (ctx.type === 'search') {
+    if (P.cur === id && P.ctx && P.ctx.type === 'search-single') { togglePlay(); return; }
+    haptic();
+    rememberSearch('track', t.rel);
+    const isLink = /^\s*(?:src:[^:]+:)?(?:https?:\/\/|[\w-]+\.[a-z]{2,}\/)/i.test(ctx.ref || '');
+    if (!isLink) { playSearchTrack(id); return; }
+  }
   if (P.cur === id && ctxPlaying(ctx)) { togglePlay(); return; }
   haptic();
-  if (ctx.type === 'search') rememberSearch('track', t.rel);
   playCtx(ctx, +row.dataset.i);
 }
 // Keyboard and screen readers: cards, tiles, song rows and settings rows are plain elements with data-act (one click
@@ -3445,6 +3698,7 @@ function kbEnter(pg, from) {
 function kbLeave(pg, top) {
   if (!kbLast) return;
   const o = pg.opener;
+  if ((IOS || touchScreen) && isTypingEl(o)) return;
   const same = !o || o.isConnected ? null : Object.keys(o.dataset).length && [...top.el.querySelectorAll(o.tagName)].find(n => Object.keys(o.dataset).every(k => n.dataset[k] === o.dataset[k]));
   if (o && o.isConnected && top.el.contains(o)) o.focus({ preventScroll: true });
   else if (same) { kbMark(); same.focus({ preventScroll: true }); }
@@ -3560,7 +3814,10 @@ if (Boot.op.element) Boot.op.element.addEventListener('click', () => Boot.done()
 
 async function boot() {
   Boot.log('SYS', `Axdio mobile engine 3.1 — ${IOS ? 'iOS' : /Android/.test(navigator.userAgent) ? 'Android' : 'mobile'} session, ${D.els.length === 2 ? 'gapless' : 'single-deck'} audio`);
-  if (history.state && history.state.axd) { H.skip++; history.go(-history.state.axd); }
+  if (history.state && history.state.axd) {
+    if (history.state.axd > 0 && history.length > history.state.axd) { H.skip++; H._arm(); history.go(-history.state.axd); }
+    else { try { history.replaceState(null, ''); } catch (e) { /* ignore */ } }
+  }
   document.cookie = 'axdio_view=; path=/; max-age=0';
   showTab('home');
   await AX.boot({ platform: 'mobile', log: (type, text) => Boot.log(type, text), onLibrary: () => Boot.later(refreshAll) });

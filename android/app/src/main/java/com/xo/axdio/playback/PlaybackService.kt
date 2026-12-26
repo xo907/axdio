@@ -121,6 +121,7 @@ class PlaybackService : MediaLibraryService() {
                 val newList = events.contains(Player.EVENT_TIMELINE_CHANGED) && freshList && p.mediaItemCount > 0
                 if (newList) freshList = false
                 if (newList || (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED) && p.shuffleModeEnabled)) applyShuffle()
+                if (newList) maybeTopUpRadio()
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -129,7 +130,12 @@ class PlaybackService : MediaLibraryService() {
                 main.removeCallbacks(playedFine); if (isPlaying) main.postDelayed(playedFine, 10_000)
             }
             override fun onPlayerError(error: PlaybackException) = recoverFrom(error)
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) podSave(ended = true) }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) {
+                    podSave(ended = true)
+                    maybeTopUpRadio(force = true, resumeOnEnd = true)
+                }
+            }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 podLeft(reason)
                 countNext(item, reason)
@@ -145,6 +151,7 @@ class PlaybackService : MediaLibraryService() {
                     if (id.startsWith("@")) app.repo.trackFor(id)?.let { t -> if (n == 0) app.repo.sources.preload(t) else app.repo.sources.warm(listOf(t)) }
                     i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled); n++
                 }
+                maybeTopUpRadio()
             }
         })
 
@@ -180,6 +187,7 @@ class PlaybackService : MediaLibraryService() {
                 // A song picked in the car plays its list (album, playlist, Liked…) from that song.
                 override fun onSetMediaItems(s: MediaSession, c: MediaSession.ControllerInfo, items: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     freshList = true
+                    resetRadio()
                     if (items.size != 1) return super.onSetMediaItems(s, c, items, startIndex, startPositionMs)
                     return later {
                         val (list, at) = Browse.expand(items, startIndex) ?: (items to startIndex)
@@ -336,7 +344,112 @@ class PlaybackService : MediaLibraryService() {
         var alarmGain = 1f
             set(v) { field = v.coerceIn(0f, 1f); instance?.applyVolume() }
         /** A new list is about to be set on the player directly (not through the session): shuffle it the smarter way. */
-        fun newList() { instance?.freshList = true }
+        fun newList() { instance?.freshList = true; instance?.resetRadio() }
+        /** Note what kind of new list is starting ("search", "album", etc.) for Autoplay continuation. */
+        fun noteNewList(mode: String) { instance?.let { it.pendingRadioMode = mode } }
+        /** Start an endless Song Radio from a library or external track (mixes library + external when active). */
+        fun startSongRadio(track: Track) { instance?.beginSongRadio(track) }
+    }
+
+    // --- Infinite Song Radio & Autoplay (server-powered high-similarity mix of library + external music) ---
+    private var radioSeed: Track? = null
+    private var radioMode: String = "autoplay"
+    private var pendingRadioMode: String = ""
+    private var radioAlbumRels: List<String> = emptyList()
+    private var radioAlbumTitles: List<String> = emptyList()
+    private var radioBatch: Int = 0
+    private var radioActive: Boolean = false
+    private var radioGen: Int = 0
+    private var radioJob: kotlinx.coroutines.Job? = null
+
+    private fun resetRadio() {
+        radioGen++
+        radioJob?.cancel(); radioJob = null
+        radioSeed = null
+        radioMode = pendingRadioMode.ifEmpty { "autoplay" }
+        pendingRadioMode = ""
+        radioAlbumRels = emptyList()
+        radioAlbumTitles = emptyList()
+        radioBatch = 0
+        radioActive = false
+    }
+
+    private fun beginSongRadio(t: Track) {
+        if (!::player.isInitialized || Party.active) return
+        radioGen++
+        radioJob?.cancel(); radioJob = null
+        radioSeed = t
+        radioMode = "song"
+        pendingRadioMode = ""
+        radioAlbumRels = emptyList()
+        radioAlbumTitles = emptyList()
+        radioBatch = 0
+        radioActive = true
+        player.shuffleModeEnabled = false
+        player.playWhenReady = true
+        player.setMediaItems(listOf(resolve(t.toMediaItem(app.api))), 0, 0)
+        player.prepare()
+        maybeTopUpRadio(force = true)
+    }
+
+    private fun maybeTopUpRadio(force: Boolean = false, resumeOnEnd: Boolean = false) {
+        if (!::player.isInitialized || Party.active || !app.downloads.online.value) return
+        if (player.repeatMode != Player.REPEAT_MODE_OFF || player.mediaItemCount == 0) return
+        if (!radioActive && !app.prefs.autoplay) return
+        val curRel = player.currentMediaItem?.mediaId ?: return
+        if (com.xo.axdio.data.Podcasts.isPod(curRel)) return
+        val tl = player.currentTimeline
+        var rem = 0
+        var idx = if (!tl.isEmpty && player.currentMediaItemIndex in 0 until player.mediaItemCount)
+            tl.getNextWindowIndex(player.currentMediaItemIndex, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+        else C.INDEX_UNSET
+        while (idx != C.INDEX_UNSET && rem < 10) {
+            rem++
+            idx = tl.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+        }
+        if (!force && rem > (if (radioActive) 5 else 0)) return
+        if (radioJob?.isActive == true) return
+        val seed = radioSeed ?: (app.repo.trackFor(curRel) ?: return).also { s ->
+            radioSeed = s
+            val count = player.mediaItemCount
+            if (count > 1) {
+                val albums = (0 until minOf(count, 60)).map { player.getMediaItemAt(it).mediaMetadata.albumTitle?.toString().orEmpty() }.filter { it.isNotEmpty() }.toSet()
+                if (albums.size == 1) {
+                    radioMode = "album"
+                    radioAlbumRels = (0 until minOf(count, 60)).map { player.getMediaItemAt(it).mediaId }
+                    radioAlbumTitles = (0 until minOf(count, 60)).mapNotNull { player.getMediaItemAt(it).mediaMetadata.title?.toString()?.takeIf { x -> x.isNotEmpty() } }
+                }
+            }
+        }
+        val n = player.mediaItemCount
+        val from = (n - 200).coerceAtLeast(0)
+        val exclude = (from until n).map { player.getMediaItemAt(it).mediaId }
+        val titleFrom = (n - 40).coerceAtLeast(0)
+        val excludeTitles = (titleFrom until n).mapNotNull { player.getMediaItemAt(it).mediaMetadata.title?.toString()?.takeIf { x -> x.isNotEmpty() } }
+        val gen = radioGen
+        val batch = radioBatch++
+        radioJob = scope.launch {
+            val more = app.repo.sources.similarQueue(
+                seed = seed, mode = radioMode, exclude = exclude, excludeTitles = excludeTitles,
+                albumRels = radioAlbumRels, albumTitles = radioAlbumTitles, offset = batch, count = 20,
+            )
+            if (gen != radioGen || more.isEmpty()) return@launch
+            val before = player.mediaItemCount
+            val existing = HashSet<String>().apply {
+                for (k in (before - 20).coerceAtLeast(0) until before) add(player.getMediaItemAt(k).mediaId)
+            }
+            val add = more.filter { it.rel !in existing }
+            if (add.isEmpty()) return@launch
+            player.addMediaItems(add.map { resolve(it.toMediaItem(app.api)) })
+            radioActive = true
+            add.firstOrNull { it.isExt }?.let { app.repo.sources.preload(it) }
+            add.filter { it.isExt }.drop(1).take(2).takeIf { it.isNotEmpty() }?.let { app.repo.sources.warm(it) }
+            if (resumeOnEnd || player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(before, 0)
+                player.prepare()
+                player.play()
+            }
+        }
     }
 
     // --- Smarter shuffle (see SmartShuffle.kt) ---

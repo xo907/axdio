@@ -60,7 +60,7 @@ a { color: inherit; }
 #app { position: fixed; inset: 0; overflow: hidden; }
 .page {
   position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden;
-  overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   background: var(--bg);
   padding-bottom: calc(var(--nav-h) + var(--mini-h) + var(--nav-sab) + 32px);
   --p: 0;
@@ -69,6 +69,9 @@ a { color: inherit; }
 .page.enter { animation: pageIn .32s var(--ease-out); }
 .page.leave { animation: pageOut .22s ease forwards; pointer-events: none; z-index: 2; }
 .page.fade { animation: fadeIn .2s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .page.enter, .page.leave, .page.fade { animation: none; }
+}
 @keyframes pageIn { from { transform: translateX(28%); opacity: 0; } }
 @keyframes pageOut { to { transform: translateX(30%); opacity: 0; } }
 @keyframes fadeIn { from { opacity: 0; } }
@@ -239,6 +242,8 @@ a { color: inherit; }
 .rows { padding: 0; }
 .trk, .row { display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 16px; min-height: 62px; cursor: pointer; position: relative;
   touch-action: pan-y; content-visibility: auto; contain-intrinsic-size: auto 62px; }
+/* Safari/WebKit on iOS can fail to repaint content-visibility:auto rows inside toggled [hidden] pages (e.g. Search). */
+html.ios .trk, html.ios .row { content-visibility: visible; }
 .trk:active, .row:active { background: var(--press); }
 .trk .num { width: 22px; text-align: center; font-size: 15px; color: var(--text-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .row-art, .trk .row-art { position: relative; width: 48px; height: 48px; flex-shrink: 0; border-radius: 4px; overflow: hidden; background: var(--elev-2); }
@@ -803,7 +808,7 @@ body.kb #nav, body.kb #mini { visibility: hidden; }
 .mt-banner:empty { display: none; }
 .mt-warn { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: rgba(245, 158, 11, .12); color: #fcd34d; font-size: 13px; flex-shrink: 0; }
 .mt-warn .btn { flex-shrink: 0; color: #fff; }
-.mt-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px 8px; display: flex; flex-direction: column; -webkit-overflow-scrolling: touch; }
+.mt-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px 8px; display: flex; flex-direction: column; }
 .mt-body > :first-child { margin-top: auto; }
 .mt-loading { flex: 1; display: grid; place-items: center; }
 .mt-start { text-align: center; padding: 20px 16px 28px; color: var(--text-2); display: flex; flex-direction: column; align-items: center; }

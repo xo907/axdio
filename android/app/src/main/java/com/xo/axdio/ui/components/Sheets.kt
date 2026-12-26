@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
@@ -127,6 +128,7 @@ private fun TrackMenuSheet() {
                 tint = MaterialTheme.colorScheme.primary) { app.downloads.remove(listOf(t.rel)); close() }
             MenuItem(Icons.Rounded.SkipNext, "Play next") { app.player.playNext(listOf(t)); app.repo.toast("Playing next"); close() }
             MenuItem(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") { app.player.addToQueue(listOf(t)); app.repo.toast("Added to queue"); close() }
+            MenuItem(Icons.Rounded.Radio, "Start song radio") { close(); app.startSongRadio(t) }
             if (!app.repo.prefs.guest && !t.isExt) MenuItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { close(); app.addToPlaylist = listOf(t.rel) }
             if (req.playlist != null) MenuItem(Icons.Rounded.RemoveCircleOutline, "Remove from this playlist") {
                 app.repo.removeFromPlaylist(req.playlist, t.rel); close()

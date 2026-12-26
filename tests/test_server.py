@@ -9521,3 +9521,390 @@ class TestArtistSimilar(Base):
         # Without ListenBrainz, the server's relations are what its listeners play together: not sent for a radio.
         with unittest.mock.patch.object(server, "similar_artist_names", lambda n: (["other artist"], "library")):
             self.assertEqual(self.c.get("/api/artist/similar?name=Test Artist").get_json()["artists"], [])
+
+
+class TestSimilarQueue(Base):
+    """High-similarity Song Radio, album continuation, search continuation, and external mixing (/api/similar/queue)."""
+
+    def _mock_library(self, rows):
+        """Patch library_cache_data + share_index with synthetic (rel, title, artist, album, genre, year[, extra]) rows."""
+        lib = {}
+        artists = {}
+        tracks = {}
+        for row in rows:
+            rel, title, artist, album, genre, year = row[:6]
+            extra = row[6] if len(row) > 6 else {}
+            e = {
+                "rel_path": rel, "title": title, "artist": artist, "display_artist": artist,
+                "album_artist": artist, "album": album, "genre": genre, "date": str(year),
+                "duration": 210.0, **extra,
+            }
+            lib[rel] = e
+            ak = artist.lower()
+            artists.setdefault(ak, {"name": artist, "tracks": [], "albums": []})["tracks"].append(e)
+            tracks[rel] = {"t": e, "album": album, "artist": ak}
+        idx = {"version": id(lib), "artists": artists, "track": tracks, "albums": {}}
+        self.addCleanup(server.rebuild_in_memory_tree)
+        self.addCleanup(lambda: server._similar_keys_cache.update(of=None, map={}))
+        p1 = unittest.mock.patch.object(server, "library_cache_data", lib)
+        p2 = unittest.mock.patch.object(server, "share_index", lambda: idx)
+        p3 = unittest.mock.patch.object(server, "library_entry", lambda r: lib.get(r))
+        for p in (p1, p2, p3):
+            p.start(); self.addCleanup(p.stop)
+        return lib
+
+    def test_title_deduplication_helpers(self):
+        self.assertTrue(server._radio_titles_similar("Bohemian Rhapsody", "Bohemian Rhapsody (Remastered 2011)"))
+        self.assertTrue(server._radio_titles_similar("Bohemian Rhapsody", "Bohemian Rhapsody - Live at Wembley"))
+        self.assertTrue(server._radio_titles_similar("Creep", "Creep (Acoustic)"))
+        self.assertTrue(server._radio_titles_similar("Numb", "Numb / Encore"))
+        self.assertTrue(server._radio_titles_similar("Stay", "Stay (with Justin Bieber)"))
+        self.assertTrue(server._radio_titles_similar("Hotel California", "Hotel California Live"))
+        # Leading parentheticals that are part of the actual song title stay intact.
+        self.assertEqual(server._radio_base_title("(Don't Fear) The Reaper (Remastered)"), "dont fear the reaper")
+        # Distinct songs must NOT be falsely blocked.
+        self.assertFalse(server._radio_titles_similar("Love", "Whole Lotta Love"))
+        self.assertFalse(server._radio_titles_similar("Everlong", "Best of You"))
+        self.assertFalse(server._radio_titles_similar("Smells Like Teen Spirit", "Come As You Are"))
+        # Spam / karaoke / slowed versions are caught.
+        self.assertTrue(server._radio_is_spam_title("Everlong (Karaoke Version)"))
+        self.assertTrue(server._radio_is_spam_title("Numb (Slowed + Reverb)"))
+        self.assertFalse(server._radio_is_spam_title("Everlong"))
+
+    def test_strict_macro_genre_guardrail_blocks_rock_to_rap(self):
+        # Rock vs Rap / Hip-Hop / Emo Rap / Classical / Pop+Rap must hard-reject.
+        rock = server._radio_genre_keys("Alternative Rock")
+        grunge = server._radio_genre_keys("Grunge")
+        hard_rock = server._radio_genre_keys("Hard Rock")
+        rap = server._radio_genre_keys("Hip-Hop; Rap")
+        trap = server._radio_genre_keys("Trap")
+        emo_rap = server._radio_genre_keys("Emo Rap")
+        pop_rock = server._radio_genre_keys("Pop; Rock")
+        pop_rap = server._radio_genre_keys("Pop; Rap")
+        classical = server._radio_genre_keys("Classical")
+
+        sc_grunge, ok_grunge = server._radio_genre_score(rock, grunge)
+        self.assertTrue(ok_grunge and sc_grunge >= 0.75)
+        sc_hr, ok_hr = server._radio_genre_score(rock, hard_rock)
+        self.assertTrue(ok_hr and sc_hr >= 0.50)
+
+        for bad in (rap, trap, emo_rap, pop_rap, classical):
+            _, ok = server._radio_genre_score(rock, bad)
+            self.assertFalse(ok, f"Rock should NOT be compatible with {bad}")
+        # "Pop; Rock" vs "Pop; Rap" must STILL reject (Pop cannot bridge Rock to Rap!)
+        _, ok_bridge = server._radio_genre_score(pop_rock, pop_rap)
+        self.assertFalse(ok_bridge)
+
+        # Verify through the full /api/similar/queue endpoint too.
+        self._mock_library([
+            ("Rock/FF/01.flac", "Everlong", "Foo Fighters", "TCATS", "Alternative Rock", 1997),
+            ("Rock/FF/02.flac", "My Hero", "Foo Fighters", "TCATS", "Alternative Rock", 1997),
+            ("Rock/Nirvana/01.flac", "In Bloom", "Nirvana", "Nevermind", "Grunge", 1991),
+            ("Rock/Nirvana/02.flac", "Lithium", "Nirvana", "Nevermind", "Grunge", 1991),
+            ("Rock/SG/01.flac", "Black Hole Sun", "Soundgarden", "Superunknown", "Hard Rock", 1994),
+            ("Rock/PJ/01.flac", "Alive", "Pearl Jam", "Ten", "Alternative Rock", 1991),
+            ("Rap/Kendrick/01.flac", "HUMBLE.", "Kendrick Lamar", "DAMN.", "Hip-Hop", 2017),
+            ("Rap/Drake/01.flac", "God's Plan", "Drake", "Scorpion", "Pop; Rap", 2018),
+            ("Rap/Juice/01.flac", "Lucid Dreams", "Juice WRLD", "GBGR", "Emo Rap", 2018),
+            ("Classical/Bach/01.flac", "Cello Suite No. 1", "J.S. Bach", "Suites", "Classical", 1995),
+        ])
+        with unittest.mock.patch.object(server, "similar_artist_names", lambda n: (["Nirvana", "Soundgarden", "Pearl Jam"], "listenbrainz")), \
+             unittest.mock.patch.object(server, "usable_sources", lambda: []):
+            r = self.c.post("/api/similar/queue", json={
+                "seed": {"rel": "Rock/FF/01.flac"}, "mode": "song", "count": 15, "include_external": False,
+            })
+            self.assertEqual(r.status_code, 200)
+            d = r.get_json()
+            rels = [x["rel"] for x in d["tracks"]]
+            self.assertTrue(rels)
+            self.assertTrue(all(rel.startswith("Rock/") for rel in rels), rels)
+            self.assertFalse(any(rel.startswith(("Rap/", "Classical/")) for rel in rels), rels)
+
+    def test_mixes_library_and_external_music_when_downloader_active(self):
+        self._mock_library([
+            ("Rock/FF/01.flac", "Everlong", "Foo Fighters", "TCATS", "Alternative Rock", 1997),
+            ("Rock/FF/02.flac", "Monkey Wrench", "Foo Fighters", "TCATS", "Alternative Rock", 1997),
+            ("Rock/Nirvana/01.flac", "Drain You", "Nirvana", "Nevermind", "Grunge", 1991),
+            ("Rock/Nirvana/02.flac", "Lounge Act", "Nirvana", "Nevermind", "Grunge", 1991),
+            ("Rock/SG/01.flac", "Spoonman", "Soundgarden", "Superunknown", "Hard Rock", 1994),
+            ("Rap/Drake/01.flac", "Started From the Bottom", "Drake", "NWTS", "Rap", 2013),
+        ])
+        # Register a fake downloader source with both radio and search, including a drifted Rap track in radio!
+        def fake_search(q):
+            ql = q.lower()
+            if "everlong" in ql:
+                return {"songs": [
+                    {"id": "wrong111111", "title": "Everlong", "artists": ["Random Rapper"]},
+                    {"id": "seed1111111", "title": "Everlong", "artists": ["Foo Fighters"]},
+                ]}
+            if "queens of the stone age" in ql:
+                return {"songs": [
+                    {"id": "qotsa111111", "title": "No One Knows", "artists": ["Queens of the Stone Age"]},
+                    {"id": "qotsa222222", "title": "Go With the Flow", "artists": ["Queens of the Stone Age"]},
+                    {"id": "qotsa333333", "title": "Everlong (Karaoke Version)", "artists": ["Queens of the Stone Age"]},
+                ]}
+            if "audioslave" in ql:
+                return {"songs": [
+                    {"id": "aslv1111111", "title": "Like a Stone", "artists": ["Audioslave"]},
+                    {"id": "aslv2222222", "title": "Show Me How to Live", "artists": ["Audioslave"]},
+                ]}
+            if "stone temple pilots" in ql:
+                return {"songs": [
+                    {"id": "stp11111111", "title": "Plush", "artists": ["Stone Temple Pilots"]},
+                ]}
+            return {"songs": []}
+
+        radio_seeds = []
+        def fake_radio(vid):
+            radio_seeds.append(vid)
+            return {"songs": [
+                {"id": "ext11111111", "title": "Interstate Love Song", "artists": ["Stone Temple Pilots"]},
+                {"id": "ext22222222", "title": "Everlong (Remastered)", "artists": ["Foo Fighters"]},
+                {"id": "ext33333333", "title": "Started From the Bottom", "artists": ["Drake"]},   # Rap drift (in lib + wrong genre)
+                {"id": "ext44444444", "title": "Hotline Bling", "artists": ["Drake"]},              # Rap drift (artist known Rap in lib!)
+            ]}
+
+        api = server.PluginAPI("simdl", {"name": "Sim Downloader"})
+        api.source("simytm", "YouTube Music", search=fake_search, stream=lambda i: b"", radio=fake_radio)
+        self.addCleanup(server._plugin_unregister, "simdl")
+        self.settings(library_source_simytm=True)
+
+        with unittest.mock.patch.object(
+            server, "similar_artist_names",
+            lambda n: (["Nirvana", "Soundgarden", "Queens of the Stone Age", "Audioslave", "Stone Temple Pilots"], "listenbrainz"),
+        ), unittest.mock.patch.object(server, "usable_sources", lambda: [server.LIBRARY_SOURCES["simytm"]]):
+            d = self.c.post("/api/similar/queue", json={
+                "seed": {"rel": "Rock/FF/01.flac"}, "mode": "song", "count": 10, "include_external": True,
+            }).get_json()
+
+        # Verified seed matching picked the real Foo Fighters track, NOT "Random Rapper"!
+        self.assertEqual(radio_seeds, ["seed1111111"])
+        tracks = d["tracks"]
+        kinds = [x["kind"] for x in tracks]
+        self.assertIn("library", kinds)
+        self.assertIn("external", kinds)
+        # External music appears immediately near the top (interleaved, not buried 20 tracks down!)
+        self.assertIn("external", kinds[:3], kinds)
+        # Zero drifted Rap songs, zero same-title remasters, zero karaoke spam!
+        ext_titles = [x["item"]["title"] for x in tracks if x["kind"] == "external"]
+        ext_artists = [x["item"]["artists"][0] for x in tracks if x["kind"] == "external"]
+        self.assertNotIn("Drake", ext_artists)
+        self.assertFalse(any("everlong" in t.lower() for t in ext_titles), ext_titles)
+        self.assertFalse(any("karaoke" in t.lower() for t in ext_titles), ext_titles)
+        # Truly branched out to external artists not in the library!
+        self.assertTrue(set(ext_artists) & {"Queens of the Stone Age", "Audioslave", "Stone Temple Pilots"}, ext_artists)
+
+    def test_search_song_does_not_queue_same_or_similar_title(self):
+        self._mock_library([
+            ("Queen/ANATO/01.flac", "Bohemian Rhapsody", "Queen", "A Night at the Opera", "Classic Rock", 1975),
+            ("Queen/Rem/01.flac", "Bohemian Rhapsody (Remastered 2011)", "Queen", "Greatest Hits", "Classic Rock", 1975),
+            ("Queen/Live/01.flac", "Bohemian Rhapsody - Live at Wembley", "Queen", "Live", "Classic Rock", 1986),
+            ("Covers/C/01.flac", "Bohemian Rhapsody", "Cover Band", "Covers", "Classic Rock", 2010),
+            ("Queen/ANATO/02.flac", "Love of My Life", "Queen", "A Night at the Opera", "Classic Rock", 1975),
+            ("Queen/SH/01.flac", "Killer Queen", "Queen", "Sheer Heart Attack", "Classic Rock", 1974),
+            ("Bowie/ZS/01.flac", "Starman", "David Bowie", "Ziggy Stardust", "Classic Rock", 1972),
+            ("Zeppelin/IV/01.flac", "Black Dog", "Led Zeppelin", "IV", "Hard Rock", 1971),
+        ])
+        with unittest.mock.patch.object(server, "similar_artist_names", lambda n: (["David Bowie", "Led Zeppelin"], "listenbrainz")), \
+             unittest.mock.patch.object(server, "usable_sources", lambda: []):
+            d = self.c.post("/api/similar/queue", json={
+                "seed": {"rel": "Queen/ANATO/01.flac"}, "mode": "search", "count": 10, "include_external": False,
+            }).get_json()
+        rels = [x["rel"] for x in d["tracks"]]
+        self.assertTrue(rels)
+        for bad in ("Queen/ANATO/01.flac", "Queen/Rem/01.flac", "Queen/Live/01.flac", "Covers/C/01.flac"):
+            self.assertNotIn(bad, rels)
+        self.assertTrue({"Bowie/ZS/01.flac", "Zeppelin/IV/01.flac"} <= set(rels), rels)
+
+    def test_album_continuation_and_infinite_topup(self):
+        self._mock_library([
+            # Finished album (note: final track has NO genre tag, like an outro/interlude!)
+            ("Rock/Alb/01.flac", "Track One", "Rock Seed", "Great Rock Album", "Indie Rock", 2005),
+            ("Rock/Alb/02.flac", "Track Two", "Rock Seed", "Great Rock Album", "Indie Rock", 2005),
+            ("Rock/Alb/03.flac", "Outro", "Rock Seed", "Great Rock Album", "", 2005),
+            # Other strictly similar Rock tracks across multiple artists
+            ("Rock/Sim1/01.flac", "Reptilia", "The Strokes", "Room on Fire", "Indie Rock", 2003),
+            ("Rock/Sim1/02.flac", "12:51", "The Strokes", "Room on Fire", "Indie Rock", 2003),
+            ("Rock/Sim2/01.flac", "Obstacle 1", "Interpol", "Turn On the Bright Lights", "Post-Punk", 2002),
+            ("Rock/Sim2/02.flac", "PDA", "Interpol", "Turn On the Bright Lights", "Post-Punk", 2002),
+            ("Rock/Sim3/01.flac", "Fluorescent Adolescent", "Arctic Monkeys", "FWN", "Indie Rock", 2007),
+            ("Rock/Sim3/02.flac", "505", "Arctic Monkeys", "FWN", "Indie Rock", 2007),
+            # Unrelated Rap track that must NEVER appear even on infinite top-up
+            ("Rap/Bad/01.flac", "Trap Anthem", "Trap Artist", "Trap Tape", "Trap", 2020),
+        ])
+        album_rels = ["Rock/Alb/01.flac", "Rock/Alb/02.flac", "Rock/Alb/03.flac"]
+        with unittest.mock.patch.object(server, "similar_artist_names", lambda n: (["The Strokes", "Interpol", "Arctic Monkeys"], "listenbrainz")), \
+             unittest.mock.patch.object(server, "usable_sources", lambda: []):
+            seen = list(album_rels)
+            seen_titles = ["Track One", "Track Two", "Outro"]
+            # Simulate 4 infinite top-up rounds!
+            for offset in range(4):
+                d = self.c.post("/api/similar/queue", json={
+                    "seed": {"rel": "Rock/Alb/03.flac"}, "mode": "album",
+                    "album_rels": album_rels, "exclude": seen, "exclude_titles": seen_titles,
+                    "count": 4, "include_external": False, "offset": offset,
+                }).get_json()
+                self.assertEqual(d["label"], "Similar to Great Rock Album")
+                rels = [x["rel"] for x in d["tracks"]]
+                self.assertTrue(rels, f"Infinite batch {offset} should never run dry")
+                self.assertNotIn("Rap/Bad/01.flac", rels)
+                for ar in album_rels:
+                    self.assertNotIn(ar, rels)
+                seen.extend(rels)
+                seen_titles.extend(server.library_cache_data[r]["title"] for r in rels if r in server.library_cache_data)
+
+    def test_search_only_external_source_still_branches_out(self):
+        """Even when an active source has search() without radio(), Strategy B discovers external similar artists."""
+        self._mock_library([
+            ("Rock/Radiohead/01.flac", "Paranoid Android", "Radiohead", "OK Computer", "Alternative Rock", 1997),
+            ("Rock/Radiohead/02.flac", "Karma Police", "Radiohead", "OK Computer", "Alternative Rock", 1997),
+            ("Rock/Blur/01.flac", "Song 2", "Blur", "Blur", "Britpop", 1997),
+        ])
+        api = server.PluginAPI("searchonly", {"name": "Search Only Source"})
+        api.source(
+            "soext", "Search Only",
+            search=lambda q: {"songs": [
+                {"id": "muse0000001", "title": "Plug In Baby", "artists": ["Muse"]},
+                {"id": "muse0000002", "title": "Hysteria", "artists": ["Muse"]},
+            ]} if "muse" in q.lower() else {"songs": []},
+            stream=lambda i: b"",
+        )
+        self.addCleanup(server._plugin_unregister, "searchonly")
+        self.settings(library_source_soext=True)
+        with unittest.mock.patch.object(server, "similar_artist_names", lambda n: (["Muse", "Blur"], "listenbrainz")), \
+             unittest.mock.patch.object(server, "usable_sources", lambda: [server.LIBRARY_SOURCES["soext"]]):
+            d = self.c.post("/api/similar/queue", json={
+                "seed": {"rel": "Rock/Radiohead/01.flac"}, "mode": "song", "count": 6, "include_external": True,
+            }).get_json()
+        kinds = [x["kind"] for x in d["tracks"]]
+        self.assertIn("library", kinds)
+        self.assertIn("external", kinds)
+        ext_artists = [x["item"]["artists"][0] for x in d["tracks"] if x["kind"] == "external"]
+        self.assertIn("Muse", ext_artists)
+
+
+class TestFriendListeningResolve(Social):
+    """Friends' listening activity and profiles show and resolve songs and artists even when they aren't in the
+    viewer's own library (external source songs, per-listener owned tracks, and artist discovery)."""
+
+    def _add_source(self, songs_by_q=None, artists_by_q=None):
+        songs_by_q = songs_by_q or {}
+        artists_by_q = artists_by_q or {}
+        def search(q):
+            ql = q.lower()
+            songs = next((v for k, v in songs_by_q.items() if k in ql), [])
+            artists = next((v for k, v in artists_by_q.items() if k in ql), [])
+            return {"songs": songs, "artists": artists}
+        api = server.PluginAPI("frsrcplug", {"name": "Friend Source"})
+        api.source("frsrc", "FriendSrc", search=search, stream=lambda i: b"", get=lambda it: {"ok": True})
+        self.addCleanup(server._plugin_unregister, "frsrcplug")
+        self.settings(library_source_frsrc=True)
+        return server.LIBRARY_SOURCES["frsrc"]
+
+    def test_external_song_visible_in_activity_profile_and_resolvable(self):
+        src = self._add_source(
+            songs_by_q={"starlight": [{"id": "extsong01", "title": "Starlight", "artists": ["Muse"], "artist_id": "museart01", "album": "Black Holes", "cover": "https://img.example/star.jpg"}]},
+            artists_by_q={"muse": [{"id": "museart01", "name": "Muse", "cover": "https://img.example/muse.jpg"}]},
+        )
+        ha, hb = self.friends("fext1", "fext2")
+        item = server._source_item(src, "song", {"id": "extsong01", "title": "Starlight", "artists": ["Muse"], "artist_id": "museart01", "album": "Black Holes", "cover": "https://img.example/star.jpg"})
+        # fext2 plays an external song and sends a Connect heartbeat with its track item
+        r = self.c.post("/api/devices/heartbeat", headers=hb, json={
+            "device_id": "dev_fext2", "device_name": "Web", "kind": "desktop",
+            "state": {"playing": True, "rel_path": item["path"], "currentTime": 12, "duration": 240,
+                      "track": {"title": "Starlight", "artist": "Muse", "album": "Black Holes", "item": item}},
+        })
+        self.assertEqual(r.status_code, 200)
+        act = self.c.get("/api/social/activity", headers=ha).get_json()["friends"]
+        now = next(f for f in act if f["username"] == "fext2")["now"]
+        self.assertIsNotNone(now)
+        self.assertEqual(now["rel"], item["path"])
+        self.assertEqual(now["title"], "Starlight")
+        self.assertEqual(now["artist"], "Muse")
+        self.assertTrue(now["live"])
+        self.assertEqual(now["item"]["src"], "frsrc")
+        self.assertTrue(now.get("cover", "").startswith("/api/sources/frsrc/art?"))
+
+        prof = self.c.get("/api/social/users/fext2", headers=ha).get_json()
+        self.assertEqual(prof["now"]["rel"], item["path"])
+        self.assertEqual(prof["now"]["item"]["id"], "extsong01")
+
+        # Resolving song and artist works directly
+        res_s = self.c.post("/api/social/resolve", headers=ha, json={
+            "kind": "song", "rel": item["path"], "title": "Starlight", "artist": "Muse", "username": "fext2",
+        }).get_json()
+        self.assertEqual(res_s["kind"], "external")
+        self.assertEqual(res_s["item"]["id"], "extsong01")
+
+        res_a = self.c.post("/api/social/resolve", headers=ha, json={
+            "kind": "artist", "artist": "Muse", "username": "fext2",
+        }).get_json()
+        self.assertEqual(res_a["kind"], "external")
+        self.assertEqual(res_a["artist"]["key"], "@frsrc-artist:museart01")
+
+    def test_per_listener_owned_tracks_lent_to_friend_and_guarded_from_strangers(self):
+        self.settings(library_unowned_shared=False)
+        self.addCleanup(lambda: server.cfg_save({"library_unowned_shared": True}))
+        ha, hb = self.friends("fown1", "fown2")
+        hx = self.user("fstranger")
+        rel = self.rel("Opening")
+        server.library_claim([rel], "fown2", "download")
+        self.addCleanup(lambda: server.library_unclaim([rel]))
+        # fown2 plays their own track (not visible in fown1's library)
+        self.assertFalse(server.visible_to(rel, "fown1"))
+        self.c.post("/api/user/record_play", json={"rel_path": rel}, headers=hb)
+        server.note_presence("fown2", rel, True, 15.0)
+
+        prof = self.c.get("/api/social/users/fown2", headers=ha).get_json()
+        self.assertEqual(prof["now"]["rel"], rel)
+        self.assertEqual(prof["now"]["item"]["src"], server.FRIEND_LENT)
+        self.assertTrue(prof["now"]["item"]["lib"])
+        self.assertIn(rel, prof.get("recent_items") or {})
+        self.assertTrue(prof.get("top_artist_covers"))
+
+        # Friend resolves song -> lent item playable immediately
+        res_s = self.c.post("/api/social/resolve", headers=ha, json={"kind": "song", "rel": rel, "username": "fown2"})
+        self.assertEqual(res_s.status_code, 200)
+        d = res_s.get_json()
+        self.assertEqual(d["kind"], "lent")
+        self.assertEqual(d["item"]["path"], rel)
+
+        # With no external source active, resolving friend's artist falls back to lent_artist with their tracks
+        art_name = server.extract_primary_artist(server.library_entry(rel).get("artist"), server.library_entry(rel).get("album_artist"))
+        with unittest.mock.patch.object(server, "usable_sources", lambda: []):
+            res_a = self.c.post("/api/social/resolve", headers=ha, json={"kind": "artist", "artist": art_name, "username": "fown2"})
+            self.assertEqual(res_a.status_code, 200)
+            da = res_a.get_json()
+            self.assertEqual(da["kind"], "lent_artist")
+            self.assertIn(rel, [t["path"] for t in da["tracks"]])
+
+        # Stranger cannot resolve fown2's private track or lent artist
+        st_s = self.c.post("/api/social/resolve", headers=hx, json={"kind": "song", "rel": rel, "username": "fown2"})
+        self.assertEqual(st_s.status_code, 403)
+        with unittest.mock.patch.object(server, "usable_sources", lambda: []):
+            st_a = self.c.post("/api/social/resolve", headers=hx, json={"kind": "artist", "artist": art_name, "username": "fown2"})
+            self.assertEqual(st_a.status_code, 404)
+
+        # When fown2 turns off share_activity, even their friend cannot resolve their private track
+        self.c.post("/api/social/settings", json={"share_activity": False}, headers=hb)
+        off_s = self.c.post("/api/social/resolve", headers=ha, json={"kind": "song", "rel": rel, "username": "fown2"})
+        self.assertEqual(off_s.status_code, 403)
+
+    def test_resolve_missing_song_via_external_search_verifies_artist(self):
+        self._add_source(songs_by_q={
+            "knights": [
+                {"id": "wrongart1", "title": "Knights of Cydonia", "artists": ["Tribute Band"]},
+                {"id": "realmuse1", "title": "Knights of Cydonia", "artists": ["Muse"], "album": "Black Holes"},
+            ],
+        })
+        ha, _ = self.friends("fsrch1", "fsrch2")
+        res = self.c.post("/api/social/resolve", headers=ha, json={
+            "kind": "song", "rel": "nonexistent/file.flac", "title": "Knights of Cydonia", "artist": "Muse",
+        })
+        self.assertEqual(res.status_code, 200)
+        d = res.get_json()
+        self.assertEqual(d["kind"], "external")
+        self.assertEqual(d["item"]["id"], "realmuse1")
+
+
+

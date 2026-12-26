@@ -856,6 +856,8 @@ span.mt-av { width: 28px; flex-shrink: 0; }
 .fa-eq .eqb { height: 12px; }
 .fa-song { display: flex; align-items: center; min-width: 0; font-size: 13px; color: var(--text-2); margin-top: 2px; }
 .fa-song .lnk { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.fa-song .lnk.fa-art { color: var(--text-2); font-weight: 400; max-width: none; flex: 1; min-width: 0; }
+.fa-song .lnk.fa-art:hover { color: var(--text); }
 .fa-song .dot { margin: 0 6px; }
 .fa-ctx { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-3); margin-top: 3px; min-width: 0; }
 .fa-ctx .i { width: 13px; height: 13px; flex-shrink: 0; }

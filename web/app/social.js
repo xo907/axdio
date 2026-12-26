@@ -740,7 +740,109 @@ const Social = {
   },
   async loadActivity() {
     if (!this.on()) return;
-    try { this.activity = (await api('/api/social/activity')).friends || []; this.activityAt = now(); this.remember(this.activity); hook('activity'); } catch (e) { /* offline */ }
+    try {
+      this.activity = (await api('/api/social/activity')).friends || [];
+      this.activityAt = now();
+      this.remember(this.activity);
+      for (const a of this.activity) if (a && a.now) this.regSong(a.now, a.username);
+      hook('activity');
+    } catch (e) { /* offline */ }
+  },
+  _songs: new Map(),
+  regSong(info, username) {
+    if (!info || !info.rel) return '';
+    const prev = this._songs.get(info.rel) || {};
+    const entry = {
+      rel: info.rel,
+      title: info.title || prev.title || '',
+      artist: info.artist || prev.artist || '',
+      album: info.album || prev.album || '',
+      cover: info.cover || prev.cover || '',
+      item: info.item || prev.item || null,
+      username: username || info.username || prev.username || '',
+    };
+    this._songs.set(info.rel, entry);
+    if (this._songs.size > 250) this._songs.delete(this._songs.keys().next().value);
+    return info.rel;
+  },
+  songInfo(rel) {
+    if (!rel) return null;
+    if (this._songs.has(rel)) return this._songs.get(rel);
+    const a = this.activity.find(x => x.now && x.now.rel === rel);
+    return a ? this.regSong(a.now, a.username) && this._songs.get(rel) : null;
+  },
+  async playSong(infoOrRel, extra = {}) {
+    const base = typeof infoOrRel === 'string' ? { rel: infoOrRel } : (infoOrRel || {});
+    const cached = base.rel ? (this.songInfo(base.rel) || {}) : {};
+    const info = Object.assign({}, cached, base, extra);
+    const at = +info.at || 0;
+    const start = t => {
+      if (!t) return null;
+      AX.playTrackAlone(t.id);
+      if (at > 0 && AX.seek) setTimeout(() => AX.seek(at), 350);
+      return t;
+    };
+    if (info.rel) {
+      const own = L.byRel.get(info.rel);
+      if (own) return start(own);
+    }
+    if (info.item && info.item.src && (info.item.lib || (AX.Src && AX.Src.byId[info.item.src]))) {
+      const t = AX.Src.track(info.item);
+      if (t) return start(t);
+    }
+    if (!U.token) { UI.toast && UI.toast("That song isn't in the library"); return null; }
+    let slow = setTimeout(() => { slow = 0; UI.toast && UI.toast(`Finding ${info.title ? `“${info.title}”` : 'song'}…`); }, 350);
+    try {
+      const r = await api('/api/social/resolve', {
+        kind: 'song', rel: info.rel || '', title: info.title || '', artist: info.artist || '',
+        album: info.album || '', item: info.item || null, username: info.username || '',
+      });
+      if (slow) clearTimeout(slow);
+      let t = r.item ? AX.Src.track(r.item) : (r.rel ? L.byRel.get(r.rel) : null);
+      if (t) return start(t);
+      UI.toast && UI.toast("Couldn't play that song");
+      return null;
+    } catch (e) {
+      if (slow) clearTimeout(slow);
+      UI.toast && UI.toast(e.message || "Couldn't find that song");
+      return null;
+    }
+  },
+  async resolveArtist(name, opts = {}) {
+    const clean = String(name || '').trim();
+    if (!clean) return null;
+    const lib = L.artistByKey.get(clean.toLowerCase());
+    if (lib && !lib.ext && lib.trackIds.length) return lib;
+    if (opts.src && opts.artist_id && AX.Src && AX.Src.byId[opts.src]) {
+      return AX.Src.artist({ src: opts.src, id: opts.artist_id, name: clean, cover: opts.cover || '' });
+    }
+    if (!U.token) { UI.toast && UI.toast(`${clean} isn't in your library`); return null; }
+    let slow = setTimeout(() => { slow = 0; UI.toast && UI.toast(`Finding ${clean}…`); }, 350);
+    try {
+      const r = await api('/api/social/resolve', {
+        kind: 'artist', artist: clean, username: opts.username || '',
+        src: opts.src || '', artist_id: opts.artist_id || '',
+      });
+      if (slow) clearTimeout(slow);
+      if (r.kind === 'library' && r.name) {
+        const ar = L.artistByKey.get(String(r.name).toLowerCase());
+        if (ar && ar.trackIds.length) return ar;
+      }
+      if (r.kind === 'external' && r.artist && AX.Src) {
+        return AX.Src.artist(r.artist);
+      }
+      if (r.kind === 'lent_artist' && Array.isArray(r.tracks) && r.tracks.length && AX.Src) {
+        let first = null;
+        for (const it of r.tracks) { const t = AX.Src.track(it); if (!first) first = t; }
+        if (first && L.artists[first.artistId]) return L.artists[first.artistId];
+      }
+      UI.toast && UI.toast(`Couldn't find ${clean}`);
+      return null;
+    } catch (e) {
+      if (slow) clearTimeout(slow);
+      UI.toast && UI.toast(e.message || `Couldn't find ${clean}`);
+      return null;
+    }
   },
   state(username) {
     if (username === U.username) return 'self';
@@ -755,7 +857,13 @@ const Social = {
     return r.state;
   },
   async search(q) { const d = await api('/api/social/search?q=' + encodeURIComponent(q)); this.remember(d.users); return d.users || []; },
-  async profile(username) { const p = await api('/api/social/users/' + encodeURIComponent(username)); this.remember([p]); return p; },
+  async profile(username) {
+    const p = await api('/api/social/users/' + encodeURIComponent(username));
+    this.remember([p]);
+    if (p && p.now) this.regSong(p.now, p.username || username);
+    if (p && p.recent_items) for (const it of Object.values(p.recent_items)) if (it && it.path) this.regSong({ rel: it.path, title: it.title, artist: (it.artists || []).join(', '), album: it.album, item: it }, p.username || username);
+    return p;
+  },
   async setting(k, v) { this.me.settings = await api('/api/social/settings', { [k]: v }); hook('friends'); },
   nudge(sv) { if (this.sv !== sv) { const first = this.sv == null; this.sv = sv; if (!first) this.tick(); } },
   start() {
@@ -791,10 +899,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && So
 // What a message attachment points to, resolved against this library.
 function attachment(a) {
   if (!a) return null;
-  if (a.k === 'track') { const t = L.byRel.get(a.rel), at = Math.max(0, Math.min(86400, +a.at || 0)); return t ? { k: 'track', t, id: t.id, title: t.title, sub: t.artist, at } : { k: 'missing', title: a.title, sub: a.sub || 'Song' }; }
-  if (a.k === 'album') { const al = L.albumByKey.get(a.key); return al ? { k: 'album', al, id: al.id, title: al.title, sub: 'Album • ' + AX.albumArtist(al) } : { k: 'missing', title: a.title, sub: 'Album' }; }
-  if (a.k === 'artist') { const ar = L.artistByKey.get(a.key); return ar ? { k: 'artist', ar, id: ar.id, title: ar.name, sub: 'Artist' } : { k: 'missing', title: a.title, sub: 'Artist' }; }
-  if (a.k === 'cpl') { const p = Collab.get(a.id); return p ? { k: 'cpl', p, id: p.id, title: p.name, sub: 'Collaborative playlist' } : { k: 'missing', title: a.title, sub: 'Playlist' }; }
+  if (a.k === 'track') { const t = L.byRel.get(a.rel), at = Math.max(0, Math.min(86400, +a.at || 0)); return t ? { k: 'track', t, id: t.id, title: t.title, sub: t.artist, at } : { k: 'missing', orig: a, title: a.title, sub: a.sub || 'Song', at }; }
+  if (a.k === 'album') { const al = L.albumByKey.get(a.key); return al ? { k: 'album', al, id: al.id, title: al.title, sub: 'Album • ' + AX.albumArtist(al) } : { k: 'missing', orig: a, title: a.title, sub: 'Album' }; }
+  if (a.k === 'artist') { const ar = L.artistByKey.get(a.key); return ar ? { k: 'artist', ar, id: ar.id, title: ar.name, sub: 'Artist' } : { k: 'missing', orig: a, title: a.title, sub: 'Artist' }; }
+  if (a.k === 'cpl') { const p = Collab.get(a.id); return p ? { k: 'cpl', p, id: p.id, title: p.name, sub: 'Collaborative playlist' } : { k: 'missing', orig: a, title: a.title, sub: 'Playlist' }; }
   return null;
 }
 const attachTrack = t => ({ k: 'track', rel: t.rel, title: t.title, sub: t.artist });
