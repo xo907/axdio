@@ -726,8 +726,10 @@ class TestPlanetFiles(_Keep):
     def test_types_and_caching(self):
         """The planet's files: right types, whole lengths, packed only where it helps, kept for a year at an address with a
         version and a week without one. Scripts only at their current version."""
-        d = Path(ROOT) / "web" / "app" / "planet" / "assets" / "test-keep"
-        d.mkdir(parents=True); self.addCleanup(shutil.rmtree, d)
+        web = tempfile.mkdtemp(prefix="axdio-web-"); self.addCleanup(shutil.rmtree, web)          # (the code's own folder may be read-only)
+        d = Path(web) / "app" / "planet" / "assets" / "test-keep"
+        d.mkdir(parents=True)
+        elsewhere = unittest.mock.patch.object(server.app, "static_folder", web); elsewhere.start(); self.addCleanup(unittest.mock.patch.stopall)
         kinds = {"a.ktx2": "image/ktx2", "a.glb": "model/gltf-binary", "a.bin": "application/octet-stream", "a.json": "application/json", "a.mp3": "audio/mpeg", "a.wasm": "application/wasm"}
         for name, kind in kinds.items():
             (d / name).write_bytes(b"0123456789" * 500)
@@ -740,6 +742,7 @@ class TestPlanetFiles(_Keep):
                 r.close()
             r = self.c.get(url + "?v=1", headers={"Range": "bytes=10-19"})
             self.assertEqual((r.status_code, r.data, r.headers["Cache-Control"]), (206, b"0123456789", "public, max-age=31536000, immutable")); r.close()
+        elsewhere.stop()
         now = server._asset_stamp("/web/app/party.js")
         for v, ok in ((now, True), ("old", False)):
             r = self.c.get(f"/web/app/party.js?v={v}"); self.assertEqual("immutable" in (r.headers.get("Cache-Control") or ""), ok, v); r.close()
