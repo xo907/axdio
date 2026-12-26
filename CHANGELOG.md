@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.109.0
+
+- **An early look at the new party planet.** A whole new world is being built: a planet you can walk for a long time, with eight lands, a town with houses and a stage, real grass, water, weather and light, and a map you turn from space. It isn't finished: many places are still empty and most games aren't there yet, so the planet you know stays as it is. To see it, start or join a party with `?planet=next` at the end of Axdio's address, for example `https://your-server/?planet=next`, and go to the planet. `?planet=old` goes back.
+- The new planet needs a device with WebGL 2. It picks its picture quality by itself.
+- The Docker image is about 105 MB bigger, because the new planet's textures and models are in it. They are kept in parts of their own, so later updates don't download them again unless they changed.
+
 ## 2.108.0
 
 - **Song radio & endless queue with external discovery.** Starting song radio—or letting an album, single song, or search pick finish—now keeps playing infinitely with a balanced mix of your library and similar external music whenever a library source / downloader is active, using strict genre compatibility (e.g. Rock stays Rock instead of drifting into Rap).

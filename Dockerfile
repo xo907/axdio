@@ -1,3 +1,9 @@
+# The new planet's textures and models are big and seldom change. They get layers of their own in the image, so that an
+# update doesn't download them again: here everything is laid out for that.
+FROM python:3.11-slim AS files
+COPY web/ /web/
+RUN mv /web/app/planet/assets /assets && rm -rf /assets/tex
+
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -14,8 +20,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+COPY web/app/planet/assets/tex/ ./web/app/planet/assets/tex/
+COPY --from=files /assets/ ./web/app/planet/assets/
 COPY entrypoint.sh gunicorn.conf.py server.py ./
-COPY web/ ./web/
+COPY --from=files /web/ ./web/
 COPY catalog/check.py ./catalog/
 
 # Music is read from /music and everything the server writes goes to /app/config.
