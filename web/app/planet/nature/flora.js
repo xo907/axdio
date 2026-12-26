@@ -26,13 +26,15 @@ class Model {
   // The version for shadows as coarse as asked, on layer 8 + i.
   shade(i) { const F = this.flora; this.dark ||= []; if (this.dark[i] !== undefined) return this.dark[i]; const at = min(this.data?.lod.length - 1, i + 1), l = this.lods[at]; if (!l) return null; const d = this.dark[i] = new List(l.parts, F.none, this.row, this.data.s ?? 1, { dark: this.kind.rock ? F.stoneDark : F.dark, name: `${this.kind.key} dark ${i}` }); d.mesh.layers.set(8 + i); F.group.add(d.mesh); return d; }
 }
+// How many metres of open view (no trees) lie in front of what one should see from afar.
+const SEEN = { horn: 95, light: 70, drum: 80, carillon: 90, crescent: 70, chimes: 80, harpa: 50, harpb: 50, elder: 55, windmill: 65, mill: 35, observatory: 45, stage: 45, treehouse: 30, balloon: 40, arena: 35, volcano: 40 };
 export class Flora {
   constructor(engine, solids) {
     this.e = engine; this.solids = solids; const q = this.q = engine.q; this.group = new T.Group(); this.group.name = 'flora'; this.group.matrixAutoUpdate = false; this.mat = plant(q); this.dark = plantDark(); this.stone = rock(q); this.stoneDark = rockDark(); this.none = new T.MeshBasicMaterial({ side: T.DoubleSide }); this.models = []; this.cells = new Set(); this.packs = new Map(); this.wait = []; this.stale = true; this.loading = 0; this.meads = new Map(); this.todo = []; this.at = new T.Vector3(); this.woods = []; this.eye = new T.Vector3(1e9, 0, 0); this.hard = new T.Vector3(); this.until = Infinity; this.sudden = true; this.look = new T.Quaternion();
     engine.light.all.forEach((l, i) => l.s.camera.layers.enable(8 + i)); this.far = new Far(this); engine.scene.add(this.group);
   }
   async open() {
-    table(KINDS); const [w, built] = await Promise.all(['world/places.json', 'places/index.json'].map(u => this.e.assets.json(u).catch(() => ({})))), keep = [...Object.values(w.places || {}).map(p => [...p.d, p.kind === 'view' ? 2.5 : min(8, p.r * .55)]), ...(w.finds || []).map(p => [...p.d, 1.8])]; this.land = new Land(this.e.terrain, keep); this.land.plant(Object.values(built));
+    table(KINDS); const [w, built] = await Promise.all(['world/places.json', 'places/index.json'].map(u => this.e.assets.json(u).catch(() => ({})))), keep = [...Object.values(w.places || {}).map(p => [...p.d, p.kind === 'view' ? 2.5 : min(8, p.r * .55)]), ...(w.finds || []).map(p => [...p.d, 1.8])]; this.land = new Land(this.e.terrain, keep); this.land.lookouts(Object.entries(SEEN).filter(([k]) => w.places?.[k]).map(([k, far]) => [w.places[k].d, w.places[k].f, w.places[k].r + 5, w.places[k].r + far])); this.land.plant(Object.values(built));
     await Promise.all([dressPlants(this.e.assets, this.q.tex >= 1024 ? 1024 : 512), this.far.open()]); const d = new T.Vector3(); for (let f = 0; f < 6; f++) for (let y = 0; y < WOODS; y++) for (let x = 0; x < WOODS; x++) { fromFace(f, (x + .5) / WOODS * 2 - 1, (y + .5) / WOODS * 2 - 1, d); this.woods.push({ f, x, y, d: d.clone() }); } this.e.each.add(this); this.jump(); return this;
   }
   /* What's to be sown next: small things round the player, then woods, near ones first. */

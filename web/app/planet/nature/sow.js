@@ -14,7 +14,7 @@ const f01 = h => (h >>> 0) / 4294967296, soft = t => t * t * (3 - 2 * t);
 export function noise(x, y, z, s) { const i = floor(x), j = floor(y), k = floor(z), a = soft(x - i), b = soft(y - j), c = soft(z - k); let o = 0; for (let n = 0; n < 8; n++) { const u = n & 1, v = n >> 1 & 1, w = n >> 2; o += f01(hash(i + u, j + v, k + w, s)) * (u ? a : 1 - a) * (v ? b : 1 - b) * (w ? c : 1 - c); } return o; }
 /* What the ground is like at a place on a face. */
 export class Land {
-  constructor(terrain, keep = []) { this.t = terrain; this.keep = keep; this.own = new Map(); this.d = [0, 0, 0]; this.bio = new Float32Array(8); this.h = 0; this.sx = this.sy = 0; this.road = this.wet = this.open = this.free = 0; this.wild = this.night = false; this.arid = 0; this.area = 1; }
+  constructor(terrain, keep = []) { this.t = terrain; this.keep = keep; this.own = new Map(); this.views = []; this.d = [0, 0, 0]; this.bio = new Float32Array(8); this.h = 0; this.sx = this.sy = 0; this.road = this.wet = this.open = this.free = 0; this.wild = this.night = false; this.arid = 0; this.area = 1; }
   at(f, a, b, all = true) {
     const [n, r, u] = FACES[f], x = tan(a * Q), y = tan(b * Q), k = 1 / sqrt(1 + x * x + y * y), d = this.d; d[0] = (n.x + r.x * x + u.x * y) * k; d[1] = (n.y + r.y * x + u.y * y) * k; d[2] = (n.z + r.z * x + u.z * y) * k; this.area = (1 + x * x) * (1 + y * y) * k * k * k;       // how much land a step on the map covers here, 1 in the middle of a face
     const H = this.t.h; { const p = clamp((a * .5 + .5) * N + 2, 0, S - 2.001), q = clamp((b * .5 + .5) * N + 2, 0, S - 2.001), i = p | 0, j = q | 0, s = p - i, t = q - j, o = f * S * S + j * S + i, h0 = H[o], h1 = H[o + 1], h2 = H[o + S], h3 = H[o + S + 1]; this.h = ((h0 * (1 - s) + h1 * s) * (1 - t) + (h2 * (1 - s) + h3 * s) * t) / 100 - 100; const m = N / SIDE / 100; this.sx = ((h1 - h0) * (1 - t) + (h3 - h2) * t) * m; this.sy = ((h2 - h0) * (1 - s) + (h3 - h1) * s) * m; }
@@ -31,8 +31,11 @@ export class Land {
   plant(places) { for (const p of places) for (const [key, x, z, size = 1] of p.plants || []) { const g = BY[key]; if (!g) continue; const [f, a, b] = toFace(near(new V3(...p.d), new V3(...p.f), x, z)), at = v => min(WOODS - 1, floor((v * .5 + .5) * WOODS)), id = (f * WOODS + at(b)) * WOODS + at(a); if (!this.own.has(id)) this.own.set(id, []); this.own.get(id).push({ g, a, b, size, h: hash(f, floor(a * 1e5), floor(b * 1e5), 91) }); } }
   // Is there a path within m metres?
   path(f, a, b, m) { const k = m / SIDE * 2, t = this.t.m, o = f * M * M * 4; for (let i = 0; i < 4; i++) { const x = floor(clamp((a + (i & 1 ? k : -k)) * .5 + .5) * (M - 1) + .5), y = floor(clamp((b + (i & 2 ? k : -k)) * .5 + .5) * (M - 1) + .5); if (t[o + (y * M + x) * 4] > 24) return true; } return false; }
+  // Landmarks are seen from the way that leads to them: no trees round them, nor in a wedge in front. list: [d, f, metres round it, how far ahead].
+  lookouts(list) { this.views = list.map(([d, f, r, long]) => [...d, ...f, r / R, long / R]); }
+  hides() { const d = this.d; for (const v of this.views) { const c = d[0] * v[0] + d[1] * v[1] + d[2] * v[2]; if (c < .97) continue; const x = d[0] - v[0] * c, y = d[1] - v[1] * c, z = d[2] - v[2] * c, l = sqrt(x * x + y * y + z * z); if (l < v[6] || l < v[7] && x * v[3] + y * v[4] + z * v[5] > l * .955) return true; } return false; }
   // Is this a spot to keep free: a view, something to find, the middle of a place? keep: [x, y, z, metres for big things].
-  kept(big) { const d = this.d; for (const k of this.keep) { const x = d[0] - k[0], y = d[1] - k[1], z = d[2] - k[2], r = (big ? k[3] : 1.5) / R; if (x * x + y * y + z * z < r * r) return true; } return false; }
+  kept(big) { if (big && this.hides()) return true; const d = this.d; for (const k of this.keep) { const x = d[0] - k[0], y = d[1] - k[1], z = d[2] - k[2], r = (big ? k[3] : 1.5) / R; if (x * x + y * y + z * z < r * r) return true; } return false; }
   get steep() { return sqrt(this.sx * this.sx + this.sy * this.sy); }
 }
 // How much a kind likes it here: plants per 100 m².
