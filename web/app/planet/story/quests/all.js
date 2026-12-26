@@ -3,4 +3,5 @@
    then: the quest to follow next (or whatever is nearest), letter: one Opus brings (story/letters.js), notes: golden notes. */
 import intro from '/web/app/planet/story/quests/intro.js';
 import horn from '/web/app/planet/story/quests/horn.js';
-export const QUESTS = { intro, horn };
+import drum from '/web/app/planet/story/quests/drum.js';
+export const QUESTS = { intro, horn, drum };

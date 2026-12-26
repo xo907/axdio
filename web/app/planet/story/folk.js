@@ -1,6 +1,6 @@
 /* Axdio — The planet: the people who live here. FOLK says who they are, where they are and how they stand about; Folk (one
    per world) puts those near me into it, lets them look up when I come and talk with me (story/talk.js). The story moves
-   them with put(). voice: how high they speak (Hz) and how fast; idle: what they do when nobody's there. */
+   them with put(), or on their own feet with go(). voice: how high they speak (Hz) and how fast; idle: what they do when nobody's there. */
 import { R, V3, dist, toward, damp, tangent } from '/web/app/planet/core/math.js';
 import { Body } from '/web/app/planet/play/crowd.js';
 import { find } from '/web/app/planet/story/steps.js';
@@ -26,18 +26,23 @@ export const FOLK = {
   ambrose: { name: 'Ambrose', job: 'Balloonist', at: ['balloon', 'keeper'], voice: [170, 1], idle: ['shy', 'think'], look: { kind: 'pig', fur: ['#f0b6a8', '#f8d6cb', '#d98d80'], build: { belly: .8, wide: .5 }, wear: wear({ id: 'aviator', c: ['#8a5530', '#f3ead8'] }, null, { hat: { id: 'goggles', c: ['#8a5530', '#d9a441'] } }) } },
   sahra: { name: 'Sahra', job: 'Tea house', at: ['oasis', 'keeper'], voice: [280, .8], idle: ['pour', 'think'], look: { kind: 'fennec', fur: ['#d8b07c', '#f7e6c9', '#a87642'], build: { ears: .6 }, wear: wear({ id: 'kaftan', c: ['#46b3ae', '#ecc88c'] }) } },
 };
-const FAR = 75, _v = new V3();
+const FAR = 75, _v = new V3(), _v2 = new V3();
 export class Folk {
   constructor(w) { this.key = 'folk'; this.w = w; this.all = {}; for (const k of Object.keys(FOLK)) this.all[k] = { key: k, ...FOLK[k], body: null, spot: null, away: false, told: 0 }; this.wait = 0; }
   /* Puts somebody somewhere else: { d, f, h } or [place, mark], or null: back where they belong. */
-  put(key, to) { const p = this.all[key]; p.to = to; p.spot = null; if (p.body) this.stand(p); }
+  put(key, to) { const p = this.all[key]; p.to = to; p.spot = p.run = null; if (p.body) { p.body.speed = 0; p.body.v.set(0, 0, 0); this.stand(p); } }
+  /* On their own feet to somewhere near: pace in metres a second, hop: how high they jump on the way. Somebody nobody sees is there at once. */
+  go(key, to, { pace = 3.4, hop = 0, then } = {}) { const p = this.all[key], s = p.body && find(this.w, to); p.to = to; p.spot = null; if (!s || s.rough || dist(s.d, p.body.d) > 60) { p.run = null; if (p.body) this.stand(p); then?.(); return; } p.body.do(null); p.run = { s, pace, hop, then, t: 0 }; }
+  runs(p, dt) {
+    const b = p.body, r = p.run, k = dist(b.d, r.s.d); r.t += dt; if (k < .15 || r.t > 40) { p.run = null; b.speed = 0; b.v.set(0, 0, 0); this.stand(p); r.then?.(); return; } const f = toward(b.d, r.s.d, _v2); b.speed += (Math.min(r.pace, .5 + k * 2.4) - b.speed) * damp(7, dt); b.f.lerp(f, damp(10, dt)); tangent(b.f, b.d); b.v.copy(f).multiplyScalar(b.speed); b.d.addScaledVector(f, Math.min(k, b.speed * dt) / R).normalize(); const y = this.w.solids.floor(b.d, (r.y ?? b.y) + .7); r.y = (r.y ?? b.y) + (y - (r.y ?? b.y)) * damp(16, dt); b.y = r.y + (r.hop ? Math.abs(Math.sin(r.t * 7)) * r.hop * Math.min(1, k) : 0);
+  }
   where(p) { return find(this.w, p.to || p.at); }
   stand(p) { const s = this.where(p); if (!s) return; const b = p.body; p.spot = s; b.d.copy(s.d).normalize(); tangent(b.f.copy(s.f), b.d); p.home = b.f.clone(); b.y = this.w.solids.floor(b.d, (s.h ?? 0) + .5); }
   near(d, r) { let best = null; for (const p of Object.values(this.all)) if (p.body && !p.away) { const k = dist(p.body.d, d); if (k < r && Math.abs(p.body.y - this.w.walk.y) < 3) { r = k; best = p; } } return best; }
   frame(dt, w) {
-    if ((this.wait -= dt) <= 0) { this.wait = .5; for (const p of Object.values(this.all)) { const s = p.spot && !p.spot.rough ? p.spot : this.where(p); if (!s) continue; const k = dist(s.d, w.walk.d), want = k < FAR && !p.away && !s.rough; if (want && !p.body) { p.body = new Body(w, 'folk:' + p.key, p.look); this.stand(p); p.body.person.level?.(1); } else if (p.body && (k > FAR + 15 || p.away)) { p.body.gone(); p.body = null; p.spot = null; } } }
+    if ((this.wait -= dt) <= 0) { this.wait = .5; for (const p of Object.values(this.all)) { const s = p.spot && !p.spot.rough ? p.spot : this.where(p); if (!s) continue; const k = dist(s.d, w.walk.d), want = k < FAR && !p.away && !s.rough; if (want && !p.body) { p.body = new Body(w, 'folk:' + p.key, p.look); this.stand(p); p.body.person.level?.(1); } else if (p.body && (k > FAR + 15 || p.away)) { p.body.gone(); p.body = p.spot = p.run = null; } } }
     for (const p of Object.values(this.all)) { const b = p.body; if (!b) continue; const k = dist(b.d, w.walk.d), camera = w.e.camera; const talks = this.talking === p; b.level = k < 9 ? 0 : k < 30 ? 1 : 2; if (b.level !== b.shown) { b.shown = b.level; b.person.level?.(b.level); }
-      const eye = k < 7 || talks; if (eye) { b.s.look = local(b, w.me.head, b.s.look || {}); const want = toward(b.d, w.walk.d), turn = Math.acos(Math.max(-1, Math.min(1, want.dot(b.f)))); if (talks || turn > 1) { b.f.lerp(want, damp(talks ? 5 : 2, dt)); tangent(b.f, b.d); } } else { b.s.look = null; if (p.home) { b.f.lerp(p.home, damp(1.5, dt)); tangent(b.f, b.d); } }
+      if (p.run) { this.runs(p, dt); b.s.look = null; b.pose(dt, k > FAR ? 3 : b.level, camera); continue; } const eye = k < 7 || talks; if (eye) { b.s.look = local(b, w.me.head, b.s.look || {}); const want = toward(b.d, w.walk.d), turn = Math.acos(Math.max(-1, Math.min(1, want.dot(b.f)))); if (talks || turn > 1) { b.f.lerp(want, damp(talks ? 5 : 2, dt)); tangent(b.f, b.d); } } else { b.s.look = null; if (p.home) { b.f.lerp(p.home, damp(1.5, dt)); tangent(b.f, b.d); } }
       if (!talks) { p.t = (p.t ?? 2 + Math.random() * 6) - dt; if (k < 9 && !p.hi && !p.body.act) { p.hi = true; b.do('wave'); p.t = 2.2; } else if (p.t <= 0) { if (b.act) { b.do(null); p.t = 5 + Math.random() * 9; } else { const a = p.idle[Math.random() * p.idle.length | 0]; if (w.acts?.[a]) { b.do(a); p.t = w.acts[a].long || 5 + Math.random() * 5; } else p.t = 6; } } if (k > 40) p.hi = false; } b.pose(dt, k > FAR ? 3 : b.level, camera); }
   }
   dispose() { for (const p of Object.values(this.all)) { p.body?.gone(); p.body = null; } }

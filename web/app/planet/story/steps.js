@@ -1,7 +1,8 @@
 /* Axdio — The planet: what a step of a story can ask of someone. Each kind is a function (def, q, w) that sets itself up and
    gives { at() -> where it is ({ d, f, h }) or null, ask() -> what can be done here now, frame(dt), shut(), say: text for the
    screen, n, of: how far one is }. When it's done it calls q.next(). def comes from story/quests; places in it are
-   ['town', 'mark'], ['town', x, z], { d, f, h } or a function of w. q.keep holds numbers that are saved. */
+   ['town', 'mark'], ['town', x, z], { d, f, h } or a function of w. q.keep holds numbers that are saved. Any step may have
+   before(w, q), when it's set up (after a reload too), and after(w, story), when it's done. */
 import { R, V3, near, dist, toward, clamp, place } from '/web/app/planet/core/math.js';
 import * as T from '/web/app/planet/lib/three.js';
 import { gate, away } from '/web/app/planet/story/signs.js';
@@ -19,10 +20,19 @@ const off = w => { const f = w.music.beat - Math.floor(w.music.beat); return Mat
 const spin = (o, s, up, w) => { o.position.copy(real(s, up + Math.sin(w.time * 1.6) * .06)); place(_m, s.d, s.f || w.walk.f, 0); o.quaternion.setFromRotationMatrix(_m).multiply(_t.setFromAxisAngle(_y, w.time * .9)); };
 const _m = new T.Matrix4(), _t = new T.Quaternion(), _y = new V3(0, 1, 0);
 export const STEPS = {
-  // Go and talk with somebody (they may start it themselves: def.starts metres).
+  /* Go and talk with somebody. starts: they begin by themselves with somebody who came up to them (so many metres) and stopped, never with one
+     who only stands there or walks past. calls: what they say from afar meanwhile, in a bubble. Who walks off in the middle goes on from
+     there another time: back: what they say first then, later: what the screen says meanwhile. */
   talk(def, q, w) {
-    const p = q.story.folk.all[def.who]; if (def.put) q.story.folk.put(def.who, def.put); let busy = false; const go = async () => { if (busy) return; busy = true; const all = await q.story.talk.with(p, typeof def.lines === 'function' ? def.lines(w, q) : def.lines); busy = false; if (all) q.next(); else p.hush = w.time + 4; };
-    return { say: def.say || `Talk to ${p.name}`, at: () => p.body ? { d: p.body.d, f: p.body.f, h: p.body.y } : q.story.folk.where(p), high: 1.9, ask: () => p.body && !busy && dist(p.body.d, w.walk.d) < 2.6 && Math.abs(p.body.y - w.walk.y) < 2 ? { key: 'talk' + p.key, say: `Talk to ${p.name}`, do: go, at: { d: p.body.d, h: p.body.y + 1.5 }, rank: 7 } : null, frame() { if (def.starts && p.body && !busy && !w.busy && !w.still && w.walk.mode === 'walk' && !(p.hush > w.time) && dist(p.body.d, w.walk.d) < def.starts && Math.abs(p.body.y - w.walk.y) < 1.5) go(); } };
+    const p = q.story.folk.all[def.who], talk = q.story.talk, from = w.walk.d.clone(); if (def.put) q.story.folk.put(def.who, def.put); let busy = false, came = false, stood = 0, called = 0, wait = 1.8;
+    const near = () => p.body ? dist(p.body.d, w.walk.d) : 1e9, level = m => Math.abs(p.body.y - w.walk.y) < m, go = async () => {
+      if (busy) return; busy = true; const all = typeof def.lines === 'function' ? def.lines(w, q) : def.lines, at = Math.min(q.keep.l || 0, all.length - 1), first = at ? [def.back || p.back || 'Where was I.'].flat() : [], heard = await talk.with(p, at ? [...first, ...all.slice(at)] : all); busy = came = false; stood = 0; from.copy(w.walk.d); if (heard) { q.next(); return; } q.keep.l = Math.max(at, at + talk.at - first.length); q.save(); wait = 30;
+    };
+    return { say: () => q.keep.l && def.later ? def.later : typeof def.say === 'function' ? def.say(w) : def.say || `Talk to ${p.name}`, at: () => p.body ? { d: p.body.d, f: p.body.f, h: p.body.y } : q.story.folk.where(p), high: 1.9, ask: () => p.body && !busy && !p.run && near() < 2.6 && level(2) ? { key: 'talk' + p.key, say: `Talk to ${p.name}`, do: go, at: { d: p.body.d, h: p.body.y + 1.5 }, rank: 7, news: !q.keep.l } : null,
+      frame(dt) {
+        if (busy || !p.body || w.busy || w.still || p.run) { stood = 0; return; } const k = near(), m = w.walk; if (!came && (k > (def.starts || 0) + 3 || k < 6 && dist(from, m.d) > 1.2 && !q.keep.l)) came = true;
+        if (def.starts && came && k < def.starts && m.mode === 'walk' && m.speed < .5 && level(1.5) && toward(m.d, p.body.d).dot(m.f) > .3) { if ((stood += dt) > .5) go(); } else stood = 0; if (def.calls && k < 18 && k > 2.4 && (wait -= dt) < 0 && called < def.calls.length) { wait = 26; talk.call(p.body, def.calls[called++]); }
+      } };
   },
   // Get somewhere.
   reach(def, q, w) { return { say: def.say, at: () => find(w, def.at), frame() { if (by(w, find(w, def.at), def.r || 3, def.tall)) q.next(); } }; },
@@ -68,7 +78,7 @@ export const STEPS = {
   // Land there from high up, fast.
   land(def, q, w) { const off = w.on('land', ({ x }) => { if (x > (def.hard || .55) && by(w, find(w, def.at), def.r || 8, 4)) { w.view.shake(1); q.next(); } }); return { say: def.say, at: () => find(w, def.at), shut: off }; },
   // Anything else: def.make(q, w) gives the same kind of thing.
-  own: (def, q, w) => ({ say: def.say, ...def.make(q, w) }),
+  own(def, q, w) { const o = def.make(q, w); o.say ??= def.say; return o; },       // the same object: n may be a getter
   // The instrument wakes.
   wake(def, q, w) { let on = false; return { say: '', at: () => null, frame() { if (on || w.busy || w.still) return; on = true; q.story.wake(def.key, def).then(() => q.next()); } }; },
   gift(def, q, w) { let on = false; return { say: '', at: () => null, frame() { if (on || w.still) return; on = true; q.story.give(def.what, def).then(() => q.next()); } }; },

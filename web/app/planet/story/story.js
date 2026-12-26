@@ -1,7 +1,8 @@
 /* Axdio — The planet: the story as it goes. Quests (story/quests) are lists of steps (story/steps.js); the state says how far
    somebody is in each and is kept with their account (core/save.js, section 'story'). One quest is the one they follow: only
    its step is set up in the world. Who has something else to tell is marked, and can be talked with at any time.
-   Friends who follow the same quest near each other go on together: what one of them does counts for all. */
+   Friends who follow the same quest near each other go on together: what one of them does counts for all. A step made of
+   several parts (q.tell(part), and part(x, user) in what the step gives) is shared from however far: one goes here, one there. */
 import * as T from '/web/app/planet/lib/three.js';
 import { R, V3, dist, toward, step3 } from '/web/app/planet/core/math.js';
 import { toDrawn } from '/web/app/planet/core/warp.js';
@@ -44,7 +45,7 @@ export class Story {
   // Sets the step up in the world.
   begin() {
     this.end(); const id = this.s.on, w = this.w, def = id && this.state(id) !== 'done' ? this.step(id) : null; if (!def || !this.state(id)) { w.hud?.quest(null); return; } const me = this, turn = this.turn = (this.turn || 0) + 1, i = this.s.q[id]?.i || 0;
-    const q = { story: this, id, keep: this.s.q[id]?.k || (this.s.q[id] ? (this.s.q[id].k = {}) : {}), next: () => { if (turn === me.turn) me.next(id, i); }, save: () => { if (me.s.q[id]) { me.s.q[id].k = q.keep; me.save(); } } }; try { this.live = STEPS[def.kind](def, q, w) || {}; } catch (err) { console.error('planet: quest', id, i, err); this.live = {}; } this.live.def = def; this.screen();
+    const q = { story: this, id, keep: this.s.q[id]?.k || (this.s.q[id] ? (this.s.q[id].k = {}) : {}), next: () => { if (turn === me.turn) me.next(id, i); }, save: () => { if (me.s.q[id]) { me.s.q[id].k = q.keep; me.save(); } }, tell: part => w.net?.send('part', { q: id, i, part }) }; try { def.before?.(w, q); this.live = STEPS[def.kind](def, q, w) || {}; } catch (err) { console.error('planet: quest', id, i, err); this.live = {}; } this.live.def = def; this.screen();
   }
   end() { try { this.live?.shut?.(); } catch (err) { console.error(err); } this.live = null; this.sign.visible = false; }
   screen() { const id = this.s.on, q = QUESTS[id], l = this.live, w = this.w; if (!l || !q) return; w.hud?.quest({ id, title: q.title, kind: q.kind, who: q.who, new: !this.s.q[id], get say() { return (typeof l.say === 'function' ? l.say(w) : l.say) || ''; }, get n() { return l.n; }, of: l.of, at: () => { const s = l.at?.(); return s ? _a.copy(s.d).multiplyScalar(R + (s.h || 0) + (l.high ?? 1.8)) : null; }, far: () => { const s = l.at?.(); return s ? dist(s.d, w.walk.d) : null; } }); }
@@ -57,8 +58,8 @@ export class Story {
   }
   letter(id) { if (this.s.letters.some(l => l.id === id)) return; this.s.letters.push({ id, at: Date.now() }); this.w.say('letter', id); this.w.hud?.letter?.(id); }
   heard(kind, data, user) {
-    const w = this.w, b = w.crowd.all.get(user), by = b && !b.hide && dist(b.d, w.walk.d) < TOGETHER; if (!by || !data) return;
-    if (kind === 'step' && data.q === this.s.on && this.state(data.q) && (this.s.q[data.q]?.i || 0) === data.i && !w.busy) { const def = this.step(); if (def && !['wake', 'gift'].includes(def.kind)) { w.hud?.toast(`${w.name(user)} did it for both of you`); this.next(data.q, data.i, true); } }
+    if (kind === 'part' && data?.q === this.s.on && (this.s.q[data.q]?.i || 0) === data.i) { this.live?.part?.(data.part, user); return; } const w = this.w, b = w.crowd.all.get(user), by = b && !b.hide && dist(b.d, w.walk.d) < TOGETHER; if (!by || !data) return;
+    if (kind === 'step' && data.q === this.s.on && this.state(data.q) && (this.s.q[data.q]?.i || 0) === data.i && !w.busy) { const def = this.step(); if (def && !['wake', 'gift', 'talk'].includes(def.kind)) { w.hud?.toast(`${w.name(user)} did it for both of you`); this.next(data.q, data.i, true); } }
     else if (kind === 'wake' && REGIONS.some(r => r.great === data.key) && !w.awake(data.key)) this.shared(data.key, user);
   }
   // A friend woke an instrument and I stood next to it.
@@ -88,7 +89,7 @@ export class Story {
   async chat(p) { const s = this.s, lines = chat(this.w, this, p); if (await this.talk.with(p, lines)) { if (!s.met[p.key]) { s.met[p.key] = Date.now(); this.save(); this.w.say('met', p.key); } } }
   /* ---- Every picture ---- */
   frame(dt, w) {
-    this.folk.frame(dt, w); tick(w.time, w.music.kick); const l = this.live; l?.frame?.(dt); if (this.live !== l) return;
+    this.folk.frame(dt, w); this.talk.frame(); tick(w.time, w.music.kick); const l = this.live; l?.frame?.(dt); if (this.live !== l) return;
     const s = l && !l.noBeacon ? l.at?.() : null, k = s ? dist(s.d, w.walk.d) : 0; this.sign.visible = !!s && k > 1.2 && !w.busy; if (this.sign.visible) this.sign.at(s); if ((this.wait -= dt) > 0) return; this.wait = .4;
     // Over the heads of those who have something to tell: a golden note.
     const news = new Set(); for (const id of this.list('open', 'new')) { const def = this.step(id); if (def?.kind === 'talk') news.add(def.who); } for (const p of Object.values(this.folk.all)) { const on = news.has(p.key) && p.body, o = this.signs.get(p.key); if (on && !o) { const n = made('note'); n.scale.setScalar(.6); w.e.scene.add(n); this.signs.set(p.key, n); } else if (!on && o) { away(o); this.signs.delete(p.key); } }
@@ -96,6 +97,6 @@ export class Story {
     this.float();
   }
   float() { if (this.floats) return; this.floats = true; const w = this.w; w.e.each.add({ frame: () => { for (const o of this.signs.values()) { const b = o.userData.b; if (!b) continue; o.position.copy(b.d).multiplyScalar(R + b.y + (b.person.height || 1.5) + .34 + Math.sin(w.time * 2 + b.y) * .04 + w.music.kick * .05); _m.makeBasis(_a.crossVectors(b.d, b.f), b.d, b.f); o.quaternion.setFromRotationMatrix(_m).multiply(_q.setFromAxisAngle(_y, w.time * 1.1)); o.visible = this.talk.who?.body !== b; } } }); }
-  shut() { this.off?.(); this.end(); this.save(); this.folk.dispose(); for (const o of this.signs.values()) away(o); away(this.sign); }
+  shut() { this.off?.(); this.end(); this.save(); this.talk.dispose(); this.folk.dispose(); for (const o of this.signs.values()) away(o); away(this.sign); }
 }
 const _q = new T.Quaternion(), _y = new V3(0, 1, 0);
