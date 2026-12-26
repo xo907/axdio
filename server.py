@@ -18447,6 +18447,7 @@ def _party_leave(p, u, quiet=False):
     p.get("spots", {}).pop(u, None)
     p.get("typing", {}).pop(u, None)
     _roam_out(p, u)
+    if r := p.get("roam"): r.spots.pop(u, None); r.left.pop(u, None); r.away.pop(u, None)
     game_leave(p, u)
     _party_of.pop(u, None)
     guest = _party_guest_gone(u)
@@ -19101,6 +19102,7 @@ ROAM_NEAR, ROAM_MID = math.cos(60 / 600), math.cos(200 / 600)      # how close t
 ROAM_WAIT = {"move": 125, "near": 250, "mid": 330, "far": 2000, "alone": 5000}      # ms between a page's calls: somebody near moves or could ...
 ROAM_LOAD = 240           # calls a second from all parties together; with more, everybody asks less often
 ROAM_GONE = 20            # seconds without a word until a body is taken away
+ROAM_BACK = 30            # and until somebody who left loses their seat at a table and in the arena (loading the page again is leaving and coming)
 ROAM_CALLS = 12           # a page's calls in a second
 ROAM_EVENTS, ROAM_FRESH = 400, 30             # events a party keeps, and for how many seconds
 ROAM_THINGS, ROAM_SIZE = 300, 256 * 1024      # shared things of a party, and the bytes of all together
@@ -19132,6 +19134,7 @@ class Roam:
         self.old, self.kept = n, (0, "{}")                     # with a number from before `old` one gets all things; (count of changes, as saved)
         self.puts, self.day = 0, time.strftime("%Y%m%d")
         self.left, self.spots = {}, {}                         # user -> the last page of theirs that said goodbye; a guest's -> where they stood
+        self.away = {}                                         # user -> when they left the planet
 
     def next(self):
         self.n = max(self.n + 1, int(time.time() * 1000))
@@ -19200,6 +19203,7 @@ def _roam_in(p, r, u, y, now):
         b, was = Body(y, now), r.who.get(u)
         r.who[u], b.look, r.set = b, r.next(), r.n
         r.all = tuple(r.who.items())
+    r.away.pop(u, None)
     if not was: _party_changed(p)                              # the panel shows who's there
     return b
 
@@ -19211,9 +19215,10 @@ def _roam_out(p, u):
     with r.lock:
         b, r.set = r.who.pop(u), r.next()
         r.all = tuple(r.who.items())
+    r.away[u] = time.time()
     if b.stood:
         if u in users_data: _roam_spots[u] = _roam_spot(b.stood)
-        else: r.spots[u] = _roam_spot(b.stood)
+        elif u in p["members"]: r.spots[u] = _roam_spot(b.stood)      # a guest: for as long as they're in the party
     _party_changed(p)
 
 
@@ -19222,6 +19227,9 @@ def _roam_tidy(p, now):
     r = p.get("roam")
     if not r: return
     for u in [u for u, b in r.all if now - b.seen > ROAM_GONE]: _roam_out(p, u)
+    for u in [u for u, t in r.away.items() if now - t > ROAM_BACK]:
+        del r.away[u]
+        if u not in _planet_who(p) and game_leave(p, u): _party_changed(p)
     day = time.strftime("%Y%m%d")
     with r.lock:
         if day != r.day:
@@ -19274,9 +19282,9 @@ def _roam_do(r, b, u, d, now):
     puts = [(k, None if v is None else _roam_text(v, 2048), v is None) for k, v in list((d.get("t") if isinstance(d.get("t"), dict) else {}).items())[:12] if ROAM_KEY.fullmatch(k)]
     claims = [(k, v[0], None if v[1] is None else _roam_text(v[1], 2048), v[1] is None) for k, v in list((d.get("x") if isinstance(d.get("x"), dict) else {}).items())[:4]
               if ROAM_KEY.fullmatch(k) and isinstance(v, list) and len(v) == 2 and type(v[0]) is int]
-    b.says = min(60.0, b.says + (now - b.said) * 10); b.said = now
+    b.says = min(60.0, b.says + max(0, now - b.said) * 10); b.said = now
     with r.lock:
-        r.room = min(200.0, r.room + (now - r.at) * 1000 / 60); r.at = now
+        r.room = min(200.0, r.room + max(0, now - r.at) * 1000 / 60); r.at = now
         for kind, t in said:
             if b.says < 1 or r.room < 1: break
             b.says -= 1; r.room -= 1
@@ -19318,9 +19326,11 @@ def party_roam(pid):
                 _roam_out(p, u)
             return jsonify({"left": True})
         if (not b or y > b.y) and y and y <= r.left.get(u, 0): return jsonify({"left": True})      # sent before it said goodbye
-        if not b or y > b.y: b = _roam_in(p, r, u, y, now)
+        if not b or y > b.y:
+            if not rate_ok(("roam-page", u), 20, 60): return jsonify({"error": "Slow down a little.", "wait": 3000}), 429
+            b = _roam_in(p, r, u, y, now)
     if y < b.y: return jsonify({"now": now, "other": True, "wait": 3000})
-    b.calls = min(24.0, b.calls + (now - b.asked) * ROAM_CALLS); b.asked = now
+    b.calls = min(24.0, b.calls + max(0, now - b.asked) * ROAM_CALLS); b.asked = now
     if b.calls < 1: return jsonify({"error": "Slow down a little.", "wait": 1000}), 429
     b.calls -= 1; b.seen = now
 
@@ -19380,7 +19390,7 @@ def party_roam(pid):
     b.ans = top
 
     # -- When to come again: with more calls than the server has time for, everybody a little later
-    busy = _roam_busy[0] * math.exp((_roam_busy[1] - now) / 2) + .5
+    busy = _roam_busy[0] * math.exp(min(0, _roam_busy[1] - now) / 2) + .5
     _roam_busy[:] = busy, now
     if now - _roam_cpu[0] > 3 or now < _roam_cpu[0]:
         used = time.process_time()
@@ -19853,7 +19863,7 @@ def party_game(pid):
             if game_leave(p, u, kind): _party_changed(p)
             return jsonify(party_view(p, u))
         if op == "join":
-            if u not in p.get("world", {}): return jsonify({"error": "Go to the planet first."}), 409
+            if u not in _planet_who(p): return jsonify({"error": "Go to the planet first."}), 409
             if u not in g["u"]:
                 side = d.get("side") if d.get("side") in range(len(g["u"])) and not isinstance(d.get("side"), bool) else next((i for i, x in enumerate(g["u"]) if x is None), None)
                 if side is None or g["u"][side]: return jsonify({"error": "Somebody else is playing there."}), 409
@@ -20295,7 +20305,7 @@ def party_arena(pid):
             arena_leave(p, u)
             return jsonify({"left": True})
         if op == "enter":
-            if u not in p.get("world", {}): return jsonify({"error": "Go to the planet first."}), 409
+            if u not in _planet_who(p): return jsonify({"error": "Go to the planet first."}), 409
             if u not in a["ents"]:
                 game_leave(p, u)
                 a = arena_of(p)
@@ -20391,7 +20401,7 @@ def party_link(code):
     code = re.sub(r"[^A-Za-z0-9]", "", code).upper()[:6]
     with _party_cv: p = _parties.get(_party_by_code.get(code, ""))
     want = request.args.get("planet")                              # "next": to the new planet (web/app/planetdoor.js)
-    planet = planet_on() and (want in ("1", "next") or bool(p and _planet_who(p)))
+    planet = planet_on() and (want in ("1", "next") or bool(p and p.get("world")))      # not for the new planet's people yet: without its switch one would land on the old one, alone
     to = f"/?party={code}" + (f"&planet={'next' if want == 'next' else 1}" if planet else "")
     if not party_guests_on(): return redirect(to + "&signin=1")
     title = str(cfg().get("site_title") or "Axdio")
@@ -20491,15 +20501,15 @@ def _party_unpack(pid, rows, alive, now):
     p["world_n"], p["piles_n"] = int(w.get("world_n", 0)) + step, int(w.get("piles_n", 0)) + step
     p.update(piles=w.get("piles", []), pile_i=w.get("pile_i", 0), spots=w.get("spots", {}))
     p["world"] = {u: dict(x, seen=now, n=p["world_n"], m=0) for u, x in w.get("who", {}).items() if u in p["members"]}
+    if "roam" in rows:
+        try: p["roam"] = _roam_unpack(part("roam", {}), part("things", {}), p, now)
+        except Exception as ex: print(f"[WARN] A listening party comes back without what's on its new planet: {ex!r}")
     games = part("games", {})
-    if games: p["games"] = {k: g for k, x in games.items() if (g := _game_unpack(k, x, p["world"]))}
+    if games: p["games"] = {k: g for k, x in games.items() if (g := _game_unpack(k, x, _planet_who(p)))}
     try: _arena_unpack(p, part("arena", {}), alive)
     except Exception as ex:
         p.pop("arena", None)
         print(f"[WARN] A listening party comes back without its arena: {ex}")
-    if "roam" in rows:
-        try: p["roam"] = _roam_unpack(part("roam", {}), part("things", {}), p, now)
-        except Exception as ex: print(f"[WARN] A listening party comes back without what's on its new planet: {ex!r}")
     st = p["state"]
     if st["rel"] and st["playing"]:
         over = bool(st["dur"]) and now - st["at"] + st["pos"] >= st["dur"] - .15
@@ -20546,7 +20556,7 @@ def _arena_unpack(p, was, alive):
     for k, e in was["ents"].items():
         arena_ent(a, k, e["name"], e["team"], e["bot"], e["z"]).update(e, life=e["life"] + 10)
     for e in arena_humans(a):
-        if e["id"] not in p["world"]: arena_leave(p, e["id"])
+        if e["id"] not in _planet_who(p): arena_leave(p, e["id"])
     if not p["arena"]["ents"]: p["arena"].pop("woke", None)
 
 

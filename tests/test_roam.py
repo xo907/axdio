@@ -144,6 +144,60 @@ class Roam(_Keep):
         codes = [self.c.post(f"/api/party/{self.pid}/roam", json=self.pages[b["X-Auth-Token"]], headers=b).status_code for _ in range(40)]
         self.assertIn(429, codes)
 
+    def test_new_pages_are_limited_too(self):
+        _, (a,) = self.party("roam_a")
+        go = lambda y: self.c.post(f"/api/party/{self.pid}/roam", json={"y": y, "s": self.s()}, headers=a).status_code
+        codes = [go(y) for y in range(1, 101)]
+        self.assertEqual((codes[:20], set(codes[20:])), ([200] * 20, {429}))
+        self.shift += 61
+        self.assertEqual(go(101), 200)
+
+    def test_a_seat_at_a_table_waits_a_moment(self):
+        pid, (a, b) = self.party("roam_a", "roam_b")
+        there = lambda h: self.view(h)["games"]["chess"]["u"]
+        self.post(f"/api/party/{pid}/game", a, 409, t="chess", op="join")
+        self.roam(a, s=self.s()); self.roam(b, s=self.s(2))
+        self.post(f"/api/party/{pid}/game", a, t="chess", op="join", side=0); self.post(f"/api/party/{pid}/game", b, t="chess", op="join", side=1)
+        self.assertEqual(there(a), ["roam_a", "roam_b"])
+        self.restart(away=2)
+        self.assertEqual(there(a), ["roam_a", "roam_b"])
+        self.roam(a, bye=True); self.shift += 8; self.roam(b)   # the page is loaded again
+        server.party_sweep(time.time())
+        self.roam(a, anew=True, s=self.s()); self.shift += 15; self.roam(b); self.roam(a); self.shift += 15; self.roam(b); self.roam(a)
+        server.party_sweep(time.time())
+        self.assertEqual(there(a), ["roam_a", "roam_b"])
+        self.roam(a, bye=True); self.shift += 15; self.roam(b); self.shift += 16; self.roam(b)
+        server.party_sweep(time.time())
+        self.assertEqual(there(b), [None, "roam_b"])
+
+    def test_a_clock_set_back(self):
+        _, (a, b) = self.party("roam_a", "roam_b")
+        self.roam(a, s=self.s()); self.roam(b, s=self.s(5))
+        self.shift -= 7200
+        for i in range(12):
+            self.shift += .2
+            self.assertIn("wait", self.roam(a, q=i, e=[["wave", 1]], s=self.s(i)))
+
+    def test_a_guests_place_goes_with_them(self):
+        _, (a,) = self.party("roam_a")
+        me, u = self.guest("Gina")
+        self.roam(a, s=self.s()); self.roam(me, s=self.s(3))
+        spots = server._parties[self.pid]["roam"].spots
+        self.roam(me, bye=True)
+        self.assertIn(u, spots)                                # still in the party: comes back to where they stood
+        self.shift += 1; self.pages.clear(); self.roam(me, s=self.s(3))
+        self.post(f"/api/party/{self.pid}", me, op="leave")
+        self.assertNotIn(u, spots)
+
+    def test_a_link_doesnt_lead_to_the_new_planet_by_itself(self):
+        _, (a,) = self.party("roam_a")
+        page = lambda q="": self.c.get(f"/party/{self.code}{q}").get_data(as_text=True)
+        self.roam(a, s=self.s())
+        self.assertNotIn("planet=1", page())
+        self.assertIn("planet=next", page("?planet=next"))
+        self.land(a, (1, 0, 0))
+        self.assertIn("planet=1", page())
+
     def test_only_for_who_is_in_the_party(self):
         pid, (a,) = self.party("roam_a")
         c = self.user("roam_c")
