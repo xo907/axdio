@@ -14,9 +14,9 @@ export class Net {
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(this.U, 2)); g.setIndex(X); return g;
   }
 }
-/* A block with soft edges (r). grain: 'x' | 'y' | 'z', the way the wood runs (for by: 'uv'). mid: true puts its middle at y = 0. top: [w, d] another size on top. */
+/* A block with soft edges (r; thin ones do without, nobody sees it). grain: 'x' | 'y' | 'z', the way the wood runs (for by: 'uv'). mid: true puts its middle at y = 0. top: [w, d] another size on top. */
 export function block(w, h, d, { r = .02, grain = 'y', mid = false, top = null, open = '' } = {}) {
-  r = min(r, w / 2.01, h / 2.01, d / 2.01); const m = new Net(), H = [w / 2, h / 2, d / 2], g = 'xyz'.indexOf(grain), a = (g + 1) % 3, b = (g + 2) % 3, id = {}, lift = mid ? 0 : h / 2, skip = open.split(' ').filter(Boolean).map(q => 'xyz'.indexOf(q[1]) * 2 + (q[0] === '+' ? 1 : 0));
+  r = min(w, h, d) < .055 ? 0 : min(r, w / 2.01, h / 2.01, d / 2.01); const m = new Net(), H = [w / 2, h / 2, d / 2], g = 'xyz'.indexOf(grain), a = (g + 1) % 3, b = (g + 2) % 3, id = {}, lift = mid ? 0 : h / 2, skip = open.split(' ').filter(Boolean).map(q => 'xyz'.indexOf(q[1]) * 2 + (q[0] === '+' ? 1 : 0));
   for (let c = 0; c < 8; c++) for (let n = 0; n < 3; n++) { const s = [c & 1 ? 1 : -1, c & 2 ? 1 : -1, c & 4 ? 1 : -1], p = s.map((q, k) => q * (H[k] - (k === n ? 0 : r))), nor = s.map((q, k) => k === n ? q : r > 0 ? 0 : q * .22); if (top) { const t = p[1] / h + .5; p[0] *= 1 + (top[0] / w - 1) * t; p[2] *= 1 + (top[1] / d - 1) * t; }
     const pa = p[a], pb = p[b], u = n === g ? pa : n === b ? (s[b] > 0 ? pa : H[a] * 2 + 2 * H[b] - pa) : (s[a] > 0 ? H[a] + H[b] - pb : 3 * H[a] + 3 * H[b] + pb), v = n === g ? p[g] + s[g] * (H[b] - pb) : p[g]; id[c * 3 + n] = m.v(p[0], p[1] + lift, p[2], ...nor, u, v); }
   const at = (c, n) => id[c * 3 + n];

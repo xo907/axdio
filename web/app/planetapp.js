@@ -105,7 +105,7 @@ document.addEventListener('click', e => {
     await Party.planet();
     if (!AX.Planet || !AX.Planet.open) { setTimeout(() => N.close(), 2600); return; }
     const shut = AX.Planet.shut;
-    AX.Planet.shut = function () { shut.call(this); setTimeout(() => N.close(), 380); };
+    AX.Planet.shut = function () { shut.call(this); if (!this.keepBack) setTimeout(() => N.close(), 380); };       // (keepBack: the new planet opens again by itself)
     byId('wait').style.opacity = 0; setTimeout(() => byId('wait').remove(), 600);
     N.ready();
   } catch (e) { fail("The planet couldn't be opened. Check your connection and try again."); }

@@ -18,7 +18,7 @@ export const POLE = new V3(0, 1, 0);                      // the town
 export const at = (lat, lon) => { const a = lat * PI / 180, o = lon * PI / 180; return new V3(sin(a) * cos(o), cos(a), sin(a) * sin(o)); };       // degrees from the pole, and round it
 export const latLon = d => [acos(clamp(d.y, -1, 1)) * 180 / PI, (atan2(d.z, d.x) * 180 / PI + 360) % 360];
 export const tangent = (v, d) => v.addScaledVector(d, -v.dot(d)).normalize();                               // v, laid flat on the ground at d
-export const toward = (d, to) => { const v = to.clone().addScaledVector(d, -to.dot(d)); return v.lengthSq() < 1e-12 ? tangent(new V3(.3, .5, .8), d) : v.normalize(); };
+export const toward = (d, to, out = new V3()) => { const k = -to.dot(d); out.copy(to).addScaledVector(d, k); return out.lengthSq() < 1e-12 ? tangent(out.set(.3, .5, .8), d) : out.normalize(); };
 export const angle = (a, b) => { const x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return 2 * Math.asin(min(1, sqrt(x * x + y * y + z * z) / 2)); };       // exact for near places, where acos isn't
 export const dist = (a, b) => angle(a, b) * R;            // metres along the ground
 const _r = new V3();

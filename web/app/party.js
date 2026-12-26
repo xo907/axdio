@@ -10,7 +10,7 @@
 'use strict';
 const AX = window.AX;
 if (!AX || AX.Party) return;
-const { UI, api, L, U, P, D, S, esc, ic, img, coverUrl, count, clamp, fmt, feat, makeCtx, load, play, pause, curTrack, trackChanged, haptic, SITE, Src } = AX;
+const { UI, api, L, LS, U, P, D, S, esc, ic, img, coverUrl, count, clamp, fmt, feat, makeCtx, load, play, pause, curTrack, trackChanged, haptic, SITE, Src } = AX;
 const on = () => !!U.token && feat('party');
 // A party's song as a track of the player: the library's, or one the party sent along in `items`: an External song (a
 // library source's), or a library song this listener doesn't have. Those play for everyone while they're in the party.
@@ -40,6 +40,11 @@ const tab = {
   get(k) { try { return JSON.parse(sessionStorage.getItem('axdio_party_' + k) || 'null'); } catch (e) { return null; } },
   set(k, v) { try { if (v) sessionStorage.setItem('axdio_party_' + k, JSON.stringify(v)); else sessionStorage.removeItem('axdio_party_' + k); } catch (e) { /* no storage */ } },
 };
+// There are two planets for now: the new one (web/app/planetdoor.js) opens in a browser that has once been given an address
+// with ?planet=next, until it gets one with ?planet=old.
+const NEXT = 'axdio_planet_next', which = new URLSearchParams(location.search).get('planet');
+if (which === 'next') LS.set(NEXT, 1); else if (which === 'old') LS.del(NEXT);
+const next = () => which === 'next' || (which !== 'old' && LS.get(NEXT, 0) === 1);
 // Web addresses in a chat message become links (the text is escaped first).
 const linkify = s => s.replace(/(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 const agoText = AX.agoText || (() => '');
@@ -114,7 +119,7 @@ const Party = {
     try {
       if (!this.v) await this.create();
       if (!this.active) return;
-      for (const [have, src] of [[() => window.THREE, '/web/app/three.js?v=1.0.0'], [() => window.AXStage, '/web/app/stage.js?v=1.0.0'], [() => window.AXAvatar, '/web/app/avatar.js?v=1.0.0'], [() => AX.World, '/web/app/world.js?v=1.0.0'], [() => AX.Games, '/web/app/games.js?v=1.0.0'], [() => AX.Fishing, '/web/app/fishing.js?v=1.0.0'], [() => AX.Winter, '/web/app/winter.js?v=1.0.0'], [() => AX.Fireworks, '/web/app/fireworks.js?v=1.0.0'], [() => AX.Photo, '/web/app/photo.js?v=1.0.0'], [() => AX.Stars, '/web/app/stars.js?v=1.0.0'], [() => AX.Groove, '/web/app/groove.js?v=1.0.0'], [() => AX.Band, '/web/app/band.js?v=1.0.0'], [() => AX.Birds, '/web/app/birds.js?v=1.0.0'], [() => AX.Owl, '/web/app/owl.js?v=1.0.0'], [() => AX.Weather, '/web/app/weather.js?v=1.0.0'], [() => AX.Balloon, '/web/app/balloon.js?v=1.0.0'], [() => AX.PlanetBook, '/web/app/planetbook.js?v=1.0.0'], [() => window.AXArenaSim, '/web/app/arenasim.js?v=1.0.0'], [() => window.AXGuns, '/web/app/arenaguns.js?v=1.0.0'], [() => window.AXGunSound, '/web/app/arenasnd.js?v=1.0.0'], [() => window.AXArenaRadar, '/web/app/arenaradar.js?v=1.0.0'], [() => window.AXArenaMedals, '/web/app/arenamedals.js?v=1.0.0'], [() => window.AXArenaCam, '/web/app/arenacam.js?v=1.0.0'], [() => AX.ArenaMap, '/web/app/arenamap.js?v=1.0.0'], [() => AX.Arena, '/web/app/arena.js?v=1.0.0'], [() => AX.Planet, '/web/app/planet.js?v=1.0.0']]) {
+      for (const [have, src] of next() ? [[() => AX.Planet, '/web/app/planetdoor.js?v=1.0.0']] : [[() => window.THREE, '/web/app/three.js?v=1.0.0'], [() => window.AXStage, '/web/app/stage.js?v=1.0.0'], [() => window.AXAvatar, '/web/app/avatar.js?v=1.0.0'], [() => AX.World, '/web/app/world.js?v=1.0.0'], [() => AX.Games, '/web/app/games.js?v=1.0.0'], [() => AX.Fishing, '/web/app/fishing.js?v=1.0.0'], [() => AX.Winter, '/web/app/winter.js?v=1.0.0'], [() => AX.Fireworks, '/web/app/fireworks.js?v=1.0.0'], [() => AX.Photo, '/web/app/photo.js?v=1.0.0'], [() => AX.Stars, '/web/app/stars.js?v=1.0.0'], [() => AX.Groove, '/web/app/groove.js?v=1.0.0'], [() => AX.Band, '/web/app/band.js?v=1.0.0'], [() => AX.Birds, '/web/app/birds.js?v=1.0.0'], [() => AX.Owl, '/web/app/owl.js?v=1.0.0'], [() => AX.Weather, '/web/app/weather.js?v=1.0.0'], [() => AX.Balloon, '/web/app/balloon.js?v=1.0.0'], [() => AX.PlanetBook, '/web/app/planetbook.js?v=1.0.0'], [() => window.AXArenaSim, '/web/app/arenasim.js?v=1.0.0'], [() => window.AXGuns, '/web/app/arenaguns.js?v=1.0.0'], [() => window.AXGunSound, '/web/app/arenasnd.js?v=1.0.0'], [() => window.AXArenaRadar, '/web/app/arenaradar.js?v=1.0.0'], [() => window.AXArenaMedals, '/web/app/arenamedals.js?v=1.0.0'], [() => window.AXArenaCam, '/web/app/arenacam.js?v=1.0.0'], [() => AX.ArenaMap, '/web/app/arenamap.js?v=1.0.0'], [() => AX.Arena, '/web/app/arena.js?v=1.0.0'], [() => AX.Planet, '/web/app/planet.js?v=1.0.0']]) {
         if (have()) continue;
         await new Promise((ok, no) => { const el = Object.assign(document.createElement('script'), { src }); el.onload = ok; el.onerror = () => { el.remove(); no(new Error("The planet couldn't be loaded. Check your connection and try again")); }; document.head.appendChild(el); });
       }
@@ -1321,13 +1326,15 @@ const invited = {
 };
 async function start() {
   if (window.AXGuest) return;                              // partyguest.js joins
-  const qs = new URLSearchParams(location.search), code = qs.get('party'), planet = qs.get('planet') === '1', signin = qs.has('signin');
+  const qs = new URLSearchParams(location.search), code = qs.get('party'), planet = ['1', 'next'].includes(qs.get('planet')), signin = qs.has('signin');
   // Not signed in after all (or not any more): the invite link's page, where it works without an account.
   const guest = () => { invited.set(null); location.replace(`/party/${encodeURIComponent(code)}?guest=1${planet ? '&planet=1' : ''}`); };
   if (code) {
     if (!U.token && !signin) { guest(); return; }
     invited.set({ code, planet });
     Party.fromInvite = true;                               // the player doesn't put its questions in the way (the taste quiz)
+  }
+  if (code || which === 'next' || which === 'old') {
     ['party', 'planet', 'signin'].forEach(k => qs.delete(k)); history.replaceState(history.state, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash);
   }
   const had = !!U.token;

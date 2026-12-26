@@ -3,15 +3,16 @@
    own space. Every land tints them, moss, sand or snow lies on their upper sides. */
 import * as T from '/web/app/planet/lib/three.js';
 import { hook, into } from '/web/app/planet/core/share.js';
-import { FU, FRAME, DITHER } from '/web/app/planet/nature/look.js';
+import { FU, FRAME, SINCE, DITHER } from '/web/app/planet/nature/look.js';
 import { ROCKS } from '/web/app/planet/assets/rock/rocks.js';
 export const RU = { rkC: { value: null }, rkN: { value: null } };
 const STAND = /* glsl */`
-attribute vec4 here, how, more; uniform highp sampler2D flKind; uniform vec4 flEye; flat out vec4 fHow; flat out vec3 fX, fY, fTone; flat out vec4 fOver; varying vec2 fUv; varying vec3 fAt;
+attribute vec4 here, how, more; attribute float since; uniform highp sampler2D flKind; uniform float axTime; flat out vec4 fHow; flat out vec3 fX, fY, fTone; flat out vec4 fOver; varying vec2 fUv; varying vec3 fAt;
 ${FRAME}
+${SINCE}
 void flStone(out vec3 P, out vec3 W) {
   vec4 M = modelMatrix[0]; int row = int(M.y + .5); vec3 up, X, Y, Z; flFrame(up, X, Y, Z); vec3 q = position * here.w, o = X * q.x + Y * q.y + Z * q.z, W0 = here.xyz; P = here.xyz + o; W = P; if (axK > 0.) { W0 = axWarp(here.xyz); W = W0 + axTurn(o, here.xyz); X = axTurn(X, here.xyz); Y = axTurn(Y, here.xyz); } fX = X; fY = Y; fAt = q;
-  float far = length(W0 - flEye.xyz) * flEye.w / here.w; fHow = vec4(M.z > 0. ? clamp((far / M.z - .88) / .12, 0., 1.) : 1., clamp((1. - far / M.w) / .12, 0., 1.), more.z, how.w); fUv = uv; fTone = texelFetch(flKind, ivec2(2, row), 0).rgb * (.86 + .28 * how.w); fOver = texelFetch(flKind, ivec2(3, row), 0); if (fHow.x <= 0. || fHow.y <= 0.) W = W0;
+  fHow = vec4(flSince(since), more.z, how.w); fUv = uv; fTone = texelFetch(flKind, ivec2(2, row), 0).rgb * (.86 + .28 * how.w); fOver = texelFetch(flKind, ivec2(3, row), 0); fTone = mix(fTone, vec3(.43, .19, .09), more.w * .8); if (fOver.r < 0.) { if (more.w > .4) fOver = vec4(.52, .31, .16, fOver.w * .8); else fOver.w *= 1. - more.w * 1.5; } if (fHow.x <= 0. || fHow.y <= 0.) W = W0;
 }`, PLACE = `vec3 axP, axW; flStone(axP, axW); vec4 mvPosition = vec4(mat3(viewMatrix) * (axK > 0. ? axW - axEye() : axW - cameraPosition), 1.); gl_Position = projectionMatrix * mvPosition;`;
 export function rock(q) {
   const rich = q.maps.length > 1, m = new (rich ? T.MeshStandardMaterial : T.MeshLambertMaterial)(rich ? { roughness: 1, metalness: 0 } : {}); m.defines = { ...m.defines, AX_OWN_NORMAL: 1 };

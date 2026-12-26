@@ -4,7 +4,7 @@
 import * as T from '/web/app/planet/lib/three.js'; import { near, rng, hashText } from '/web/app/planet/core/math.js'; import { made } from '/web/app/planet/core/marks.js'; import * as ground from './ground.mjs'; import * as S from './shapes.mjs';
 const { sin, cos, PI, max, min, abs, hypot } = Math, _d = new T.Vector3(), _v = new T.Vector3(), _c = new T.Color();
 export class Kit {
-  constructor(key, place, seed = key) { this.key = key; this.S = S; this.T = T; this.m = new T.Matrix4(); this.up = null; this.all = { key, d: new T.Vector3(...place.d), f: new T.Vector3(...place.f), h: place.h, r: place.r, pieces: [], solids: [], seats: [], spots: [], lamps: [], marks: {}, parts: {}, clear: [], signs: [], rand: rng(hashText(seed)) }; this.rand = this.all.rand; this.opts = {}; }
+  constructor(key, place, seed = key) { this.key = key; this.S = S; this.T = T; this.m = new T.Matrix4(); this.up = null; this.all = { key, d: new T.Vector3(...place.d), f: new T.Vector3(...place.f), h: place.h, r: place.r, pieces: [], solids: [], seats: [], spots: [], lamps: [], marks: {}, parts: {}, clear: [], plants: [], signs: [], rand: rng(hashText(seed)) }; this.rand = this.all.rand; this.opts = {}; }
   // The same kit, standing somewhere else: x, z metres from here, turned (radians, to the left), y above the ground there (abs: true, counted from this kit's floor instead).
   at(x = 0, z = 0, turn = 0, y = 0, { abs: floor = false } = {}) { const k = Object.create(this), g = floor ? y : this.ground(x, z) + y; k.m = this.m.clone().multiply(new T.Matrix4().makeRotationY(turn).setPosition(x, g, z)); return k; }
   // The same kit, but all it makes gets these too, e.g. with({ small: true }).
@@ -15,11 +15,11 @@ export class Kit {
   /* Puts a shape there. what: a name from core/marks.js (STUFF), colour: '#rrggbb' or a list to pick from.
      x y z turn tilt lean: where and how it stands (turn round y, tilt round x, lean round z) · wear, glow (always) or lit (when it gets dark: windows, lamps) 0-1 · by: 'uv' (the grain runs along the shape: planks, cloth, wood) or 'sides' (default) ·
      vary: how much its colour differs by chance (.04) · paint(v, n, c): changes the colour c of a corner at v · solid: true (its box), 'round' or 'ramp' · thin, soft: see core/solids.js ·
-     open: 0-1, how much sky it sees by itself (window panes .2, rooms .45) · small: true (only drawn from nearby) · inside: true (likewise, nearer still) */
+     open: 0-1, how much sky it sees by itself (window panes .2, rooms .45) · dense: how often the picture repeats (by: 'uv'; 2: bricks half as big) · small: true (only drawn from nearby) · inside: true (likewise, nearer still) */
   add(what, colour, shape, o = {}) {
-    o = { ...this.opts, ...o }; const { x = 0, y = 0, z = 0, turn = 0, tilt = 0, lean = 0, wear = 0, glow = 0, lit = 0, vary = .04, by = 'sides', paint, open = 1 } = o; const g = shape.clone(), m = new T.Matrix4().makeRotationFromEuler(new T.Euler(tilt, turn, lean, 'YXZ')).setPosition(x, y, z);
+    o = { ...this.opts, ...o }; const { x = 0, y = 0, z = 0, turn = 0, tilt = 0, lean = 0, wear = 0, glow = 0, lit = 0, vary = .04, by = 'sides', paint, open = 1, dense = 1 } = o; const g = shape.clone(), m = new T.Matrix4().makeRotationFromEuler(new T.Euler(tilt, turn, lean, 'YXZ')).setPosition(x, y, z);
     if (o.solid) this.bump(g, o, m); if (Array.isArray(colour)) colour = this.pick(colour); _c.set(colour); if (vary) { const k = 1 + (this.rand() - .5) * 2 * vary * 2, h = {}; _c.getHSL(h); _c.setHSL((h.h + (this.rand() - .5) * vary * .25 + 1) % 1, min(1, h.s * (1 + (this.rand() - .5) * vary)), min(1, h.l * k)); }
-    if (by === 'uv' && this.rand) { const u = g.attributes.uv, du = this.rand() * 3, dv = this.rand() * 3; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) + du, u.getY(i) + dv); }
+    if (by === 'uv' && this.rand) { const u = g.attributes.uv, du = this.rand() * 3, dv = this.rand() * 3; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * dense + du, u.getY(i) * dense + dv); }
     if (!g.attributes.uv) g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]); made(what, _c, g, { wear, glow, lit, by, open });
     if (paint) { const p = g.attributes.position, n = g.attributes.normal, t = g.attributes.tint, a = new T.Vector3(), b = new T.Vector3(), c = new T.Color(); for (let i = 0; i < p.count; i++) { a.fromBufferAttribute(p, i); b.fromBufferAttribute(n, i); c.copy(_c); const r = paint(a, b, c) || c, h = r.getHex(); t.array[i * 4] = h >> 16; t.array[i * 4 + 1] = h >> 8 & 255; t.array[i * 4 + 2] = h & 255; } }
     g.applyMatrix4(m); if (this.bow) this.curve(g); g.applyMatrix4(this.m); this.all.pieces.push({ g, small: !!o.small, inside: !!o.inside, part: this.part0 || null, noAO: !!o.noAO }); return this;
@@ -42,8 +42,12 @@ export class Kit {
   mark(name, x = 0, y = 0, z = 0, turn = 0) { this.all.marks[name] = this.frame(x, y, z, turn); return this; }
   // Something that moves by itself: built with its own kit, its zero at x, y, z; the live code gets it as parts[name].
   part(name, x, y, z, turn, make) { const k = Object.create(this); this.all.parts[name] = { at: this.frame(x, y, z, turn) }; k.m = new T.Matrix4(); k.part0 = name; k.bow = null; make(k); return this; }
-  // Keeps trees, grass and stones away: a round of r metres.
-  clear(x, z, r) { const p = _v.set(x, 0, z).applyMatrix4(this.m); this.all.clear.push([+p.x.toFixed(2), +p.z.toFixed(2), r]); return this; }
+  // Keeps trees, grass and stones away: a round of r metres, or a box w wide and d deep. Solids that stand on the ground do so by themselves (pack.mjs).
+  clear(x, z, r, d = 0, turn = 0) { const p = _v.set(x, 0, z).applyMatrix4(this.m), t = Math.atan2(this.m.elements[8], this.m.elements[0]) + turn; this.all.clear.push([p.x, p.z, r, ...(d ? [d, t] : [])].map(v => +v.toFixed(2))); return this; }
+  // How long an edge may be before it's cut so that light can change along it (.8 m): longer for big places, which saves a lot.
+  // One of the land's own trees (nature/species.js: 'oak' 16 m, 'young' 10 m, ...) at this place, size times as high.
+  plant(kind, x, z, size = 1) { const p = _v.set(x, 0, z).applyMatrix4(this.m); this.all.plants.push([kind, +p.x.toFixed(2), +p.z.toFixed(2), size]); return this; }
+  cuts(long) { this.all.cut = long; return this; }
   // Writing: text on a board w by h metres facing z, its middle at x, y, z. The live code draws it. ink, font: 'round' or 'script'.
   sign(text, x, y, z, turn, w, h, { ink = '#3b2a1c', font = 'round', glow = 0 } = {}) { this.all.signs.push({ text, at: this.frame(x, y, z, turn), w, h, ink, font, glow }); return this; }
 }

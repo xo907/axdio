@@ -1,12 +1,12 @@
 /* Groove Town's plan, shared by the files that build it (places/town*.mjs): PLAN: houses on the square by name, polar(), at() a house's kit,
    rooms(): floor, ceiling, walls to bump into for a house one can enter. Angles in degrees round the Turntable: 0 is towards the sea (z), 90 towards the south (x). */
-import { S, block, panel, rect } from './base.mjs';
+import { S, T, block, panel, rect, lane } from './base.mjs';
 const { sin, cos, PI } = Math;
 export const RAD = PI / 180, polar = (deg, r) => [sin(deg * RAD) * r, cos(deg * RAD) * r];
 // a: where on the ring, r: how far its front is from the middle, w: wide, d: deep, base: height of its floor.
 export const PLAN = {
-  pocket: { a: 32, r: 18, w: 9, d: 7, base: .17 }, bakery: { a: 57.6, r: 18, w: 6.4, d: 5.6, base: .17 }, post: { a: 104, r: 18, w: 6.4, d: 5.4, base: .34 }, records: { a: 152.5, r: 18, w: 8.6, d: 6.8, base: .17 },
-  hall: { a: 191, r: 18.2, w: 6.6, d: 6.4, base: .5 }, tower: { a: 208.6, r: 17.6, w: 4.4, d: 4.4, base: .3 }, cafe: { a: 231.5, r: 18, w: 8, d: 6.6, base: .17 }, maker: { a: 269, r: 18, w: 8, d: 6.8, base: .17 }, threads: { a: 297, r: 18, w: 5.6, d: 5.4, base: .34 }, radio: { a: 315, r: 18, w: 5.4, d: 5, base: .34 },
+  pocket: { a: 35.5, r: 18, w: 9, d: 7, base: .17 }, bakery: { a: 60.6, r: 18, w: 6.4, d: 5.6, base: .17 }, post: { a: 104, r: 18, w: 6.4, d: 5.4, base: .34 }, records: { a: 152.5, r: 18, w: 8.6, d: 6.8, base: .17 },
+  hall: { a: 191, r: 18.2, w: 6.6, d: 6.4, base: .5 }, tower: { a: 208.6, r: 17.6, w: 4.4, d: 4.4, base: .3 }, cafe: { a: 235, r: 18, w: 8, d: 6.6, base: .17 }, maker: { a: 269, r: 18, w: 8, d: 6.8, base: .17 }, threads: { a: 297, r: 18, w: 5.6, d: 5.4, base: .34 }, radio: { a: 315, r: 18, w: 5.4, d: 5, base: .34 },
 };
 export const at = (k, name) => { const h = PLAN[name], [x, z] = polar(h.a, h.r + h.d / 2); return k.at(x, z, (h.a + 180) * RAD, 0); };
 /* What's needed so that people can walk in: kit in the house's middle; h: { w, d, base }; high: the room's height; gaps: [[side, from, to]] doorways in metres along the wall ('front', 'back': x; 'left', 'right': z). */
@@ -18,3 +18,8 @@ export function rooms(k, { w, d, base = .17 }, { high = 2.9, gaps = [], thick = 
   k.solid({ box: [0, 0, w / 2, d / 2, 0], y: [base + high - .02, base + high + .2] }); if (step) for (const [s, a, b] of gaps) if (s === 'front') { const m = (a + b) / 2; k.add('ashlar', '#b9ae9c', block(b - a + .5, base + .2, .42, { r: .035 }), { x: m, y: -.2, z: d / 2 + .12, wear: .25 }); k.solid({ box: [m, d / 2 + .12, (b - a) / 2 + .25, .21, 0], y: [-.2, base] }); } return k;
 }
 export const board = (k, w, h, text, { colour = '#3a2c22', ink = '#f4e6c8', what = 'painted', frame = '#cf9f4c', font = 'round', thick = .05, size = .7, back = false } = {}) => { k.add(what, colour, panel(rect(0, -h / 2, w, h), thick, { r: .012, back }), { by: 'uv', wear: .3 }); if (frame) k.add('wood', frame, panel(rect(0, -h / 2 - .03, w + .06, h + .06), thick + .012, { holes: [rect(0, -h / 2 + .035, w - .07, h - .07)], r: .01 }), { by: 'uv', small: h < .6 }); if (text) { k.sign(text, 0, 0, thick + .004, 0, w * .92, h * size, { ink, font }); if (back) k.sign(text, 0, 0, -.004, PI, w * .92, h * size, { ink, font }); } return k; };
+/* A paved way along points [[x, z], ...], w wide, with grass kept off it. kerb: a row of stones on both sides. */
+export function way(k, pts, w = 2.4, { what = 'rubble', colour = '#b6a78f', kerb = '#c3b69d', step = 1.6, y = .025 } = {}) {
+  const c = new T.CatmullRomCurve3(pts.map(p => new T.Vector3(p[0], 0, p[1])), false, 'centripetal'), long = c.getLength(), n = Math.max(1, Math.round(long / 5.6)), at = (x, z) => k.ground(x, z); k.add(what, colour, lane(pts, w, { step, bump: y + .02, edge: y - .02, at, cols: 4 }), { by: 'uv', vary: .02, paint: (v, m, q) => q.multiplyScalar(.92 + .1 * sin(v.x * 1.1 + 1) * sin(v.z * .9) + .05 * sin(v.x * 2.7 + v.z * 1.7)) }); if (kerb) for (const s of [-1, 1]) k.add('ashlar', kerb, lane(c.getPoints(Math.max(4, Math.round(long / 1.4))).map((p, i, l) => { const a = l[Math.max(0, i - 1)], b = l[Math.min(l.length - 1, i + 1)], d = Math.hypot(b.x - a.x, b.z - a.z) || 1; return [p.x + (b.z - a.z) / d * s * (w / 2 + .06), p.z - (b.x - a.x) / d * s * (w / 2 + .06)]; }), .26, { step, bump: y + .035, edge: y - .06, at, cols: 2 }), { by: 'uv', vary: .03 });
+  for (let i = 0; i < n; i++) { const a = c.getPointAt(i / n), b = c.getPointAt((i + 1) / n); k.clear((a.x + b.x) / 2, (a.z + b.z) / 2, w + .1, a.distanceTo(b) + .2, Math.atan2(b.x - a.x, b.z - a.z)); } return k;
+}

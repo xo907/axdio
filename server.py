@@ -18150,6 +18150,7 @@ def _party_leave(p, u, quiet=False):
     p.get("world", {}).pop(u, None)
     p.get("spots", {}).pop(u, None)
     p.get("typing", {}).pop(u, None)
+    _roam_out(p, u)
     game_leave(p, u)
     _party_of.pop(u, None)
     guest = _party_guest_gone(u)
@@ -18167,6 +18168,7 @@ def _party_leave(p, u, quiet=False):
 def _party_end(p):
     p["ended"] = True
     for u in list(p["members"]):
+        _roam_out(p, u)
         _party_of.pop(u, None)
         _party_guest_gone(u)
     _parties.pop(p["id"], None)
@@ -18202,7 +18204,7 @@ def party_view(p, me):
             "keyv": p.get("keyv", 0), "my_wrap": (p.get("wraps") or {}).get(p.get("keyv", 0), {}).get(me),
             "wrapped": sorted((p.get("wraps") or {}).get(p.get("keyv", 0), {})),
             "state": dict(p["state"], pos=_party_pos(p), at=time.time()),
-            "planet": sorted(w for w in p.get("world", {}) if w in p["members"]),       # who's on the planet
+            "planet": sorted(_planet_who(p) & p["members"].keys()),       # who's on the planet
             "games": {k: game_view(k, g) for k, g in p.get("games", {}).items() if k in GAME_FIRST},
             "games_more": {k: game_view(k, g) for k, g in p.get("games", {}).items() if k not in GAME_FIRST}, "arena": arena_sign(p),
             "queue": p["queue"][:200], "queue_len": len(p["queue"]), "feed": list(p["feed"]), "reactions": PARTY_REACTIONS,
@@ -18791,6 +18793,366 @@ def _snow_pile(p, u, q, now):
         while len(piles) > PLANET_PILES:                       # loose balls melt before snowmen do, the oldest first
             piles.remove(min(piles, key=lambda x: (len(x["b"]) == 3, x["at"])))
     p["piles_n"] = p.get("piles_n", 0) + 1
+
+
+# ---- The new planet (web/app/planet/, its network is play/net.js): bodies, events and shared things ----
+# A page asks as often as the last answer said ("wait"): eight times a second beside somebody who moves, every five
+# seconds alone. It tells where its own body is, and gets who moved (as often as that shows from where it stands) and
+# what's new among events, shared things and looks. Everything new has a number, higher than the last and about the
+# clock's milliseconds, so they go up over a restart too; a page says which it got last. An ordinary call holds no lock
+# but the party's, for a moment: what others need of a body is one tuple with its JSON ready, replaced as a whole.
+ROAM_NEAR, ROAM_MID = math.cos(60 / 600), math.cos(200 / 600)      # how close that is, as directions from the middle: 600 m to the ground
+ROAM_WAIT = {"move": 125, "near": 250, "mid": 330, "far": 2000, "alone": 5000}      # ms between a page's calls: somebody near moves or could ...
+ROAM_LOAD = 240           # calls a second from all parties together; with more, everybody asks less often
+ROAM_GONE = 20            # seconds without a word until a body is taken away
+ROAM_CALLS = 12           # a page's calls in a second
+ROAM_EVENTS, ROAM_FRESH = 400, 30             # events a party keeps, and for how many seconds
+ROAM_THINGS, ROAM_SIZE = 300, 256 * 1024      # shared things of a party, and the bytes of all together
+ROAM_ACT, ROAM_ID, ROAM_SAY = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,15}"), re.compile(r"[A-Za-z0-9_.:~-]{1,60}"), re.compile(r"[A-Za-z0-9_.:,/+ ~-]{1,60}")
+ROAM_KIND, ROAM_KEY = re.compile(r"[a-z][a-z0-9_-]{0,15}"), re.compile(r"[pd]:[A-Za-z0-9_.:~-]{1,38}")      # p: stays with the party, d: until midnight
+ROAM_STOOD = (0, 2, 5, 6)                     # ways to be somewhere one can come back to: walk, swim, ride, seat (play/crowd.js MODES)
+_roam_busy = [0.0, 0.0]                       # calls a second lately, and when that was reckoned
+_roam_spots = {}                              # account -> where they stood last, until it's in the database
+
+
+class Body:
+    """Somebody on the planet: `now` is (count, x, y, z, JSON, when it last moved) for the others, the rest is what their page was told."""
+    __slots__ = ("y", "q", "lost", "seen", "now", "s", "raw", "more", "stood", "told", "ans", "look", "calls", "asked", "says", "said")
+    def __init__(self, y, now):
+        self.y, self.q, self.lost, self.seen = y, None, "", now                    # y: which page of theirs, by when it began; q: its last call that was carried out
+        self.now = self.s = self.raw = self.stood = None; self.more = ""
+        self.told, self.ans, self.look = {}, None, 0                               # told: user -> (count, time) of what was sent of them
+        self.calls, self.asked, self.says, self.said = 24.0, now, 60.0, now        # what may still come: calls, and events or things
+
+
+class Roam:
+    def __init__(self, n=0):
+        self.lock, self.n = threading.Lock(), n
+        self.who, self.all, self.set = {}, (), 0               # user -> Body, the same as pairs to go through, and the number of the last coming or going
+        self.events, self.room, self.at = collections.deque(maxlen=ROAM_EVENTS), 200.0, 0.0      # (number, time, user, JSON); how many more may come now
+        self.things, self.count, self.size = {}, 0, 0          # key -> (number, JSON or None when it's gone, user, ms)
+        self.old, self.kept = n, (0, "{}")                     # with a number from before `old` one gets all things; (count of changes, as saved)
+        self.puts, self.day = 0, time.strftime("%Y%m%d")
+        self.left, self.spots = {}, {}                         # user -> the last page of theirs that said goodbye; a guest's -> where they stood
+
+    def next(self):
+        self.n = max(self.n + 1, int(time.time() * 1000))
+        return self.n
+
+    def put(self, key, text, u, ms):
+        """A shared thing gets a value (JSON), or goes (None). False when there's no room."""
+        was = self.things.get(key)
+        old = was[1] if was else None
+        if text == old and (old is None or was[2] == u): return True
+        size, count = self.size + len(text or "") - len(old or ""), self.count + (text is not None) - (old is not None)
+        if text is not None and (size > ROAM_SIZE or count > ROAM_THINGS): return False
+        self.size, self.count, self.things[key] = size, count, (self.next(), text, u, ms)
+        self.puts += 1
+        return True
+
+
+def _planet_who(p):
+    """Who's on the planet, the old one or the new one."""
+    r = p.get("roam")
+    return p.get("world", {}).keys() | (r.who.keys() if r else ())
+
+
+def _roam_text(v, most):
+    """Something a page sent, as JSON of at most so many bytes, or None."""
+    try: t = json.dumps(v, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (ValueError, RecursionError): return None
+    try: return t if len(t) <= most and (t.isascii() or len(t.encode("utf-8")) <= most) else None
+    except UnicodeEncodeError: return None
+
+
+def _roam_numbers(s, ms):
+    """[x, y, z (a direction, millionths), height in cm, heading in tenths of a degree, how it moves, cm/s, cm/s up, when (ms),
+    for how long it's been moving (ms, 0: at rest since then)], or None."""
+    if not (isinstance(s, list) and len(s) == 10 and all(type(x) is int for x in s)): return None
+    x, y, z, h, f, m, v, w, at, run = s
+    if not (.96e12 < x * x + y * y + z * z < 1.04e12 and -100000 <= h <= 500000 and 0 <= f < 3600 and 0 <= m < 16 and 0 <= v <= 30000 and -30000 <= w <= 30000 and 0 <= run <= 60000): return None
+    if at > ms + 100 or at < ms - 600000: s[8] = ms            # its clock is wrong
+    return s
+
+
+def _roam_more(a, i, o, c):
+    """What a body does besides standing there, as the end of its JSON: the act, its seat, what it holds, what it's busy with."""
+    out = ""
+    if isinstance(a, list) and 2 <= len(a) <= 3 and isinstance(a[0], str) and ROAM_ACT.fullmatch(a[0]) and isinstance(a[1], (int, float)) and 0 <= a[1] < 1e11:
+        more = _roam_text(a[2], 200) if len(a) == 3 and isinstance(a[2], (str, dict, list)) else None
+        out += f',"a":["{a[0]}",{round(a[1], 3)}{"," + more if more else ""}]'
+    for k, v, ok in (("i", i, ROAM_ID), ("o", o, ROAM_ID), ("c", c, ROAM_SAY)):
+        if isinstance(v, str) and ok.fullmatch(v): out += f',"{k}":"{v}"'
+    return out
+
+
+def _roam_spot(s):
+    """Where a body is, to come back to: {"d": direction, "f": where it looks, "h": metres}."""
+    n = math.hypot(*s[:3])
+    x, y, z = (v / n for v in s[:3])
+    a, k = s[4] / 3600 * math.tau, 1 + y                       # heading 0 is (0, 0, 1) carried here from the town (heading() in web/app/planet/core/math.js)
+    g = (-x * z / k, -z, 1 - z * z / k) if k > 1e-6 else (0.0, 0.0, 1.0)
+    side, c, i = (y * g[2] - z * g[1], z * g[0] - x * g[2], x * g[1] - y * g[0]), math.cos(a), math.sin(a)
+    return {"d": [round(v, 6) for v in (x, y, z)], "f": [round(v * c + w * i, 6) for v, w in zip(g, side)], "h": s[3] / 100}
+
+
+def _roam_in(p, r, u, y, now):
+    """A body for somebody who comes, or whose newer page this is. (_party_cv held)"""
+    with r.lock:
+        b, was = Body(y, now), r.who.get(u)
+        r.who[u], b.look, r.set = b, r.next(), r.n
+        r.all = tuple(r.who.items())
+    if not was: _party_changed(p)                              # the panel shows who's there
+    return b
+
+
+def _roam_out(p, u):
+    """Somebody left the planet: where they stood is remembered. (_party_cv held)"""
+    r = p.get("roam")
+    if not r or u not in r.who: return
+    with r.lock:
+        b, r.set = r.who.pop(u), r.next()
+        r.all = tuple(r.who.items())
+    if b.stood:
+        if u in users_data: _roam_spots[u] = _roam_spot(b.stood)
+        else: r.spots[u] = _roam_spot(b.stood)
+    _party_changed(p)
+
+
+def _roam_tidy(p, now):
+    """Take away who's gone without a word, what was for yesterday, and what everybody has heard. (_party_cv held)"""
+    r = p.get("roam")
+    if not r: return
+    for u in [u for u, b in r.all if now - b.seen > ROAM_GONE]: _roam_out(p, u)
+    day = time.strftime("%Y%m%d")
+    with r.lock:
+        if day != r.day:
+            r.day = day
+            for k in [k for k, x in r.things.items() if k.startswith("d:") and x[1] is not None]: r.put(k, None, "", int(now * 1000))
+        for k in [k for k, x in r.things.items() if x[1] is None and x[0] < (now - 120) * 1000]: r.old = max(r.old, r.things.pop(k)[0])
+
+
+def _roam_pack(r):
+    """Where everybody is, for the database, and the shared things (as JSON, which changes only when they do)."""
+    if r.kept[0] != r.puts:
+        with r.lock: puts, all_ = r.puts, [(k, x) for k, x in r.things.items() if x[1] is not None]
+        r.kept = puts, "{" + ",".join(f'{json.dumps(k)}:[{x[0]},{x[1]},{json.dumps(x[2])},{x[3]}]' for k, x in all_) + "}"
+    return json.dumps({"n": r.n, "day": r.day, "who": {u: [b.y, b.s, b.more, b.stood] for u, b in r.all if b.s}, "spots": r.spots}, separators=(",", ":")), r.kept[1]
+
+
+def _roam_unpack(places, things, p, now):
+    """The planet of a party that comes back: everybody is still there, for as long as they'd be without a word."""
+    r = Roam(max(int(places.get("n") or 0), int(now * 1000)))
+    r.spots = {u: s for u, s in places.get("spots", {}).items() if u in p["members"]}
+    for u, (y, s, more, stood) in places.get("who", {}).items():
+        if u not in p["members"]: continue
+        b = r.who[u] = Body(y, now)
+        b.s, b.more, b.stood, b.look = s, more, stood, r.n
+        b.now = _roam_now(u, b, r.n, now)
+    r.all, r.set, r.day = tuple(r.who.items()), r.n, places.get("day") or r.day
+    for k, (n, v, u, ms) in things.items():
+        text = _roam_text(v, 1 << 20)
+        r.things[k] = (n, text, u, ms); r.size += len(text); r.count += 1
+    r.puts = 1
+    return r
+
+
+def _roam_now(u, b, count, moved):
+    s = b.s
+    return count, s[0] / 1e6, s[1] / 1e6, s[2] / 1e6, '%s:{"s":[%d,%d,%d,%d,%d,%d,%d,%d,%d,%d]%s}' % (json.dumps(u), *s, b.more), moved
+
+
+def _roam_looks(r, n, me):
+    """The others' looks that are new since `n`: "user": [the new planet's, the old one's], one of which may be missing."""
+    return ",".join(f"{json.dumps(u)}:{json.dumps([_party_look2(u), _party_look(u)], separators=(',', ':'))}" for u, b in r.all if b.look > n and b is not me)
+
+
+def _roam_do(r, b, u, d, now):
+    """What a call wants done: events told, things put, and claimed where they're still what the page thinks (`x`).
+    Gives those that weren't, as they are."""
+    ms, lost, no = int(now * 1000), [], []
+    said = [(e[0], t) for e in (d.get("e") if isinstance(d.get("e"), list) else [])[:12]
+            if isinstance(e, list) and len(e) == 2 and isinstance(e[0], str) and ROAM_KIND.fullmatch(e[0]) and (t := _roam_text(e[1], 600))]
+    puts = [(k, None if v is None else _roam_text(v, 2048), v is None) for k, v in list((d.get("t") if isinstance(d.get("t"), dict) else {}).items())[:12] if ROAM_KEY.fullmatch(k)]
+    claims = [(k, v[0], None if v[1] is None else _roam_text(v[1], 2048), v[1] is None) for k, v in list((d.get("x") if isinstance(d.get("x"), dict) else {}).items())[:4]
+              if ROAM_KEY.fullmatch(k) and isinstance(v, list) and len(v) == 2 and type(v[0]) is int]
+    b.says = min(60.0, b.says + (now - b.said) * 10); b.said = now
+    with r.lock:
+        r.room = min(200.0, r.room + (now - r.at) * 1000 / 60); r.at = now
+        for kind, t in said:
+            if b.says < 1 or r.room < 1: break
+            b.says -= 1; r.room -= 1
+            n = r.next()
+            r.events.append((n, now, u, f'[{n},{json.dumps(u)},"{kind}",{t},{now:.3f}]'))
+        for k, t, away in puts:
+            if b.says < 1 or not (t or away) or not r.put(k, t, u, ms): no.append(k)
+            else: b.says -= 1
+        for k, want, t, away in claims:
+            is_ = r.things.get(k)
+            if b.says < 1 or not (t or away) or want != (is_[0] if is_ and is_[1] is not None else 0) or not r.put(k, t, u, ms): no.append(k)
+            else: b.says -= 1
+        for k in no:
+            x = r.things.get(k) or (0, None, "", 0)
+            lost.append(f'"{k}":[{x[0]},{x[1] or "null"},{json.dumps(x[2])},{x[3]}]')
+    return ",".join(lost)
+
+
+@app.route("/api/party/<pid>/roam", methods=["POST"])
+def party_roam(pid):
+    """In, all short and optional: y (which page of theirs this is: when it began, ms), q (the call's number: the same one
+    again isn't carried out twice), n (the last number it got), the body s (see _roam_numbers), a, i, o, c (_roam_more),
+    e: [[kind, data]], t: {key: value or null}, x: {key: [number it has, value or null]}, bye.
+    Out: now, ver, app, n, wait (ms), p: {user: {s, a, i, o, c}} of who moved, who: [everybody there] when somebody came
+    or went, e: [[number, user, kind, data, when]], t: {key: [number, value, user, when]} (all: 1 when it's all there is),
+    lost: the same for what couldn't be done, looks: {user: [new, old]}. other: another page of theirs has the body."""
+    u = _party_me()
+    if not planet_on(): return jsonify({"error": "The planet is turned off on this server.", "disabled": True}), 403
+    if (request.content_length or 0) > 65536: return jsonify({"error": "That's too much at once."}), 413
+    d, now = _json(), time.time()
+    y = d["y"] if type(d.get("y")) is int else 0
+    with _party_cv:
+        p = _party_for(pid, u)
+        r = p.get("roam") or p.setdefault("roam", Roam())
+        b = r.who.get(u)
+        if d.get("bye"):
+            if b and (not y or y >= b.y):
+                r.left[u] = b.y
+                _roam_out(p, u)
+            return jsonify({"left": True})
+        if (not b or y > b.y) and y and y <= r.left.get(u, 0): return jsonify({"left": True})      # sent before it said goodbye
+        if not b or y > b.y: b = _roam_in(p, r, u, y, now)
+    if y < b.y: return jsonify({"now": now, "other": True, "wait": 3000})
+    b.calls = min(24.0, b.calls + (now - b.asked) * ROAM_CALLS); b.asked = now
+    if b.calls < 1: return jsonify({"error": "Slow down a little.", "wait": 1000}), 429
+    b.calls -= 1; b.seen = now
+
+    # -- Its body
+    ms = int(now * 1000)
+    s = _roam_numbers(d.get("s"), ms)
+    if s:
+        raw = (d.get("a"), d.get("i"), d.get("o"), d.get("c"))
+        if raw != b.raw or s != b.s:
+            if raw != b.raw: b.raw, b.more = raw, _roam_more(*raw)
+            b.s = s
+            if s[5] in ROAM_STOOD: b.stood = s
+            b.now = _roam_now(u, b, b.now[0] + 1 if b.now else ms, now)
+
+    # -- What it does
+    if ("e" in d or "t" in d or "x" in d) and (d.get("q") is None or d["q"] != b.q): b.lost, b.q = _roam_do(r, b, u, d, now), d.get("q")
+
+    # -- Who moved, as often as one sees it from there
+    n, told, me, got, pace = d["n"] if type(d.get("n")) is int else -1, b.told, b.now, [], "alone"
+    again = n != b.ans                                         # new, or the last answer didn't arrive: everybody again
+    if again: told.clear()
+    for w, o in r.all:
+        is_ = o.now
+        if o is b or not is_ or now - o.seen > ROAM_GONE: continue
+        near = is_[1] * me[1] + is_[2] * me[2] + is_[3] * me[3] if me else 0
+        if near > ROAM_NEAR:
+            every = .1
+            if pace != "move": pace = "move" if now - is_[5] < 4 or now - me[5] < 4 else "near"
+        elif near > ROAM_MID:
+            every = .3
+            if pace in ("far", "alone"): pace = "mid"
+        else:
+            every = 1.9
+            if pace == "alone": pace = "far"
+        had = told.get(w)
+        if not had or had[0] != is_[0] and now - had[1] >= every:
+            told[w] = is_[0], now
+            got.append(is_[4])
+
+    # -- What's new
+    out, top = [], r.n
+    if got: out.append('"p":{' + ",".join(got) + "}")
+    if top > n or again:
+        with r.lock:
+            top = r.n
+            news = [e[3] for e in r.events if e[0] > n and e[2] != u and now - e[1] < ROAM_FRESH] if n >= 0 else []
+            all_ = n < r.old or n < 0
+            things = [(k, x) for k, x in r.things.items() if (x[1] is not None if all_ else x[0] > n)] if all_ or r.things else []
+            who = [w for w, _ in r.all] if again or r.set > n else None
+        if who is not None: out.append(f'"who":{json.dumps(who)}')
+        if news: out.append(f'"e":[{",".join(news)}]')
+        if things: out.append('"t":{' + ",".join(f'"{k}":[{x[0]},{x[1] or "null"},{json.dumps(x[2])},{x[3]}]' for k, x in things) + "}")
+        if all_: out.append('"all":1')
+        looks = _roam_looks(r, n, b)
+        if looks: out.append(f'"looks":{{{looks}}}')
+    if b.lost and ("x" in d or "t" in d): out.append(f'"lost":{{{b.lost}}}')
+    b.ans = top
+
+    # -- When to come again: with more calls than the server has time for, everybody a little later
+    busy = _roam_busy[0] * math.exp((_roam_busy[1] - now) / 2) + .5
+    _roam_busy[:] = busy, now
+    head = f'"now":{now:.3f},"ver":"{AXDIO_VERSION}","app":"{_asset_stamp("/web/app/party.js")}","n":{top},"wait":{int(ROAM_WAIT[pace] * max(1, busy / ROAM_LOAD))}'
+    return Response("{" + ",".join([head, *out]) + "}", mimetype="application/json")
+
+
+def clean_look2(d):
+    """A look of the new planet: {"v": 2, ...}, made of short names, colours, numbers, and lists and groups of them
+    (web/app/planet/people/). Anything else, or too much of it, isn't one."""
+    left = 400
+    def ok(x, deep):
+        nonlocal left
+        left -= 1
+        if left < 0 or deep > 5: return False
+        if x is None or isinstance(x, bool): return True
+        if isinstance(x, (int, float)): return -1000 <= x <= 1000
+        if isinstance(x, str): return bool(LOOK_WORD.fullmatch(x))
+        if isinstance(x, list): return len(x) <= 24 and all(ok(y, deep + 1) for y in x)
+        return isinstance(x, dict) and len(x) <= 40 and all(LOOK_NAME.fullmatch(k) and ok(y, deep + 1) for k, y in x.items())
+    return d if isinstance(d, dict) and d.get("v") == 2 and ok(d, 0) and _roam_text(d, 6144) else None
+
+
+LOOK_WORD, LOOK_NAME = re.compile(r"#[0-9a-fA-F]{6}|[A-Za-z0-9][A-Za-z0-9_.:-]{0,23}|"), re.compile(r"[A-Za-z][A-Za-z0-9_]{0,15}")
+
+def _party_look2(u): return (_party_guests.get(u) or users_data.get(u) or {}).get("look2")
+
+
+@app.route("/api/party/look2", methods=["GET", "POST"])
+def party_look2():
+    """Somebody's look on the new planet ("look"), the one they have on the old planet ("old"), which pages there go on
+    showing, and where they stood last ("spot")."""
+    u = _party_me()
+    if request.method == "POST":
+        d = _json()
+        new = {k: v for k, v in (("look2", clean_look2(d.get("look"))), ("look", clean_look(d.get("old")))) if v}
+        if not new or "look" in d and "look2" not in new: return jsonify({"error": "That look isn't right."}), 400
+        if u.startswith("guest~"):
+            with _party_cv: _party_guests.get(u, {}).update(new)
+        else:
+            with users_lock:
+                users_data[u].update(new)
+                save_users(u)
+        with _party_cv:
+            p = _parties.get(_party_of.get(u) or "") or {}
+            w, r = p.get("world", {}).get(u), p.get("roam")
+            if w and "look" in new: _world_changed(p, w)
+            if r and u in r.who:
+                with r.lock: r.who[u].look = r.next()
+    return jsonify({"look": _party_look2(u), "old": _party_look(u), "spot": _roam_back_to(u)})
+
+
+def _roam_back_to(u):
+    """Where somebody stood last on the new planet, today or long ago, or None."""
+    with _party_cv:
+        r = (_parties.get(_party_of.get(u) or "") or {}).get("roam")
+        b = r and r.who.get(u)
+        spot = _roam_spot(b.stood) if b and b.stood else _roam_spots.get(u) or r and r.spots.get(u)
+    if spot or u not in users_data: return spot or None
+    with _db_lock: row = db().execute("SELECT data FROM planet_save WHERE user = ? AND name = 'spot'", (u,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _roam_spots_write():
+    """Where people stood last goes into the section "spot" of their progress. (Called by the party keeper.)"""
+    for u in list(_roam_spots):
+        spot = _roam_spots[u]
+        if u in users_data:
+            with _db_lock:
+                db().execute("INSERT INTO planet_save (user, name, n, data, updated) VALUES (?, 'spot', 1, ?, ?) ON CONFLICT (user, name) "
+                             "DO UPDATE SET n = n + 1, data = excluded.data, updated = excluded.updated", (u, json.dumps(spot), time.time()))
+        if _roam_spots.get(u) is spot: _roam_spots.pop(u, None)
 
 
 # ---- Games on the planet: tables where two people of a party play (web/app/games.js draws them) ----
@@ -19703,7 +20065,7 @@ def party_guest_join():
         if p: _party_tick(p)
         if not p or p["ended"]: return jsonify({"error": "This party has ended.", "gone": True}), 404
         if request.method == "GET":
-            return jsonify({"name": p["name"], "host": _party_name(p["host"]), "members": len(p["members"]), "planet": len(p.get("world", {}))})
+            return jsonify({"name": p["name"], "host": _party_name(p["host"]), "members": len(p["members"]), "planet": len(_planet_who(p))})
         name = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2066-\u2069]", " ", str(d.get("name") or ""))).strip()[:24].strip()
         if not name: return jsonify({"error": "Type a name so the others know who you are."}), 400
         old = party_guest()                                      # the page was opened again: not twice in the party
@@ -19713,7 +20075,7 @@ def party_guest_join():
         if not (chat_on() and isinstance(k, dict) and _b64(k.get("enc"), PUBKEY_LEN, PUBKEY_LEN) and _b64(k.get("sig"), PUBKEY_LEN, PUBKEY_LEN)
                 and re.fullmatch(r"[0-9a-f]{64}", str(k.get("fp") or ""))): k = None
         u, token = "guest~" + secrets.token_hex(5), "pg_" + secrets.token_urlsafe(24)
-        _party_guests[u] = {"name": f"{name} (guest)", "token": token_hash(token), "look": clean_look(d.get("look")),
+        _party_guests[u] = {"name": f"{name} (guest)", "token": token_hash(token), "look": clean_look(d.get("look")), "look2": clean_look2(d.get("look2")),
                             "e2ee": k and {x: k[x] for x in ("enc", "sig", "fp")}}
         _party_guest_tokens[token_hash(token)] = u
         _party_join(p, u)
@@ -19727,8 +20089,9 @@ def party_link(code):
     from there, or somebody is on it). Others get a page to join it on the planet without an account."""
     code = re.sub(r"[^A-Za-z0-9]", "", code).upper()[:6]
     with _party_cv: p = _parties.get(_party_by_code.get(code, ""))
-    planet = planet_on() and (request.args.get("planet") == "1" or bool(p and p.get("world")))
-    to = f"/?party={code}" + ("&planet=1" if planet else "")
+    want = request.args.get("planet")                              # "next": to the new planet (web/app/planetdoor.js)
+    planet = planet_on() and (want in ("1", "next") or bool(p and _planet_who(p)))
+    to = f"/?party={code}" + (f"&planet={'next' if want == 'next' else 1}" if planet else "")
     if not party_guests_on(): return redirect(to + "&signin=1")
     title = str(cfg().get("site_title") or "Axdio")
     page = (SCRIPT_DIR / "web" / "party.html").read_text(encoding="utf-8")
@@ -19788,6 +20151,7 @@ def _party_pack(p, lists=True, places=True):
         out["world"] = text({"who": {u: {k: v for k, v in w.items() if k not in ("seen", "n")} for u, w in p.get("world", {}).items()},
                              "spots": p.get("spots", {}), **{k: p[k] for k in ("world_n", "piles", "pile_i", "piles_n") if k in p}})
         if "arena" in p: out["arena"] = text(_arena_pack(p["arena"]))
+        if "roam" in p: out["roam"], out["things"] = _roam_pack(p["roam"])
     return out
 
 
@@ -19832,6 +20196,9 @@ def _party_unpack(pid, rows, alive, now):
     except Exception as ex:
         p.pop("arena", None)
         print(f"[WARN] A listening party comes back without its arena: {ex}")
+    if "roam" in rows:
+        try: p["roam"] = _roam_unpack(part("roam", {}), part("things", {}), p, now)
+        except Exception as ex: print(f"[WARN] A listening party comes back without what's on its new planet: {ex!r}")
     st = p["state"]
     if st["rel"] and st["playing"]:
         over = bool(st["dur"]) and now - st["at"] + st["pos"] >= st["dur"] - .15
@@ -20070,6 +20437,7 @@ def party_sweep(now):
     """End the parties whose people are all long gone (nobody asks for them, so nobody else notices)."""
     with _party_cv:
         for p in [p for p in _parties.values() if now - max((m["seen"] for m in p["members"].values()), default=0) > PARTY_KEPT]: _party_end(p)
+        for p in _parties.values(): _roam_tidy(p, now)
 
 
 def party_keeper():
@@ -20081,6 +20449,7 @@ def party_keeper():
             stop = _closing.is_set()
             if not stop: party_sweep(time.time())
             party_save(full=stop)
+            _roam_spots_write()
             if not stop: continue
             _keep["done"].set()
             for cv in (_party_cv, _dev_cv, _chg_cv):           # who waits for news gets an answer: the server won't wait for them
@@ -20128,7 +20497,7 @@ def party_load():
 def party_last_save():
     """At the end of the process."""
     _closing.set()
-    with contextlib.suppress(Exception): party_save(full=True)
+    with contextlib.suppress(Exception): party_save(full=True); _roam_spots_write()
 
 
 def _party_stop(before):

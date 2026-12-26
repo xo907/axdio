@@ -1,4 +1,7 @@
-<!doctype html><meta charset="utf-8"><title>Plants in the world</title><style>body{margin:0;background:#000}canvas{display:block;width:100vw;height:100vh}</style><canvas></canvas><script type="module">
+<!doctype html><meta charset="utf-8"><title>Plants in the world</title><style>body{margin:0;background:#000}canvas{display:block;width:100vw;height:100vh}</style><canvas></canvas><script>
+// ?next: the plants' files come from scratch/flora instead (next/ for the code, out/ for the pictures and models), so they can be tried before they're used (next=quick: with small stand-in pictures).
+if (new URLSearchParams(location.search).has('next')) { document.write('<script type="importmap">' + JSON.stringify({ imports: { '/web/app/planet/nature/': '/raw/flora/next/', '/web/app/planet/assets/flora/sets.js': '/raw/flora/out/flora/sets.js' } }) + '<\/script>'); const was = window.fetch; window.fetch = (u, o) => { const s = String(u?.url || u).replace(...(/quick/.test(location.search) ? [/\/web\/app\/planet\/assets\/tex\/flora-([cn])-\d+/, '/raw/flora/out/quick/flora-$1'] : [/^$/, ''])).replace(/\/web\/app\/planet\/assets\/(flora\/|tex\/flora-)/, '/raw/flora/out/$1'); return was(typeof u === 'string' || u instanceof URL ? s : new Request(s, u), o); }; }
+</script><script type="module">
 /* world.html with plants. The world from anywhere: ?at=lat,lon (or a place's key, then &x=&z= metres from its middle) &turn=degrees &tilt=degrees &eye=metres &hour=0-24 &level=1-4 &fov= &clouds=size of their picture (small ones are quick) */
 import * as T from '/web/app/planet/lib/three.js';
 import { Engine } from '/web/app/planet/core/engine.js';

@@ -7,7 +7,7 @@
 const AX = window.AX, G = window.AXGuest;
 if (!AX || !AX.Party || !G) return;
 const { Party, U, UI, SITE, D, LS, api } = AX, byId = id => document.getElementById(id);
-const NAME = 'axdio_guest_name', LOOK = 'axdio_guest_look';
+const NAME = 'axdio_guest_name', LOOK = 'axdio_guest_look', LOOK2 = 'axdio_guest_look2';       // LOOK2: on the new planet
 U.token = ''; U.username = '';                              // whatever else this browser knows, here it's a guest
 
 let tt = 0;
@@ -50,8 +50,8 @@ Party.left = function (msg) {
 function hook() {
   if (hooked) return; hooked = true;
   const P = AX.Planet, shut = P.shut, save = P.saveLook;
-  P.shut = function () { shut.call(this); if (!switching && Party.v) { bye(); Party.left('You left the party'); } };
-  P.saveLook = function () { LS.set(LOOK, this.look); save.call(this); };
+  P.shut = function () { shut.call(this); if (!switching && !this.keepBack && Party.v) { bye(); Party.left('You left the party'); } };       // (keepBack: the new planet opens again by itself)
+  P.saveLook = function (look) { const r = save.call(this, look); LS.set(P.next ? LOOK2 : LOOK, this.look); return r; };
 }
 // Another picture quality, or snow turned on or off, opens the planet again, and isn't leaving.
 document.addEventListener('click', e => { if (e.target.closest('[data-pl="picture"], [data-pl="snow"]')) { switching = true; setTimeout(() => { switching = false; }, 1500); } }, true);
@@ -66,7 +66,7 @@ byId('form').addEventListener('submit', async e => {
   D.els.forEach(el => { try { el.load(); } catch (x) { /* nothing there yet */ } });       // iPhones: this tap allows sound later on
   try {
     const keys = await AX.E2EE.guest().catch(() => null);
-    const t0 = Date.now(), d = await api('/api/party/guest', { code: G.code, name, look: LS.get(LOOK, null), keys }), t1 = Date.now();
+    const t0 = Date.now(), d = await api('/api/party/guest', { code: G.code, name, look: LS.get(LOOK, null), look2: LS.get(LOOK2, null), keys }), t1 = Date.now();
     U.token = d.token; U.username = d.party.me;
     await AX.E2EE.guestReady();
     Party.admit(d.party, t0, t1);
