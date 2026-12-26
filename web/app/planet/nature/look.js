@@ -10,7 +10,8 @@ import * as T from '/web/app/planet/lib/three.js';
 import { U, hook, into } from '/web/app/planet/core/share.js';
 import { FEET } from '/web/app/planet/core/grass.js';
 import { BARKS, LAYERS } from '/web/app/planet/assets/flora/sets.js';
-const at = k => LAYERS.findIndex(l => l.key === k), CROWN = [at('oak'), at('willow')], FIR = at('fir');
+const at = k => LAYERS.findIndex(l => l.key === k), FIR = at('fir');
+export const CROWN = [at('oak'), at('willow')];              // the sheets of twigs: four pictures each, their feet below
 export const SKIN = at('skin'), LEAN = 1.2, CUT = .42;                        // steepest lean a plant can have (metres across per metre up); from how much cover a leaf is there
 const V3 = T.Vector3, V4 = T.Vector4, dot = (px, srgb) => { const t = new T.DataArrayTexture(new Uint8Array(LAYERS.flatMap(() => px)), 1, 1, LAYERS.length); t.format = T.RGBAFormat; if (srgb) t.colorSpace = T.SRGBColorSpace; t.needsUpdate = true; return t; };
 export const FU = {
@@ -86,15 +87,16 @@ export function plant(q) {
 { float di = flDither(); bool leaf = fLay >= ${BARKS}; if (di >= fHow.y || di < 1. - fHow.x || di >= flNear(vAxW, leaf)) discard;
 float own1 = leaf ? fLeaf.x : fHow.w; vec2 u = leaf ? fUv : (fUv - .25) * 32.; vec4 c = texture(flC, vec3(u, fLay)), n = texture(flN, vec3(u, fLay)); vec3 ti = fTint.rgb * fTint.rgb * (fTint.rgb * .305306011 + .682171111) + fTint.rgb * .012522878;
 if (leaf) {
-  if (fLay >= ${CROWN[0]} && fLay <= ${CROWN[1]} && fLay != ${FIR}) { vec3 g = cross(dFdx(vViewPosition), dFdy(vViewPosition)); c.a *= smoothstep(.06, .36, abs(dot(g, vViewPosition)) / max(length(g) * length(vViewPosition), 1e-9)); }       // pictures of twigs seen from their edge would look like blades
+  if (fLay >= ${CROWN[0]} && fLay <= ${CROWN[1]} && fLay != ${FIR}) { vec3 g = cross(dFdx(vViewPosition), dFdy(vViewPosition)); c.a *= smoothstep(.1, .46, abs(dot(g, vViewPosition)) / max(length(g) * length(vViewPosition), 1e-9)); }       // pictures of twigs seen from their edge would look like blades
   ${q.msaa > 0 ? `c.a = clamp((c.a - ${CUT}) / max(fwidth(c.a), .06) + .5, 0., 1.); if (c.a < .02) discard;` : `if (c.a < ${CUT}) discard;`}
-  float own = fLeaf.x - .5; c.rgb = mix(c.rgb * flOwn(fHow.w), fTurn.rgb * dot(c.rgb, vec3(.27, .62, .11)), fTurn.a) * ti * (1. + own * .34) * mix(vec3(1.), vec3(1.16, 1., .7), own * .6) * mix(vec3(.96, 1.08, .7), vec3(1.), smoothstep(.1, .8, fTint.a));       // deep in a crown all light has been through leaves
+  if (fLay >= ${CROWN[0]} && fLay <= ${CROWN[1]}) c.rgb *= mix(.66, 1.16, smoothstep(0., .85, fract(fUv.y * 2.)));       // twigs are darker where they come out of the crown, light at their tips: that gives it depth
+  float own = fLeaf.x - .5; c.rgb = mix(c.rgb * flOwn(fHow.w), fTurn.rgb * dot(c.rgb, vec3(.27, .62, .11)), fTurn.a) * ti * (1. + own * .22) * mix(vec3(1.), vec3(1.16, 1., .7), own * .5) * mix(vec3(.96, 1.08, .7), vec3(1.), smoothstep(.1, .8, fTint.a));       // deep in a crown all light has been through leaves
   flThin = n.a * 1.25; flRough = n.b;
 } else {
   float mo = fLeaf.x; if (mo > .02) { vec2 v = u * 1.31, gx = dFdx(u) * 1.31, gy = dFdy(u) * 1.31; vec4 g = textureGrad(flC, vec3(v, 2.), gx, gy), h = textureGrad(flN, vec3(v, 2.), gx, gy); float k = smoothstep(.36, .64, mo * 1.15 + (g.a - .5) * .35 - (c.a - .5) * .5); c.rgb = mix(c.rgb, g.rgb * 1.7, k); n = mix(n, h, k); ti = mix(ti, vec3(1.), k); }
   c.rgb *= ti * mix(vec3(1.22, 1.14, .74), vec3(1.), smoothstep(.15, .85, fTint.a)); flRough = n.b; axOcc = n.a;
 }
-if (fHow.z > .01) { vec3 g = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); float top = dot(mat3(viewMatrix) * normalize(vAxW + axC / max(axK, 1e-6)), dot(g, vViewPosition) < 0. ? -g : g), k = leaf ? smoothstep(.22, .62, fHow.z * (top * .8 + .34 + (n.y - .5) * .7 + (own1 - .5) * .35) * smoothstep(.05, .5, fTint.a)) : smoothstep(.12, .6, fHow.z * 1.1 + fLeaf.y * 1.1 - .77 + (own1 - .5) * .3);       // it lies on what one sees from above, not under the boughs
+if (fHow.z > .01) { vec3 g = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); float top = dot(mat3(viewMatrix) * normalize(vAxW + axC / max(axK, 1e-6)), dot(g, vViewPosition) < 0. ? -g : g), k = leaf ? smoothstep(.3, .66, fHow.z * (top * .85 + .12 + (textureLod(flC, vec3(u, fLay), log2(float(textureSize(flC, 0).x) / 22.)).a - .8) * 1.1 + (n.y - .5) * .9 + (own1 - .5) * .3) * smoothstep(.05, .5, fTint.a)) : smoothstep(.12, .6, fHow.z * 1.1 + fLeaf.y * 1.1 - .77 + (own1 - .5) * .3);       // it lies on what one sees from above, not under the boughs, thickest in the middle of a twig: its tips look out
   c.rgb = mix(c.rgb, vec3(.84, .88, .95), k); flRough = mix(flRough, .7, k); flThin *= 1. - k * .8; }
 diffuseColor = vec4(c.rgb, leaf ? c.a : 1.); flBump = vec3(n.xy * 2. - 1., leaf ? .9 : 1.25);
  axOcc *= fTint.a * .92 + .08; axLit = mix(.4, 1., smoothstep(.02, .4, fTint.a)); }`,

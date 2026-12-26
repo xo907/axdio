@@ -32,7 +32,7 @@ export class Flora {
     engine.light.all.forEach((l, i) => l.s.camera.layers.enable(8 + i)); this.far = new Far(this); engine.scene.add(this.group);
   }
   async open() {
-    table(KINDS); const w = await this.e.assets.json('world/places.json').catch(() => ({})), keep = [...Object.values(w.places || {}).map(p => [...p.d, p.kind === 'view' ? 2.5 : min(8, p.r * .55)]), ...(w.finds || []).map(p => [...p.d, 1.8])]; this.land = new Land(this.e.terrain, keep);
+    table(KINDS); const [w, built] = await Promise.all(['world/places.json', 'places/index.json'].map(u => this.e.assets.json(u).catch(() => ({})))), keep = [...Object.values(w.places || {}).map(p => [...p.d, p.kind === 'view' ? 2.5 : min(8, p.r * .55)]), ...(w.finds || []).map(p => [...p.d, 1.8])]; this.land = new Land(this.e.terrain, keep); this.land.plant(Object.values(built));
     await Promise.all([dressPlants(this.e.assets, this.q.tex >= 1024 ? 1024 : 512), this.far.open()]); const d = new T.Vector3(); for (let f = 0; f < 6; f++) for (let y = 0; y < WOODS; y++) for (let x = 0; x < WOODS; x++) { fromFace(f, (x + .5) / WOODS * 2 - 1, (y + .5) / WOODS * 2 - 1, d); this.woods.push({ f, x, y, d: d.clone() }); } this.e.each.add(this); this.jump(); return this;
   }
   /* What's to be sown next: small things round the player, then woods, near ones first. */

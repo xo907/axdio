@@ -2,7 +2,7 @@
      talk.js   talking, answers, the card for something new         way.js    what to do next, marks, the compass
      title.js  names of lands and places, chapters, awakenings      tags.js   names and bubbles over heads
      song.js   the song                                             touch.js  stick and buttons for fingers
-     breath.js the air left under water
+     breath.js the air left under water                             map.js    the planet from above (atlas.js: what's said about places)
      css.js, icons.js, dom.js, prefs.js                             the look, the icons, small helpers, how one likes it
    The game calls: ask(what can be done here), toast(text), banner({ kind, title, text }), said(user, text, big), talk(o),
    talkNext(close), gift(o), quest(o), letter(id), film(on), veil(on, o), stick(o), open(panel, arg), shut(), back(), menu(),
@@ -21,6 +21,9 @@ import { Tags } from '/web/app/planet/ui/tags.js';
 import { Song } from '/web/app/planet/ui/song.js';
 import { Touch } from '/web/app/planet/ui/touch.js';
 import { Breath } from '/web/app/planet/ui/breath.js';
+import { PlanetMap } from '/web/app/planet/ui/map.js';
+// What opens over the picture: { el, modal, open(arg), shut(), back() -> true when it closed something of its own, key(e), frame(dt), kind() }.
+const PANELS = { map: PlanetMap };
 const { min, max, floor, round } = Math, _p = new V3(), _s = {};
 // Which picture stands for something one can do, by what it's called.
 const SIGNS = [[/^talk/i, 'chat'], [/sit|swing|lie down/i, 'sit'], [/^get up/i, 'up'], [/high five/i, 'five'], [/danc/i, 'dance'], [/cheer/i, 'cheer'], [/song|record|music/i, 'notes'], [/fish/i, 'fish'], [/read|book|board/i, 'book'], [/drum/i, 'drum'], [/piano|play/i, 'piano'], [/cloth|wardrobe|dress/i, 'hanger'], [/look|telescope|view/i, 'eye']];
@@ -29,11 +32,11 @@ export class Hud {
     dress(); this.w = w; this.root = root; this.canvas = root.querySelector('.pn-canvas'); this.panel = null; this.rest = false; this.offer = null; this.covers = new Set(); this.covered = false; this.off = []; this.kind = w.input?.kind || 'keys'; this.stirred = performance.now(); this.W = innerWidth; this.H = innerHeight; this.u = 1; this.T = this.Rr = this.B = this.L = 0;
     this.el = el('div.ph', { set: { 'data-kind': this.kind, 'data-level': w.level || 3 } }); this.probe = el('div.ph-probe', { set: { 'aria-hidden': true } }); this.liveEl = el('div.ph-live', { set: { 'aria-live': 'polite' } }); this.askEl = el('button.ph-ask.ph-plate', { on: { click: () => w.use() } }); this.top = el('div.ph-top'); this.toasts = el('div.ph-toasts', { set: { role: 'status' } }); this.bars = el('div.ph-bars'); this.under = el('div.ph.ph-under', { hidden: true, set: { 'aria-hidden': true }, html: '<div class="ph-veil"><div class="disc"></div><div class="label"><span></span></div></div>' }); root.style.isolation = 'isolate';
     const part = this.parts = { tags: new Tags(this), way: new Way(this), song: new Song(this), touch: new Touch(this), titles: new Titles(this), talk: new TalkBox(this), breath: new Breath(this) }; this.tools = this.toolbar(); this.purseEl = el('div.ph-purse.ph-plate', { hidden: true, html: `${icon('note')}<span></span>` }); this.top.append(part.way.box, this.purseEl, this.tools); this.hear = el('button.ph-hear', { hidden: true, html: `${icon('phones')}<span>Hear the music</span>`, on: { click: () => { w.ax.Party.listenAlong(); this.hear.hidden = true; } } });
-    this.el.append(this.probe, part.tags.box, part.breath.box, this.askEl, part.way.strip, this.top, part.song.box, part.touch.stickEl, part.touch.box, part.titles.box, this.hear, part.talk.box, part.talk.card, this.bars, this.toasts, this.liveEl); part.way.open(); root.append(this.under, this.el);
+    this.el.append(this.probe, part.tags.box, part.breath.box, this.askEl, part.way.strip, this.top, part.song.box, part.touch.stickEl, part.touch.box, part.titles.box, this.hear, part.talk.box, part.talk.card, this.bars, this.toasts, this.liveEl); part.way.open(); this.pans = { map: this.hang(new PlanetMap(this)) }; root.append(this.under, this.el);
     const on = (t, e, f, o) => { t.addEventListener(e, f, o); this.off.push(() => t.removeEventListener(e, f, o)); }; on(window, 'pointermove', e => { if (e.pointerType === 'mouse') this.stir(); }, { passive: true }); on(this.el, 'keydown', e => this.typed(e)); on(this.el, 'focusin', () => this.stir());
     const ro = new ResizeObserver(() => this.measure()); ro.observe(this.probe, { box: 'border-box' }); ro.observe(this.el); this.off.push(() => ro.disconnect(), prefs.on((k, v) => this.liked(k, v))); for (const k of ['size', 'calm']) this.liked(k); this.measure();
     // Things the world tells.
-    const hear = (n, f) => { const o = w.on?.(n, f); if (o) this.off.push(o); }; hear('region', ({ region: r }) => this.banner({ kind: 'region', title: r.name, text: r.text, colour: r.accent, i: r.i ?? REGIONS.indexOf(r) })); hear('place', ({ key, place }) => this.came(key, place)); this.does_ = { like: () => part.song.heart(), bare: () => this.bare(), menu: () => this.menu() }; Object.assign(w.does ||= {}, this.does_); this.first = (e, down) => this.key(e, down);
+    const hear = (n, f) => { const o = w.on?.(n, f); if (o) this.off.push(o); }; hear('region', ({ region: r }) => this.banner({ kind: 'region', title: r.name, text: r.text, colour: r.accent, i: r.i ?? REGIONS.indexOf(r) })); hear('place', ({ key, place }) => this.came(key, place)); this.does_ = { map: x => this.open('map', x), like: () => part.song.heart(), bare: () => this.bare(), menu: () => this.menu() }; Object.assign(w.does ||= {}, this.does_); this.first = (e, down) => this.key(e, down);
     // What the player's page wants to say, said in the planet's way; and the line to the server.
     const UI = w.ax?.UI; if (UI?.toast) { const was = UI.toast, mine = (t, o) => this.toast(t, o); UI.toast = mine; this.off.push(() => { if (UI.toast === mine) UI.toast = was; }); } const P = w.ax?.Party; if (P?.onLink) this.off.push(P.onLink(s => this.line(s)));
   }
@@ -59,8 +62,8 @@ export class Hud {
 
   /* ---- Every picture ---- */
   frame(dt) {
-    const w = this.w, p = this.parts, i = w.input, now = performance.now(); if (i.first !== this.first) { this.before = i.first; i.first = this.first; } if (i.kind !== this.kind) { this.kind = i.kind; this.el.dataset.kind = i.kind; this.asked = null; this.stir(); p.talk.kind(); this.say(this.offer); }
-    if (!this.calmed && now - this.stirred > 3600 && !this.panel) { this.calmed = true; this.el.setAttribute('data-quiet', ''); if (this.canvas && i.kind !== 'touch') this.canvas.style.cursor = 'none'; } p.talk.frame(dt); p.titles.frame(dt); p.way.frame(dt); this.place(); p.tags.frame(dt); p.breath.frame(dt); p.song.frame(dt); p.touch.frame(dt); this.pads(); if ((this.slow = (this.slow || 0) - dt) <= 0) { this.slow = .5; this.now_(); }
+    const w = this.w, p = this.parts, i = w.input, now = performance.now(); if (i.first !== this.first) { this.before = i.first; i.first = this.first; } if (i.kind !== this.kind) { this.kind = i.kind; this.el.dataset.kind = i.kind; this.asked = null; this.stir(); p.talk.kind(); this.panel?.kind?.(); this.say(this.offer); }
+    if (!this.calmed && now - this.stirred > 3600 && !this.panel) { this.calmed = true; this.el.setAttribute('data-quiet', ''); if (this.canvas && i.kind !== 'touch') this.canvas.style.cursor = 'none'; } p.talk.frame(dt); p.titles.frame(dt); p.way.frame(dt); this.place(); p.tags.frame(dt); p.breath.frame(dt); p.song.frame(dt); p.touch.frame(dt); this.panel?.frame?.(dt); this.pads(); if ((this.slow = (this.slow || 0) - dt) <= 0) { this.slow = .5; this.now_(); }
   }
   // Twice a second.
   now_() { const P = this.w.ax?.Party, blocked = !!(P?.blocked && P.v?.state?.playing); if (this.hear.hidden === blocked) this.hear.hidden = !blocked; const n = this.w.purse?.notes; if (n != null && n !== this.notes) { const was = this.notes; this.notes = n; text(this.purseEl.lastChild, String(n)); if (was != null) { this.purseEl.hidden = false; this.purseEl.style.animation = 'none'; void this.purseEl.offsetWidth; this.purseEl.style.animation = 'ph-in .3s var(--spring)'; clearTimeout(this.purseT); this.purseT = setTimeout(() => { this.purseEl.hidden = true; }, 4200); } } }
@@ -112,21 +115,24 @@ export class Hud {
   }
 
   /* ---- Keys and buttons that are for the screen ---- */
-  key(e, down) { if (down && this.parts.talk.busy) { this.stir(); if (this.parts.talk.key(e)) { e.preventDefault(); this.w.input.kind = 'keys'; return true; } } const b = this.w.busy; return b && typeof b.key !== 'function' ? false : this.before?.(e, down) || false; }
+  key(e, down) { if (down && this.parts.talk.busy) { this.stir(); if (this.parts.talk.key(e)) { e.preventDefault(); this.w.input.kind = 'keys'; return true; } } else if (this.panel?.key) { if (!down) { this.w.input.keys.delete(e.code); return false; } this.stir(); if (this.panel.key(e)) { e.preventDefault(); this.w.input.kind = 'keys'; return true; } if (this.panel.modal) return true; } const b = this.w.busy; return b && typeof b.key !== 'function' ? false : this.before?.(e, down) || false; }
   // Writing: Escape leaves the line, nothing else gets out of here to the player's page.
   typed(e) { if (e.target.closest?.('input, textarea')) { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); } } }
   // The gamepad, for the screen: A goes on, X too, the cross and the left stick choose. (B comes as 'back'.)
   pads() {
-    if (this.w.input.kind !== 'pad' && !this.parts.talk.busy && !this.panel) { this.rest = false; return; } let g = null; for (const p of navigator.getGamepads?.() || []) if (p?.connected && p.mapping === 'standard') { g = p; break; } if (!g) { this.rest = false; return; } const was = this.padWas ||= [], hit = i => { const on = !!g.buttons[i]?.pressed, r = on && !was[i]; was[i] = on; return r; }, sx = g.axes[0], sy = g.axes[1], far = Math.abs(sx) > .55 || Math.abs(sy) > .55, new_ = far && !this.padFar; this.padFar = far || this.padFar && (Math.abs(sx) > .3 || Math.abs(sy) > .3); const side = Math.abs(sx) > Math.abs(sy), a = hit(0), x = hit(2), up = hit(12) || new_ && !side && sy < 0, down = hit(13) || new_ && !side && sy > 0, left = hit(14) || new_ && side && sx < 0, right = hit(15) || new_ && side && sx > 0; if (this.rest && !g.buttons[0].pressed && !g.buttons[1].pressed) this.rest = false;
-    const t = this.parts.talk; if (!t.busy) return; const go = a || x; if (go || up || down || left || right) { this.w.input.kind = 'pad'; this.stir(); } if (go) { t.next(); this.rest = true; } else if (up || down) t.step(0, up ? -1 : 1); else if (left || right) t.step(left ? -1 : 1, 0);
+    if (this.w.input.kind !== 'pad' && !this.parts.talk.busy && !this.panel) { this.rest = false; return; } let g = this.pad = null; for (const p of navigator.getGamepads?.() || []) if (p?.connected && p.mapping === 'standard') { g = this.pad = p; break; } if (!g) { this.rest = false; return; } const was = this.padWas ||= [], hit = i => { const on = !!g.buttons[i]?.pressed, r = on && !was[i]; was[i] = on; return r; }, sx = g.axes[0], sy = g.axes[1], far = Math.abs(sx) > .55 || Math.abs(sy) > .55, new_ = far && !this.padFar; this.padFar = far || this.padFar && (Math.abs(sx) > .3 || Math.abs(sy) > .3); const side = Math.abs(sx) > Math.abs(sy), a = hit(0), x = hit(2), up = hit(12) || new_ && !side && sy < 0, down = hit(13) || new_ && !side && sy > 0, left = hit(14) || new_ && side && sx < 0, right = hit(15) || new_ && side && sx > 0; if (this.rest && !g.buttons[0].pressed && !g.buttons[1].pressed) this.rest = false;
+    const t = this.parts.talk; if (this.panel?.pad && !t.busy) { this.panel.pad({ a, x, up, down, left, right }); return; } if (!t.busy) return; const go = a || x; if (go || up || down || left || right) { this.w.input.kind = 'pad'; this.stir(); } if (go) { t.next(); this.rest = true; } else if (up || down) t.step(0, up ? -1 : 1); else if (left || right) t.step(left ? -1 : 1, 0);
   }
 
   /* ---- Panels ---- */
-  open() { return false; }
-  shut() {}
-  back() { if (this.parts.talk.busy) { this.parts.talk.next(true); return true; } if (this.el.hasAttribute('data-bare')) { this.bare(false); return true; } return false; }
+  // open('map', arg): opens it, or closes it when it's there and nothing special is wanted. False when there's no such panel.
+  open(name, arg) { const P = PANELS[name]; if (!P) return false; const p = this.pans[name] ||= this.hang(new P(this)); if (this.panel === p) { if (arg === undefined) this.shut(); else p.open(arg); return true; } if (this.parts.talk.busy || this.w.still) return false; this.shut(); this.panel = p; this.stir(); p.open(arg); return true; }
+  hang(p) { this.el.insertBefore(p.el, this.toasts); return p; }
+  shut() { const p = this.panel; if (!p) return; this.panel = null; p.shut(); if (this.w.input.kind === 'pad') this.rest = true; if (this.el.contains(document.activeElement)) document.activeElement.blur(); }
+  // Closes the uppermost thing; false when there was nothing.
+  back() { if (this.parts.talk.busy) { this.parts.talk.next(true); return true; } if (this.panel) { if (!this.panel.back?.()) this.shut(); return true; } if (this.el.hasAttribute('data-bare')) { this.bare(false); return true; } return false; }
   menu() {}
   person() {}
   tapped() { this.stir(); return false; }
-  dispose() { for (const f of this.off) f(); this.off = []; if (this.w.input?.first === this.first) this.w.input.first = this.before; clearTimeout(this.lineT); clearTimeout(this.purseT); this.parts.talk.dispose(); this.iris?.cancel(); this.turn?.cancel(); this.el.remove(); this.under.remove(); }
+  dispose() { this.shut(); for (const f of this.off) f(); this.off = []; if (this.w.input?.first === this.first) this.w.input.first = this.before; clearTimeout(this.lineT); clearTimeout(this.purseT); this.parts.talk.dispose(); this.iris?.cancel(); this.turn?.cancel(); this.el.remove(); this.under.remove(); }
 }
