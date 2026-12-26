@@ -11,6 +11,7 @@ class Roam(_Keep):
         super().clear()
         server._roam_spots.clear()
         server._roam_busy[:] = [0.0, 0.0]
+        server._roam_cpu[:] = [time.time(), time.process_time(), 0.0]
 
     def s(self, x=0.0, z=0.0, h=0, f=0, m=0, u=0, w=0, run=0, at=None):
         """A body x and z metres from the town's middle."""
@@ -27,6 +28,13 @@ class Roam(_Keep):
         v = r.get_json()
         if want == 200 and "n" in v: me["n"] = v["n"]
         return v
+
+    def test_a_busy_server_asks_for_less(self):
+        _, (a, b) = self.party("roam_a", "roam_b")
+        self.roam(a, s=self.s(0, 0)); v = self.roam(b, s=self.s(5, 0), a=["wave", 1])
+        self.assertEqual(v["wait"], 125)
+        server._roam_cpu[2] = 2 * server.ROAM_SHARE
+        self.assertEqual(self.roam(b, s=self.s(5, 0), a=["wave", 1])["wait"], 250)
 
     def test_two_people_see_each_other(self):
         _, (a, b) = self.party("roam_a", "roam_b")

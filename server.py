@@ -19108,6 +19108,8 @@ ROAM_ACT, ROAM_ID, ROAM_SAY = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,15}"), re.com
 ROAM_KIND, ROAM_KEY = re.compile(r"[a-z][a-z0-9_-]{0,15}"), re.compile(r"[pd]:[A-Za-z0-9_.:~-]{1,38}")      # p: stays with the party, d: until midnight
 ROAM_STOOD = (0, 2, 5, 6)                     # ways to be somewhere one can come back to: walk, swim, ride, seat (play/crowd.js MODES)
 _roam_busy = [0.0, 0.0]                       # calls a second lately, and when that was reckoned
+_roam_cpu = [0.0, 0.0, 0.0]                   # when the server's own work was last looked at, the CPU time it had used by then, and its share of a core since
+ROAM_SHARE = .35          # of a core: with more than that, everybody asks less often too, so a small server stays quick
 _roam_spots = {}                              # account -> where they stood last, until it's in the database
 
 
@@ -19380,7 +19382,10 @@ def party_roam(pid):
     # -- When to come again: with more calls than the server has time for, everybody a little later
     busy = _roam_busy[0] * math.exp((_roam_busy[1] - now) / 2) + .5
     _roam_busy[:] = busy, now
-    head = f'"now":{now:.3f},"ver":"{AXDIO_VERSION}","app":"{_asset_stamp("/web/app/party.js")}","n":{top},"wait":{int(ROAM_WAIT[pace] * max(1, busy / ROAM_LOAD))}'
+    if now - _roam_cpu[0] > 3 or now < _roam_cpu[0]:
+        used = time.process_time()
+        _roam_cpu[:] = now, used, min(1.4, (used - _roam_cpu[1]) / (now - _roam_cpu[0])) if 3 < now - _roam_cpu[0] < 30 else 0.0
+    head = f'"now":{now:.3f},"ver":"{AXDIO_VERSION}","app":"{_asset_stamp("/web/app/party.js")}","n":{top},"wait":{int(ROAM_WAIT[pace] * max(1, busy / ROAM_LOAD, _roam_cpu[2] / ROAM_SHARE))}'
     return Response("{" + ",".join([head, *out]) + "}", mimetype="application/json")
 
 
