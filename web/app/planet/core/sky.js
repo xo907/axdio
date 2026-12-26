@@ -33,11 +33,11 @@ void main() { float a = uv0.x * PI, w = uv0.y * 2. - 1., e = sign(w) * w * w * P
   float cs = dot(v, s), pr = 3. / (16. * PI) * (1. + cs * cs), q = .8, pm = 3. / (8. * PI) * (1. - q * q) * (1. + cs * cs) / ((2. + q * q) * pow(1. + q * q - 2. * q * cs, 1.5)), pn = 3. / (8. * PI) * (1. - q * q) * (1. + cs * cs) / ((2. + q * q) * pow(1. + q * q + 2. * q * cs, 1.5));
   for (int i = 0; i < 32; i++) { float t = (float(i) + .5) / 32.; t = t * t * d; float n = (float(i) + 1.) / 32.; n = n * n * d; float dt = n - was; was = n; vec3 p = o + v * t; air(length(p) - Rg, ra, mi, lo); vec3 st = exp(-lo * dt), sc = ra + mi, k = (1. - st) / max(lo, 1e-6);
     vec3 S = power.x * (T(p, s) * (ra * pr + mi * pm) + M(p, s) * sc) + power.y * (T(p, m) * (ra * pr + mi * pn) + M(p, m) * sc); L += th * S * k; th *= st; }
-  L = mix(L, vec3(dot(L, vec3(.3, .5, .2))), .12) * 1.6; float h = max(sin(e), 0.); L += mix(nightLow, night, sqrt(h)); gl_FragColor = vec4(L, 1.); }`;       // a little brighter and paler than the real one: it suits the pictures
+  L = mix(L, vec3(dot(L, vec3(.3, .5, .2))), .16) * 1.95; float h = max(sin(e), 0.); L += mix(nightLow, night, sqrt(h)); gl_FragColor = vec4(L, 1.); }`;       // a little brighter and paler than the real one: it suits the pictures
 
 
 /* ---- Clouds ---- */
-const FILL = 1.32;                                         // the sky lights a little more than it would, so that shade stays friendly
+const FILL = 1.16;                                         // the sky lights a little more than it would, so that shade stays friendly
 const LOW = 460, THICK = 270;                              // metres: where the clouds begin, how thick they are at most
 const FRAME = /* glsl */`
 vec3 skyDir(vec2 uv, vec3 up, vec3 e, vec3 n) { vec2 p = uv * 2. - 1.; float r = length(p); vec2 a = r > 1e-5 ? p / r : vec2(1., 0.); float h = pow(1. - min(r, 1.), 1.45) * 1.5707963; return up * sin(h) + (e * a.x + n * a.y) * cos(h); }
@@ -127,7 +127,7 @@ export class Sky {
     const cl = U.axCloud.value; this.cover = o.cover ?? this.cover; cl.set(this.cover > .02 ? this.cover * .7 + .1 : 0, day > .02 && this.cover > .02 ? .72 * step3(-1, 6, deg) : 0, LOW * .72, THICK);
     this.clouds(c, up, this.first); this.light(dt, c); this.first = false;
     // How the eye gets used to the light: mostly, not all the way, so that nights are nights.
-    const l = v => v.x * .2126 + v.y * .7152 + v.z * .0722, lit = (C.r * .2126 + C.g * .7152 + C.b * .0722) * (.3 + .7 * Math.abs(sin(h))) + max(.004, l(_v.copy(this.sh[0]).addScaledVector(this.sh[1], c.y).addScaledVector(this.sh[2], c.z).addScaledVector(this.sh[3], c.x))); this.want = .64 * Math.pow(6 / lit, .74); this.exposure = this.lum === 5 || !(this.exposure > 0) ? this.want : lerp(this.exposure, this.want, damp(.7, dt)); this.lum = lit; U.axGlow.value = Math.pow(1 / this.exposure, .86) * 1.5;
+    const l = v => v.x * .2126 + v.y * .7152 + v.z * .0722, lit = (C.r * .2126 + C.g * .7152 + C.b * .0722) * (.3 + .7 * Math.abs(sin(h))) + max(.004, l(_v.copy(this.sh[0]).addScaledVector(this.sh[1], c.y).addScaledVector(this.sh[2], c.z).addScaledVector(this.sh[3], c.x))); this.want = .72 * Math.pow(6 / lit, .74); this.exposure = this.lum === 5 || !(this.exposure > 0) ? this.want : lerp(this.exposure, this.want, damp(.7, dt)); this.lum = lit; U.axGlow.value = Math.pow(1 / this.exposure, .86) * 1.5;
   }
   clouds(c, up, all) {                                     // the next few tiles; when a picture is whole, the old one melts into it
     if (U.axCloud.value.x <= 0) return; const n = this.tiles * this.tiles, p = this.pan[2], q = this.pc.uniforms, t = p.t; const go = i => { const w = t.width / this.tiles, x = i % this.tiles, y = i / this.tiles | 0; t.scissorTest = true; t.scissor.set(Math.floor(x * w), Math.floor(y * w), Math.ceil(w), Math.ceil(w)); run(this.r, this.pc, t); };

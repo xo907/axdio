@@ -40,7 +40,7 @@ const Door = {
     } catch (e) { console.error(e); if (here()) { this.shut(); UI.toast("The planet couldn't be drawn on this device"); } }
   },
   // Pictures stay slow even with few pixels, or the graphics gave up: again where one was, one level simpler.
-  slower() { const n = this.w.level; if (n > 1 && !store.get('axdio_planet_level')) this.again(n - 1); },
+  slower() { const n = this.w.level; if (n > 1 && !+store.get('axdio_planet_quality')) this.again(n - 1); },
   broken(err) { console.error(err); if (!this.open) return; const n = this.w ? this.w.level : 2; if (this.tries++ < 2) this.again(Math.max(1, n - 1)); else { this.hide(); UI.toast('The 3D picture stopped. Open the planet again to go back'); } },
   async again(level) { const spot = this.w && this.w.me ? this.w.spotNow() : null; this.keepBack = true; this.shut(); this.keepBack = false; await new Promise(r => setTimeout(r, 200)); await this.show({ level, spot }); },
   hide() { if (!this.open) return; if (this.back) { const b = this.back; this.back = null; b(); } else this.shut(); },

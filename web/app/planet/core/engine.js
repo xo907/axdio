@@ -21,7 +21,8 @@ export class Engine {
   }
   // Lakes and rivers come from places.json.
   waters(places) { this.water = new Water(this.q, places); this.each.add(this.water); this.scene.add(this.water.group); }
-  async load(where, step) { const built = this.assets.json('places/index.json').catch(() => ({})); await Promise.all([built.then(p => this.terrain.load(where, step, p)), this.sky.noise(), this.assets.basics()]); }
+  // clear: more that keeps plants away, like the places' own: [{ d, f, clear: [[x, z, r] or [x, z, w, d, turn]] }].
+  async load(where, step, clear = []) { const built = this.assets.json('places/index.json').catch(() => ({})); await Promise.all([built.then(p => this.terrain.load(where, step, [...Object.values(p), ...clear])), this.sky.noise(), this.assets.basics()]); }
   size(w = this.canvas.clientWidth, h = this.canvas.clientHeight, dpr = devicePixelRatio) { const px = Math.min(dpr, this.q.px); this.r.setSize(Math.round(w * dpr), Math.round(h * dpr), false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.post.size(w * px * this.scale, h * px * this.scale); this.cw = w; this.ch = h; }
   /* One picture. now: the planet's time in seconds. The camera stands in the drawn world, c is where the player is. */
   frame(dt, now, first = false) {
@@ -32,7 +33,7 @@ export class Engine {
     this.terrain.frame(cam, this.c); for (const o of this.each) o.frame(dt, this); this.light.first ||= first; this.light.frame(cam, this.c, this.sky.lamp, 1);
     const r = this.r; r.info.reset(); r.setRenderTarget(this.post.hdr); r.render(this.scene, cam);
     if (this.water) { const was = cam.layers.mask; cam.layers.set(WATER); r.autoClear = false; r.shadowMap.autoUpdate = false; r.setRenderTarget(this.post.hdr); r.render(this.scene, cam); r.autoClear = true; r.shadowMap.autoUpdate = true; cam.layers.mask = was; }       // water and whatever is see-through, over a copy of the rest
-    this.post.show(cam, this.sky.exposure * (this.bright || 1), { fade: this.fade ?? 1 });
+    this.post.show(cam, this.sky.exposure * (this.bright || 1), { fade: this.fade ?? 1, first });
   }
   dispose() { for (const o of this.each) o.dispose?.(); this.terrain.dispose(); this.sky.dispose(); this.light.dispose(); this.post.dispose(); this.assets.dispose(); this.r.dispose(); Warp.off(); }
 }

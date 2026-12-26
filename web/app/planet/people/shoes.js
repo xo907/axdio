@@ -19,7 +19,8 @@ export function shoe(M, o) {
   if (S.h > 0) {
     const ring = ([out, y], j) => { const [x, z, nx, nz] = line[j % N], w = S.out + out, zz = z + nz * w; return [x + nx * w, y * hAt(zz) + spring(zz), zz, j / N * .5, y * S.h]; }, sole = (from, to, role) => at(K.grid(to - from, N, (i, j) => ring(rings[from + i], j), { round: true, flip: true }), { role, stuff: S.stuff, color: S.color, lay: 1, sew: 0, wear: .5 }), a = S.stripe && !M.level ? S.stripe : null;
     if (a) { sole(0, a[0], S.role); sole(a[0], a[1], S.stripeRole ?? 1); sole(a[1], rings.length - 1, S.role); } else sole(0, rings.length - 1, S.role);
-    at(K.grid(2, N, (i, j) => { const p = ring(rings[0], j), k = i / 2; return [p[0] * k, spring(.02 + (p[2] - .02) * k), .02 + (p[2] - .02) * k]; }, { round: true, flip: true }), { role: S.role, stuff: S.stuff, color: S.color, lay: 1, sew: 0, ao: 0 });
+    const under = K.grid(2, N, (i, j) => { const p = ring(rings[0], j), k = i / 2; return [p[0] * k, spring(.02 + (p[2] - .02) * k), .02 + (p[2] - .02) * k]; }, { round: true, flip: true }); for (let i = 0; i < under.N.length; i += 3) { under.N[i] = under.N[i + 2] = 0; under.N[i + 1] = -1; }       // (its middle is one point: no direction of its own)
+    at(under, { role: S.role, stuff: S.stuff, color: S.color, lay: 1, sew: 0, ao: 0 });
   }
   // the upper
   const f = new Field(), y0 = S.h * .72, toe = o.toe ?? 1, w = k.w, l = k.l; f.ball(.0045, y0 + .012, .068 * l, .0455 * w, .0345 * toe, .049, { cell: .0118, k: 0 }); f.cone(.003, y0 + .016, .02 * l, .0045, y0 + .012, .06 * l, .04 * w, .042 * w, { cell: .0118, k: .02 }); f.ball(0, y0 + .022, -.026 * l, .038 * w, .043, .0385, { cell: .0118, k: .028 });
