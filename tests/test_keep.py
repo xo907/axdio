@@ -39,10 +39,10 @@ class _Keep(Social):
         server._keep["since"] = 0.0
 
     def forget(self):
-        """What the end of the process does to its memory."""
-        with server._party_cv:
+        """What the end of the process does to its memory. Not in the middle of a save: the real one has no thread left by then."""
+        with server._keep_lock, server._party_cv:
             for d in (server._parties, server._party_by_code, server._party_of, server._party_guests, server._party_guest_tokens): d.clear()
-        server._keep.update(me=secrets.token_hex(8), own=False, saved={}, rev={}, places=0.0, alive=0.0, since=0.0)
+            server._keep.update(me=secrets.token_hex(8), own=False, saved={}, rev={}, places=0.0, alive=0.0, since=0.0)
 
     def restart(self, away=2, save=True):
         """The server stops (without `save` it's killed) and is there again `away` seconds later."""
