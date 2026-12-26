@@ -140,3 +140,7 @@ The plants themselves are grown in code (`tools/planet/flora/`); their pictures 
 | File | Made from | Licence |
 |---|---|---|
 | baloo2-latin.woff2, baloo2-latin-ext.woff2 | [Baloo 2](https://github.com/EkType/Baloo2), The Baloo 2 Project Authors (Ek Type); cut down to Latin letters and the weights 500 to 800 | [SIL Open Font License 1.1](fonts/OFL-Baloo2.txt) |
+
+## The sounds: `snd/*.mp3`
+
+Recordings from Freesound, all CC0: see [snd/CREDITS.md](snd/CREDITS.md). Everything with a pitch, the voices, wind and water are worked out in the browser.
