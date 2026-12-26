@@ -31,7 +31,7 @@ function stones(q, w) {
     at() { let best = null, far = 1e9; for (const x of all) { if (got[x.i]) continue; const s = x.s || at(x), k = s ? dist(s.d, w.walk.d) : 1e9; if (k < far) { far = k; best = s; } } return best; }, part: (i, user) => { const x = all[i]; if (x) wake(x, w.name(user)); },
     ask: () => (here && !got[here.i] ? { key: 'stamp', say: 'Stamp', pulse: true, rank: 8, icon: 'drum', do: () => stamp() } : null),
     frame(dt) {
-      const m = w.walk, b = w.music.beat; here = null; if (stood == null || (stood -= dt) < 0) { stood = .6; for (const x of all) { ground(x); x.far = x.s ? dist(x.s.d, m.d) : 1e9; const see = x.far < 170; x.o.visible = see; x.l.visible = see && x.far < 60; } }
+      if (!done && up() >= STONES.length) { done = true; q.next(); return; } const m = w.walk, b = w.music.beat; here = null; if (stood == null || (stood -= dt) < 0) { stood = .6; for (const x of all) { ground(x); x.far = x.s ? dist(x.s.d, m.d) : 1e9; const see = x.far < 170; x.o.visible = see; x.l.visible = see && x.far < 60; } }
       for (const x of all) {
         if (!x.l.visible) continue; const k = dist(x.s.d, m.d), on = !!got[x.i], hand = ((b * 2) % 8 + 8) % 8, u = { hand, asked: on ? 255 : bits(asked()), rounds: on ? 1 : x.rounds / ROUNDS }; if (k < 1.5 && abs(m.y - x.s.h) < 2.5) here = x; x.lit.forEach((t, i) => { if (t && b - t > 4.4) x.lit[i] = 0; }); u.lit = on ? (w.music.kick > .5 ? 255 : 0) : bits(asked().map((_, i) => !!x.lit[i])); x.glow += ((on ? .7 : here === x ? 1.15 : k < 14 ? .75 : .4) - x.glow) * min(1, dt * 5); u.on = x.glow; x.l.set(u); if (k > 3 && !on) x.rounds = 0;
         // Bo is always there first, and stamps it for you to see.

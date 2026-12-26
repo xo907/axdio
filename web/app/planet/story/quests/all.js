@@ -4,4 +4,5 @@
 import intro from '/web/app/planet/story/quests/intro.js';
 import horn from '/web/app/planet/story/quests/horn.js';
 import drum from '/web/app/planet/story/quests/drum.js';
-export const QUESTS = { intro, horn, drum };
+import light from '/web/app/planet/story/quests/light.js';
+export const QUESTS = { intro, horn, drum, light };
