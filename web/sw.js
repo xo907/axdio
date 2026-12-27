@@ -7,7 +7,7 @@
    party planet (web/app/planet/): without the server there's no party, and its textures, models and sounds are many
    megabytes. The server marks them as never changing at their address, so the browser's own cache keeps them, within its
    own limits, and lets go of the ones nobody asks for any more; a second copy here would only fill the disk. */
-const SHELL = 'axdio-shell-v1';
+const SHELL = 'axdio-shell-v2';
 const PAGES = new Set(['/', '/offline', '/history', '/artists', '/albums', '/liked', '/playlist', '/profile', '/settings',
   '/messages', '/friends', '/user', '/radio', '/books', '/podcasts', '/link', '/mobile', '/mobile.html']);
 const WAIT_MS = 1500;   // a slow network: show the kept page after this long

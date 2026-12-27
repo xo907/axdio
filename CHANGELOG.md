@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.109.1
+
+- **iPhone webapp Search tab fix.** Fixed the Search tab going blank while Home or Your Library stayed highlighted on iPhone: tab highlight now updates immediately, view rendering is isolated so a bad local search entry or library/source edge case can never leave a blank screen, history/pending tab switching no longer drops or rebounds tab switches on delayed iOS `popstate` events, iOS tab switches skip WebKit opacity fade animations that could drop repaints, and the PWA service worker shell cache refreshes cleanly.
+
 ## 2.109.0
 
 - **An early look at the new party planet.** A whole new world is being built: a planet you can walk for a long time, with eight lands, a town with houses and a stage, real grass, water, weather and light, and a map you turn from space. It isn't finished: many places are still empty and most games aren't there yet, so the planet you know stays as it is. To see it, start or join a party with `?planet=next` at the end of Axdio's address, for example `https://your-server/?planet=next`, and go to the planet. `?planet=old` goes back.

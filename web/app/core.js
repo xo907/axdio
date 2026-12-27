@@ -418,7 +418,7 @@ function madeCover(key) {
   return c;
 }
 const coverUrl = (rel, size) => {
-  rel = rel || '';
+  rel = String(rel || '');
   if (rel.startsWith('/api/sources/')) return size ? rel + '&px=' + size : rel;
   if (rel.startsWith('/api/artist-picture?')) return size ? rel + '&s=' + size : rel;
   if (rel.startsWith('/api/playlist-cover/')) return size ? rel + '?s=' + size : rel;
@@ -426,7 +426,7 @@ const coverUrl = (rel, size) => {
   if (rel.startsWith('@radio:')) return Radio.art(rel.slice(7));
   if (rel.startsWith('/api/podcasts/image?')) return rel;
   if (rel.startsWith('@pod:')) return Pod.art(rel);
-  if (rel[0] === '@') { const t = L.byRel && L.byRel.get(rel); if (t && t.ext && t.item && t.item.cover) return coverUrl(t.item.cover, size); }
+  if (rel[0] === '@') { const t = L.byRel && L.byRel.get(rel); if (t && t.ext && t.item && t.item.cover && t.item.cover !== rel) return coverUrl(t.item.cover, size); }
   const t = L.byRel && L.byRel.get(rel), cv = t && t.cv;       // cv: a cover changed in the tag editor, not the cached one
   // No art on the song, its album or its artist: the server would only send its placeholder, so don't ask (one image
   // for all of them instead of a request and a separate picture per song).
@@ -765,7 +765,7 @@ function artistPlays() {
   for (const h of U.history) { const t = L.byRel.get(h.rel_path); if (t) m.set(t.artistId, (m.get(t.artistId) || 0) + h.count); }
   return m;
 }
-function topArtists(n = 10) { return [...artistPlays().entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(x => L.artists[x[0]]); }
+function topArtists(n = 10) { return [...artistPlays().entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(x => L.artists[x[0]]).filter(Boolean); }
 function popular(ar, n = 10) {
   const newest = ar.mtime || 1;
   return ar.trackIds.map(id => {
@@ -1367,7 +1367,7 @@ const Src = {
     try { list = (await api('/api/sources')).sources || []; } catch (e) { /* none, or offline */ }
     const changed = JSON.stringify(list) !== JSON.stringify(this.list);
     this.list = list; this.byId = Object.fromEntries(list.map(s => [s.id, s]));
-    if (changed) { this.results.clear(); this.pages.clear(); Autoplay.clear(); Autoplay.prefetch(); UI.refresh(); }
+    if (changed) { this.results.clear(); this.got.clear(); this.pages.clear(); Autoplay.clear(); Autoplay.prefetch(); UI.refresh(); }
     return list;
   },
   on() { return this.list.length > 0; },
@@ -1468,8 +1468,8 @@ const Src = {
     if (!this.on() || q.length < 2) return Promise.resolve(null);
     const hit = this.results.get(q);
     if (hit) return hit;
-    const p = this.cachedApi('/api/sources/search?c=2&q=' + encodeURIComponent(q), 6 * 3600e3).then(d => ({ sources: (d.sources || []).map(s => ({
-      ...s, all: s, songs: s.songs.filter(x => !this.libSong(x)), albums: s.albums.filter(x => !this.libAlbum(x)), artists: s.artists.filter(x => !this.libArtist(x)),
+    const p = this.cachedApi('/api/sources/search?c=2&q=' + encodeURIComponent(q), 6 * 3600e3).then(d => ({ sources: (d && Array.isArray(d.sources) ? d.sources : []).map(s => ({
+      ...s, all: s, songs: (s.songs || []).filter(x => !this.libSong(x)), albums: (s.albums || []).filter(x => !this.libAlbum(x)), artists: (s.artists || []).filter(x => !this.libArtist(x)),
     })) })).then(v => { this.got.set(q, v); if (this.got.size > 30) this.got.delete(this.got.keys().next().value); return v; }).catch(e => { this.results.delete(q); throw e; });
     this.results.set(q, p);
     if (this.results.size > 30) this.results.delete(this.results.keys().next().value);
@@ -1503,11 +1503,13 @@ const Src = {
       return res;
     }
     const fresh = [];
-    for (const s of d.sources) {
-      for (const x of s.songs) { const t = this.track(x); if (!res.songs.includes(t.id)) { res.songs.push(t.id); if (t.ext) fresh.push(x); } }
+    for (const s of (d.sources || [])) {
+      const allArtists = (s.all && Array.isArray(s.all.artists)) ? s.all.artists : [];
+      const allSongs = (s.all && Array.isArray(s.all.songs)) ? s.all.songs : [];
+      for (const x of (s.songs || [])) { const t = this.track(x); if (!res.songs.includes(t.id)) { res.songs.push(t.id); if (t.ext) fresh.push(x); } }
       // Artists: the source's, which has all they made, also where the library has some of it (a song they're
       // featured on, say). Their page links to the library's.
-      for (const x of s.all.artists) {
+      for (const x of allArtists) {
         const a = this.artist(x), lib = L.artistByKey.get(String(x.name || '').toLowerCase());
         const i = lib && !lib.ext ? res.artists.indexOf(lib.id) : -1;
         if (i >= 0) res.artists[i] = a.id; else res.artists.push(a.id);
@@ -1516,13 +1518,14 @@ const Src = {
       res.artists = uniq(res.artists);
       // What the search is for: an artist of that name, when most of the top songs are theirs (or no song has that
       // name); else a song of that name, unless the library's own top result is one.
-      const nq = norm(q), ar = [s.top, ...s.all.artists].find(x => x && x.kind === 'artist' && norm(x.name) === nq);
-      const theirs = ar ? s.all.songs.slice(0, 5).filter(x => (x.artists || []).some(n => norm(n) === nq)).length : 0;
-      const song = s.all.songs.find(x => norm(x.title) === nq);
-      const own = res.top && res.top.k === 'track' && !L.tracks[res.top.id].ext && L.tracks[res.top.id].st === nq;
+      const nq = norm(q), ar = [s.top, ...allArtists].find(x => x && x.kind === 'artist' && norm(x.name) === nq);
+      const theirs = ar ? allSongs.slice(0, 5).filter(x => (x.artists || []).some(n => norm(n) === nq)).length : 0;
+      const song = allSongs.find(x => norm(x.title) === nq);
+      const topTrack = res.top && res.top.k === 'track' ? L.tracks[res.top.id] : null;
+      const own = !!(topTrack && !topTrack.ext && topTrack.st === nq);
       if (ar && (theirs >= 2 || !song)) res.top = { k: 'artist', id: this.artist(ar).id };
       else if (song && !own) res.top = { k: 'track', id: this.track(song).id };
-      for (const x of s.albums) { const a = this.libAlbum(x) || this.album(x); if (!res.albums.includes(a.id)) res.albums.push(a.id); }
+      for (const x of (s.albums || [])) { const a = this.libAlbum(x) || this.album(x); if (!res.albums.includes(a.id)) res.albums.push(a.id); }
       if (!res.top && s.top) {
         const x = s.top;
         res.top = x.kind === 'artist' ? { k: 'artist', id: (this.libArtist(x) || this.artist(x)).id }
@@ -1582,7 +1585,7 @@ const Src = {
     } catch (e) { if (btn) btn.disabled = false; UI.toast(e.message); }
   },
   // A song liked before it's in the library goes into Liked Songs once it's in (Get brings it in; liking doesn't).
-  liked(t) { return !!(t && t.ext && (this.isLent(t.ext) ? U.likedSet.has(t.rel) : this.likes.has(t.item.path))); },
+  liked(t) { return !!(t && t.ext && (this.isLent(t.ext) ? U.likedSet.has(t.rel) : (t.item && this.likes.has(t.item.path)))); },
   like(t, btn) {
     const on = !this.likes.has(t.item.path);
     if (on) this.likes.set(t.item.path, { ...t.item, at: Date.now() / 1000 }); else this.likes.delete(t.item.path);
@@ -3506,7 +3509,9 @@ function smartWho(x) {
 const fmtLong = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} hr ${m} min` : `${m} min`; };
 
 /* Recently opened / played contexts, and recent searches (both mutated in place, scoped per active profile). */
-const RECENTS = LS.get(Profiles.storageKey(K.recents), []);
+const _safeRecents = arr => (Array.isArray(arr) ? arr.filter(r => r && typeof r === 'object' && typeof r.k === 'string') : []);
+const _safeSearches = arr => (Array.isArray(arr) ? arr.filter(s => s && typeof s === 'object' && typeof s.k === 'string' && s.key != null) : []);
+const RECENTS = _safeRecents(LS.get(Profiles.storageKey(K.recents), []));
 function touchRecent(k) {
   if (!k) return;
   const next = [{ k, t: now() }, ...RECENTS.filter(r => r.k !== k)].slice(0, 80);
@@ -3515,17 +3520,18 @@ function touchRecent(k) {
   UI.dirty(['home', 'library']);
 }
 const recentTs = k => { const r = RECENTS.find(x => x.k === k); return r ? r.t : 0; };
-const SEARCHES = LS.get(Profiles.storageKey(K.searches), []);
+const SEARCHES = _safeSearches(LS.get(Profiles.storageKey(K.searches), []));
 function rememberSearch(k, key) {
+  if (!k || key == null) return;
   const next = [{ k, key }, ...SEARCHES.filter(s => !(s.k === k && s.key === key))].slice(0, 20);
   SEARCHES.splice(0, SEARCHES.length, ...next); LS.set(Profiles.storageKey(K.searches), SEARCHES);
 }
 function forgetSearch(k, key) { const i = SEARCHES.findIndex(s => s.k === k && s.key === key); if (i >= 0) SEARCHES.splice(i, 1); LS.set(Profiles.storageKey(K.searches), SEARCHES); }
 function clearSearches() { SEARCHES.splice(0, SEARCHES.length); LS.set(Profiles.storageKey(K.searches), SEARCHES); }
 function reloadProfileRecents() {
-  const r = LS.get(Profiles.storageKey(K.recents), []), s = LS.get(Profiles.storageKey(K.searches), []);
-  RECENTS.splice(0, RECENTS.length, ...(Array.isArray(r) ? r : []));
-  SEARCHES.splice(0, SEARCHES.length, ...(Array.isArray(s) ? s : []));
+  const r = _safeRecents(LS.get(Profiles.storageKey(K.recents), [])), s = _safeSearches(LS.get(Profiles.storageKey(K.searches), []));
+  RECENTS.splice(0, RECENTS.length, ...r);
+  SEARCHES.splice(0, SEARCHES.length, ...s);
 }
 
 /* ======================================================================
@@ -5838,6 +5844,7 @@ function itFromKey(k) {
   return null;
 }
 function searchItem(s) {
+  if (!s || typeof s !== 'object' || !s.k) return null;
   if (s.k === 'track') { const t = L.byRel.get(s.key); return t ? { k: 'track', id: t.id, title: t.title, sub: 'Song • ' + t.artist, cover: img(coverUrl(t.rel, 384)) } : null; }
   return itFromKey(s.k + ':' + s.key);
 }
@@ -5911,9 +5918,9 @@ const Browse = {
   // Albums ordered by how many of the group's songs they hold (or by `order`), the songs following their albums.
   _group(g, order) {
     const per = new Map(), arts = new Map(), inG = new Set(g.ids);
-    for (const id of g.ids) { const t = L.tracks[id]; per.set(t.albumId, (per.get(t.albumId) || 0) + 1); arts.set(t.artistId, (arts.get(t.artistId) || 0) + 1); }
-    g.albumIds = [...per.keys()].sort(order || ((a, b) => per.get(b) - per.get(a) || L.albums[b].mtime - L.albums[a].mtime));
-    g.artistIds = [...arts.keys()].filter(a => L.artists[a].trackIds.length).sort((a, b) => arts.get(b) - arts.get(a));
+    for (const id of g.ids) { const t = L.tracks[id]; if (!t) continue; if (L.albums[t.albumId]) per.set(t.albumId, (per.get(t.albumId) || 0) + 1); if (L.artists[t.artistId]) arts.set(t.artistId, (arts.get(t.artistId) || 0) + 1); }
+    g.albumIds = [...per.keys()].sort(order || ((a, b) => per.get(b) - per.get(a) || (L.albums[b].mtime || 0) - (L.albums[a].mtime || 0)));
+    g.artistIds = [...arts.keys()].filter(a => L.artists[a] && L.artists[a].trackIds.length).sort((a, b) => arts.get(b) - arts.get(a));
     g.ids = g.albumIds.flatMap(a => L.albums[a].trackIds.filter(id => inG.has(id)));
     return g;
   },
@@ -5922,8 +5929,8 @@ const Browse = {
     if (this._g) return this._g;
     const map = new Map();
     for (const t of L.tracks) {
-      if (!t.genre || !this._ok(t)) continue;
-      for (const part of t.genre.split(GENRE_SPLIT)) {
+      if (!t || !t.genre || !this._ok(t)) continue;
+      for (const part of String(t.genre).split(GENRE_SPLIT)) {
         const name = part.trim(), key = genreKey(name);
         if (!key) continue;
         let g = map.get(key);
@@ -5944,25 +5951,26 @@ const Browse = {
   // The genres of an album, most of its songs first ("Jazz", "Soul").
   albumGenres(al) {
     const c = new Map();
-    for (const id of al.trackIds) for (const part of (L.tracks[id].genre || '').split(GENRE_SPLIT)) { const k = genreKey(part); if (k) c.set(k, (c.get(k) || 0) + 1); }
+    for (const id of al.trackIds) for (const part of String((L.tracks[id] && L.tracks[id].genre) || '').split(GENRE_SPLIT)) { const k = genreKey(part); if (k) c.set(k, (c.get(k) || 0) + 1); }
     return [...c.keys()].sort((a, b) => c.get(b) - c.get(a)).map(k => this.genre(k)).filter(Boolean);
   },
   // A song's year: its own release date, else its album's.
-  year(t) { const y = parseInt(t.date || L.albums[t.albumId].date, 10); return y >= 1900 && y <= new Date().getFullYear() + 1 ? y : 0; },
+  year(t) { const al = t && L.albums[t.albumId]; const y = parseInt((t && t.date) || (al && al.date), 10); return y >= 1900 && y <= new Date().getFullYear() + 1 ? y : 0; },
   decades() {
     this._fresh();
     if (this._d) return this._d;
     const map = new Map();
     for (const t of L.tracks) {
+      if (!t || !this._ok(t)) continue;
       const y = this.year(t);
-      if (!y || !this._ok(t)) continue;
+      if (!y) continue;
       const key = String(y - y % 10);
       let d = map.get(key);
       if (!d) map.set(key, d = { key, name: key + 's', ids: [] });
       d.ids.push(t.id);
     }
-    const when = a => L.albums[a].date || '9999';
-    for (const d of map.values()) this._group(d, (a, b) => when(a).localeCompare(when(b)) || collator.compare(L.albums[a].title, L.albums[b].title));
+    const when = a => String((L.albums[a] && L.albums[a].date) || '9999');
+    for (const d of map.values()) this._group(d, (a, b) => when(a).localeCompare(when(b)) || collator.compare(String((L.albums[a] && L.albums[a].title) || ''), String((L.albums[b] && L.albums[b].title) || '')));
     return (this._d = [...map.values()].sort((a, b) => b.key - a.key));
   },
   decade(key) { return this.decades().find(d => d.key === String(key)) || null; },
@@ -5974,7 +5982,7 @@ const Browse = {
     const f = new Map(), node = (path, name) => { let n = f.get(path); if (!n) f.set(path, n = { path, name, dirs: [], ids: [], total: 0 }); return n; };
     node('', 'Folders');
     for (const t of L.tracks) {
-      if (!this._ok(t) || t.src || t.rel[0] === '@' || t.rel.includes('://')) continue;
+      if (!t || !this._ok(t) || t.src || typeof t.rel !== 'string' || !t.rel || t.rel[0] === '@' || t.rel.includes('://')) continue;
       const parts = t.rel.split('/'); parts.pop();
       let p = '', n = f.get(''); n.total++;
       for (const part of parts) {
@@ -5984,9 +5992,9 @@ const Browse = {
       }
       n.ids.push(t.id);
     }
-    const base = id => L.tracks[id].rel.split('/').pop();
+    const base = id => String((L.tracks[id] && L.tracks[id].rel) || '').split('/').pop();
     for (const n of f.values()) {
-      n.dirs.sort((a, b) => collator.compare(f.get(a).name, f.get(b).name));
+      n.dirs.sort((a, b) => collator.compare((f.get(a) || {}).name || '', (f.get(b) || {}).name || ''));
       n.ids.sort((a, b) => collator.compare(base(a), base(b)));
     }
     return (this._f = f);

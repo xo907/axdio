@@ -42,12 +42,17 @@ const {
 // One browser history entry per open page / tab switch / overlay, so Android back and iOS swipe-back
 // close things in the order they were opened.
 const H = {
-  st: [], skip: 0, waiters: [], pending: [], timer: 0,
+  st: [], skip: 0, waiters: [], pending: [], timer: 0, seq: 0,
   _arm() {
     clearTimeout(this.timer);
     // Watchdog: if iOS Safari/PWA swallows or coalesces popstate (e.g. truncated history on resume or rapid pops),
     // never leave H.skip wedged > 0 (which would trap sheets, overlays, Back and tab switches).
     this.timer = setTimeout(() => { if (this.skip) this._flush(); }, 350);
+  },
+  _pushState(entry) {
+    entry._hid = ++this.seq;
+    try { history.pushState({ axd: this.st.length + 1, hid: entry._hid }, ''); } catch (e) { /* ignore */ }
+    this.st.push(entry);
   },
   _flush() {
     clearTimeout(this.timer); this.timer = 0;
@@ -55,59 +60,75 @@ const H = {
     const pend = this.pending.splice(0);
     for (const entry of pend) {
       if (entry._closed) continue;
-      history.pushState({ axd: this.st.length + 1 }, '');
-      this.st.push(entry);
+      this._pushState(entry);
     }
     this.waiters.splice(0).forEach(f => f());
   },
   push(entry) {
     if (!entry || entry._closed) return;
     if (this.skip) { this.pending.push(entry); return; }
-    history.pushState({ axd: this.st.length + 1 }, '');
-    this.st.push(entry);
+    this._pushState(entry);
   },
   top() { return this.pending.length ? this.pending[this.pending.length - 1] : this.st[this.st.length - 1]; },
   pop(n = 1) {
-    n = Math.min(n, this.st.length);
+    const total = this.pending.length + this.st.length;
+    n = Math.min(n, total);
     if (!n) return Promise.resolve();
-    const closing = this.st.splice(this.st.length - n, n).reverse();
-    closing.forEach((e, i) => { if (!e._closed) { e._closed = true; e.close(i); } });
+    // Pop pending entries (not yet pushed to window.history) first, then real entries in H.st.
+    const fromPend = Math.min(n, this.pending.length);
+    const fromSt = n - fromPend;
+    const closing = this.pending.splice(this.pending.length - fromPend, fromPend).reverse()
+      .concat(fromSt ? this.st.splice(this.st.length - fromSt, fromSt).reverse() : []);
+    closing.forEach((e, i) => {
+      if (!e._closed) {
+        e._closed = true;
+        try { e.close(i); } catch (err) { console.error('[Axdio] history close error', err); }
+      }
+    });
+    if (!fromSt) return Promise.resolve();
     this.skip++;
     this._arm();
-    return new Promise(res => { this.waiters.push(res); history.go(-n); });
+    return new Promise(res => { this.waiters.push(res); history.go(-fromSt); });
   },
-  layersOnTop() { let n = 0; for (let i = this.st.length - 1; i >= 0 && this.st[i].kind === 'layer'; i--) n++; return n; },
+  layersOnTop() {
+    let n = 0;
+    for (let i = this.pending.length - 1; i >= 0; i--) { if (this.pending[i].kind === 'layer') n++; else return n; }
+    for (let i = this.st.length - 1; i >= 0 && this.st[i].kind === 'layer'; i--) n++;
+    return n;
+  },
+  pagesOnTop(tab) {
+    let n = 0;
+    for (let i = this.pending.length - 1; i >= 0; i--) { if (this.pending[i].kind === 'page' && this.pending[i].tab === tab) n++; else return n; }
+    for (let i = this.st.length - 1; i >= 0 && this.st[i].kind === 'page' && this.st[i].tab === tab; i--) n++;
+    return n;
+  },
   closeEntry(entry) {
     if (!entry) return Promise.resolve();
     const pi = this.pending.lastIndexOf(entry);
-    if (pi >= 0) {
-      this.pending.splice(pi, 1);
-      if (!entry._closed) { entry._closed = true; entry.close(0); }
-      return Promise.resolve();
-    }
+    if (pi >= 0) return this.pop(this.pending.length - pi);
     const i = this.st.lastIndexOf(entry);
     if (i < 0) {
-      if (!entry._closed) { entry._closed = true; entry.close(0); }
+      if (!entry._closed) {
+        entry._closed = true;
+        try { entry.close(0); } catch (err) { console.error('[Axdio] history close error', err); }
+      }
       return Promise.resolve();
     }
-    return this.pop(this.st.length - i);
+    return this.pop(this.pending.length + (this.st.length - i));
   },
 };
-window.addEventListener('popstate', () => {
+window.addEventListener('popstate', ev => {
   if (H.skip) { H.skip--; if (!H.skip) H._flush(); return; }
+  // Ignore a delayed popstate whose restored state already matches our current top entry (e.g. after watchdog flush).
+  const st = ev && ev.state, top = H.st[H.st.length - 1];
+  if (st && top && st.hid && st.hid === top._hid) return;
   const e = H.st.pop();
-  if (e && !e._closed) { e._closed = true; e.close(0); }
-});
-const afterLayers = fn => {
-  // Also close any layers still waiting in H.pending so nothing can stay stranded over the app.
-  for (let i = H.pending.length - 1; i >= 0; i--) {
-    if (H.pending[i].kind === 'layer') {
-      const e = H.pending.splice(i, 1)[0];
-      if (!e._closed) { e._closed = true; e.close(0); }
-    }
+  if (e && !e._closed) {
+    e._closed = true;
+    try { e.close(0); } catch (err) { console.error('[Axdio] popstate close error', err); }
   }
-  return H.pop(H.layersOnTop()).then(fn);
-};
+});
+const afterLayers = fn => H.pop(H.layersOnTop()).then(fn);
 
 let kbLast = false;               // the last input was a key, not a touch or click (see kbEnter)
 const T = { tab: 'home', stacks: { home: [], search: [], library: [] }, seq: 0 };
@@ -179,13 +200,30 @@ function mkPage(view, params, tab) {
   renderPage(pg);
   return pg;
 }
+function renderPageError(pg, err) {
+  const msg = esc(String((err && err.message) || 'Something went wrong'));
+  if (pg.view === 'search' || pg.view === 'find') {
+    pg.el.innerHTML = `<header class="root-h">${avatarBtn()}<h1>Search</h1></header>`
+      + `<div class="search-box" data-act="nav" data-view="find" role="search">${ic('search')}<span>What do you want to listen to?</span></div>`
+      + `<div style="padding-top:24px">${emptyHtml('search', 'Could not load Search', msg, '<button class="btn light" data-act="retry-page">Try again</button>')}</div>`;
+    return;
+  }
+  pg.el.innerHTML = topbar('') + `<div style="padding-top:80px">${emptyHtml('album', 'Something went wrong', msg, '<button class="btn light" data-act="retry-page">Try again</button>')}</div>`;
+}
 function renderPage(pg, keepScroll) {
+  if (!pg) return;
   const y = pg.el.scrollTop;
   pg.ctxs.forEach(id => CTX.delete(id)); pg.ctxs = [];
-  pg.cleanup.forEach(f => f()); pg.cleanup = [];
+  pg.cleanup.forEach(f => { try { f(); } catch (e) { /* ignore */ } }); pg.cleanup = [];
   pg.dirty = false;
-  (VIEWS[pg.view] || VIEWS.missing)(pg);
-  socialBadges();
+  try {
+    (VIEWS[pg.view] || VIEWS.missing)(pg);
+  } catch (err) {
+    console.error('[Axdio] view render error:', pg.view, err);
+    window.AX._lastViewError = { view: pg.view, message: String((err && err.message) || err), at: Date.now() };
+    renderPageError(pg, err);
+  }
+  try { socialBadges(); } catch (e) { /* ignore */ }
   if (keepScroll) pg.el.scrollTop = y;
   requestAnimationFrame(() => measurePage(pg));
 }
@@ -215,9 +253,12 @@ function showPage(pg, anim) {
   if (app && !pg.el.isConnected) app.appendChild(pg.el);
   clearPageAnim(pg);
   pg.el.hidden = false;
-  pg.el.style.display = ''; pg.el.style.opacity = ''; pg.el.style.visibility = ''; pg.el.style.pointerEvents = '';
+  pg.el.style.display = ''; pg.el.style.opacity = ''; pg.el.style.visibility = ''; pg.el.style.pointerEvents = ''; pg.el.style.transform = '';
   document.body.classList.toggle('in-chat', pg.view === 'thread' && pg.el.classList.contains('chat'));
-  if (anim && !REDUCED.matches) {
+  // On iOS Safari/standalone PWA, skipping keyframe opacity fades on hidden->visible absolute pages avoids
+  // WebKit compositing bugs where a switched tab can stay blank until forced reflow.
+  const useAnim = anim && !REDUCED.matches && !(IOS && anim === 'fade');
+  if (useAnim) {
     void pg.el.offsetWidth;
     pg.el.classList.add(anim);
     const done = () => { pg.el.removeEventListener('animationend', done); if (pg._animTimer) { clearTimeout(pg._animTimer); pg._animTimer = 0; } pg.el.classList.remove(anim); };
@@ -227,9 +268,11 @@ function showPage(pg, anim) {
   if (pg.dirty || !pg.el.childElementCount) renderPage(pg);
   pg.el.scrollTop = pg.scroll;
   onPageScroll(pg);
+  if (IOS) void pg.el.offsetHeight;
   resetViewportScroll();
+  pg._shownOnce = true;
   // Runs synchronously inside the tap that opened the page, so iOS still allows focus() to raise the keyboard.
-  if (pg.afterShow) { const f = pg.afterShow; pg.afterShow = null; f(); resetViewportScroll(); }
+  if (pg.afterShow) { const f = pg.afterShow; pg.afterShow = null; try { f(); } catch (e) { /* ignore */ } resetViewportScroll(); }
 }
 function hidePage(pg) {
   if (!pg) return;
@@ -288,32 +331,45 @@ function popPage(tab, anim = true, targetPg = null) {
   const top = stack[stack.length - 1];
   if (tab === T.tab) { showPage(top); destroyPage(pg, anim); kbLeave(pg, top); } else destroyPage(pg, false);
 }
+function updateNavTabs(tab) {
+  $$('.nav-tab').forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+}
 function showTab(tab) {
+  if (!T.stacks[tab]) return;
   const same = tab === T.tab && curPage();
   if (!same) {
     const cur = curPage();
     if (cur) hidePage(cur);
     T.tab = tab;
   }
-  if (!T.stacks[tab].length) T.stacks[tab].push(mkPage(tab, {}, tab));
-  const target = curPage();
-  syncVisiblePages(target);
-  if (!same || target.el.hidden || !target.el.isConnected || !target.el.childElementCount) {
-    showPage(target, same ? null : 'fade');
-  } else {
-    resetViewportScroll();
+  updateNavTabs(tab);
+  if (!isTypingEl(document.activeElement)) document.body.classList.remove('kb');
+  try {
+    if (!T.stacks[tab].length) T.stacks[tab].push(mkPage(tab, {}, tab));
+    const target = curPage();
+    syncVisiblePages(target);
+    if (!same || target.el.hidden || !target.el.isConnected || !target.el.childElementCount) {
+      showPage(target, same || IOS ? null : 'fade');
+    } else {
+      resetViewportScroll();
+    }
+  } finally {
+    updateNavTabs(T.tab);
   }
-  $$('.nav-tab').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
 }
 function switchTab(tab) {
   haptic();
   if (tab === T.tab) {
     const st = T.stacks[tab];
-    let n = 0;
-    for (let i = H.st.length - 1; i >= 0 && H.st[i].kind === 'page' && H.st[i].tab === tab; i--) n++;
-    if (n) { H.pop(n); return; }
+    const n = H.pagesOnTop(tab);
+    if (n) { H.pop(n); syncVisiblePages(curPage()); updateNavTabs(tab); return; }
     // Pages of this tab that history no longer holds (opened before switching tabs and back): close them all the same.
-    if (st.length > 1) { while (st.length > 1) popPage(tab, st.length === 2); syncVisiblePages(curPage()); resetViewportScroll(true); return; }
+    if (st.length > 1) { while (st.length > 1) popPage(tab, st.length === 2); syncVisiblePages(curPage()); resetViewportScroll(true); updateNavTabs(tab); return; }
     const pg = curPage();
     syncVisiblePages(pg);
     if (!pg || pg.el.hidden || !pg.el.isConnected || !pg.el.childElementCount) showTab(tab);
@@ -322,13 +378,21 @@ function switchTab(tab) {
     return;
   }
   const top = H.top();
-  if (top && top.kind === 'tab') { if (top.back === tab) H.pop(1); else showTab(tab); return; }
+  if (top && top.kind === 'tab') {
+    if (top.back === tab) {
+      H.closeEntry(top);
+      if (T.tab !== tab) showTab(tab);
+    } else {
+      showTab(tab);
+    }
+    return;
+  }
   const back = T.tab;
   showTab(tab);
   H.push({ kind: 'tab', back, close: () => showTab(back) });
 }
 function goBack() {
-  if (H.st.length) { H.pop(1); return; }
+  if (H.pending.length || H.st.length) { H.pop(1); return; }
   if (T.stacks[T.tab].length > 1) popPage(T.tab);
   else if (T.tab !== 'home') showTab('home');
 }
@@ -433,7 +497,7 @@ function srcRowTail(t) {
   if (Src.wasAsked(t.item)) return `<span class="row-act liked" aria-label="Asked for">${ic('check-c', 'md')}</span>` + more;
   return `<button class="row-get" data-act="src-get" data-t="${t.id}">Get</button>` + more;
 }
-function trackList(ctx, o = {}) { return `<div class="rows" data-ctx="${ctx.rid}">${ctx.ids.slice(0, o.limit || ctx.ids.length).map((id, i) => trackRow(L.tracks[id], i, o)).join('')}</div>`; }
+function trackList(ctx, o = {}) { return `<div class="rows" data-ctx="${ctx.rid}">${ctx.ids.slice(0, o.limit || ctx.ids.length).filter(id => L.tracks[id]).map((id, i) => trackRow(L.tracks[id], i, o)).join('')}</div>`; }
 // Long lists render in chunks as you scroll; disposal is tied to the page.
 function chunked(pg, container, n, render, step = 50) {
   const dispose = chunkRender(pg.el, container, n, render, step);
@@ -625,16 +689,18 @@ const BROWSE = [
   ['Shuffle everything', '#e91429', 'data-act="shuffle-all"', 'shuffle'],
 ];
 VIEWS.search = pg => {
+  const safe = (fn, fallback) => { try { return fn(); } catch (e) { console.error('[Axdio] search browse error:', e); return fallback; } };
   let h = `<header class="root-h">${avatarBtn()}<h1>Search</h1></header><div class="search-box" data-act="nav" data-view="find" role="search">${ic('search')}<span>What do you want to listen to?</span></div>`;
   if (!L.ready) { pg.el.innerHTML = h + skeletonShelves(); return; }
   const tile = ([label, color, act, icon]) => `<div class="tile" style="background:${color}" ${act}><span>${esc(label)}</span><div class="tile-ic">${ic(icon)}</div></div>`;
   h += `<div class="sec-h"><h2>Start browsing</h2></div><div class="browse">${BROWSE.slice(0, 4).map(tile).join('')}</div>`;
   const rand = rng(dayKey());
-  const tops = topArtists(8);
-  const arts = (tops.length >= 4 ? tops : shuffled(L.artists.filter(a => a.trackIds.length >= 8), rand)).slice(0, 8);
-  const gs = Browse.genres().slice(0, 6);
-  if (gs.length >= 2) h += `<div class="sec-h"><h2>Your genres</h2>${Browse.genres().length > gs.length ? '<button class="more" data-act="open" data-k="list" data-id="genres">Show all</button>' : ''}</div><div class="browse">${gs.map(g => { const al = g.albumIds.map(a => L.albums[a]).find(a => a && a.hc); return `<div class="tile" style="background:${PALETTE[[...g.key].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length]}" data-act="open" data-k="genre" data-id="${esc(g.key)}"><span>${esc(g.name)}</span>${al ? img(coverUrl(al.cover, 192)) : `<div class="tile-ic">${ic('genre')}</div>`}</div>`; }).join('')}</div>`;
-  h += `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.slice(4).filter(b => !b[4] || b[4]()).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div>`;
+  const tops = safe(() => topArtists(8), []);
+  const arts = (tops.length >= 4 ? tops : shuffled(L.artists.filter(a => a && a.trackIds && a.trackIds.length >= 8), rand)).slice(0, 8);
+  const allGenres = safe(() => Browse.genres(), []);
+  const gs = allGenres.slice(0, 6);
+  if (gs.length >= 2) h += `<div class="sec-h"><h2>Your genres</h2>${allGenres.length > gs.length ? '<button class="more" data-act="open" data-k="list" data-id="genres">Show all</button>' : ''}</div><div class="browse">${gs.map(g => { const al = (g.albumIds || []).map(a => L.albums[a]).find(a => a && a.hc); return `<div class="tile" style="background:${PALETTE[[...String(g.key || '')].reduce((n, c) => n + c.charCodeAt(0), 0) % PALETTE.length]}" data-act="open" data-k="genre" data-id="${esc(g.key)}"><span>${esc(g.name)}</span>${al ? img(coverUrl(al.cover, 192)) : `<div class="tile-ic">${ic('genre')}</div>`}</div>`; }).join('')}</div>`;
+  h += `<div class="sec-h"><h2>Browse all</h2></div><div class="browse">${BROWSE.slice(4).filter(b => !b[4] || safe(b[4], false)).map(tile).join('')}${arts.map((a, i) => `<div class="tile" style="background:${PALETTE[(i * 3 + 1) % PALETTE.length]}" data-act="open" data-k="artist" data-id="${a.id}"><span>${esc(a.name)}</span>${img(coverUrl(a.cover))}</div>`).join('')}</div>`;
   pg.el.innerHTML = h;
 };
 
@@ -643,23 +709,26 @@ VIEWS.find = pg => {
   const st = pg.state || (pg.state = { q: '', f: 'top' });
   pg.el.innerHTML = `<div class="find-h"><label class="find-in">${ic('search', 'md')}<input type="search" enterkeyhint="search" placeholder="What do you want to listen to?" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search" value="${esc(st.q)}"><button class="clear" type="button" aria-label="Clear" ${st.q ? '' : 'hidden'}>${ic('close', 'md')}</button></label><button class="find-cancel" data-act="find-cancel">Cancel</button></div><div class="chips find-chips" ${st.q ? '' : 'hidden'}></div><div class="find-body"></div>`;
   const input = pg.el.querySelector('input'), clear = pg.el.querySelector('.clear'), chips = pg.el.querySelector('.find-chips'), body = pg.el.querySelector('.find-body');
-  const focusInput = () => { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } resetViewportScroll(); };
+  const focusInput = () => { try { input.focus({ preventScroll: true }); } catch (e) { try { input.focus(); } catch (e2) { /* ignore */ } } resetViewportScroll(); };
   const run = () => {
     st.q = input.value;
     clear.hidden = !st.q; chips.hidden = !st.q.trim();
     pg.ctxs.forEach(id => CTX.delete(id)); pg.ctxs = [];
     const q = st.q;
     const redraw = () => { if (st.q === q && body.isConnected) run(); };
-    const res = Src.merge(searchAll(st.q), st.q, redraw);
+    let res = searchAll(st.q);
+    try { res = Src.merge(res, st.q, redraw); } catch (e) { console.error('[Axdio] source merge error:', e); }
     if (!res) { renderRecentSearches(body); return; }
-    const ly = LyrSearch.get(st.q, redraw);
+    let ly = null;
+    try { ly = LyrSearch.get(st.q, redraw); } catch (e) { /* ignore */ }
     if (st.f === 'lyrics' && !feat('lyrics')) st.f = 'top';
     chips.innerHTML = [['top', 'Top'], ['songs', 'Songs'], ['artists', 'Artists'], ['albums', 'Albums'], ['playlists', 'Playlists']].concat(feat('lyrics') ? [['lyrics', 'Lyrics']] : [])
       .map(([id, l]) => `<button class="chip${st.f === id ? ' on' : ''}" data-f="${id}">${l}</button>`).join('');
     body.innerHTML = (Src.pending(st.q) && res.top ? Src.searching() : res.top ? Src.hint(st.q, true) : '') + searchResults(pg, res, st.f, st.q, ly);
   };
   function renderRecentSearches(el) {
-    const items = SEARCHES.map(s => [s, searchItem(s)]).filter(x => x[1]);
+    const raw = Array.isArray(SEARCHES) ? SEARCHES : [];
+    const items = raw.map(s => { try { return [s, searchItem(s)]; } catch (e) { return [s, null]; } }).filter(x => x[1]);
     if (!items.length) { el.innerHTML = emptyHtml('search', 'Play what you love', 'Search artists, songs, albums and playlists.'); return; }
     el.innerHTML = `<div class="recent-h"><h2>Recent searches</h2></div>${items.map(([s, it]) => `<div class="row${it.circle ? ' circle' : ''}" ${it.k === 'track' ? `data-act="open" data-k="track" data-id="${it.id}"` : attrs(it)}><div class="row-art">${it.cover}</div><div class="meta"><div class="t">${esc(it.title)}</div><div class="s"><span>${esc(it.sub)}</span></div></div><button class="row-act" data-act="forget-search" data-sk="${esc(s.k)}" data-skey="${esc(s.key)}" aria-label="Remove">${ic('close', 'md')}</button></div>`).join('')}<div class="sheet-foot"><button class="btn ghost" data-act="clear-searches">Clear recent searches</button></div>`;
   }
@@ -673,7 +742,7 @@ VIEWS.find = pg => {
   body.addEventListener('touchstart', () => { if (document.activeElement === input) input.blur(); }, { passive: true });
   pg.rerunSearch = run;
   run();
-  if (!st.q) { if (pg.el.hidden) pg.afterShow = focusInput; else focusInput(); }
+  if (!st.q && !pg._shownOnce) { if (pg.el.hidden) pg.afterShow = focusInput; else focusInput(); }
 };
 // Songs found by their lyrics: a row each, with the line the words are on under the artist. Tapping one plays it.
 function lyricHits(hits, q) {
@@ -3302,7 +3371,8 @@ const ACT = {
     goBack();
   },
   tab: b => switchTab(b.dataset.tab),
-  nav: b => { if (b.dataset.view === curPage().view) return; openPage(b.dataset.view, {}); },
+  'retry-page': () => { const pg = curPage(); if (pg) { renderPage(pg); showPage(pg); } },
+  nav: b => { const cur = curPage(); if (cur && b.dataset.view === cur.view) return; openPage(b.dataset.view, {}); },
   'set-sec': b => openPage('settings', { sec: b.dataset.sec }),
   open: async b => {
     const k = b.dataset.k, id = b.dataset.id;
@@ -3379,9 +3449,9 @@ const ACT = {
   follow: b => toggleFollow(L.artists[+b.dataset.id]),
   'artist-more': () => { const pg = curPage(); pg.state.more = !pg.state.more; renderPage(pg, true); },
   'discog-filter': b => { const pg = curPage(); pg.state.f = b.dataset.f; renderPage(pg, true); },
-  'find-filter': b => { const pg = curPage(); if (pg.view === 'find') { pg.state.f = b.dataset.f; pg.rerunSearch(); pg.el.scrollTop = 0; } },
-  'forget-search': b => { forgetSearch(b.dataset.sk, b.dataset.skey); curPage().rerunSearch(); },
-  'clear-searches': () => { clearSearches(); curPage().rerunSearch(); },
+  'find-filter': b => { const pg = curPage(); if (pg && pg.view === 'find' && pg.rerunSearch) { pg.state.f = b.dataset.f; pg.rerunSearch(); pg.el.scrollTop = 0; } },
+  'forget-search': b => { forgetSearch(b.dataset.sk, b.dataset.skey); const pg = curPage(); if (pg && pg.rerunSearch) pg.rerunSearch(); },
+  'clear-searches': () => { clearSearches(); const pg = curPage(); if (pg && pg.rerunSearch) pg.rerunSearch(); },
   'src-look': () => { const pg = curPage(); if (pg && pg.lookFurther) pg.lookFurther(); },
   'new-playlist': () => {
     const collab = collabOn() && Social.friends().length;
@@ -4242,7 +4312,7 @@ boot().catch(err => {
     const el = document.getElementById(id); if (el && !el.hasAttribute(attr)) el.setAttribute(attr, '');
   });
   // A page cached from an older version may not load the shared scripts yet: fetch whatever is missing first.
-  const need = [!window.AX && '/web/app/core.js?v=3.5.0', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Stats) && '/web/app/stats.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
+  const need = [!window.AX && '/web/app/core.js?v=3.9.1', !(window.AX && window.AX.Social) && '/web/app/social.js?v=1.0.0', !(window.AX && window.AX.Party) && '/web/app/party.js?v=1.0.0', !(window.AX && window.AX.Vis) && '/web/app/immersive.js?v=1.0.0', !(window.AX && window.AX.ChatMedia) && '/web/app/chatmedia.js?v=1.0.0', !(window.AX && window.AX.Rewind) && '/web/app/rewind.js?v=1.0.0', !(window.AX && window.AX.Stats) && '/web/app/stats.js?v=1.0.0', !(window.AX && window.AX.Daily) && '/web/app/daily.js?v=1.0.0', !(window.AX && window.AX.Discover) && '/web/app/discover.js?v=1.1.0', !(window.AX && window.AX.Achieve) && '/web/app/achieve.js?v=1.0.0', !(window.AX && window.AX.Notes) && '/web/app/notes.js?v=1.0.0', !(window.AX && window.AX.Chart) && '/web/app/charts.js?v=1.0.0', !(window.AX && window.AX.Karaoke) && '/web/app/karaoke.js?v=1.0.0', !(window.AX && window.AX.Moments) && '/web/app/moments.js?v=1.0.0', !(window.AX && window.AX.Plugins) && '/web/app/plugins.js?v=1.0.0'].filter(Boolean);
   const next = () => {
     const src = need.shift();
     if (!src) { axdioMobile(); return; }

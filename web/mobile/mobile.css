@@ -69,6 +69,8 @@ a { color: inherit; }
 .page.enter { animation: pageIn .32s var(--ease-out); }
 .page.leave { animation: pageOut .22s ease forwards; pointer-events: none; z-index: 2; }
 .page.fade { animation: fadeIn .2s ease; }
+/* On iOS Safari/standalone PWA, keyframe opacity fades on hidden->visible absolute pages can drop repaints. */
+html.ios .page.fade { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .page.enter, .page.leave, .page.fade { animation: none; }
 }
