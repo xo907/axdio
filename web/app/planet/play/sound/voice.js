@@ -8,13 +8,16 @@ const THROAT = { owl: 'owl', bear: 'bear', walrus: 'walrus', parrot: 'parrot', p
 // Down the line a sentence goes a little up, and then home: steps of the scale.
 const WAY = [0, 1, 0, 2, 1, 0, -1, 1, 2, 0, -1, 0];
 const talk = { vol: .34, near: 4, far: 40, send: .07, bus: 'people', keep: 3, late: 90 };
+const NEAR = (24 / 600) ** 2;                                           // 24 m, on a ball of one
 export class Voices {
-  constructor(s) { this.s = s; this.who = new Map(); this.at = 0; this.last = null; }
+  constructor(s) { this.s = s; this.who = new Map(); this.at = 0; this.last = null; this.wait = 0; }
   /* Whose voice it is: the planet's people by key or name, others by what they're called. */
   of(who, hz) {
-    const k = String(who || ''); let v = this.who.get(k); if (v && (!hz || v.hz0 === hz)) return v; const all = this.s.w.features?.get('folk')?.all, f = all && (all[k.replace('folk:', '')] || Object.values(all).find(p => p.name === k)), h = hash(k), at = hz || f?.voice?.[0] || 200 + h % 190;
-    v = { hz0: hz, hz: at, speed: f?.voice?.[1] || 1, throat: THROAT[f?.look?.kind] || 'plain', i: h % 12 }; this.who.set(k, v); for (const a of V) for (const o of ['', ':w', ':m']) this.s.bank.ask(this.name(v, a, o)); return v;
+    const k = String(who || ''); let v = this.who.get(k); if (v && (!hz || v.hz === hz)) return v; const all = this.s.w.story?.folk?.all, f = all && (all[k.replace('folk:', '')] || Object.values(all).find(p => p.name === k)), h = hash(k), at = hz || f?.voice?.[0] || 200 + h % 190;
+    v = { hz: at, speed: f?.voice?.[1] || 1, throat: THROAT[f?.look?.kind] || 'plain', i: h % 12 }; this.who.set(k, v); if (f) { this.who.set(f.name, v); this.who.set('folk:' + f.key, v); } for (const a of V) for (const o of ['', ':w', ':m']) this.s.bank.ask(this.name(v, a, o), null, true); return v;
   }
+  // Whoever comes near has a voice before they say the first word.
+  frame(dt, s) { if ((this.wait -= dt) > 0) return; this.wait = .7; const w = s.w, l = w.story?.folk?.all; if (l) for (const k in l) { const b = l[k].body; if (b && !this.who.has('folk:' + k) && b.d.distanceToSquared(w.walk.d) < NEAR) { this.of(k); break; } } }
   name(v, vowel, onset) { return `say:${vowel}:${v.throat}${onset}@${v.hz}`; }
   vowel(c, i) { return LIKE[c] || V[(c.charCodeAt(0) * 7 + i * 3) % 5]; }
   tone(v, i, up = 0) { return this.s.w.music.near(v.hz * 2 ** (WAY[(i + v.i) % WAY.length] * 2.4 / 12 + up)); }

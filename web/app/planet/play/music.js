@@ -3,13 +3,15 @@
    when somebody listens on another device) an even pulse at a likely pace keeps things moving. Everything here is smooth.
    Which notes fit (play/sound/tune.js): chroma: how much there is of C, C#, D ...; note(i, octave): the i-th of the five notes
    that go with this song, in Hz (0 is home, octave 4 round middle C); chord(i, octave): of the chord that sounds right now;
-   near(hz): the closest one that fits. Without sound to look at it stays in D major. */
+   loud: how loud the song is as it's heard, volume and all, over the last seconds (a loud one at full volume: about .16; 0:
+   nobody knows): what else sounds keeps under it.
+   near(hz): the closest one that fits (near(hz, true): of all seven of the key). Without sound to look at it stays in D major. */
 import * as T from '/web/app/planet/lib/three.js';
 import { clamp, damp } from '/web/app/planet/core/math.js';
 import { Tune } from '/web/app/planet/play/sound/tune.js';
 const { abs, floor, pow, round } = Math, LOOK = .33;                  // a look at the notes every third of a second
 export class Music {
-  constructor(ax) { this.ax = ax; this.on = false; this.beat = 0; this.len = .5; this.seen = 0; this.kick = 0; this.level = 0; this.energy = 0; this.bass = this.mid = this.high = 0; this.bar = 0; this.newBeat = false; this.colour = new T.Color('#f2b36b'); this.want = new T.Color('#f2b36b'); this.other = new T.Color('#5aa7b8'); this.song = null; this.cover = null; this.pos = 0; this.dur = 0; this.spec = new Float32Array(64); this.changed = new Set(); this.count = 0; this.tune = new Tune(); this.ear = null; this.look = 0; }
+  constructor(ax) { this.ax = ax; this.on = false; this.beat = 0; this.len = .5; this.seen = 0; this.kick = 0; this.level = 0; this.energy = 0; this.bass = this.mid = this.high = 0; this.bar = 0; this.newBeat = false; this.colour = new T.Color('#f2b36b'); this.want = new T.Color('#f2b36b'); this.other = new T.Color('#5aa7b8'); this.song = null; this.cover = null; this.pos = 0; this.dur = 0; this.spec = new Float32Array(64); this.changed = new Set(); this.count = 0; this.tune = new Tune(); this.ear = null; this.look = 0; this.loud = 0; }
   frame(dt, t) {
     const P = this.ax.Party, st = P?.v?.state, E = this.ax.Vis?.E, playing = !!(P?.active && st?.playing) && (!!window.AXBeat || !this.ax.D?.a?.paused); if (E?.sample) try { E.sample(t); } catch { /* no sound yet */ } this.on = playing;
     if (st) { const key = st.item || st.rel; if (key !== this.key) { this.key = key; this.load(st); } this.dur = st.dur || 0; this.pos = P.pos ? P.pos() : st.playing ? st.pos + (Date.now() / 1000 + (P.skew || 0) - st.at) : st.pos; if (this.dur) this.pos = clamp(this.pos, 0, this.dur); }
@@ -20,16 +22,18 @@ export class Music {
   }
   // A finer ear than the player's own, right behind it: that one hears only whole tones down where the bass is.
   listen(dt, an) {
-    let e = this.ear; if (e?.an !== an) { e = this.ear = { an, own: null }; try { const a = e.own = an.context.createAnalyser(); a.fftSize = 16384; a.smoothingTimeConstant = 0; an.connect(a); e.db = new Float32Array(a.frequencyBinCount); e.wide = a.context.sampleRate / a.fftSize; } catch { e.own = null; } }
+    let e = this.ear; if (e?.an !== an) { e = this.ear = { an, own: null }; try { const a = e.own = an.context.createAnalyser(); a.fftSize = 16384; a.smoothingTimeConstant = 0; an.connect(a); e.db = new Float32Array(a.frequencyBinCount); e.wave = new Float32Array(8192); e.wide = a.context.sampleRate / a.fftSize; } catch { e.own = null; } }
     this.look += dt; if (!e.own || this.look < LOOK) return; e.own.getFloatFrequencyData(e.db); this.tune.hear(e.db, e.wide, this.look); this.look = 0;
+    // Quick to rise, slow to fall; the silence between two songs says nothing.
+    let p = 0; e.own.getFloatTimeDomainData(e.wave); for (const v of e.wave) p += v * v; const l = Math.sqrt(p / e.wave.length); if (l > .0008) this.loud = this.loud ? this.loud + (l - this.loud) * (l > this.loud ? .3 : .05) : l;
   }
   get chroma() { return this.tune.chroma; }
   note(i, octave) { return this.tune.note(i, octave); }
   chord(i, octave) { return this.tune.chord(i, octave); }
-  near(hz) { return this.tune.near(hz); }
+  near(hz, all) { return this.tune.near(hz, all); }
   // Eighths on which something may start: seconds until the next one (0 when one is just being played).
   grid() { const at = (this.beat * 2) % 1; return at < .08 ? 0 : (1 - at) * this.len / 2; }
-  dispose() { const e = this.ear; if (e?.own) try { e.an.disconnect(e.own); } catch { /* gone already */ } this.ear = null; this.cover?.dispose(); }
+  dispose() { const e = this.ear; if (e?.own) try { e.an.disconnect(e.own); } catch { /* gone already */ } this.ear = null; this.cover?.dispose(); this.cover = null; }
   // A new song: its cover (for record labels and screens) and the colours in it.
   load(st) {
     const t = st.rel && (this.ax.L?.track?.(st.rel) || this.ax.Party.trackOf?.(st.rel)); this.song = st.rel ? { rel: st.rel, title: t?.title || '', artist: t?.artist || '' } : null; this.tune.fresh(); for (const f of this.changed) f(this.song); if (!st.rel || !this.ax.coverUrl) return; const key = this.key, im = new Image(); im.crossOrigin = 'anonymous'; im.decoding = 'async';

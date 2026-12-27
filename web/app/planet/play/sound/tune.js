@@ -5,11 +5,12 @@
      chroma, now          how much there is of C, C#, D ... (0-1): over the last 8 seconds, and right now (the chord)
      note(i, octave)      the i-th note of the five that fit best, in Hz; 0 is home, 5 the same an octave higher
      chord(i, octave)     the i-th note of the chord that sounds right now
-     near(hz)             the note of the scale that lies nearest */
+     near(hz, all)        the closest of those five; all: of the seven of the key (for a tune somebody wrote) */
 const { abs, atan2, cos, exp, floor, log2, max, min, pow, round, sin, sqrt, PI } = Math, TAU = PI * 2;
 // How often each step of a scale is heard in music in major and in minor (Albrecht and Shanahan, 2013).
 const PROFILE = [[.238, .006, .111, .006, .137, .094, .016, .214, .009, .080, .008, .081], [.220, .006, .104, .123, .019, .103, .012, .214, .062, .022, .061, .052]].map(p => { const m = p.reduce((a, b) => a + b) / 12, d = sqrt(p.reduce((a, b) => a + (b - m) ** 2, 0)); return p.map(x => (x - m) / d); });
 const FIVE = [[0, 2, 4, 7, 9], [0, 3, 5, 7, 10]];                     // the five notes that go with everything, in major and in minor
+const SEVEN = [[0, 2, 4, 5, 7, 9, 11], [0, 2, 3, 5, 7, 8, 10]];
 const LOW = 62, HIGH = 2100, LOOK = 26;                              // Hz that count; how many bins to each side make up the surroundings
 export class Tune {
   constructor() { this.chroma = new Float32Array(12); this.now = new Float32Array(12); this.fits = new Float32Array(24); this.one = new Float32Array(12); this.sums = null; this.fresh(); this.chroma.set([.1, 0, .9, 0, .5, 0, .6, .2, 0, .8, 0, .4]); this.home = 2; this.minor = false; this.off = 0; this.tx = this.ty = 0; this.sure = 0; this.triad = [0, 4, 7]; this.root = 2; }
@@ -42,6 +43,6 @@ export class Tune {
   hz(from, step, octave) { return 440 * pow(2, (from - (from > 6 ? 12 : 0) + step + 12 * octave - 57 + this.off) / 12); }
   note(i, octave = 4) { const k = floor(i / 5); return this.hz(this.home, FIVE[+this.minor][i - k * 5], octave + k); }
   chord(i, octave = 4) { const k = floor(i / 3); return this.hz(this.root, this.triad[i - k * 3], octave + k); }
-  near(hz) { const m = 12 * log2(hz / 440) - this.off, l = FIVE[+this.minor]; let best = 0, far = 99; for (const s of l) { const d = m - (this.home - 9 + s), q = d - 12 * round(d / 12); if (abs(q) < abs(far)) { far = q; best = m - q; } } return 440 * pow(2, (best + this.off) / 12); }
+  near(hz, all = false) { const m = 12 * log2(hz / 440) - this.off, l = (all ? SEVEN : FIVE)[+this.minor]; let best = 0, far = 99; for (const s of l) { const d = m - (this.home - 9 + s), q = d - 12 * round(d / 12); if (abs(q) < abs(far)) { far = q; best = m - q; } } return 440 * pow(2, (best + this.off) / 12); }
   get name() { return 'C C# D D# E F F# G G# A A# B'.split(' ')[this.home] + (this.minor ? ' minor' : ' major'); }
 }
