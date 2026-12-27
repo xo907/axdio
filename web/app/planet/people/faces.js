@@ -3,8 +3,8 @@
 const { min, max } = Math;
 // r: how wide and high compared to the kind's own eyes; top, low: how far the lids are open; tilt: outer corners up; iris: its size, pupil: its share, shape: 0 round, 1 slit, 2 lying, 3 star, 4 heart; toy: a painted toy's eye.
 export const EYES = {
-  round: { name: 'Round' }, almond: { name: 'Almond', r: [1.12, .9], top: .72, low: .68, tilt: .13, iris: .78 }, big: { name: 'Sparkling', r: [1.14, 1.12], top: .9, iris: .86, pupil: .5 }, gentle: { name: 'Gentle', r: [1.06, .98], top: .74, low: .84, tilt: -.1 }, sleepy: { name: 'Sleepy', top: .38, low: .82, crease: .8, tilt: -.06 }, dreamy: { name: 'Dreamy', top: .52, low: .8, crease: .9, tilt: -.16, iris: .92, pupil: .52 },
-  narrow: { name: 'Narrow', r: [1.12, .86], top: .56, low: .52, tilt: .08 }, foxy: { name: 'Foxy', r: [1.14, .92], top: .7, low: .62, tilt: .21, iris: .8 }, wide: { name: 'Wide awake', r: [1.05, 1.1], top: 1, low: .96, iris: .64, pupil: .5 }, toy: { name: 'Buttons', r: [.72, .82], top: 1, low: 1, iris: 1.45, pupil: .66, toy: 1, lash: .05, crease: 0 }, sunny: { name: 'Sunny', shut: 1, arc: .4, lash: .2 }, calm: { name: 'Calm', shut: 1, arc: -.45, lash: .17 },
+  round: { name: 'Round' }, almond: { name: 'Almond', r: [1.12, .9], top: .72, low: .68, tilt: .13, iris: .88 }, big: { name: 'Sparkling', r: [1.14, 1.12], top: .88, iris: .95, pupil: .54 }, gentle: { name: 'Gentle', r: [1.06, .98], top: .74, low: .84, tilt: -.1 }, sleepy: { name: 'Sleepy', top: .38, low: .82, crease: .8, tilt: -.06 }, dreamy: { name: 'Dreamy', top: .52, low: .8, crease: .9, tilt: -.16, iris: .92, pupil: .52 },
+  narrow: { name: 'Narrow', r: [1.12, .86], top: .56, low: .52, tilt: .08 }, foxy: { name: 'Foxy', r: [1.14, .92], top: .7, low: .62, tilt: .21, iris: .88 }, wide: { name: 'Wide awake', r: [1.05, 1.1], top: 1, low: .96, iris: .64, pupil: .5 }, toy: { name: 'Buttons', r: [.72, .82], top: 1, low: 1, iris: 1.45, pupil: .66, toy: 1, lash: .05, crease: 0 }, sunny: { name: 'Sunny', shut: 1, arc: .4, lash: .2 }, calm: { name: 'Calm', shut: 1, arc: -.45, lash: .17 },
 };
 export const LASHES = { none: 'None', three: 'Long', wing: 'Winged', five: 'Very long' }; const LASH = ['none', 'three', 'wing', 'five'];
 export const PUPILS = { round: 'Round', slit: 'Slits', lying: 'Lying', star: 'Stars', heart: 'Hearts' }; const PUPIL = ['round', 'slit', 'lying', 'star', 'heart'];
@@ -16,7 +16,7 @@ export const PAINTS = { none: 'None', star: 'Star', heart: 'Heart', stripes: 'St
 
 // All the numbers for the shader: { uEyeA: [..], ... }, and how the face is at rest (person.js moves it from there).
 export function faceOf(l, kind) {
-  const F = kind.face, e = l.eyes || {}, own = kind.eyes || {}, usual = { r: [1, 1], top: .82, low: .9, tilt: .04, iris: .8, pupil: .47, toy: 0, lash: .125, crease: .5 }, E = EYES[e.id] && e.id !== own.id ? { ...usual, ...EYES[e.id] } : { ...usual, ...EYES[own.id], ...own }, big = 1 + (e.size || 0) * .16, B = { ...BROWS.soft, ...kind.brows, ...BROWS[l.brows?.id] }, m = { ...MOUTHS.smile, ...kind.mouth, ...MOUTHS[l.mouth?.id] }, c = l.cheeks || {}, shape = max(0, PUPIL.indexOf(e.pupil ?? own.shape ?? 'round'));
+  const F = kind.face, e = l.eyes || {}, own = kind.eyes || {}, usual = { r: [1, 1.02], top: .8, low: .88, tilt: .05, iris: .9, pupil: .5, toy: 0, lash: .135, crease: .5 }, E = EYES[e.id] && e.id !== own.id ? { ...usual, ...EYES[e.id] } : { ...usual, ...EYES[own.id], ...own }, big = 1 + (e.size || 0) * .16, B = { ...BROWS.soft, ...kind.brows, ...BROWS[l.brows?.id] }, m = { ...MOUTHS.smile, ...kind.mouth, ...MOUTHS[l.mouth?.id] }, c = l.cheeks || {}, shape = max(0, PUPIL.indexOf(e.pupil ?? own.shape ?? 'round'));
   const x = F.eye[0] * (1 + (e.apart || 0) * .12), y = F.eye[1] + (e.high || 0) * .02, rx = F.r[0] * E.r[0] * big, ry = F.r[1] * E.r[1] * big;
   return {
     set: {

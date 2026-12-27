@@ -3,20 +3,20 @@
    into a few meshes: skin, hair, wear, glass. From far away it's all one single skin. */
 import { INDEX, NAMES, bones, resting } from '/web/app/planet/people/bones.js';
 import { Field, clamp, ease, mix, run } from '/web/app/planet/people/field.js';
-import { net, slice, hem, normals, plain } from '/web/app/planet/people/mesh.js';
+import { net, slice, hem, normals, plain, merge } from '/web/app/planet/people/mesh.js';
 import { torso, trunk, arms, legs, hands, feet, BUILD } from '/web/app/planet/people/who.js';
 import { headScale, kindOf, faceSpace } from '/web/app/planet/people/kinds.js';
 import { STUFF } from '/web/app/planet/people/stuffs.js';
 import { detail } from '/web/app/planet/people/kit.js';
 const { abs, min, max, hypot, atan2, floor, ceil, sqrt, PI, round } = Math, H = Math.SQRT1_2, TAU = PI * 2;
 // Whose colours a point takes; the last three are the hair's and the skin's (from far away they're in the same mesh).
-export const SLOTS = ['top', 'over', 'legs', 'whole', 'socks', 'shoes', 'gloves', 'belt', 'hat', 'glasses', 'ears', 'neck', 'back', 'hand', 'shoulder', 'pin', 'hair', 'skin', 'skin2'];
-export const LOD = [1, 2, 4.2];
+export const SLOTS = ['top', 'over', 'legs', 'cape', 'socks', 'shoes', 'gloves', 'belt', 'hat', 'glasses', 'ears', 'neck', 'back', 'bag', 'shoulder', 'pin', 'hair', 'skin', 'skin2'];
+export const MOST = [29600, 7800], LOD = [1.28, 2.75, 4.2];              // how coarse near, middle and far are: near stays under 30k triangles, middle under 8k, far under 2k
 const LOOKS = [[[.02, .3], [.045, .28], [.09, .22], [.15, .14]], [[.03, .34], [.09, .36]]];        // how far out to look for something in the way of the light, and how much it counts
 
 /* How far the nearest thing is, on a grid that's only worked out where someone asks. */
 class Air {
-  constructor(S, cell = .024, reach = .16) {
+  constructor(S, cell = .031, reach = .15) {
     const lo = [9, 9, 9], hi = [-9, -9, -9]; for (const s of S) [s.x, s.y, s.z].forEach((v, i) => { lo[i] = min(lo[i], v - s.r); hi[i] = max(hi[i], v + s.r); });
     this.S = S; this.c = cell; this.reach = reach; this.o = lo.map((v, i) => max(v, [-1, -.1, -1][i]) - reach); this.n = hi.map((v, i) => ceil((min(v, [1, 2.4, 1][i]) + reach - this.o[i]) / cell) + 1); this.D = new Float32Array(this.n[0] * this.n[1] * this.n[2]).fill(9);
   }
@@ -49,7 +49,7 @@ export class Maker {
   arms(x, y, z) { return this.armAt(x, y, z)[1] - .046 * this.girth < this.trunkAt(x, y, z); }
   face(x, y, z) { const h = this.R.head; return [(x - h.x) / this.k, (y - h.y) / this.k, (z - h.z) / this.k]; }
   spot(x, y, z) { const h = this.R.head, k = this.k; return [h.x + x * k, h.y + y * k, h.z + z * k]; }                 // from face space
-  faced(f) { return faceSpace(f, this.R, this.k); }
+  faced(f) { return faceSpace(f, this.R, this.k, this.far); }
   /* Ears, fins and feathers (leaves, see kinds.js): how much of a point is on one, how far along it that is, and whether on its hollow side. */
   onLeaf(p) { let v = 0; for (const l of this.leaves) v = max(v, ease(.007, .001, l.d(...p)) * ease(.02, .16, l.along(...p))); return v; }
   alongLeaf(p) { let v = 0, b = .02; for (const l of this.leaves) { const d = l.d(...p); if (d < b) { b = d; v = l.along(...p); } } return v; }
@@ -73,6 +73,8 @@ export class Maker {
     rest -= leg; const sp = ease(R.spine.y - .06, R.spine.y + .05, y), ch = ease(R.chest.y - .07, R.chest.y + .04, y), near = ease(.125 * g, .07 * g, ax) * (1 - stiff), ne = max(ease(R.neck.y - .03, R.neck.y + .025, y) * near, head), hd = max(ease(R.head.y - .025, R.head.y + .035, y) * near, head), cl = ease(.03, .115, ax) * ease(R.chest.y + .02, R.armL.y, y) * .45 * (1 - ne);
     W[i('hips')] += rest * (1 - sp); W[i('spine')] += rest * sp * (1 - ch); const c = rest * ch; W[i('head')] += c * hd; W[i('neck')] += c * (1 - hd) * ne; W[i('clav' + s)] += c * (1 - hd) * (1 - ne) * cl; W[i('chest')] += c * (1 - hd) * (1 - ne) * (1 - cl); this.best();
   }
+  // A share q of what was just worked out goes to one more bone: a skirt or a cape that swings.
+  lean(name, q) { const W = this.W; W.fill(0); for (let j = 0; j < 4; j++) W[this.idx[j]] += this.wgt[j] * (1 - q); W[INDEX[name]] += q; return this.best(); }
   bone(how, x, y, z) { if (typeof how === 'function') how.call(this, x, y, z); else if (!how || how === 'body') this.weigh(x, y, z); else if (how === 'stiff') this.weigh(x, y, z, { stiff: 1 }); else this.set(how, 1); }
 
   /* ---- Cloth: a field cut to size ---- */
@@ -89,7 +91,7 @@ export class Maker {
   /* Hand a mesh over. kind: 'skin', 'hair', 'wear', 'glass'.
      slot: whose colours; role: 0 its own `color`, 1..3 the wearer's colours; stuff: what it's made of (stuffs.js); uv: (x, y, z, panel) → [u, v, wraps round after] in metres;
      fold: (x, y, z) → [phase, depth] waves in the cloth; bone: a bone's name, or how to share between them; glow: 0..1; from: seen up to this level (0 near only). */
-  put(group, m, o = {}) { if (this.far || (o.from ?? 2) < this.level) return; this.parts.push({ group, m, o, turn: this.turn }); }
+  put(group, m, o = {}) { if (this.far || (o.from ?? 2) < this.level) return; if (this.level && group === 'glass') return; this.parts.push({ group, m, o, turn: this.turn }); }
   // Something that keeps light away (and, from far away, is all there is of it): at(x, y, z, d) how far a point is from it (nobody asks further than d), all of it within r of x, y, z.
   solid(at, x, y, z, r, o = {}) { this.solids.push({ at, x, y, z, r, o }); }
   shade(f, cuts = [], o = {}) { const b = f.bounds(), G = cuts.map(c => c.g); this.solid((x, y, z, d) => { let e = f.quick(x, y, z, d); for (let i = 0; i < G.length && e < d; i++) { const v = G[i](x, y, z); if (v > e) e = v; } return e; }, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2, hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) / 2, o); }
@@ -103,8 +105,15 @@ export class Maker {
   }
   finish() {
     if (this.far) return { wear: this.oneSkin() };
-    for (const j of this.jobs) this.weave(...j); const out = {}, room = {}; this.air = new Air(this.solids); for (const p of this.parts) { this.trim(p); (room[p.group] ||= []).push(p); }
+    const cloths = []; for (const j of this.jobs) { const n = this.parts.length; this.weave(...j); if (this.parts.length > n) cloths.push({ j, p: this.parts[n] }); } for (const p of this.parts) this.trim(p); this.fit(cloths);
+    const out = {}, room = {}; this.air = new Air(this.solids); for (const p of this.parts) (room[p.group] ||= []).push(p);
     for (const [name, parts] of Object.entries(room)) out[name] = this.pack(name, parts); return out;
+  }
+  // Whoever wears a lot stays under the limit too: small details of things go first, then the largest cloths are woven again, coarser.
+  fit(cloths) {
+    let left = this.parts.reduce((s, p) => s + p.m.T.length / 3, 0) - MOST[this.level]; const woven = new Set(cloths.map(c => c.p)), less = (c, over, who) => { for (const p of this.parts) if (left > 0 && !woven.has(p) && p.m.N && p.m.T.length > over * 3 && who.includes(p.group)) { const n = p.m.T.length; merge(p.m, c); left -= (n - p.m.T.length) / 3; } };
+    if (this.level) less(.012, 60, ['wear']); else less(.005, 700, ['wear']); less(this.level ? .02 : .008, this.level ? 60 : 500, ['wear']); less(this.level ? .016 : .007, 40, ['hair']); if (left <= 0) return; const fine = this.scale; cloths.sort((a, b) => b.p.m.T.length - a.p.m.T.length);
+    for (const { j, p } of cloths) { if (left <= 0) break; const was = p.m.T.length / 3, at = this.parts.indexOf(p); this.scale = fine * clamp(sqrt(was / max(1, was - left)) * 1.06, 1.12, 1.4); this.weave(...j); const q = this.parts.pop(); if (q === p) break; this.trim(q); this.parts[at] = q; left -= was - q.m.T.length / 3; } this.scale = fine;
   }
   // Leaves out what later pieces hide.
   // (whole: all of it or nothing: a bow whose half is under a trouser leg would look like a scrap.)
@@ -138,8 +147,9 @@ export class Maker {
   // From far away: one skin round everything, every triangle in the colour of what lies outermost there.
   oneSkin() {
     const S = this.solids.filter(s => s.o.slot); let who = S[0]; const at = (x, y, z) => { let d = 9; for (const s of S) { const a = x - s.x, b = y - s.y, c = z - s.z, r = s.r + d; if (r < 0 || a * a + b * b + c * c >= r * r) continue; const e = s.at(x, y, z, d); if (e < d - .0005) { d = e; who = s; } } return d; };
-    const c = .05, lo = [9, 9, 9], hi = [-9, -9, -9]; for (const s of S) [s.x, s.y, s.z].forEach((v, i) => { lo[i] = min(lo[i], v - s.r); hi[i] = max(hi[i], v + s.r); }); [[-.95, .95], [-.06, 2.6], [-.9, .75]].forEach(([a, b], i) => { lo[i] = max(lo[i], a) - c * 1.5; hi[i] = min(hi[i], b) + c * 1.5; });
-    const { m, near } = plain(at, lo, hi, c), by = new Map(); for (let i = 0; i < m.T.length; i += 3) { const a = m.T[i] * 3, b = m.T[i + 1] * 3, e = m.T[i + 2] * 3, x = (m.P[a] + m.P[b] + m.P[e]) / 3, y = (m.P[a + 1] + m.P[b + 1] + m.P[e + 1]) / 3, z = (m.P[a + 2] + m.P[b + 2] + m.P[e + 2]) / 3; at(x, y, z); const o = who.o, tone = o.tone ? o.tone(x, y, z) : 0, key = tone * 100 + S.indexOf(who); if (!by.has(key)) by.set(key, { m: { ...m, T: [] }, o: { ...o, slot: tone > 2 ? 'skin2' : o.slot, role: o.tone ? tone % 3 + 1 : o.role ?? 1, lay: 1, uv: null, fold: null, parts: null, cuts: null, seams: null, panel: null, sew: 0 } }); by.get(key).m.T.push(m.T[i], m.T[i + 1], m.T[i + 2]); }
+    let c = S.some(s => s.o.slot === 'cape') ? .066 : .058; const lo = [9, 9, 9], hi = [-9, -9, -9]; for (const s of S) [s.x, s.y, s.z].forEach((v, i) => { lo[i] = min(lo[i], v - s.r); hi[i] = max(hi[i], v + s.r); }); [[-.95, .95], [-.06, 2.6], [-.9, .75]].forEach(([a, b], i) => { lo[i] = max(lo[i], a) - c * 1.5; hi[i] = min(hi[i], b) + c * 1.5; });
+    let q = plain(at, lo, hi, c); for (let i = 0; i < 2 && q.m.T.length > 6000; i++) q = plain(at, lo, hi, c *= Math.sqrt(q.m.T.length / 5400));      // big hair, wings: a little coarser, never more than 2000 triangles
+    const { m, near } = q, by = new Map(); for (let i = 0; i < m.T.length; i += 3) { const a = m.T[i] * 3, b = m.T[i + 1] * 3, e = m.T[i + 2] * 3, x = (m.P[a] + m.P[b] + m.P[e]) / 3, y = (m.P[a + 1] + m.P[b + 1] + m.P[e + 1]) / 3, z = (m.P[a + 2] + m.P[b + 2] + m.P[e + 2]) / 3; at(x, y, z); const o = who.o, tone = o.tone ? o.tone(x, y, z) : 0, key = tone * 100 + S.indexOf(who); if (!by.has(key)) by.set(key, { m: { ...m, T: [] }, o: { ...o, slot: tone > 2 ? 'skin2' : o.slot, role: o.tone ? tone % 3 + 1 : o.role ?? 1, lay: 1, uv: null, fold: null, parts: null, cuts: null, seams: null, panel: null, sew: 0 } }); by.get(key).m.T.push(m.T[i], m.T[i + 1], m.T[i + 2]); }
     this.air = { at: near }; return this.pack('wear', [...by.values()]);
   }
 }

@@ -25,7 +25,7 @@ export function slope(f, list, x, y, z, h, out = g3) {
 // Put point i of a skin back onto the skin.
 export function onto(f, m, i, steps = 2, h = .0012) {
   const P = m.P, L = m.L[i]; let x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; const far = m.S[i];
-  for (let n = 0; n < steps; n++) { let d = run(L, x, y, z); if (f.bump) d += f.bump(x, y, z, d); if (abs(d) < 2e-5) break; slope(f, L, x, y, z, h); const q = g3[0] * g3[0] + g3[1] * g3[1] + g3[2] * g3[2]; if (q < .04) break; let k = d / q; const l = abs(k) * sqrt(q); if (l > far) k *= far / l; x -= g3[0] * k; y -= g3[1] * k; z -= g3[2] * k; }
+  for (let n = 0; n < steps; n++) { let d = run(L, x, y, z); if (f.bump) d += f.bump(x, y, z, d); if (abs(d) < 6e-5) break; slope(f, L, x, y, z, h); const q = g3[0] * g3[0] + g3[1] * g3[1] + g3[2] * g3[2]; if (q < .04) break; let k = d / q; const l = abs(k) * sqrt(q); if (l > far) k *= far / l; x -= g3[0] * k; y -= g3[1] * k; z -= g3[2] * k; }
   P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
 }
 
@@ -64,7 +64,7 @@ export function net(f, { scale = 1, unit = .005, coarse = .02, smooth = 1, only 
     for (const m of FE[dir]) { if (m[0]) edge(kid(a, m[1]), kid(b, m[2]), kid(a, m[3]), kid(b, m[4]), m[5]); else edge(kid(a, m[1]), kid(a, m[2]), kid(b, m[3]), kid(b, m[4]), m[5]); }
   };
   const cell = n => { if (n < 0 || vert[n] >= 0) return; const k = kids.slice(n * 8, n * 8 + 8); for (const q of k) cell(q); for (const m of CF) face(k[m[0]], k[m[1]], m[2]); for (const m of CE) edge(k[m[0]], k[m[1]], k[m[2]], k[m[3]], m[4]); };
-  cell(top); tidy(me); for (let i = 0; i < me.S.length; i++) onto(f, me, i, 3); for (let i = 0; i < smooth; i++) relax(f, me); return me;
+  cell(top); tidy(me); for (let i = 0; i < me.S.length; i++) onto(f, me, i, smooth ? 1 : 3); for (let i = 0; i < smooth; i++) relax(f, me); return me;
 }
 /* A plain skin for someone far away: at() looked at on an even grid (only near where it's 0), one point in every cell the skin runs
    through, then moved onto it once. near(x, y, z): how far things are, read off the grid. */
@@ -84,6 +84,13 @@ export function plain(at, lo, hi, c) {
   for (let i = 1; i + 1 < nx; i++) for (let j = 1; j + 1 < ny; j++) for (let k = 1; k + 1 < nz; k++) { const v = D[id(i, j, k)] < 0; if (v !== D[id(i + 1, j, k)] < 0) quad(cell[id(i, j - 1, k - 1)], cell[id(i, j, k - 1)], cell[id(i, j - 1, k)], cell[id(i, j, k)], !v); if (v !== D[id(i, j + 1, k)] < 0) quad(cell[id(i - 1, j, k - 1)], cell[id(i - 1, j, k)], cell[id(i, j, k - 1)], cell[id(i, j, k)], !v); if (v !== D[id(i, j, k + 1)] < 0) quad(cell[id(i - 1, j - 1, k)], cell[id(i, j - 1, k)], cell[id(i - 1, j, k)], cell[id(i, j, k)], !v); }
   const near = (x, y, z) => { const a = max(0, min(nx - 1.001, (x - lo[0]) / c)), b = max(0, min(ny - 1.001, (y - lo[1]) / c)), e = max(0, min(nz - 1.001, (z - lo[2]) / c)), i = a | 0, j = b | 0, k = e | 0, u = a - i, v = b - j, w = e - k, L = (p, q, t) => p + (q - p) * t; return L(L(L(D[id(i, j, k)], D[id(i + 1, j, k)], u), L(D[id(i, j + 1, k)], D[id(i + 1, j + 1, k)], u), v), L(L(D[id(i, j, k + 1)], D[id(i + 1, j, k + 1)], u), L(D[id(i, j + 1, k + 1)], D[id(i + 1, j + 1, k + 1)], u), v), w); };
   return { m: { P, N, T, S, U: null }, near };
+}
+// Fewer triangles for things a few steps away: points closer together than c, looking the same way, become the one in their middle. Only T changes.
+export function merge(m, c) {
+  const P = m.P, N = m.N, T = m.T, cells = new Map(), to = new Int32Array(P.length / 3).fill(-1), all = [];
+  for (const i of T) { if (to[i] >= 0) continue; const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], key = (floor(x / c) + 512) * 1048576 + (floor(y / c) + 512) * 1024 + floor(z / c) + 512; let l = cells.get(key); if (!l) cells.set(key, l = []); let q = l.find(q => q.n[0] * N[i * 3] + q.n[1] * N[i * 3 + 1] + q.n[2] * N[i * 3 + 2] > 0); if (!q) { q = { n: [N[i * 3], N[i * 3 + 1], N[i * 3 + 2]], s: [0, 0, 0], i: [] }; l.push(q); all.push(q); } q.i.push(i); q.s[0] += x; q.s[1] += y; q.s[2] += z; to[i] = i; }
+  for (const { s, i: I } of all) { let best = I[0], b = 9; for (const i of I) { const d = (P[i * 3] - s[0] / I.length) ** 2 + (P[i * 3 + 1] - s[1] / I.length) ** 2 + (P[i * 3 + 2] - s[2] / I.length) ** 2; if (d < b) { b = d; best = i; } } for (const i of I) to[i] = best; }
+  const out = []; for (let i = 0; i < T.length; i += 3) { const a = to[T[i]], b = to[T[i + 1]], d = to[T[i + 2]]; if (a !== b && b !== d && a !== d) out.push(a, b, d); } m.T = out; return m;
 }
 // Leave out points no triangle uses.
 export function tidy(m) {
