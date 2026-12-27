@@ -1,8 +1,7 @@
 /* Axdio — The planet: the chessmen: turned of boxwood and rosewood, with collars, crosses and finials of brass. The knights'
    heads are carved: a soft shape put together from round ones (carve()), cut out of a grid of little cubes. */
 import * as T from '/web/app/planet/lib/three.js';
-import { made } from '/web/app/planet/core/stuff.js';
-import { put, join } from '/web/app/planet/play/ways.js';
+import { made, put, join } from '/web/app/planet/core/marks.js';
 import { turned, bead, flow, slab, oblong } from '/web/app/planet/play/tables/kit.js';
 const { sin, cos, PI, min, max, sqrt, abs, hypot, floor } = Math;
 export const TALL = { p: .088, r: .1, n: .116, b: .128, q: .15, k: .174 }, FOOT = .0375;

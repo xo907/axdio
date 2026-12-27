@@ -11,7 +11,9 @@
 import * as T from '/web/app/planet/lib/three.js';
 import { R, V3, near, place, dist, toward, tangent, clamp, lerp, damp, step3, hashText, rng } from '/web/app/planet/core/math.js';
 import { U } from '/web/app/planet/core/share.js';
-import { made, stuff } from '/web/app/planet/core/stuff.js';
+import { stuff } from '/web/app/planet/core/stuff.js';
+import { made, put, rod, ring, join } from '/web/app/planet/core/marks.js';
+export { put, rod, ring, join };
 import { REGIONS } from '/web/app/planet/play/regions.js';
 import { SURF } from '/web/app/planet/core/groundlook.js';
 const { sin, cos, PI, min, max, abs, sqrt } = Math, _a = new V3(), _b = new V3(), _c = new V3(), _m = new T.Matrix4(), _m4 = new Float32Array(4), _w8 = new Float32Array(8);
@@ -20,8 +22,6 @@ const UP = { r: 6.5, high: 48, wind: 9.5 }, SKIN = { r: 1.55, h: .52 };
 const LINES = [['harpa', 0, 5, 4, 'town', -34, 30, 3.2], ['harpa', 3, 4, 4, 'tarn', 9, 9, 2.4], ['harpb', 0, 5, 4, 'farm', 12, 10, 2.6], ['harpb', 3, 3, 4, 'chimes', 14, 9, 2.6], ['harpa', -4, 2, 4, 'springhead', 6, 7, 2.4], ['observatory', 5, 6, 3, 'crescent', 14, 14, 2.4], ['carillon', 9, 8, 3, 'windmill', 8, 7, 2.4], ['windmill', -7, 8, 3, 'balloon', 12, 12, 2.4], ['drum', 14, 14, 3, 'oasis', 14, 12, 2.4], ['volcano', 6, 7, 3, 'beach', 10, 10, 2.4], ['horn', 9, 9, 3, 'stage', 22, 14, 2.6]];
 // The root doors, one or two in every land: [place, x, z].
 const DOORS = [['town', -47, -22], ['picnic', 9, -8], ['elder', 15, 17], ['ring', -9, 7], ['tarn', -10, 8], ['hut', 9, 8], ['igloos', 14, 12], ['lanterns', 13, 9], ['needles', 9, 8], ['vines', 11, 9], ['farm', -13, 11], ['oasis', -15, 11], ['canyon', 8, 7], ['harbour', -17, 13], ['beach', -15, 6]];
-export const put = (g, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => g.applyMatrix4(new T.Matrix4().makeRotationFromEuler(new T.Euler(rx, ry, rz))).translate(x, y, z), rod = (r, h, r2 = r, n = 18) => new T.CylinderGeometry(r2, r, h, n), ring = (r, t, n = 48, k = 10) => new T.TorusGeometry(r, t, k, n);
-export const join = list => T.mergeGeometries(list.map(g => { const q = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(q.attributes)) if (!['position', 'normal', 'uv', 'tint', 'mat'].includes(k)) q.deleteAttribute(k); return q; }));
 /* A drum in the ground: staves, hoops, ropes in a zigzag, a skin that has been danced on for a long time. */
 function drum() {
   const a = [], n = 22, r = SKIN.r, h = SKIN.h, side = new T.LatheGeometry([[r * .94, -.5], [r * 1.05, -.12], [r * 1.07, .12], [r * 1.02, h - .06]].map(p => new T.Vector2(...p)), n * 3); a.push(made('worn', '#8f3f2e', side, { wear: .35 }));
