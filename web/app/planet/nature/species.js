@@ -57,7 +57,7 @@ export const KINDS = [
   { key: 'glowcap', file: 'moon', high: .35, sway: .01, bough: 0, flutter: 0, feet: .15, lod: [6, 15, 60], glow: '#8be0d8', pulse: .6, shapes: 3, size: [.7, 1.8], grow: { moon: 2.4, forest: .03 }, clump: .93, drift: 11 },
   { key: 'palereed', file: 'moon', high: 1.5, sway: .1, bough: .04, flutter: .01, feet: .8, lod: [9, 23, 80], glow: '#9fc8ff', pulse: .5, shapes: 2, size: [.7, 1.25], grow: { moon: 11 }, clump: .82, drift: 13 },
   // Under water, near the shores and at the reef: kinds with the same patch grow together
-  { key: 'kelp', file: 'reef', high: 5, sway: .1, bough: .5, flutter: .02, lod: [14, 30, 90], shapes: 3, size: [.6, 1.2], grow: { shore: 2.6 }, clump: .95, drift: 40, up: [-34, -4], steep: 1.6 },
+  { key: 'kelp', file: 'reef', high: 5, tall: [6, 8, 3], sway: .1, bough: .5, flutter: .02, lod: [14, 30, 90], shapes: 3, size: [.6, 1.2], grow: { shore: 2.6 }, clump: .95, drift: 40, up: [-34, -4], steep: 1.6 },
   { key: 'weed', file: 'reef', high: .8, sway: .22, bough: .1, flutter: .01, feet: .6, lod: [6, 15, 55], shapes: 2, size: [.7, 1.5], grow: { shore: 12 }, clump: .88, drift: 13, up: [-20, -.7], steep: 1.4 },
   { key: 'antlers', file: 'reef', high: 1.3, sway: 0, bough: 0, flutter: 0, lod: [7, 18, 70], shapes: 3, size: [.6, 1.6], grow: { shore: 3.2 }, clump: .97, drift: 34, patch: 3, up: [-18, -1.6], steep: 2 },
   { key: 'fingers', file: 'reef', high: .9, sway: 0, bough: 0, flutter: 0, lod: [6, 15, 55], shapes: 2, size: [.6, 1.6], grow: { shore: 2.4 }, clump: .97, drift: 34, patch: 3, up: [-18, -1.2], steep: 2 },

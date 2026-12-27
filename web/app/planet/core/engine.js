@@ -12,6 +12,7 @@ import { Grass } from '/web/app/planet/core/grass.js';
 import { Water, WATER } from '/web/app/planet/core/water.js';
 import { Assets, WORLD } from '/web/app/planet/core/assets.js';
 import { Lamps } from '/web/app/planet/core/lamps.js';
+import { warm } from '/web/app/planet/core/pass.js';
 export class Engine {
   constructor(canvas, level = 3, more = {}) {
     install(level); this.level = level; this.pool = 0; const q = this.q = { ...LEVELS[level], ...more }; this.canvas = canvas;
@@ -24,6 +25,14 @@ export class Engine {
   // clear: more that keeps plants away, like the places' own: [{ d, f, clear: [[x, z, r] or [x, z, w, d, turn]] }].
   async load(where, step, clear = []) { const built = this.assets.json('places/index.json').catch(() => ({})); await Promise.all([built.then(p => this.terrain.load(where, step, [...Object.values(p), ...clear])), this.sky.noise(), this.assets.basics()]); }
   size(w = this.canvas.clientWidth, h = this.canvas.clientHeight, dpr = devicePixelRatio) { const px = Math.min(dpr, this.q.px); this.r.setSize(Math.round(w * dpr), Math.round(h * dpr), false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.post.size(w * px * this.scale, h * px * this.scale); this.cw = w; this.ch = h; }
+  /* Makes the shaders of all that hangs in the scene ready before they're needed, many side by side. Otherwise the first picture
+     stands still until they're done one after the other: seconds on a fast computer, most of a minute on a slow one. */
+  async warm() {
+    const r = this.r, cam = this.camera, s = this.scene, sea = this.water?.group, was = cam.layers.mask, dark = []; if (!r.extensions.has('KHR_parallel_shader_compile') || !this.post.hdr) return;
+    r.setRenderTarget(this.post.hdr); sea?.removeFromParent(); s.traverse(o => { if (o.isMesh && o.castShadow && o.customDepthMaterial) dark.push(Object.create(o, { material: { value: o.customDepthMaterial } })); });
+    const jobs = [warm(r), r.compileAsync(s, cam), r.compileAsync({ traverse: f => dark.forEach(f), traverseVisible() {} }, cam, s)]; if (sea) { s.add(sea); cam.layers.set(WATER); jobs.push(r.compileAsync(sea, cam, s)); cam.layers.mask = was; }       // (water is drawn by itself, without lights)
+    r.setRenderTarget(null); await Promise.race([Promise.all(jobs), new Promise(f => setTimeout(f, 40000))]).catch(() => {});
+  }
   /* One picture. now: the planet's time in seconds. The camera stands in the drawn world, c is where the player is. */
   frame(dt, now, first = false) {
     const cam = this.camera, up = Math.max(0, cam.position.length() - R); sunAt(now, this.sun); U.axTime.value = now % 7200; Warp.centre(this.c, up); U.axDip.value = Math.acos(1 / (1 + U.axK.value * up)); cam.updateMatrixWorld(); this.scene.updateMatrixWorld();

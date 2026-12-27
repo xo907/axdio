@@ -19,6 +19,6 @@ export class Assets {
     if (!all.length) return; await take(all[0]); const last = all.at(-1); if (last !== all[0]) this.more = Promise.all([this.more, take(last).catch(() => {})]);
   }
   // The pictures everything needs: the ground, houses, things and clothes.
-  basics() { const t = this.q.tex; return Promise.all([this.set('ground', t, dress), this.set('build', t, (c, n, l) => dressStuff('build', c, n, l)), this.set('stuff', Math.max(256, t >> 1), (c, n, l) => dressStuff('stuff', c, n, l))]); }
+  basics() { const t = this.q.tex; return Promise.all([this.set('ground', t, (c, n, l) => dress(c, n, l, this.q.sharp)), this.set('build', t, (c, n, l) => dressStuff('build', c, n, l)), this.set('stuff', Math.max(256, t >> 1), (c, n, l) => dressStuff('stuff', c, n, l))]); }
   dispose() { this.ktx.dispose(); for (const { c, m } of Object.values(this.sets)) { c.dispose(); m.dispose(); } this.got.clear(); }
 }

@@ -38,7 +38,7 @@ export const PLANTS = {
   lupin: { group: 'peaks', seeds: [1], make: seed => clump({ seed, n: 7, high: [.5, .85], round: .45, stalk: ['spikes', 'lupin'], spike: true, leaf: 'leaves2', leafSize: .32 }) },
   heather: { group: 'peaks', seeds: [1, 2], make: seed => clump({ seed, n: 9, high: [.26, .42], round: .42, stalk: ['spikes', 'heather'], spike: true, stalkWide: 1.5 }) },
   // Dead grass with rime on it, for the snow.
-  rime: { group: 'peaks', seeds: [1, 2], make: seed => clump({ seed: seed + 6, n: 13, high: [.22, .58], round: .38, stalk: ['spikes', seed > 1 ? 'seeds2' : 'reed'], spike: true, cross: false, tint: [1.75, 2.05, 2.5] }) },
+  rime: { group: 'peaks', seeds: [1, 2], make: seed => clump({ seed: seed + 6, n: 13, high: [.22, .58], round: .38, stalk: ['spikes', seed > 1 ? 'seeds2' : 'reed'], spike: true, cross: false, tint: [2.75, 2.1, 3.7] }) },
   seeds: { group: 'meadow', seeds: [1, 2], make: seed => clump({ seed, n: 11, high: [.55, .95], round: .45, stalk: ['spikes', seed > 1 ? 'seeds2' : 'seeds'], spike: true, cross: false }) },
   wheat: { group: 'gold', seeds: [1, 2], make: seed => clump({ seed, n: 16, high: [.85, 1.1], round: .5, stalk: ['spikes', 'wheat'], spike: true, cross: false }) },
   reeds: { group: 'meadow', seeds: [1, 2], make: seed => clump({ seed, n: 9, high: [1.3, 2.1], round: .5, stalk: ['spikes', 'reed'], spike: true, cross: false }) },

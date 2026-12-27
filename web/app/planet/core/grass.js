@@ -6,6 +6,7 @@ import * as T from '/web/app/planet/lib/three.js';
 import { R, toFace, fromFace, hash } from '/web/app/planet/core/math.js';
 import { U, hook, into } from '/web/app/planet/core/share.js';
 import { GROUND } from '/web/app/planet/core/terrain.js';
+import { toReal } from '/web/app/planet/core/warp.js';
 const SIDE = R * Math.PI / 2, RINGS = [[512, 3, 0, 6.5, 1, 25], [256, 2, 5, 18, 1.35, 36], [128, 1, 14, 46, 2.3, 40], [64, 1, 38, 112, 4.6, 36]];       // tiles along a face, bends per blade, from and to (m), how much wider, blades along a tile
 // biome: [how thick it stands, how high (m), root colour, tip colour, how dry the wind sounds: sway]
 const HOW = [[1, .34, '#38571a', '#8fb23c', 1], [.42, .27, '#27401a', '#6d9440', .7], [.34, .17, '#4a5a2a', '#9aa35a', .8], [0, .24, '#7a6f58', '#cdbf98', .8], [.62, .4, '#0f2b3a', '#3f9aa6', .8], [.85, .33, '#6b6a2a', '#c4b255', 1], [.035, .3, '#7a6a3a', '#c8b070', .9], [.13, .46, '#6d7440', '#c6c07c', 1.1]];
@@ -13,7 +14,7 @@ const HOW = [[1, .34, '#38571a', '#8fb23c', 1], [.42, .27, '#27401a', '#6d9440',
 const BLOOM = [['#fff3d6', '#ffc93c', .9], ['#e9e4ff', '#a9c4ff', .4], ['#f7d6ff', '#ffe08a', .55], ['#ffffff', '#cfe0ff', 0], ['#9ff4e4', '#ffe9a0', .8], ['#e8432e', '#5a78d8', .85], ['#ff9ac0', '#ffd9a0', .5], ['#ffd6e4', '#fff3c0', .5]];
 const lin = h => { const c = new T.Color(h); return new T.Vector3(c.r, c.g, c.b); };
 export const FEET = { axFeet: { value: Array.from({ length: 12 }, () => new T.Vector4(0, 0, 0, 0)) } };                       // who bends it: where (from the planet's middle) and how wide
-export const GU = { gHow: { value: HOW.map(h => new T.Vector4(h[0], h[1], h[4], 0)) }, gRoot: { value: HOW.map(h => lin(h[2])) }, gTip: { value: HOW.map(h => lin(h[3])) }, gBl: { value: BLOOM.flatMap(b => [0, 1].map(i => { const c = lin(b[i]); return new T.Vector4(c.x, c.y, c.z, b[2]); })) } };
+export const GU = { gMid: { value: new T.Vector3(0, 1, 0) }, gHow: { value: HOW.map(h => new T.Vector4(h[0], h[1], h[4], 0)) }, gRoot: { value: HOW.map(h => lin(h[2])) }, gTip: { value: HOW.map(h => lin(h[3])) }, gBl: { value: BLOOM.flatMap(b => [0, 1].map(i => { const c = lin(b[i]); return new T.Vector4(c.x, c.y, c.z, b[2]); })) } };
 // How strong a gust is at P (real metres), and where flowers stand: the same for blades and for the ground far off.
 export const FIELD = `float axGust(vec3 P, vec3 wd) { return textureLod(axNoise, (P - wd * axTime * 5.5) * .017, 0.).r; }
 float axBlooms(vec3 P) { return smoothstep(.53, .66, textureLod(axNoise, P * .0173 + .7, 0.).r) * (.35 + .65 * smoothstep(.4, .6, textureLod(axNoise, P * .11 + .2, 0.).r)); }
@@ -31,13 +32,13 @@ export class Grass {
   }
   shade(s, side, size, from, to, wide, bends) {
     s.vertexShader = into(s.vertexShader, '#include <common>', `#include <common>
-attribute vec4 tile; varying vec3 gCol; varying vec2 gT; uniform vec4 axFeet[12], gHow[8], axWind; uniform vec4 gBl[16]; uniform vec3 gRoot[8], gTip[8]; uniform highp sampler3D axNoise; uniform float axTime;
+attribute vec4 tile; varying vec3 gCol; varying vec2 gT; uniform vec4 axFeet[12], gHow[8], axWind; uniform vec3 gMid; uniform vec4 gBl[16]; uniform vec3 gRoot[8], gTip[8]; uniform highp sampler3D axNoise; uniform float axTime;
 ${GROUND}
 ${FIELD}
 vec4 h4(vec2 p) { vec4 q = fract(vec4(p.xyxy) * vec4(.1031, .1030, .0973, .1099)); q += dot(q, q.wzxy + 33.33); return fract((q.xxyz + q.yzzw) * q.zywx); }`, '#include <beginnormal_vertex>', `
 vec3 objectNormal = vec3(0., 1., 0.), transformed = vec3(0.); gCol = vec3(0.); gT = vec2(position.z, 0.); {
   float id = position.x, i = mod(id, ${side}.), j = floor(id / ${side}.); vec2 seed = vec2(i, j) + floor(tile.yz * 4096. + .5) * .37 + tile.x * 91.; vec4 r = h4(seed), r2 = h4(seed + 57.3); vec2 ab = tile.yz + (vec2(i, j) + r.xy) / ${side}. * ${size.toFixed(8)}; int f = int(tile.x + .5); ab = clamp(ab, -1., 1.);
-  vec3 d = axDir(f, ab); float co = dot(d, axC), far = atan(length(d - axC * co), co) * AX_R; vec3 P0 = d * AX_R;
+  vec3 d = axDir(f, ab); float co = dot(d, gMid), far = atan(length(d - gMid * co), co) * AX_R; vec3 P0 = d * AX_R;
   vec4 mk = textureLod(axMsk, vec3(axTexel(ab, 1025.), f), 0.); vec2 bw = axTexel(ab + (textureLod(axNoise, P0 * .0113, 0.).rb - .5) * .012, 513.); vec4 b0 = textureLod(axBio, vec3(bw, f * 2), 0.), b1 = textureLod(axBio, vec3(bw, f * 2 + 1), 0.);
   vec4 how = vec4(0.), ba = vec4(0.), bb = vec4(0.); vec3 root = vec3(0.), tip = vec3(0.); float sum = 0.; for (int k = 0; k < 8; k++) { float w = k < 4 ? b0[k] : b1[k - 4]; w *= w; how += gHow[k] * w; root += gRoot[k] * w; tip += gTip[k] * w; ba += gBl[k * 2] * w; bb += gBl[k * 2 + 1] * w; sum += w; } how /= sum; root /= sum; tip /= sum; ba /= sum; bb /= sum;
   vec2 sl = textureLod(axNm, vec3(axTexel(ab, float(textureSize(axNm, 0).x)), f), 0.).rg; vec3 up = axGroundUp(f, d, sl); float hi = axHeight(f, ab), clump = textureLod(axNoise, P0 * .043, 0.).r, patchy = textureLod(axNoise, P0 * .0091 + .4, 0.).r;
@@ -58,9 +59,9 @@ vec3 objectNormal = vec3(0., 1., 0.), transformed = vec3(0.); gCol = vec3(0.); g
 varying vec3 gCol; varying vec2 gT;
 #define AX_THROUGH { float th = pow(clamp(dot(geometryViewDir, -directLight.direction), 0., 1.), 3.) * .85 + .22 * clamp(-dot(geometryNormal, directLight.direction) + .35, 0., 1.); reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * vec3(1.05, 1.12, .55) * th * smoothstep(.1, .8, gT.x) * .5; }`, '#include <color_fragment>', 'diffuseColor.rgb = gCol; float near = exp(-gT.y * .06); axOcc = mix(mix(.86, .4, near), 1., gT.x); axLit = mix(mix(.9, .5, near), 1., smoothstep(0., .55, gT.x));       /* the dark between blades is only seen near by */', '#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal), nonPerturbedNormal = normal; float faceDirection = 1.;', '#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.95, roughness, gT.x);');
   }
-  /* Which tiles are round the player and in view. */
+  /* Which tiles are round the player (or below the camera, when that's elsewhere) and in view. */
   frame(dt, e) {
-    if (!this.on) return; const c = e.c, cam = e.camera, [f, a, b] = toFace(c, _p); _m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _f.setFromProjectionMatrix(_m); const h0 = this.terrain.height(c), high = cam.position.length() - R - h0;
+    if (!this.on) return; const cam = e.camera, c = toReal(cam.position, GU.gMid.value).normalize(); if (c.dot(e.c) > Math.cos(9 / R)) c.copy(e.c); const [f, a, b] = toFace(c, _p); _m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _f.setFromProjectionMatrix(_m); const h0 = this.terrain.height(c), high = cam.position.length() - R - h0;
     for (const r of this.rings) {
       const n = r.tiles, m = SIDE / n, k = Math.ceil(r.to / m * 1.25) + 1, i0 = Math.floor((a * .5 + .5) * n), j0 = Math.floor((b * .5 + .5) * n), arr = r.tile.array; let count = 0; _seen.clear();
       if (high < r.to) for (let j = -k; j <= k; j++) for (let i = -k; i <= k; i++) {

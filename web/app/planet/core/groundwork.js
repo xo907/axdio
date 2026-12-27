@@ -25,14 +25,14 @@ function spans(h) {                                        // lowest and highest
   return out;
 }
 /* What may grow (the mask's last number): baked is how well big plants like it. From here on: 0 nothing (floors, houses, paving),
-   128 grass only, above it bigger things too. clear: what's built, each { c, x, z: its middle and its two sides (unit), w, l: half its size in metres (l 0: round) }. */
+   128 grass only, above it bigger things too. clear: what's built, each { c, x, z: its middle and its two sides (unit), w, l: half its size in metres (l 0: round), mown: a lawn }. */
 function grows(m, f, clear) {
   for (let i = 3; i < m.length; i += 4) m[i] = 128 + (m[i] >> 1); const [n, r, u] = FACES[f], q = M - 1, dot = (a, b) => a[0] * b.x + a[1] * b.y + a[2] * b.z;
-  for (const { c, x, z, w, l } of clear) {
+  for (const { c, x, z, w, l, mown } of clear) {
     const k = dot(c, n); if (k < .35) continue; const a = Math.atan(dot(c, r) / k) * 4 / Math.PI, b = Math.atan(dot(c, u) / k) * 4 / Math.PI, far = (Math.hypot(w, l) + 1.2) / R * 4 / Math.PI * 1.5, i0 = Math.max(0, Math.ceil((a - far + 1) / 2 * q)), i1 = Math.min(q, Math.floor((a + far + 1) / 2 * q)), j0 = Math.max(0, Math.ceil((b - far + 1) / 2 * q)), j1 = Math.min(q, Math.floor((b + far + 1) / 2 * q));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const s = Math.tan((i / q * 2 - 1) * Math.PI / 4), t = Math.tan((j / q * 2 - 1) * Math.PI / 4), h = R / Math.sqrt(1 + s * s + t * t), px = (n.x + r.x * s + u.x * t) * h, py = (n.y + r.y * s + u.y * t) * h, pz = (n.z + r.z * s + u.z * t) * h, e = Math.abs(px * x[0] + py * x[1] + pz * x[2]), g = Math.abs(px * z[0] + py * z[1] + pz * z[2]);
-      const out = l ? (e < w && g < l ? Math.max(e - w, g - l) : Math.hypot(Math.max(0, e - w), Math.max(0, g - l))) : Math.hypot(e, g) - w, v = Math.min(255, Math.max(0, out * 255)), o = (j * M + i) * 4 + 3; if (v < m[o]) m[o] = v;
+      const out = l ? (e < w && g < l ? Math.max(e - w, g - l) : Math.hypot(Math.max(0, e - w), Math.max(0, g - l))) : Math.hypot(e, g) - w, v = Math.min(255, mown ? 128 + Math.max(0, out * 90) : Math.max(0, out * 255)), o = (j * M + i) * 4 + 3; if (v < m[o]) m[o] = v;
     }
   }
 }

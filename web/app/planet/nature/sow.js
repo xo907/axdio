@@ -51,6 +51,7 @@ class Bed {
   constructor() { this.list = []; }
   // tilt: how far it follows the slope.
   put(L, f, g, shape, size, h, tilt, sink) {
+    if (g.up[1] < 0) { size = min(size, (-.4 - L.h) / (g.k.tall?.[shape] || g.k.high * 1.3)); if (size < .16) return; }       // what lives in the sea stays under water
     const d = L.d, q = this.list; let a = g.k.turn === undefined ? f01(hash(h, 11)) * PI * 2 : g.k.turn + (f01(hash(h, 11)) - .5) * .5 + PI; cross(abs(d[1]) < .9 ? _Y : _X, d, _e); const l = 1 / Math.hypot(..._e); for (let i = 0; i < 3; i++) _e[i] *= l; cross(d, _e, _f); const c = cos(a), s = sin(a), x = [_e[0] * c + _f[0] * s, _e[1] * c + _f[1] * s, _e[2] * c + _f[2] * s]; cross(x, d, _Z);
     const r = FACES[f][1], u = FACES[f][2]; _g[0] = -(L.sx * r.x + L.sy * u.x); _g[1] = -(L.sx * r.y + L.sy * u.y); _g[2] = -(L.sx * r.z + L.sy * u.z); if (g.k.front) { const l = Math.hypot(_g[0], _g[1], _g[2]) || 1, w = [_g[0] / l, _g[1] / l, _g[2] / l]; cross(d, w, x); cross(x, d, _Z); a = Math.atan2(x[0] * _f[0] + x[1] * _f[1] + x[2] * _f[2], x[0] * _e[0] + x[1] * _e[1] + x[2] * _e[2]); if (a < 0) a += PI * 2; }       // its open back goes into the slope
     const wob = g.k.wobble ?? .05, lx = (x[0] * _g[0] + x[1] * _g[1] + x[2] * _g[2]) * tilt + (f01(hash(h, 12)) - .5) * 2 * wob, lz = (_Z[0] * _g[0] + _Z[1] * _g[1] + _Z[2] * _g[2]) * tilt + (f01(hash(h, 13)) - .5) * 2 * wob, by = v => clamp(floor((v / 1.2 * .5 + .5) * 255 + .5), 0, 255);
