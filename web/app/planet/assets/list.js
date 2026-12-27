@@ -1,6 +1,6 @@
 /* Axdio — The planet: every file here with a mark of its contents and its size (written by tools/planet/list.mjs). */
 export const LIST = {
-  'far.bin': ['12409c15cb', 371532],
+  'far.bin': ['ecd7c7454a', 321240],
   'flora/desert.bin': ['1625932aed', 332672],
   'flora/far.bin': ['17981e3df3', 865924],
   'flora/forest.bin': ['71be319e3c', 1224020],
@@ -13,12 +13,9 @@ export const LIST = {
   'fonts/OFL-Baloo2.txt': ['0ed46c05a6', 4381],
   'fonts/baloo2-latin-ext.woff2': ['2822c0417c', 36980],
   'fonts/baloo2-latin.woff2': ['c187875770', 37968],
-  'places/harbour.bin': ['421ab48970', 1292684],
-  'places/horn.bin': ['68ceccae8a', 1058600],
-  'places/index.json': ['c8f9e452ab', 16669],
-  'places/light.bin': ['38f54ad0a0', 1347752],
-  'places/mill.bin': ['64954ea7fb', 604252],
-  'places/picnic.bin': ['31be26e0b1', 386324],
+  'places/horn.bin': ['38c8540627', 773928],
+  'places/index.json': ['cd38d547e4', 12513],
+  'places/light.bin': ['6fc225ff56', 1568256],
   'places/stage.bin': ['03563fed44', 695564],
   'places/town-hall.bin': ['af8d592728', 723904],
   'places/town-homes.bin': ['8904fec728', 1847324],
