@@ -22,7 +22,7 @@ export class Table {
   real(x, y, z, out = new V3()) { return out.set(x, y, z).applyMatrix4(this.group.matrixWorld); }
   ray(px, py) { const e = this.w.e, cam = e.camera; _v.set(px / e.cw * 2 - 1, 1 - py / e.ch * 2, .5).unproject(cam).sub(cam.position).normalize().multiplyScalar(3).add(cam.position); const o = toReal(cam.position, _o).applyMatrix4(this.inv).clone(), v = toReal(_v, _v).applyMatrix4(this.inv).sub(o).normalize().clone(); return { o, v, on: y => { const k = (y - o.y) / v.y; return k > 0 ? [o.x + v.x * k, o.z + v.z * k] : [99, 99]; } }; }
   sound(name, x, z, vol = 1, more) { this.w.sound.play(name, { at: this.real(x, this.face || 0, z), vol, ...more }); }
-  dispose() { for (const l of this.lots) l.dispose(); for (const m of this.mine) m.geometry.dispose(); this.group.removeFromParent(); }
+  dispose() { for (const l of this.lots) l.dispose(); for (const m of this.mine) m.geometry.dispose(); this.words?.dispose(); this.group.removeFromParent(); }
 }
 // Marks in the board: thin frames, studs and rings of brass that glow a little.
 const frame = (c, wide = .0042) => { const s = oblong(c - .001, c - .001, .003); s.holes.push(oblong(c - .001 - wide * 2, c - .001 - wide * 2, .002)); return slab(s, 0, .0016, .0004, 4); };
