@@ -15,7 +15,7 @@ const c = (r, g, b) => [r, g, b], LOOK = [
   [['snow', c(1, 1, 1)], ['ice', c(.95, 1, 1.03)], ['cliff', c(.82, .88, .98)], .85, 1.2, .3, 30],
   [['ash', c(.62, .72, 1.02)], ['moss', c(.36, .62, .82)], ['slate', c(.7, .76, 1)], .7, 1.0, .6, 19],
   [['stubble', c(1.05, 1, .9)], ['field', c(1.02, .96, .84)], ['redrock', c(.96, 1, .9)], .75, 1.05, .35, 34],
-  [['dune', c(1.06, .98, .9)], ['redrock', c(1.05, 1.02, .98)], ['redrock', c(1.06, .98, .92)], .74, .98, .25, 40],
+  [['dune', c(1.06, .98, .9)], ['redrock', c(1.4, 1.14, .98)], ['redrock', c(1.45, 1.12, .92)], .74, .98, .25, 40],
   [['beach', c(1.03, 1.01, .97)], ['pebbles', c(1, 1, 1)], ['cliff', c(1, .97, .9)], .7, 1.0, .3, 17],
 ];
 const small = (px, srgb) => { const t = new T.DataArrayTexture(px, 1, 1, LAYERS.length); t.format = T.RGBAFormat; t.type = T.UnsignedByteType; if (srgb) t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.needsUpdate = true; return t; };
@@ -64,9 +64,12 @@ int face = int(vAb.z + .5); vec2 ab = vAb.xy; gD = normalize(vAxP.xyz); gE = nor
 vec2 sl = texture(axNm, vec3(axTexel(ab, ${q.tex < 1024 ? '513.' : '1025.'}), face)).rg; float steep = length(sl); gN = normalize(gD - gE * sl.x - gF * sl.y); gC = gB = vec3(0.); gR = gO = gW = 0.;
 // n1 and n2 also say where grass stands (grass.js: patchy, clump)
 vec3 nP = gD * 600.; vec4 n1 = texture(axNoise, nP * .0091 + .4), n2 = texture(axNoise, nP * .043); vec3 nz = vec3(n1.r, n2.b, texture(axNoise, nP * .19).b); vec4 mk = texture(axMsk, vec3(axTexel(ab, 1025.), face)); vec2 bw = axTexel(ab + (nz.xy - .5) * .02 + (nz.zy - .5) * .006, 513.);
-vec4 b0 = texture(axBio, vec3(bw, face * 2)), b1 = texture(axBio, vec3(bw, face * 2 + 1)); int i1 = 7, i2 = 7; float w1 = 0., w2 = 0.; for (int i = 0; i < 8; i++) { float w = i < 4 ? b0[i] : b1[i - 4]; if (w > w1) { i2 = i1; w2 = w1; i1 = i; w1 = w; } else if (w > w2) { i2 = i; w2 = w; } }
+vec4 b0 = texture(axBio, vec3(bw, face * 2)), b1 = texture(axBio, vec3(bw, face * 2 + 1));
+// the map calls every slope highland rock; the night, gold and canyon lands have rock of their own colour, so there it's theirs
+{ float own = b1.x + b1.y + b1.z, k = smoothstep(.02, .07, own); b1.xyz *= 1. + b0.z * k / max(own, .001); b0.z *= 1. - k; }
+int i1 = 7, i2 = 7; float w1 = 0., w2 = 0.; for (int i = 0; i < 8; i++) { float w = i < 4 ? b0[i] : b1[i - 4]; if (w > w1) { i2 = i1; w2 = w1; i1 = i; w1 = w; } else if (w > w2) { i2 = i; w2 = w; } }
 float t2 = w2 / max(w1 + w2, .001); t2 = smoothstep(.12, .5, t2) * .5;
-biome(i1, 1. - t2, steep, nz, vec3(1.)); if (t2 > .02) biome(i2, t2, steep, nz, mix(axGV[i1] / axGV[i2], vec3(1.), t2 * 1.7));       // the weaker land's rock looks like the stronger one's, or blue slate would lie in red cliffs
+vec3 rk = mix(axGV[i1], axGV[i2], t2); biome(i1, 1. - t2, steep, nz, rk / axGV[i1]); if (t2 > .02) biome(i2, t2, steep, nz, rk / axGV[i2]);       // where two lands meet their rocks have one colour, or blue slate would lie in blotches in red cliffs
 float deep = smoothstep(-.6, -3.2, gHi + (nz.y - .5) * 2.); if (deep > .01) { float o = gW; vec3 oc = gC, ob = gB; float r = gR, oo = gO; gC = gB = vec3(0.); gR = gO = gW = 0.; lay(vec4(1., 1., .98, 17.), 1., false); float k = max(gW, 1e-4), h = max(o, 1e-4); gC = mix(oc / h, gC / k, deep); gB = mix(ob / h, gB / k, deep); gR = mix(r / h, gR / k, deep); gO = mix(oo / h, gO / k, deep); gW = 1.; }
 vec3 col = gC / gW, bump = gB / gW; float ro = gR / gW, ao = gO / gW, hold = gH;
 { // under grass it's darker and has the grass's colour; further off than blades are drawn, it looks like them
