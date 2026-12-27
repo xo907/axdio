@@ -94,8 +94,8 @@ const quay = (w, x, z, f) => { const c = spot(w, 'light'), d = near(c.d, c.f, x,
 // It stays there until the story has been told.
 function desk(w) {
   let g = w.features.get('wave-desk'); if (g) return g; const s = quay(w, -.3, HERE), back = s.f.clone().negate(), o = made('console', STOPS.map(x => x.c)), knobs = STOPS.map(x => made('stop', x.c)), all = [o, ...knobs]; stand(o, s.d, back, s.h); all.forEach(x => w.e.scene.add(x)); knobs.forEach(x => x.scale.setScalar(1.3));
-  const at = STOPS.map((x, i) => quay(w, -.3 + (i - 1) * 1.1, HERE - .95)), heads = STOPS.map((x, i) => quay(w, -.3 + (i - 1) * 1.1, HERE - .16)); let gone = 0;
-  g = { key: 'wave-desk', d: s.d, at, down: [0, 0, 0], on: -1, frame(dt) { knobs.forEach((x, i) => { g.down[i] = max(0, g.down[i] - dt * 2.2); stand(x, heads[i].d, back, s.h + 1 - .13 * step3(0, 1, g.down[i]) + (i === g.on ? .03 + .03 * w.music.kick : 0)); }); if (!w.story.s.q.light && dist(s.d, w.walk.d) > 40 && (gone += dt) > 1) g.shut(); }, shut() { all.forEach(away); w.features.delete('wave-desk'); } }; w.add(g); return g;
+  const at = STOPS.map((x, i) => quay(w, -.3 + (i - 1) * 1.1, HERE - .95)), heads = STOPS.map((x, i) => quay(w, -.3 + (i - 1) * 1.1, HERE - .16)), wall = { d: s.d, f: s.f, h: s.h, shapes: [{ box: [0, 0, 1.6, .3, 0], y: [0, 1.7] }] }; w.solids.add(wall); let gone = 0;
+  g = { key: 'wave-desk', d: s.d, at, down: [0, 0, 0], on: -1, frame(dt) { knobs.forEach((x, i) => { g.down[i] = max(0, g.down[i] - dt * 2.2); stand(x, heads[i].d, back, s.h + 1 - .13 * step3(0, 1, g.down[i]) + (i === g.on ? .03 + .03 * w.music.kick : 0)); }); if (!w.story.s.q.light && dist(s.d, w.walk.d) > 40 && (gone += dt) > 1) g.shut(); }, shut() { all.forEach(away); w.solids.remove(wall); w.features.delete('wave-desk'); } }; w.add(g); return g;
 }
 function pull(q, w) {
   const c = spot(w, 'light'), FOOT = 32, FAR = 84, k = desk(w), at = k.at, sea = w.water(k.d), waves = [0, 1, 2].map(() => { const s = swell(24); s.visible = false; w.e.scene.add(s); return s; }); let hit = {}, told = 0, over = false, was = w.music.beat, use = -9; const d = new V3(), f = new V3(), coda = q.story.folk.all.coda;

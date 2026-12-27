@@ -43,7 +43,8 @@ export class Kit {
   // Something that moves by itself: built with its own kit, its zero at x, y, z; the live code gets it as parts[name].
   part(name, x, y, z, turn, make) { const k = Object.create(this); this.all.parts[name] = { at: this.frame(x, y, z, turn) }; k.m = new T.Matrix4(); k.part0 = name; k.bow = null; make(k); return this; }
   // Keeps trees, grass and stones away: a round of r metres, or a box w wide and d deep. Solids that stand on the ground do so by themselves (pack.mjs).
-  clear(x, z, r, d = 0, turn = 0) { const p = _v.set(x, 0, z).applyMatrix4(this.m), t = Math.atan2(this.m.elements[8], this.m.elements[0]) + turn; this.all.clear.push([p.x, p.z, r, ...(d ? [d, t] : [])].map(v => +v.toFixed(2))); return this; }
+  clear(x, z, r, d = 0, turn = 0, mown = 0) { const p = _v.set(x, 0, z).applyMatrix4(this.m), t = Math.atan2(this.m.elements[8], this.m.elements[0]) + turn; this.all.clear.push([p.x, p.z, r, ...(d || mown ? [d, d ? t : 0] : []), ...(mown ? [1] : [])].map(v => +v.toFixed(2))); return this; }
+  lawn(x, z, r, d = 0, turn = 0) { return this.clear(x, z, r, d, turn, 1); }         // short mown grass, no bushes or trees: where people walk and sit
   // How long an edge may be before it's cut so that light can change along it (.8 m): longer for big places, which saves a lot.
   // One of the land's own trees (nature/species.js: 'oak' 16 m, 'young' 10 m, ...) at this place, size times as high.
   plant(kind, x, z, size = 1) { const p = _v.set(x, 0, z).applyMatrix4(this.m); this.all.plants.push([kind, +p.x.toFixed(2), +p.z.toFixed(2), size]); return this; }
